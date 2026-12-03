@@ -32,9 +32,6 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PP_KEYSTORE_PATH: ${{ github.workspace }}/release.jks
-      PP_KEYSTORE_PASSWORD: ${{ secrets.PP_KEYSTORE_PASSWORD }}
-      PP_KEY_PASSWORD: ${{ secrets.PP_KEY_PASSWORD }}
-      PP_KEY_ALIAS: ${{ secrets.PP_KEY_ALIAS }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -94,9 +91,20 @@ jobs:
         shell: bash
         env:
           PP_KEYSTORE_BASE64: ${{ secrets.PP_KEYSTORE_BASE64 }}
+          RAW_KEYSTORE_PASSWORD: ${{ secrets.PP_KEYSTORE_PASSWORD }}
+          RAW_KEY_PASSWORD: ${{ secrets.PP_KEY_PASSWORD }}
+          RAW_KEY_ALIAS: ${{ secrets.PP_KEY_ALIAS }}
         run: |
+          # Pasted secrets often carry a stray space or line break: trim them, then
+          # hand the clean values to the later steps (masked in logs).
+          trim() { printf '%s' "$1" | tr -d '\r\n' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//'; }
+          PP_KEYSTORE_PASSWORD=$(trim "$RAW_KEYSTORE_PASSWORD")
+          PP_KEY_PASSWORD=$(trim "$RAW_KEY_PASSWORD")
+          PP_KEY_ALIAS=$(trim "$RAW_KEY_ALIAS")
           for s in PP_KEYSTORE_PASSWORD PP_KEY_PASSWORD PP_KEY_ALIAS; do
             if [ -z "${!s}" ]; then echo "::error::Secret $s is missing — see RELEASING.md"; exit 1; fi
+            echo "::add-mask::${!s}"
+            echo "$s=${!s}" >> "$GITHUB_ENV"
           done
           if [ -z "$PP_KEYSTORE_BASE64" ]; then echo "::error::Secret PP_KEYSTORE_BASE64 is missing — see RELEASING.md"; exit 1; fi
           printf '%s' "$PP_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$PP_KEYSTORE_PATH"
@@ -107,7 +115,7 @@ jobs:
             echo "$OUT" | grep -i "error" | head -3
             echo "::error::Couldn't open the keystore with PP_KEYSTORE_PASSWORD — check PP_KEYSTORE_BASE64 (one unbroken line) and the password (no spaces before or after)"; exit 1
           fi
-          if ! echo "$OUT" | grep -qi "^${PP_KEY_ALIAS},"; then
+          if ! echo "$OUT" | grep -qiF "${PP_KEY_ALIAS},"; then
             echo "Aliases in the keystore: $(echo "$OUT" | grep -i privatekeyentry | cut -d, -f1)"
             echo "::error::PP_KEY_ALIAS doesn't match the key's alias"; exit 1
           fi
