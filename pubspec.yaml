@@ -1,7 +1,7 @@
 name: paperpilot
 description: PaperPilot — IB past-paper study app (question bank, flashcards, revision notes, progress, practice packs).
 publish_to: "none"
-version: 1.0.1+10001
+version: 1.0.2+10002
 
 environment:
   sdk: ">=3.4.0 <4.0.0"

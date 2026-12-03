@@ -5,8 +5,8 @@ const String kDefaultServer = "https://ibpaperpilot.onrender.com";
 const String kAppName = "PaperPilot";
 
 /// Set by the Release workflow (--dart-define); local builds use these defaults.
-const String kAppVersion = String.fromEnvironment('PP_VERSION', defaultValue: '1.0.1');
-const int kAppBuild = int.fromEnvironment('PP_BUILD', defaultValue: 10001);
+const String kAppVersion = String.fromEnvironment('PP_VERSION', defaultValue: '1.0.2');
+const int kAppBuild = int.fromEnvironment('PP_BUILD', defaultValue: 10002);
 
 /// "owner/repo" of the GitHub repository whose Releases the app updates from.
 /// Filled in automatically by the workflows.
