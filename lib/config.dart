@@ -1,5 +1,5 @@
 /// The PaperPilot server the app talks to (no trailing slash).
-const String kDefaultServer = "https://ibpaperspilot.onrender.com";
+const String kDefaultServer = "https://ibpaperpilot.onrender.com";
 
 /// App name shown in the UI.
 const String kAppName = "PaperPilot";

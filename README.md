@@ -6,7 +6,7 @@ It uses the same `/api` endpoints as the website and signs in with the same sess
 
 ## 1. Server
 
-The app talks to **https://ibpaperspilot.onrender.com** (set in `lib/config.dart` as `kDefaultServer`). Students don't see or change it on the sign-in screen.
+The app talks to **https://ibpaperpilot.onrender.com** (set in `lib/config.dart` as `kDefaultServer`). Students don't see or change it on the sign-in screen.
 
 The free Render server goes to sleep after a while, so the first request can take up to a minute. The app starts waking it as soon as it opens, waits longer before giving up, and shows "Waking up the server…" on sign-in while it waits.
 

@@ -7,7 +7,7 @@ Every release is a signed APK on a GitHub Release. Students' apps check that pag
 ### 1. Put the code on GitHub
 Create a **public** repository (for example `paperpilot-app`) and upload this folder. Public is what lets students' phones download updates without a login. The code holds no passwords: the signing key lives in GitHub Secrets, and the school server address is already public.
 
-> Want the code private? Then the app can't read GitHub's release files. Host `latest.json` and the APK on the school server instead, and build with `--dart-define=PP_UPDATE_URL=https://ibpaperspilot.onrender.com/<path>/latest.json` (backend list item 6.10).
+> Want the code private? Then the app can't read GitHub's release files. Host `latest.json` and the APK on the school server instead, and build with `--dart-define=PP_UPDATE_URL=https://ibpaperpilot.onrender.com/<path>/latest.json` (backend list item 6.10).
 
 ### 2. Add the signing key as four secrets
 Repository → **Settings → Secrets and variables → Actions → New repository secret**. Add:
