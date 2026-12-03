@@ -100,8 +100,17 @@ jobs:
           done
           if [ -z "$PP_KEYSTORE_BASE64" ]; then echo "::error::Secret PP_KEYSTORE_BASE64 is missing — see RELEASING.md"; exit 1; fi
           printf '%s' "$PP_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$PP_KEYSTORE_PATH"
-          keytool -list -keystore "$PP_KEYSTORE_PATH" -storepass "$PP_KEYSTORE_PASSWORD" -alias "$PP_KEY_ALIAS" > /dev/null \
-            || { echo "::error::The keystore, password or alias doesn't match — check the four PP_ secrets"; exit 1; }
+          # Diagnostics that reveal no secret: sizes, and the key file's fingerprint prefix.
+          echo "Keystore file: $(wc -c < "$PP_KEYSTORE_PATH") bytes, sha256 $(sha256sum "$PP_KEYSTORE_PATH" | cut -c1-16)…"
+          echo "Password length: ${#PP_KEYSTORE_PASSWORD} (key password length: ${#PP_KEY_PASSWORD}), alias length: ${#PP_KEY_ALIAS}"
+          if ! OUT=$(keytool -list -keystore "$PP_KEYSTORE_PATH" -storepass "$PP_KEYSTORE_PASSWORD" 2>&1); then
+            echo "$OUT" | grep -i "error" | head -3
+            echo "::error::Couldn't open the keystore with PP_KEYSTORE_PASSWORD — check PP_KEYSTORE_BASE64 (one unbroken line) and the password (no spaces before or after)"; exit 1
+          fi
+          if ! echo "$OUT" | grep -qi "^${PP_KEY_ALIAS},"; then
+            echo "Aliases in the keystore: $(echo "$OUT" | grep -i privatekeyentry | cut -d, -f1)"
+            echo "::error::PP_KEY_ALIAS doesn't match the key's alias"; exit 1
+          fi
 
       - uses: actions/setup-java@v4
         with:
