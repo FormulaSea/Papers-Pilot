@@ -1,0 +1,147 @@
+import 'package:flutter/material.dart';
+
+import '../core/models.dart';
+import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
+import '../widgets/common.dart';
+import '../widgets/icons.dart';
+import 'question_card.dart';
+
+/// One question at a time: a top bar with previous / next and progress,
+/// the question in the middle, its actions at the bottom.
+class QuestionPager extends StatefulWidget {
+  final List<Question> questions;
+  final int initialIndex;
+  final int total;
+  final String title;
+
+  /// Loads the next batch when the student reaches the end of [questions].
+  final Future<List<Question>> Function()? loadMore;
+  final VoidCallback? onClose;
+  final VoidCallback? onFinished;
+
+  QuestionPager({
+    super.key,
+    required this.questions,
+    this.initialIndex = 0,
+    int? total,
+    this.title = '',
+    this.loadMore,
+    this.onClose,
+    this.onFinished,
+  }) : total = total ?? questions.length;
+
+  @override
+  State<QuestionPager> createState() => QuestionPagerState();
+}
+
+class QuestionPagerState extends State<QuestionPager> {
+  late final List<Question> _qs = List.of(widget.questions);
+  late int index = widget.initialIndex.clamp(0, _qs.isEmpty ? 0 : _qs.length - 1).toInt();
+  bool _loading = false;
+
+  int get _total => widget.total < _qs.length ? _qs.length : widget.total;
+
+  Future<void> go(int delta) async {
+    final i = index + delta;
+    if (i < 0) return;
+    if (i >= _qs.length) {
+      if (widget.loadMore != null && _qs.length < _total && !_loading) {
+        setState(() => _loading = true);
+        try {
+          final more = await widget.loadMore!();
+          if (!mounted) return;
+          setState(() {
+            _qs.addAll(more.where((m) => !_qs.any((q) => q.id == m.id)));
+            _loading = false;
+          });
+          if (i < _qs.length) setState(() => index = i);
+        } catch (_) {
+          if (mounted) {
+            setState(() => _loading = false);
+            toast(context, 'Couldn\'t load more questions');
+          }
+        }
+        return;
+      }
+      if (widget.onFinished != null) {
+        widget.onFinished!();
+      } else {
+        toast(context, 'That was the last one.');
+      }
+      return;
+    }
+    setState(() => index = i);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final n = _qs.length;
+    if (n == 0) return const MessageView(title: 'No questions here', body: 'Try different filters.');
+    final q = _qs[index];
+    final last = index == n - 1 && !(widget.loadMore != null && n < _total);
+    final title = widget.title.isNotEmpty ? widget.title : (q.topic.isNotEmpty ? q.topic : q.subject);
+
+    return Column(children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+        child: Row(children: [
+          if (widget.onClose != null)
+            IconButton(tooltip: 'Back', onPressed: widget.onClose, icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+          if (widget.onClose == null) const SizedBox(width: 12),
+          Expanded(
+            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2)),
+          ),
+          IconButton(
+            tooltip: 'Previous question',
+            onPressed: index > 0 ? () => go(-1) : null,
+            icon: PPIcon('chev-left', size: 20, color: index > 0 ? c.ink : c.line2),
+          ),
+          Text('${index + 1} / $_total', style: PPType.mono(context, size: 12, color: c.ink)),
+          IconButton(
+            tooltip: 'Next question',
+            onPressed: _loading ? null : () => go(1),
+            icon: _loading
+                ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
+                : PPIcon('chev-right', size: 20, color: c.ink),
+          ),
+        ]),
+      ),
+      Padding(padding: const EdgeInsets.fromLTRB(20, 2, 20, 0), child: _Progress(count: _total, index: index)),
+      Expanded(
+        child: QuestionCard(
+          key: ValueKey('pq${q.id}'),
+          q: q,
+          paged: true,
+          nextLabel: last ? (widget.onFinished != null ? 'Finish' : 'Done') : 'Next question',
+          onNext: () => go(1),
+        ),
+      ),
+    ]);
+  }
+}
+
+class _Progress extends StatelessWidget {
+  final int count;
+  final int index;
+  const _Progress({required this.count, required this.index});
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    if (count > 30) return ThinBar((index + 1) / count, color: c.accent);
+    return Row(children: [
+      for (var i = 0; i < count; i++)
+        Expanded(
+          child: Container(
+            height: 3,
+            margin: EdgeInsets.only(right: i == count - 1 ? 0 : 4),
+            decoration: BoxDecoration(
+              color: i < index ? c.ink : (i == index ? c.accent : c.line),
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+        ),
+    ]);
+  }
+}

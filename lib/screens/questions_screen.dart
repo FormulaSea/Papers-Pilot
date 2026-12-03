@@ -1,0 +1,595 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/api.dart';
+import '../core/models.dart';
+import '../state/app_state.dart';
+import '../state/nav.dart';
+import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
+import '../widgets/common.dart';
+import '../widgets/icons.dart';
+import 'practice_session.dart';
+import 'question_card.dart';
+
+class BankFilters {
+  String subject = '';
+  Set<String> topics = {};
+  String level = '';
+  String paper = '';
+  String difficulty = '';
+  String status = '';
+  bool bookmarked = false;
+  String search = '';
+  String sort = 'year_desc';
+  bool myOnly = true;
+
+  int get count =>
+      (subject.isNotEmpty ? 1 : 0) +
+      (topics.isNotEmpty ? 1 : 0) +
+      (level.isNotEmpty ? 1 : 0) +
+      (paper.isNotEmpty ? 1 : 0) +
+      (difficulty.isNotEmpty ? 1 : 0) +
+      (status.isNotEmpty ? 1 : 0) +
+      (bookmarked ? 1 : 0);
+
+  Map<String, String> query(int page, int pageSize, bool hasMySubjects) {
+    final q = <String, String>{};
+    if (subject.isNotEmpty) q['subject'] = subject;
+    if (myOnly && hasMySubjects && subject.isEmpty) q['my_subjects_only'] = 'true';
+    if (topics.length > 1) q['topics'] = topics.join('||');
+    if (topics.length == 1) q['topic'] = topics.first;
+    if (level.isNotEmpty) q['level'] = level;
+    if (paper.isNotEmpty) q['paper'] = paper;
+    if (difficulty.isNotEmpty) q['difficulty'] = difficulty;
+    if (status.isNotEmpty) q['status'] = status;
+    if (bookmarked) q['bookmarked'] = 'true';
+    if (search.isNotEmpty) q['search'] = search;
+    q['sort'] = sort;
+    q['page'] = '$page';
+    q['page_size'] = '$pageSize';
+    q['include_facets'] = '1';
+    return q;
+  }
+}
+
+class QuestionsScreen extends StatefulWidget {
+  const QuestionsScreen({super.key});
+  @override
+  State<QuestionsScreen> createState() => _QuestionsScreenState();
+}
+
+class _QuestionsScreenState extends State<QuestionsScreen> {
+  final f = BankFilters();
+  int page = 1;
+  int totalPages = 1;
+  int total = 0;
+  final int pageSize = 15;
+  List<Question> questions = [];
+  Map<String, dynamic> facets = {};
+  bool loading = false;
+  bool loadingMore = false;
+  String? error;
+  final _search = TextEditingController();
+  final _scroll = ScrollController();
+  Timer? _searchTimer;
+  bool _started = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(() {
+      if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 400) _loadNextPage();
+    });
+  }
+
+  @override
+  void dispose() {
+    _search.dispose();
+    _scroll.dispose();
+    _searchTimer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final s = context.read<AppState>();
+    setState(() {
+      loading = true;
+      error = null;
+      page = 1;
+    });
+    try {
+      final hasMine = (s.user?.subjects ?? []).isNotEmpty;
+      final r = asMap(await s.api.get('/api/bank', query: f.query(1, pageSize, hasMine)));
+      if (!mounted) return;
+      setState(() {
+        questions = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+        total = asInt(r['total_matching'], asInt(r['total'], questions.length));
+        totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
+        if (r['facets'] != null) facets = asMap(r['facets']);
+        loading = false;
+      });
+      if (_scroll.hasClients) _scroll.jumpTo(0);
+    } on ApiException catch (e) {
+      if (mounted) {
+        setState(() {
+          error = e.message;
+          loading = false;
+        });
+      }
+    }
+  }
+
+  /// Appends the next page; also used by the one-at-a-time view.
+  Future<List<Question>> _loadNextPage() async {
+    if (loadingMore || loading || page >= totalPages) return const [];
+    final s = context.read<AppState>();
+    setState(() => loadingMore = true);
+    try {
+      final hasMine = (s.user?.subjects ?? []).isNotEmpty;
+      final r = asMap(await s.api.get('/api/bank', query: f.query(page + 1, pageSize, hasMine)));
+      final more = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+      if (mounted) {
+        setState(() {
+          page++;
+          questions.addAll(more);
+          loadingMore = false;
+        });
+      }
+      return more;
+    } catch (_) {
+      if (mounted) setState(() => loadingMore = false);
+      return const [];
+    }
+  }
+
+  void _applyRequest(BankRequest r) {
+    f
+      ..subject = r.subject
+      ..topics = r.topic.isNotEmpty ? {r.topic} : {}
+      ..status = r.status
+      ..level = ''
+      ..paper = ''
+      ..difficulty = ''
+      ..bookmarked = false;
+    if (r.sort.isNotEmpty) f.sort = r.sort;
+    _load();
+  }
+
+  void _openPager(int index) {
+    if (questions.isEmpty) return;
+    final title = f.topics.length == 1
+        ? f.topics.first
+        : (f.subject.isNotEmpty ? shortSubject(f.subject) : 'Questions');
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PracticeSession(
+        title: title,
+        questions: List.of(questions),
+        initialIndex: index,
+        total: total,
+        loadMore: _loadNextPage,
+      ),
+    ));
+  }
+
+  List<(String, VoidCallback)> _activeChips() {
+    final out = <(String, VoidCallback)>[];
+    void reload() => _load();
+    if (!f.myOnly && f.subject.isEmpty) {
+      out.add(('All IB', () {
+        f.myOnly = true;
+        reload();
+      }));
+    }
+    if (f.subject.isNotEmpty) {
+      out.add((shortSubject(f.subject), () {
+        f.subject = '';
+        f.topics = {};
+        reload();
+      }));
+    }
+    for (final t in f.topics) {
+      out.add((t, () {
+        f.topics.remove(t);
+        reload();
+      }));
+    }
+    if (f.level.isNotEmpty) out.add((f.level, () {
+          f.level = '';
+          reload();
+        }));
+    if (f.paper.isNotEmpty) out.add((f.paper, () {
+          f.paper = '';
+          reload();
+        }));
+    if (f.difficulty.isNotEmpty) out.add((capitalize(f.difficulty), () {
+          f.difficulty = '';
+          reload();
+        }));
+    if (f.status.isNotEmpty) {
+      const names = {'unseen': 'Unseen', 'mistakes': 'Mistakes', 'correct': 'Mastered', 'bookmarked': 'Saved'};
+      out.add((names[f.status] ?? f.status, () {
+        f.status = '';
+        reload();
+      }));
+    }
+    if (f.bookmarked) out.add(('Saved', () {
+          f.bookmarked = false;
+          reload();
+        }));
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final s = context.watch<AppState>();
+    final nav = context.watch<NavController>();
+    if (nav.index == 1 && nav.practiceTab == 0) {
+      final req = nav.takeBank();
+      if (req != null) {
+        _started = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _applyRequest(req));
+      } else if (!_started) {
+        _started = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+      }
+    }
+    final wide = MediaQuery.of(context).size.width >= 700;
+    final hp = wide ? 40.0 : 20.0;
+    final chips = _activeChips();
+
+    final header = Padding(
+      padding: EdgeInsets.fromLTRB(hp, 14, hp, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+            child: TextField(
+              controller: _search,
+              textInputAction: TextInputAction.search,
+              decoration: ppInput(context, hint: 'Search questions', prefix: Padding(
+                padding: const EdgeInsets.all(12),
+                child: PPIcon('search', size: 18, color: c.muted),
+              )).copyWith(
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
+                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
+                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.ink, width: 1.4)),
+              ),
+              onChanged: (v) {
+                _searchTimer?.cancel();
+                _searchTimer = Timer(const Duration(milliseconds: 450), () {
+                  f.search = v.trim();
+                  _load();
+                });
+              },
+            ),
+          ),
+          const SizedBox(width: 10),
+          PPIconButton('filter',
+              tooltip: f.count > 0 ? 'Filters, ${f.count} on' : 'Filters',
+              size: 48,
+              onPressed: _openFilters,
+              badge: f.count > 0 ? CountBadge('${f.count}') : null),
+        ]),
+        const SizedBox(height: 10),
+        SizedBox(
+          height: 34,
+          child: Row(children: [
+            Expanded(
+              child: chips.isEmpty
+                  ? Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(f.myOnly ? 'My subjects' : 'All IB', style: PPType.body(context, size: 13, color: c.muted)),
+                    )
+                  : ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: chips.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 6),
+                      itemBuilder: (context, i) => Semantics(
+                        button: true,
+                        label: 'Remove filter ${chips[i].$1}',
+                        excludeSemantics: true,
+                        child: Material(
+                          color: c.surface2,
+                          shape: const StadiumBorder(),
+                          child: InkWell(
+                            customBorder: const StadiumBorder(),
+                            onTap: chips[i].$2,
+                            child: Padding(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+                              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                Text(chips[i].$1, style: PPType.body(context, size: 13, weight: FontWeight.w500, height: 1)),
+                                const SizedBox(width: 4),
+                                PPIcon('close', size: 14, color: c.ink),
+                              ]),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+            ),
+            const SizedBox(width: 8),
+            Text(loading ? 'Loading…' : '$total found', style: PPType.body(context, size: 13, color: c.muted)),
+          ]),
+        ),
+      ]),
+    );
+
+    Widget body;
+    if (loading && questions.isEmpty) {
+      body = const LoadingView(label: 'Loading questions');
+    } else if (error != null && questions.isEmpty) {
+      body = MessageView(title: 'Couldn\'t load questions', body: error, actionLabel: 'Try again', onAction: _load);
+    } else if (questions.isEmpty) {
+      body = MessageView(
+        title: 'No questions match',
+        body: 'Try removing a filter or switching to All IB.',
+        actionLabel: f.count > 0 ? 'Clear filters' : null,
+        onAction: () {
+          f
+            ..topics = {}
+            ..level = ''
+            ..paper = ''
+            ..difficulty = ''
+            ..status = ''
+            ..bookmarked = false
+            ..subject = '';
+          _load();
+        },
+      );
+    } else {
+      final feed = s.bankView == 'feed';
+      body = RefreshIndicator(
+        color: c.accent,
+        onRefresh: _load,
+        child: ListView.separated(
+          controller: _scroll,
+          padding: EdgeInsets.fromLTRB(hp, 8, hp, 16),
+          itemCount: questions.length + 1,
+          separatorBuilder: (_, __) => SizedBox(height: feed ? 28 : 10),
+          itemBuilder: (context, i) {
+            if (i == questions.length) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Center(
+                  child: loadingMore
+                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
+                      : Text(page >= totalPages ? 'That\'s all $total' : '', style: PPType.body(context, size: 12.5, color: c.muted)),
+                ),
+              );
+            }
+            final child = feed ? QuestionCard(key: ValueKey('feed${questions[i].id}'), q: questions[i]) : _row(context, c, s, i);
+            return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: child));
+          },
+        ),
+      );
+    }
+
+    return Column(children: [
+      header,
+      if (loading && questions.isNotEmpty) LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent),
+      Expanded(child: body),
+      ActionBar(children: [
+        _packButton(context, c, s, nav),
+        const SizedBox(width: 10),
+        Expanded(
+          child: PPButton('Start one at a time',
+              kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 52, onPressed: questions.isEmpty ? null : () => _openPager(0)),
+        ),
+      ]),
+    ]);
+  }
+
+  Widget _packButton(BuildContext context, PPColors c, AppState s, NavController nav) {
+    final ready = s.readyPdfs > 0;
+    return Semantics(
+      button: true,
+      label: 'Pack: ${s.packItems.length} questions${ready ? ', PDF ready' : ''}',
+      excludeSemantics: true,
+      child: Material(
+        color: c.paper,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: c.line)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => nav.openPacks(step: s.packItems.isEmpty ? 1 : 2),
+          child: SizedBox(
+            height: 52,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Stack(clipBehavior: Clip.none, children: [
+                  PPIcon('pack', size: 22, color: c.ink),
+                  if (ready)
+                    Positioned(
+                      top: -3,
+                      right: -4,
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle, border: Border.all(color: c.paper, width: 2)),
+                      ),
+                    ),
+                ]),
+                const SizedBox(width: 8),
+                Text('${s.packItems.length}', style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _row(BuildContext context, PPColors c, AppState s, int i) {
+    final q = questions[i];
+    final (label, fg, bg) = switch (q.status) {
+      'correct' => ('Got it', c.ok, c.okSoft),
+      'partial' => ('Partly', c.warn, c.warnSoft),
+      'wrong' => ('Review again', c.bad, c.badSoft),
+      _ => (q.attempts > 0 ? 'Seen' : 'New', c.sl, c.surface2),
+    };
+    final snippet = q.text.replaceAll(RegExp(r'\$+|\\\(|\\\)|\\\[|\\\]'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final inPack = s.inPack(q.id);
+    return PPCard(
+      radius: 16,
+      padding: const EdgeInsets.fromLTRB(16, 14, 8, 12),
+      onTap: () => _openPager(i),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: MonoLabel([q.sourceLine, q.level].where((x) => x.isNotEmpty).join(' · '))),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),
+            child: Text(label, style: PPType.body(context, size: 12, weight: FontWeight.w600, color: fg, height: 1.2)),
+          ),
+          const SizedBox(width: 8),
+        ]),
+        const SizedBox(height: 6),
+        Padding(
+          padding: const EdgeInsets.only(right: 8),
+          child: Text(snippet.isNotEmpty ? snippet : (q.shortTitle.isNotEmpty ? q.shortTitle : q.topic),
+              maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.serif(context, size: 16).copyWith(height: 1.4)),
+        ),
+        const SizedBox(height: 4),
+        Row(children: [
+          if (q.difficulty.isNotEmpty) ...[
+            Container(width: 6, height: 6, decoration: BoxDecoration(color: difficultyColor(context, q.difficulty), shape: BoxShape.circle)),
+            const SizedBox(width: 6),
+          ],
+          Expanded(
+            child: Text([q.topic, capitalize(q.difficulty), if (q.marks > 0) '${q.marks} marks'].where((x) => x.isNotEmpty).join(' · '),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.muted)),
+          ),
+          IconButton(
+            tooltip: inPack ? 'Remove from pack' : 'Add to pack',
+            visualDensity: VisualDensity.compact,
+            onPressed: () => s.togglePack(q),
+            icon: PPIcon(inPack ? 'check' : 'plus', size: 18, color: inPack ? c.accent : c.muted),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Future<void> _openFilters() async {
+    final subjects = asList(facets['subjects']).map(asMap).toList();
+    final topics = asList(facets['topics']).map(asMap).toList();
+    final papers = asList(facets['papers']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
+    final s = context.read<AppState>();
+    await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        final view = ctx.watch<AppState>().bankView;
+        Widget label(String t) => Padding(padding: const EdgeInsets.only(top: 20, bottom: 8), child: MonoLabel(t));
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.85,
+          maxChildSize: 0.95,
+          builder: (ctx, scroll) => Column(children: [
+            const SheetHandle(),
+            Expanded(
+              child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 20), children: [
+                Row(children: [
+                  Expanded(child: Text('Filters', style: PPType.display(ctx, size: 22, weight: FontWeight.w600))),
+                  PPButton('Reset', kind: BtnKind.ghost, onPressed: () => setSt(() {
+                        f
+                          ..subject = ''
+                          ..topics = {}
+                          ..level = ''
+                          ..paper = ''
+                          ..difficulty = ''
+                          ..status = ''
+                          ..bookmarked = false
+                          ..myOnly = true
+                          ..sort = 'year_desc';
+                      })),
+                ]),
+                label('Show'),
+                WideSegmented<bool>(
+                  options: const [(true, 'My subjects'), (false, 'All IB')],
+                  value: f.myOnly,
+                  onChanged: (v) => setSt(() {
+                    f.myOnly = v;
+                    f.subject = '';
+                    f.topics = {};
+                  }),
+                ),
+                label('View'),
+                WideSegmented<String>(
+                  options: const [('list', 'List'), ('feed', 'Scroll')],
+                  value: view,
+                  onChanged: (v) => s.setBankView(v),
+                ),
+                label('Status'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final st in const [('', 'All'), ('unseen', 'Unseen'), ('mistakes', 'Mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
+                    PPChip(st.$2, selected: f.status == st.$1, onTap: () => setSt(() => f.status = st.$1)),
+                ]),
+                label('Subject'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  PPChip('Any', selected: f.subject.isEmpty, onTap: () => setSt(() {
+                        f.subject = '';
+                        f.topics = {};
+                      })),
+                  for (final sj in subjects)
+                    PPChip(shortSubject(asStr(sj['name'])),
+                        icon: subjectIconKey(asStr(sj['name'])),
+                        selected: f.subject == asStr(sj['name']),
+                        onTap: () => setSt(() {
+                              f.subject = asStr(sj['name']);
+                              f.topics = {};
+                            })),
+                ]),
+                if (topics.isNotEmpty) ...[
+                  label('Syllabus topics'),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final t in topics.take(80))
+                      PPChip('${asStr(t['name'])}${t['count'] != null ? ' · ${asInt(t['count'])}' : ''}',
+                          selected: f.topics.contains(asStr(t['name'])),
+                          onTap: () => setSt(() {
+                                final n = asStr(t['name']);
+                                if (!f.topics.remove(n)) f.topics.add(n);
+                              })),
+                  ]),
+                ],
+                label('Level'),
+                WideSegmented<String>(options: const [('', 'Both'), ('HL', 'HL'), ('SL', 'SL')], value: f.level, onChanged: (v) => setSt(() => f.level = v)),
+                label('Paper'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  PPChip('All', selected: f.paper.isEmpty, onTap: () => setSt(() => f.paper = '')),
+                  for (final p in (papers.isEmpty ? const ['Paper 1', 'Paper 2', 'Paper 3'] : papers))
+                    PPChip(p, selected: f.paper == p, onTap: () => setSt(() => f.paper = p)),
+                ]),
+                label('Difficulty'),
+                WideSegmented<String>(
+                  options: const [('', 'Any'), ('easy', 'Easy'), ('medium', 'Medium'), ('hard', 'Hard')],
+                  value: f.difficulty,
+                  onChanged: (v) => setSt(() => f.difficulty = v),
+                ),
+                label('Sort'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final so in const [('year_desc', 'Newest paper'), ('year_asc', 'Oldest paper'), ('weakest', 'Weakest first'), ('marks_desc', 'Most marks'), ('newest', 'Recently added')])
+                    PPChip(so.$2, selected: f.sort == so.$1, onTap: () => setSt(() => f.sort = so.$1)),
+                ]),
+              ]),
+            ),
+            Container(
+              padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+              decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+              child: SafeArea(
+                top: false,
+                child: PPButton('Show questions', kind: BtnKind.primary, expand: true, height: 52, onPressed: () => Navigator.pop(ctx, true)),
+              ),
+            ),
+          ]),
+        );
+      }),
+    );
+    // Filters apply whether the sheet was confirmed or swiped away.
+    if (mounted) _load();
+  }
+}

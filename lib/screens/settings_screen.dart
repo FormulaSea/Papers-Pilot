@@ -1,0 +1,533 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../config.dart';
+import '../core/api.dart';
+import '../core/updater.dart';
+import '../core/models.dart';
+import '../state/app_state.dart';
+import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
+import '../widgets/common.dart';
+import '../widgets/icons.dart';
+import '../widgets/update_ui.dart';
+import 'today_screen.dart';
+
+Future<void> openSettings(BuildContext context) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const SettingsScreen()));
+
+Future<void> openStudyPlan(BuildContext context) =>
+    Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StudyPlanPage()));
+
+/// Settings: Profile, Appearance, Study and Account.
+class SettingsScreen extends StatefulWidget {
+  const SettingsScreen({super.key});
+  @override
+  State<SettingsScreen> createState() => _SettingsScreenState();
+}
+
+class _SettingsScreenState extends State<SettingsScreen> {
+  Map<String, dynamic>? plan;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPlan());
+  }
+
+  Future<void> _loadPlan() async {
+    try {
+      final p = asMap(await context.read<AppState>().api.get('/api/study-plan'));
+      if (mounted) setState(() => plan = p);
+    } catch (_) {}
+  }
+
+  Future<void> _editField(AppState s, String field, String label, String initial) async {
+    final ctl = TextEditingController(text: initial);
+    String? err;
+    var busy = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.bg,
+          surfaceTintColor: Colors.transparent,
+          title: Text(label, style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextField(controller: ctl, autofocus: true, decoration: ppInput(ctx, label: label)),
+            if (err != null) ...[const SizedBox(height: 8), Text(err!, style: PPType.body(ctx, size: 13, color: c.bad))],
+          ]),
+          actions: [
+            PPButton('Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx)),
+            PPButton('Save', kind: BtnKind.primary, busy: busy, onPressed: () async {
+              setSt(() {
+                busy = true;
+                err = null;
+              });
+              try {
+                final r = asMap(await s.write(() => s.api.patch('/api/auth/profile', {field: ctl.text.trim()})));
+                if (r['user'] != null) s.setUser(User.fromJson(r['user']));
+                if (ctx.mounted) Navigator.pop(ctx);
+              } on ApiException catch (e) {
+                setSt(() {
+                  err = e.message;
+                  busy = false;
+                });
+              }
+            }),
+          ],
+        );
+      }),
+    );
+    ctl.dispose();
+  }
+
+  Future<void> _changePassword(AppState s) async {
+    final cur = TextEditingController(), nw = TextEditingController(), conf = TextEditingController();
+    String? err;
+    var busy = false;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        return AlertDialog(
+          backgroundColor: c.bg,
+          surfaceTintColor: Colors.transparent,
+          title: Text('Change password', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            TextField(controller: cur, obscureText: true, decoration: ppInput(ctx, label: 'Current password')),
+            const SizedBox(height: 10),
+            TextField(controller: nw, obscureText: true, decoration: ppInput(ctx, label: 'New password', hint: 'At least 8 characters')),
+            const SizedBox(height: 10),
+            TextField(controller: conf, obscureText: true, decoration: ppInput(ctx, label: 'Confirm new password')),
+            if (err != null) ...[const SizedBox(height: 8), Text(err!, style: PPType.body(ctx, size: 13, color: c.bad))],
+          ]),
+          actions: [
+            PPButton('Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx)),
+            PPButton('Change', kind: BtnKind.primary, busy: busy, onPressed: () async {
+              if (nw.text.length < 8) {
+                setSt(() => err = 'Password must be at least 8 characters.');
+                return;
+              }
+              if (nw.text != conf.text) {
+                setSt(() => err = 'New passwords do not match.');
+                return;
+              }
+              setSt(() {
+                busy = true;
+                err = null;
+              });
+              try {
+                await s.api.post('/api/auth/password', {'current_password': cur.text, 'new_password': nw.text});
+                if (ctx.mounted) Navigator.pop(ctx);
+                if (mounted) toast(context, 'Password changed');
+              } on ApiException catch (e) {
+                setSt(() {
+                  err = e.message;
+                  busy = false;
+                });
+              }
+            }),
+          ],
+        );
+      }),
+    );
+    cur.dispose();
+    nw.dispose();
+    conf.dispose();
+  }
+
+  Future<void> _logOut(AppState s) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: PPColors.of(ctx).bg,
+        surfaceTintColor: Colors.transparent,
+        title: const Text('Log out?'),
+        content: const Text('Your progress is saved on the server. Notes saved offline stay on this phone.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+    await s.signOut();
+  }
+
+  String _planLine() {
+    final p = plan;
+    if (p == null) return '';
+    if (!asBool(p['enabled'])) return 'Off';
+    final mode = asStr(p['curriculum_mode']) == 'meb_ib' ? 'IB Mocks' : 'IB Exams';
+    final pace = asStr(p['mode'], 'steady') == 'intensive' ? 'Intensive' : 'Steady';
+    return '$mode · $pace';
+  }
+
+  String _firstExam() {
+    final p = plan;
+    if (p == null) return '';
+    final dates = asList(p['exam_calendar']).map((e) => asStr(asMap(e)['exam_date'])).where((d) => d.length >= 10).toList()..sort();
+    if (dates.isEmpty) return 'Not set';
+    return dmy(dates.first);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final s = context.watch<AppState>();
+    final u = s.user;
+    final subjects = u?.subjects ?? <SubjectPref>[];
+    final host = Uri.tryParse(s.api.baseUrl)?.host ?? s.api.baseUrl;
+
+    return Scaffold(
+      body: SafeArea(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
+            child: Row(children: [
+              IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+              Text('Settings', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+            ]),
+          ),
+          Expanded(
+            child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 40), children: [
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 560),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    SettingsGroup(
+                      title: 'Profile',
+                      above: _avatarGrid(context, c, s),
+                      rows: [
+                        SettingsRow('Display name', value: u?.displayName ?? '', onTap: () => _editField(s, 'display_name', 'Display name', u?.displayName ?? '')),
+                        SettingsRow('Username', value: '@${u?.username ?? ''}', onTap: () => _editField(s, 'username', 'Username', u?.username ?? '')),
+                      ],
+                    ),
+                    const SizedBox(height: 28),
+                    SettingsGroup(title: 'Appearance', rows: const [], above: _appearance(context, c, s)),
+                    const SizedBox(height: 28),
+                    SettingsGroup(title: 'Study', rows: [
+                      SettingsRow('My subjects',
+                          value: subjects.isEmpty ? 'None yet' : '${subjects.length} subject${subjects.length == 1 ? '' : 's'}',
+                          onTap: () => showSubjectsEditor(context)),
+                      SettingsRow('Study plan', value: _planLine(), onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
+                      SettingsRow('Exam dates', value: _firstExam(), onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
+                    ]),
+                    const SizedBox(height: 28),
+                    _appGroup(context, c),
+                    const SizedBox(height: 28),
+                    SettingsGroup(title: 'Account', rows: [
+                      SettingsRow('Change password', onTap: () => _changePassword(s)),
+                      SettingsRow('Server', value: host, chevron: false),
+                      SettingsRow('Log out', labelColor: c.bad, chevron: false, onTap: () => _logOut(s)),
+                    ]),
+                  ]),
+                ),
+              ),
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _appGroup(BuildContext context, PPColors c) {
+    final u = context.watch<Updater>();
+    String status;
+    if (!u.canCheck) {
+      status = 'Updates come from your teacher';
+    } else if (u.phase == UpdatePhase.checking) {
+      status = 'Checking…';
+    } else if (u.available) {
+      status = '${u.latest!.version} available';
+    } else if (u.lastChecked != null) {
+      status = 'Up to date';
+    } else {
+      status = 'Check for updates';
+    }
+    return SettingsGroup(
+      title: 'App',
+      rows: [
+        SettingsRow('Version $kAppVersion', value: status, onTap: u.canCheck ? () => u.check(force: true) : null),
+      ],
+      above: u.available
+          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (u.latest!.notes.isNotEmpty) ...[
+                Text(u.latest!.notes, style: PPType.body(context, size: 14, color: c.ink2)),
+                const SizedBox(height: 10),
+              ],
+              UpdateButton(info: u.latest!),
+            ])
+          : (u.error != null ? Text(u.error!, style: PPType.body(context, size: 13, color: c.bad)) : null),
+    );
+  }
+
+  Widget _avatarGrid(BuildContext context, PPColors c, AppState s) {
+    final options = <AvatarOption?>[null, ...kAvatars];
+    return LayoutBuilder(builder: (context, cons) {
+      const perRow = 7;
+      const gap = 8.0;
+      final size = ((cons.maxWidth - gap * (perRow - 1)) / perRow).clamp(32.0, 52.0).toDouble();
+      return Wrap(spacing: gap, runSpacing: gap, children: [
+        for (final a in options)
+          Semantics(
+            button: true,
+            selected: (s.avatar ?? '') == (a?.id ?? ''),
+            label: a?.label ?? 'Use my initial',
+            child: GestureDetector(
+              onTap: () => s.setAvatar(a?.id),
+              child: Container(
+                width: size,
+                height: size,
+                padding: const EdgeInsets.all(2.5),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(color: (s.avatar ?? '') == (a?.id ?? '') ? c.ink : Colors.transparent, width: 2),
+                ),
+                child: a == null
+                    ? Container(
+                        decoration: BoxDecoration(color: c.ink, shape: BoxShape.circle),
+                        alignment: Alignment.center,
+                        child: Text('Aa', style: PPType.body(context, size: 13, weight: FontWeight.w600, color: c.bg, height: 1)),
+                      )
+                    : AvatarCircle(avatarId: a.id, initial: '', size: size - 9),
+              ),
+            ),
+          ),
+      ]);
+    });
+  }
+
+  Widget _appearance(BuildContext context, PPColors c, AppState s) {
+    Widget themeCard(PPTheme t, String name) {
+      final pc = PPColors.build(t, accentFor(t, null));
+      final on = s.theme == t;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          selected: on,
+          label: '$name theme',
+          child: GestureDetector(
+            onTap: () => s.setTheme(t),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Container(
+                height: 84,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: pc.bg,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: on ? c.ink : c.line, width: on ? 2 : 1),
+                ),
+                child: Container(
+                  padding: const EdgeInsets.all(7),
+                  decoration: BoxDecoration(color: pc.paper, borderRadius: BorderRadius.circular(6)),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    FractionallySizedBox(widthFactor: 0.7, child: Container(height: 4, decoration: BoxDecoration(color: pc.ink, borderRadius: BorderRadius.circular(2)))),
+                    const SizedBox(height: 4),
+                    FractionallySizedBox(
+                        widthFactor: 0.45,
+                        child: Container(height: 4, decoration: BoxDecoration(color: accentFor(t, s.theme == t ? s.accent.id : null).color, borderRadius: BorderRadius.circular(2)))),
+                  ]),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(name, style: PPType.body(context, size: 13, weight: on ? FontWeight.w600 : FontWeight.w400, height: 1.2)),
+            ]),
+          ),
+        ),
+      );
+    }
+
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        themeCard(PPTheme.light, 'Light'),
+        const SizedBox(width: 10),
+        themeCard(PPTheme.ivory, 'Ivory'),
+        const SizedBox(width: 10),
+        themeCard(PPTheme.midnight, 'Midnight'),
+      ]),
+      const SizedBox(height: 18),
+      Row(children: [
+        Expanded(child: Text('Accent', style: PPType.body(context, size: 15))),
+        Text(s.accent.label, style: PPType.body(context, size: 15, color: c.muted)),
+      ]),
+      const SizedBox(height: 10),
+      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+        for (final a in kAccents[s.theme]!)
+          Semantics(
+            button: true,
+            selected: s.accent.id == a.id,
+            label: '${a.label} accent',
+            child: GestureDetector(
+              onTap: () => s.setAccent(a.id),
+              child: Container(
+                width: 46,
+                height: 46,
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: s.accent.id == a.id ? a.color : Colors.transparent, width: 2)),
+                child: Container(decoration: BoxDecoration(color: a.color, shape: BoxShape.circle)),
+              ),
+            ),
+          ),
+      ]),
+    ]);
+  }
+}
+
+/// Study plan settings: on/off, IB Exams or IB Mocks, pace, minutes and exam dates.
+class StudyPlanPage extends StatefulWidget {
+  const StudyPlanPage({super.key});
+  @override
+  State<StudyPlanPage> createState() => _StudyPlanPageState();
+}
+
+class _StudyPlanPageState extends State<StudyPlanPage> {
+  Map<String, dynamic>? plan;
+  String? error;
+  bool saving = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  Future<void> _load() async {
+    try {
+      final p = asMap(await context.read<AppState>().api.get('/api/study-plan'));
+      if (mounted) {
+        setState(() {
+          plan = p;
+          error = null;
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    }
+  }
+
+  Future<void> _save(Map<String, dynamic> body) async {
+    final s = context.read<AppState>();
+    setState(() => saving = true);
+    try {
+      final p = asMap(await s.write(() => s.api.put('/api/study-plan/config', {...body, 'refresh_ai': true})));
+      if (mounted) setState(() => plan = p.isEmpty ? plan : p);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.message);
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
+
+  Future<void> _pickDate(String subject, String iso) async {
+    final now = DateTime.now();
+    final init = DateTime.tryParse(iso) ?? DateTime(now.year + 1, 5, 10);
+    final d = await showDatePicker(
+      context: context,
+      initialDate: init.isBefore(now) ? now : init,
+      firstDate: now,
+      lastDate: DateTime(now.year + 3),
+      helpText: 'Exam date for ${shortSubject(subject)}',
+    );
+    if (d == null) return;
+    final v = '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    await _save({'exam_dates': {subject: v}});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final p = plan ?? <String, dynamic>{};
+    final enabled = asBool(p['enabled']);
+    final mode = asStr(p['curriculum_mode'], 'ib');
+    final seasons = asList(p['available_ib_seasons']).map(asMap).toList();
+    final cal = asList(p['exam_calendar']).map(asMap).toList();
+    final validation = asMap(p['config_validation']);
+    final valid = validation.isEmpty || asBool(validation['is_valid']);
+    const minuteOptions = [30, 45, 60, 75, 90, 120, 150, 180];
+
+    Widget body;
+    if (plan == null) {
+      body = error != null ? MessageView(title: 'Couldn\'t load your plan', body: error, actionLabel: 'Try again', onAction: _load) : const LoadingView();
+    } else {
+      body = ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 40), children: [
+        PPCard(
+          padding: const EdgeInsets.fromLTRB(16, 6, 8, 6),
+          child: SwitchRow('Daily study plan', value: enabled, onChanged: (v) => _save({'enabled': v})),
+        ),
+        if (enabled) ...[
+          const SizedBox(height: 22),
+          const MonoLabel('Plan for'),
+          const SizedBox(height: 8),
+          WideSegmented<String>(
+            options: const [('ib', 'IB Exams'), ('meb_ib', 'IB Mocks')],
+            value: mode == 'meb_ib' ? 'meb_ib' : 'ib',
+            onChanged: (v) => _save({'enabled': true, 'curriculum_mode': v, 'reset_dates_to_season': v == 'ib'}),
+          ),
+          if (mode != 'meb_ib' && seasons.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            const MonoLabel('Exam session'),
+            const SizedBox(height: 8),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final se in seasons)
+                PPChip(asStr(se['label']),
+                    selected: asStr(se['id']) == asStr(p['ib_season']),
+                    onTap: () => _save({'enabled': true, 'curriculum_mode': 'ib', 'ib_season': asStr(se['id']), 'reset_dates_to_season': true})),
+            ]),
+          ],
+          const SizedBox(height: 22),
+          const MonoLabel('Pace'),
+          const SizedBox(height: 8),
+          WideSegmented<String>(
+            options: const [('steady', 'Steady'), ('intensive', 'Intensive')],
+            value: asStr(p['mode'], 'steady') == 'intensive' ? 'intensive' : 'steady',
+            onChanged: (v) => _save({'mode': v}),
+          ),
+          const SizedBox(height: 22),
+          const MonoLabel('Minutes a day'),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final m in minuteOptions)
+              PPChip('$m', selected: asInt(p['daily_minutes_target']) == m, onTap: () => _save({'daily_minutes': m})),
+          ]),
+          if (!valid) ...[
+            const SizedBox(height: 22),
+            Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: c.warnSoft, borderRadius: BorderRadius.circular(12)),
+              child: Text(asStr(validation['summary'], 'Set your exam dates to build today\'s plan.'), style: PPType.body(context, size: 14)),
+            ),
+          ],
+          if (cal.isNotEmpty) ...[
+            const SizedBox(height: 22),
+            SettingsGroup(title: 'Exam dates (dd/mm/yyyy)', rows: [
+              for (final e in cal)
+                SettingsRow(shortSubject(asStr(e['subject'])),
+                    value: asStr(e['exam_date']).isEmpty ? 'Set date' : dmy(asStr(e['exam_date'])),
+                    onTap: () => _pickDate(asStr(e['subject']), asStr(e['exam_date']))),
+            ]),
+          ],
+        ],
+      ]);
+    }
+
+    return Scaffold(
+      body: SafeArea(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
+            child: Row(children: [
+              IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+              Expanded(child: Text('Study plan', style: PPType.display(context, size: 20, weight: FontWeight.w600))),
+              if (saving) SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)),
+            ]),
+          ),
+          Expanded(child: Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: body))),
+        ]),
+      ),
+    );
+  }
+}

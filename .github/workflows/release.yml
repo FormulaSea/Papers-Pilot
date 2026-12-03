@@ -1,0 +1,183 @@
+name: Release
+
+# Builds a signed APK and publishes it as a GitHub Release the app can update from.
+# Start it from GitHub (Actions → Release → Run workflow) — works from a phone —
+# or by pushing a tag like v1.0.2.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "New version, like 1.0.2 (must be higher than the last release)"
+        required: true
+      notes:
+        description: "What changed (shown to students in the update card)"
+        required: false
+        default: ""
+      required:
+        description: "Make this update required (older apps must update before they can be used)"
+        type: boolean
+        default: false
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    env:
+      PP_KEYSTORE_PATH: ${{ github.workspace }}/release.jks
+      PP_KEYSTORE_PASSWORD: ${{ secrets.PP_KEYSTORE_PASSWORD }}
+      PP_KEY_PASSWORD: ${{ secrets.PP_KEY_PASSWORD }}
+      PP_KEY_ALIAS: ${{ secrets.PP_KEY_ALIAS }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: v
+        shell: bash
+        env:
+          IN_VERSION: ${{ inputs.version }}
+          IN_NOTES: ${{ inputs.notes }}
+          IN_REQUIRED: ${{ inputs.required }}
+        run: |
+          set -euo pipefail
+          if [ "${{ github.event_name }}" = "push" ]; then
+            VERSION="${GITHUB_REF_NAME#v}"
+            NOTES=""
+            REQUIRED="false"
+          else
+            VERSION="$IN_VERSION"
+            NOTES="$IN_NOTES"
+            REQUIRED="$IN_REQUIRED"
+          fi
+          VERSION="${VERSION#v}"
+          if ! [[ "$VERSION" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            echo "::error::Version must look like 1.0.2 (got '$VERSION')"; exit 1
+          fi
+          MAJ=${BASH_REMATCH[1]}; MIN=${BASH_REMATCH[2]}; PAT=${BASH_REMATCH[3]}
+          if [ "$MIN" -gt 99 ] || [ "$PAT" -gt 99 ]; then echo "::error::Minor and patch must be 0–99"; exit 1; fi
+          # Android needs a build number that only goes up: 1.2.3 → 10203.
+          BUILD=$(( MAJ * 10000 + MIN * 100 + PAT ))
+          LAST_TAG=$(gh release view --json tagName -q .tagName 2>/dev/null || echo "")
+          if [ -n "$LAST_TAG" ]; then
+            L="${LAST_TAG#v}"
+            IFS=. read -r LM LN LP <<< "$L"
+            LAST_BUILD=$(( LM * 10000 + LN * 100 + LP ))
+            if [ "$BUILD" -le "$LAST_BUILD" ]; then
+              echo "::error::Version $VERSION is not higher than the last release $LAST_TAG"; exit 1
+            fi
+          fi
+          # A required update raises the minimum build to this one; otherwise keep the last minimum.
+          MIN_BUILD=0
+          if [ -n "$LAST_TAG" ]; then
+            MIN_BUILD=$(gh release download "$LAST_TAG" -p latest.json -O - 2>/dev/null | python3 -c 'import json,sys; print(json.load(sys.stdin).get("min_build",0))' || echo 0)
+          fi
+          if [ "$REQUIRED" = "true" ]; then MIN_BUILD=$BUILD; fi
+          {
+            echo "version=$VERSION"
+            echo "build=$BUILD"
+            echo "min_build=$MIN_BUILD"
+            echo "notes<<PP_EOF"
+            echo "$NOTES"
+            echo "PP_EOF"
+          } >> "$GITHUB_OUTPUT"
+          echo "Releasing $VERSION (build $BUILD, min build $MIN_BUILD)"
+
+      - name: Check the signing secrets
+        shell: bash
+        env:
+          PP_KEYSTORE_BASE64: ${{ secrets.PP_KEYSTORE_BASE64 }}
+        run: |
+          for s in PP_KEYSTORE_PASSWORD PP_KEY_PASSWORD PP_KEY_ALIAS; do
+            if [ -z "${!s}" ]; then echo "::error::Secret $s is missing — see RELEASING.md"; exit 1; fi
+          done
+          if [ -z "$PP_KEYSTORE_BASE64" ]; then echo "::error::Secret PP_KEYSTORE_BASE64 is missing — see RELEASING.md"; exit 1; fi
+          printf '%s' "$PP_KEYSTORE_BASE64" | tr -d ' \r\n' | base64 -d > "$PP_KEYSTORE_PATH"
+          keytool -list -keystore "$PP_KEYSTORE_PATH" -storepass "$PP_KEYSTORE_PASSWORD" -alias "$PP_KEY_ALIAS" > /dev/null \
+            || { echo "::error::The keystore, password or alias doesn't match — check the four PP_ secrets"; exit 1; }
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: "3.24.5"
+          channel: stable
+          cache: true
+
+      # Android project files around lib/. The package name must never change,
+      # or phones treat the update as a different app.
+      - run: flutter create . --org org.paperpilot --project-name paperpilot --platforms android
+      - run: python3 tool/patch_signing.py
+      - run: flutter pub get
+      - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Build the signed APK
+        run: >
+          flutter build apk --release
+          --build-name=${{ steps.v.outputs.version }}
+          --build-number=${{ steps.v.outputs.build }}
+          --dart-define=PP_VERSION=${{ steps.v.outputs.version }}
+          --dart-define=PP_BUILD=${{ steps.v.outputs.build }}
+          --dart-define=PP_REPO=${{ github.repository }}
+
+      - name: Check the APK is signed with the release key
+        shell: bash
+        run: |
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -1)
+          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | tee certs.txt
+          EXPECTED=$(keytool -list -v -keystore "$PP_KEYSTORE_PATH" -storepass "$PP_KEYSTORE_PASSWORD" -alias "$PP_KEY_ALIAS" | grep -m1 "SHA256:" | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          grep -qi "$EXPECTED" certs.txt || { echo "::error::APK is not signed with the release key"; exit 1; }
+
+      - name: Prepare release files
+        id: files
+        shell: bash
+        env:
+          REL_NOTES: ${{ steps.v.outputs.notes }}
+        run: |
+          set -euo pipefail
+          V=${{ steps.v.outputs.version }}
+          APK="PaperPilot-$V.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+          SHA=$(sha256sum "$APK" | awk '{print $1}')
+          URL="https://github.com/${{ github.repository }}/releases/download/v$V/$APK"
+          NOTES_FILE=notes.txt
+          printf '%s' "$REL_NOTES" > "$NOTES_FILE"
+          python3 - "$V" "${{ steps.v.outputs.build }}" "${{ steps.v.outputs.min_build }}" "$URL" "$SHA" "$(stat -c%s "$APK")" <<'PY'
+          import json, sys, datetime
+          v, build, min_build, url, sha, size = sys.argv[1:7]
+          notes = open("notes.txt").read().strip()
+          json.dump({
+              "version": v, "build": int(build), "min_build": int(min_build),
+              "apk_url": url, "sha256": sha, "size": int(size), "notes": notes,
+              "published": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }, open("latest.json", "w"), indent=2)
+          PY
+          cat latest.json
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+
+      - name: Publish the GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.v.outputs.version }}
+          name: PaperPilot ${{ steps.v.outputs.version }}
+          body: |
+            ${{ steps.v.outputs.notes }}
+
+            Install **${{ steps.files.outputs.apk }}** on Android. Students who already have PaperPilot will see the update in the app.
+          files: |
+            ${{ steps.files.outputs.apk }}
+            latest.json
+          make_latest: true
+
+      - name: Remove the keystore copy
+        if: always()
+        run: rm -f "$PP_KEYSTORE_PATH"

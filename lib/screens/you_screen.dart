@@ -1,0 +1,384 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../core/api.dart';
+import '../state/app_state.dart';
+import '../state/nav.dart';
+import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
+import '../widgets/common.dart';
+import '../widgets/icons.dart';
+import 'settings_screen.dart';
+
+/// You: profile, streak, headline numbers, exam countdown, topics to work on and activity.
+class YouScreen extends StatefulWidget {
+  const YouScreen({super.key});
+  @override
+  State<YouScreen> createState() => _YouScreenState();
+}
+
+class _YouScreenState extends State<YouScreen> {
+  Map<String, dynamic>? data;
+  Map<String, dynamic>? home;
+  Map<String, dynamic>? plan;
+  String? error;
+  bool showAll = false;
+  bool showBreakdown = false;
+  int _seenVisit = -1;
+
+  Future<void> _load() async {
+    final s = context.read<AppState>();
+    final api = s.api;
+    try {
+      final q = <String, String>{};
+      if ((s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
+      final d = asMap(await api.get('/api/analytics', query: q));
+      if (mounted) {
+        setState(() {
+          data = d;
+          error = null;
+        });
+      }
+    } on ApiException catch (e) {
+      if (mounted) setState(() => error = e.message);
+    }
+    try {
+      final tz = DateTime.now().timeZoneOffset.inMinutes;
+      final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
+      if (mounted) setState(() => home = h);
+    } catch (_) {}
+    try {
+      final p = asMap(await api.get('/api/study-plan'));
+      if (mounted) setState(() => plan = p);
+    } catch (_) {}
+  }
+
+  String _syncText(SyncState st) {
+    switch (st) {
+      case SyncState.syncing:
+        return 'Syncing…';
+      case SyncState.offline:
+        return 'Offline';
+      case SyncState.retry:
+        return 'Last change didn\'t save';
+      case SyncState.synced:
+        return 'Synced';
+    }
+  }
+
+  int _syncIndex(SyncState s) => s == SyncState.syncing ? 1 : (s == SyncState.offline ? 2 : (s == SyncState.retry ? 3 : 0));
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final s = context.watch<AppState>();
+    final nav = context.watch<NavController>();
+    if (nav.index == 3 && nav.visit != _seenVisit) {
+      _seenVisit = nav.visit;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    }
+    final u = s.user;
+    final d = data ?? const <String, dynamic>{};
+    final f = asMap(d['facets']);
+    final st = asMap(f['statuses']);
+    final k = asMap(d['kpis']);
+    final tried = st.isNotEmpty ? asInt(st['correct']) + asInt(st['partial']) + asInt(st['wrong']) : asInt(k['attempted']);
+    final mistakes = st.isNotEmpty ? asInt(st['wrong']) + asInt(st['partial']) : asInt(k['mistakes']);
+    final mastery = asDoubleOrNull(f['overall_mastery_pct']) ?? asDoubleOrNull(k['mastery_pct']);
+    final recs = asList(d['recommendations']).map(asMap).toList();
+    final topics = asList(d['analytics']).isNotEmpty ? asList(d['analytics']).map(asMap).toList() : asList(d['topics']).map(asMap).toList();
+    final streak = asMap(home?['streak']);
+
+    Widget stat(String label, String value, {Color? color}) => Expanded(
+          child: PPCard(
+            radius: 16,
+            padding: const EdgeInsets.all(14),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(value, style: PPType.display(context, size: 22, weight: FontWeight.w600, color: color)),
+              const SizedBox(height: 2),
+              Text(label, style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
+            ]),
+          ),
+        );
+
+    final children = <Widget>[
+      Row(children: [
+        AvatarCircle(avatarId: s.avatar, initial: u?.initial ?? 'U', size: 56, dot: syncColor(c, _syncIndex(s.sync))),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(u?.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
+            Text('@${u?.username ?? ''} · ${_syncText(s.sync)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
+          ]),
+        ),
+        PPIconButton('settings', tooltip: 'Settings', size: 46, onPressed: () => openSettings(context)),
+      ]),
+      const SizedBox(height: 22),
+      if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 14)],
+      if (data == null && error == null) const LoadingView(),
+      if (error != null && data == null) MessageView(title: 'Couldn\'t load your progress', body: error, actionLabel: 'Try again', onAction: _load),
+      if (data != null) ...[
+        Row(children: [
+          stat('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
+          const SizedBox(width: 10),
+          stat('Answered', '$tried'),
+          const SizedBox(width: 10),
+          stat('To redo', '$mistakes', color: mistakes > 0 ? c.bad : null),
+        ]),
+        const SizedBox(height: 14),
+        _countdown(context, c),
+        const SizedBox(height: 24),
+        SectionHead('Work on next',
+            action: recs.length > 3 ? (showAll ? 'Show fewer' : 'All topics') : null, onAction: () => setState(() => showAll = !showAll)),
+        const SizedBox(height: 10),
+        if (recs.isEmpty)
+          Text(tried > 0 ? 'Nothing flagged — nice.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
+        for (final r in (showAll ? recs : recs.take(3))) ...[_topicCard(context, c, nav, r), const SizedBox(height: 10)],
+        PPButton('Mistake drill · $mistakes',
+            icon: 'refresh',
+            expand: true,
+            height: 50,
+            onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
+        const SizedBox(height: 26),
+        _activity(context, c),
+        if (topics.isNotEmpty) ...[
+          const SizedBox(height: 26),
+          SectionHead('Topic breakdown', action: showBreakdown ? 'Hide' : 'Show', onAction: () => setState(() => showBreakdown = !showBreakdown)),
+          if (showBreakdown) _breakdown(context, c, topics),
+        ],
+      ],
+    ];
+    final wide = MediaQuery.of(context).size.width >= 700;
+    return PageBody(
+      maxWidth: 640,
+      onRefresh: _load,
+      padding: EdgeInsets.fromLTRB(wide ? 40 : 20, wide ? 32 : 18, wide ? 40 : 20, 32),
+      children: children,
+    );
+  }
+
+  Widget _streakCard(BuildContext context, PPColors c, Map<String, dynamic> st) {
+    final goal = asInt(st['daily_goal_questions'], 5);
+    final today = asInt(st['today_distinct_questions'], asInt(st['today_attempts']));
+    final done = asBool(st['today_done']);
+    final flame = asStr(st['flame_state'], done ? 'active' : 'warning');
+    final left = (goal - today).clamp(0, goal).toInt();
+    // Last 7 days from the activity calendar (oldest first).
+    final cal = asList(home?['calendar']).map(asMap).toList();
+    final last7 = cal.length >= 7 ? cal.sublist(cal.length - 7) : cal;
+    const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    return PPCard(
+      radius: 20,
+      padding: const EdgeInsets.all(18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          StreakFlame(state: flame, accent: c.accent, off: c.line2, size: 42),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('${asInt(st['current'])}-day streak', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+              Text(done ? 'Today counts · best ${asInt(st['best'])}' : '$today of $goal today${left > 0 ? ' — $left more keeps it alive' : ''}',
+                  style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
+            ]),
+          ),
+        ]),
+        if (last7.isNotEmpty) ...[
+          const SizedBox(height: 14),
+          Row(children: [
+            for (var i = 0; i < last7.length; i++)
+              Expanded(
+                child: Builder(builder: (context) {
+                  final date = DateTime.tryParse(asStr(last7[i]['date']));
+                  final active = asInt(last7[i]['count']) > 0;
+                  final isToday = i == last7.length - 1;
+                  return Column(children: [
+                    Container(
+                      width: 28,
+                      height: 28,
+                      decoration: BoxDecoration(
+                        color: active ? c.accent : c.paper,
+                        shape: BoxShape.circle,
+                        border: Border.all(color: active ? c.accent : (isToday ? c.ink : c.line2), width: 1.5),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Text(date == null ? '' : letters[date.weekday - 1], style: PPType.body(context, size: 11, color: c.muted, height: 1)),
+                  ]);
+                }),
+              ),
+          ]),
+        ],
+      ]),
+    );
+  }
+
+  Widget _countdown(BuildContext context, PPColors c) {
+    final p = plan;
+    final enabled = p != null && asBool(p['enabled']);
+    DateTime? first;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    if (enabled) {
+      for (final e in asList(p['exam_calendar']).map(asMap)) {
+        final d = DateTime.tryParse(asStr(e['exam_date']));
+        if (d == null || d.isBefore(today)) continue;
+        if (first == null || d.isBefore(first)) first = d;
+      }
+    }
+    final label = p != null && asStr(p['curriculum_mode']) == 'meb_ib' ? 'IB Mocks' : 'IB Exams';
+    final minutes = asInt(p?['effective_daily_minutes'], asInt(p?['daily_minutes_target']));
+    final pace = asStr(p?['mode'], 'steady') == 'intensive' ? 'Intensive' : 'Steady';
+    final dark = PPColors.build(PPTheme.midnight, accentFor(PPTheme.midnight, null));
+    return Material(
+      color: c.dark ? c.surface2 : c.ink,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => openStudyPlan(context).then((_) => _load()),
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Row(children: [
+            if (first != null) ...[
+              SizedBox(
+                width: 58,
+                child: Column(children: [
+                  Text('${first.difference(today).inDays}', style: PPType.display(context, size: 30, weight: FontWeight.w600, color: c.dark ? c.ink : c.bg)),
+                  Text('days', style: PPType.body(context, size: 11, color: dark.muted, height: 1.2)),
+                ]),
+              ),
+              Container(width: 1, height: 40, color: dark.line2, margin: const EdgeInsets.symmetric(horizontal: 12)),
+            ],
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(first != null ? '$label · ${dmy(first.toIso8601String())}' : (enabled ? 'Set your exam dates' : 'Set up a study plan'),
+                    style: PPType.body(context, size: 15, weight: FontWeight.w600, color: c.dark ? c.ink : c.bg, height: 1.3)),
+                Text(enabled ? '$pace plan${minutes > 0 ? ' · $minutes min a day' : ''}' : 'Get daily stops on Today',
+                    style: PPType.body(context, size: 13, color: dark.muted, height: 1.3)),
+              ]),
+            ),
+            PPIcon('chev-right', size: 18, color: c.dark ? c.ink : c.bg),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  Widget _topicCard(BuildContext context, PPColors c, NavController nav, Map<String, dynamic> r) {
+    final pctN = asDoubleOrNull(r['mastery_pct']);
+    final seen = pctN != null && asInt(r['attempted'], asInt(r['attempts'])) > 0;
+    final double pct = pctN ?? 0.0;
+    final subject = asStr(r['subject_name'], asStr(r['subject']));
+    final topic = asStr(r['topic']);
+    return PPCard(
+      radius: 16,
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(topic, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
+              Text(shortSubject(subject), style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
+            ]),
+          ),
+          Text(seen ? '${pct.round()}%' : 'Unseen', style: PPType.display(context, size: 15, weight: FontWeight.w600, color: seen ? c.ink : c.muted)),
+        ]),
+        const SizedBox(height: 10),
+        AccentBar(seen ? pct / 100 : 0),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: PPButton('Revise', expand: true, height: 40, onPressed: () => nav.openNote(subject: subject, topic: topic))),
+          const SizedBox(width: 8),
+          Expanded(
+            child: PPButton('Practise',
+                kind: BtnKind.primary, expand: true, height: 40, onPressed: () => nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest'))),
+          ),
+        ]),
+      ]),
+    );
+  }
+
+  Widget _activity(BuildContext context, PPColors c) {
+    final cal = asList(home?['calendar']).map(asMap).toList();
+    if (cal.isEmpty) return const SizedBox.shrink();
+    // Columns of weeks (Mon..Sun), most recent 12 weeks.
+    final byDate = <String, int>{};
+    for (final d in cal) {
+      final ds = asStr(d['date']);
+      byDate[ds.length >= 10 ? ds.substring(0, 10) : ds] = asInt(d['count']);
+    }
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = today.subtract(Duration(days: 7 * 11 + (today.weekday - 1)));
+    int level(int n) => n <= 0 ? 0 : (n < 3 ? 1 : (n < 6 ? 2 : (n < 10 ? 3 : 4)));
+    Color shade(int l) => l == 0 ? c.surface2 : Color.lerp(c.accentSoft, c.accent, [0.0, 0.25, 0.5, 0.78, 1.0][l])!;
+    final active = byDate.values.where((v) => v > 0).length;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Expanded(child: Text('Activity', style: PPType.display(context, size: 17, weight: FontWeight.w600))),
+        MonoLabel('$active active days'),
+      ]),
+      const SizedBox(height: 10),
+      LayoutBuilder(builder: (context, cons) {
+        const gap = 4.0;
+        final cell = ((cons.maxWidth - gap * 11) / 12).clamp(8.0, 26.0).toDouble();
+        return Row(children: [
+          for (var w = 0; w < 12; w++) ...[
+            Column(children: [
+              for (var dd = 0; dd < 7; dd++)
+                Builder(builder: (context) {
+                  final day = start.add(Duration(days: w * 7 + dd));
+                  final key = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+                  final future = day.isAfter(today);
+                  final n = byDate[key] ?? 0;
+                  return Tooltip(
+                    message: '${dmy(key)}: $n questions',
+                    child: Container(
+                      width: cell,
+                      height: cell,
+                      margin: EdgeInsets.only(bottom: dd == 6 ? 0 : gap),
+                      decoration: BoxDecoration(color: future ? Colors.transparent : shade(level(n)), borderRadius: BorderRadius.circular(4)),
+                    ),
+                  );
+                }),
+            ]),
+            if (w < 11) const SizedBox(width: gap),
+          ],
+        ]);
+      }),
+      const SizedBox(height: 8),
+      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+        Text('Less', style: PPType.body(context, size: 11, color: c.muted)),
+        const SizedBox(width: 4),
+        for (var l = 0; l < 5; l++)
+          Container(width: 11, height: 11, margin: const EdgeInsets.symmetric(horizontal: 2), decoration: BoxDecoration(color: shade(l), borderRadius: BorderRadius.circular(3))),
+        const SizedBox(width: 4),
+        Text('More', style: PPType.body(context, size: 11, color: c.muted)),
+      ]),
+    ]);
+  }
+
+  Widget _breakdown(BuildContext context, PPColors c, List<Map<String, dynamic>> topics) {
+    return Column(children: [
+      for (final t in topics)
+        Container(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(asStr(t['topic']), style: PPType.body(context, size: 14, weight: FontWeight.w500, height: 1.3)),
+                Text(shortSubject(asStr(t['subject_name'], asStr(t['subject']))), style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
+              ]),
+            ),
+            Text('${asInt(t['attempted'])}/${asInt(t['total'], asInt(t['total_questions']))}', style: PPType.mono(context, size: 12)),
+            const SizedBox(width: 14),
+            SizedBox(
+              width: 44,
+              child: Text(asDoubleOrNull(t['mastery_pct']) == null ? '—' : '${asDoubleOrNull(t['mastery_pct'])!.round()}%',
+                  textAlign: TextAlign.right, style: PPType.body(context, size: 14)),
+            ),
+          ]),
+        ),
+    ]);
+  }
+}

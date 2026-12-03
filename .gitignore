@@ -1,0 +1,18 @@
+.dart_tool/
+.packages
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+android/.gradle/
+android/local.properties
+android/app/debug
+android/app/profile
+android/app/release
+*.iml
+.idea/
+
+# Signing keys never go in the repo
+*.jks
+*.keystore
+*signing-secrets*
+key.properties

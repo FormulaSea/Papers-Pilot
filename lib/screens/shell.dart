@@ -1,0 +1,153 @@
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../state/app_state.dart';
+import '../state/nav.dart';
+import '../theme/app_theme.dart';
+import '../theme/tokens.dart';
+import '../widgets/common.dart';
+import '../widgets/icons.dart';
+import 'notes_screen.dart';
+import 'practice_screen.dart';
+import 'today_screen.dart';
+import 'you_screen.dart';
+
+/// Four tabs — Today, Practice, Notes, You — as a bottom bar on phones
+/// and a left rail on tablets.
+class AppShell extends StatefulWidget {
+  const AppShell({super.key});
+  @override
+  State<AppShell> createState() => _AppShellState();
+}
+
+class _AppShellState extends State<AppShell> {
+  final nav = NavController();
+
+  @override
+  void dispose() {
+    nav.dispose();
+    super.dispose();
+  }
+
+  int _syncIndex(SyncState s) {
+    switch (s) {
+      case SyncState.syncing:
+        return 1;
+      case SyncState.offline:
+        return 2;
+      case SyncState.retry:
+        return 3;
+      case SyncState.synced:
+        return 0;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ChangeNotifierProvider.value(
+      value: nav,
+      child: Consumer2<AppState, NavController>(builder: (context, s, n, _) {
+        final c = PPColors.of(context);
+        final wide = MediaQuery.of(context).size.width >= 720;
+        final body = IndexedStack(index: n.index, children: const [
+          TodayScreen(),
+          PracticeScreen(),
+          NotesScreen(),
+          YouScreen(),
+        ]);
+        final pdfReady = s.readyPdfs > 0;
+
+        Widget icon(int i, bool on) {
+          if (i == 3) {
+            return AvatarCircle(
+              avatarId: s.avatar,
+              initial: s.user?.initial ?? 'U',
+              size: 26,
+              dot: syncColor(c, _syncIndex(s.sync)),
+            );
+          }
+          const names = ['home', 'bank', 'notes'];
+          return Stack(clipBehavior: Clip.none, children: [
+            PPIcon(names[i], size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8),
+            if (i == 1 && (pdfReady || s.pdfBuilding))
+              Positioned(
+                top: -3,
+                right: -5,
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(color: pdfReady ? c.accent : c.warn, shape: BoxShape.circle, border: Border.all(color: c.bg, width: 2)),
+                ),
+              ),
+          ]);
+        }
+
+        Widget item(int i) {
+          const labels = ['Today', 'Practice', 'Notes', 'You'];
+          final on = n.index == i;
+          final semantic = i == 1 && pdfReady ? 'Practice, PDF ready' : labels[i];
+          return Semantics(
+            button: true,
+            selected: on,
+            label: semantic,
+            excludeSemantics: true,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => n.go(i),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 52,
+                    height: 30,
+                    decoration: BoxDecoration(color: on ? c.surface2 : Colors.transparent, borderRadius: BorderRadius.circular(15)),
+                    alignment: Alignment.center,
+                    child: icon(i, on),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(labels[i],
+                      style: PPType.body(context, size: 11, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.ink : c.muted, height: 1.1)),
+                ]),
+              ),
+            ),
+          );
+        }
+
+        if (wide) {
+          return Scaffold(
+            body: Row(children: [
+              Container(
+                width: 88,
+                decoration: BoxDecoration(border: Border(right: BorderSide(color: c.line))),
+                child: SafeArea(
+                  right: false,
+                  child: Column(children: [
+                    const SizedBox(height: 18),
+                    BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                    const SizedBox(height: 24),
+                    for (var i = 0; i < 4; i++) Padding(padding: const EdgeInsets.only(bottom: 10), child: item(i)),
+                  ]),
+                ),
+              ),
+              Expanded(child: SafeArea(left: false, child: body)),
+            ]),
+          );
+        }
+        return Scaffold(
+          body: SafeArea(bottom: false, child: body),
+          bottomNavigationBar: Container(
+            decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.line))),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                child: Row(children: [for (var i = 0; i < 4; i++) Expanded(child: item(i))]),
+              ),
+            ),
+          ),
+        );
+      }),
+    );
+  }
+}
