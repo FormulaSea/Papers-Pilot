@@ -41,7 +41,7 @@ Pushing a tag such as `v1.0.2` from a computer does the same.
 - Settings → App shows the version and a manual **Check for updates**.
 
 ## First install
-Share the Release page link (`https://github.com/<you>/<repo>/releases/latest`). Students open it on their phone, download `PaperPilot-x.y.z.apk` and allow their browser to install it.
+Share the always-newest link: `https://github.com/FormulaSea/Papers-Pilot/releases/latest/download/PaperPilot.apk`. Students open it on their phone and it downloads the newest APK; they allow their browser to install it. Don't share links with a version in them, or test builds from the Actions page — those go out of date.
 
 **Moving from the old test builds:** builds made before this setup used a throwaway key, so they can't update to signed releases. Students on them uninstall once and install from the Release page; after that, updates install over the top.
 

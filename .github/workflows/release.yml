@@ -163,6 +163,9 @@ jobs:
           V=${{ steps.v.outputs.version }}
           APK="PaperPilot-$V.apk"
           cp build/app/outputs/flutter-apk/app-release.apk "$APK"
+          # Same file under a fixed name, so .../releases/latest/download/PaperPilot.apk
+          # always gives the newest version.
+          cp "$APK" PaperPilot.apk
           SHA=$(sha256sum "$APK" | awk '{print $1}')
           URL="https://github.com/${{ github.repository }}/releases/download/v$V/$APK"
           NOTES_FILE=notes.txt
@@ -189,8 +192,11 @@ jobs:
             ${{ steps.v.outputs.notes }}
 
             Install **${{ steps.files.outputs.apk }}** on Android. Students who already have PaperPilot will see the update in the app.
+
+            Always-newest download link: https://github.com/${{ github.repository }}/releases/latest/download/PaperPilot.apk
           files: |
             ${{ steps.files.outputs.apk }}
+            PaperPilot.apk
             latest.json
           make_latest: true
 
