@@ -93,13 +93,15 @@ class NotificationService extends ChangeNotifier {
   static const _kChannelReminder = 'pp_gentle_reminder';
   static const _kChannelBriefing = 'pp_exam_briefing';
 
-  static const _idDailyReminder = 4101;
-  static const _idMorningBrief = 4201;
+  static const _idDailyBase = 4100; // 4101..4107 (7-day rolling autonomous daily schedule)
+  static const _idMorningBase = 4200; // 4201..4207 (7-day rolling autonomous morning schedule)
   static const _idCloudCoachBase = 4300;
+  static const _kHorizonDays = 7;
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   bool _initialized = false;
   bool permissionGranted = true;
+  int scheduledCount = 0;
   NotificationPrefs prefs = const NotificationPrefs();
   Map<String, dynamic>? lastCloudCoachData;
 
@@ -161,9 +163,11 @@ class NotificationService extends ChangeNotifier {
 
   void _configureLocalTimezone(int offsetMinutes) {
     try {
-      final offsetMs = offsetMinutes * 60 * 1000;
+      final targetMs = offsetMinutes * 60 * 1000;
+      final nowMs = DateTime.now().millisecondsSinceEpoch;
+      // Match a real IANA timezone whose ACTUAL current offset (DST-aware) equals device offset.
       for (final loc in tz.timeZoneDatabase.locations.values) {
-        if (loc.currentTimeZone.offset == offsetMs) {
+        if (loc.timeZone(nowMs).offset == targetMs) {
           tz.setLocalLocation(loc);
           return;
         }
@@ -365,6 +369,154 @@ class NotificationService extends ChangeNotifier {
 
   Future<(String, String)> _nextLocalOfflineCopy({required bool morning}) async {
     final sp = await SharedPreferences.getInstance();
+    final ctx = await _readLocalStudentContext();
+    final idxKey = '${_kOfflineLastIdx}_${morning ? 'm' : 'd'}';
+    final lastIdx = sp.getInt(idxKey) ?? -1;
+    final (pair, pickedIdx) = pickOfflineReminder(
+      firstName: ctx.firstName,
+      weakTopic: ctx.weakTopic,
+      weakSubject: ctx.weakSubject,
+      mistakes: ctx.mistakes,
+      dueCards: ctx.dueCards,
+      streak: ctx.streak,
+      morning: morning,
+      lastIndex: lastIdx,
+    );
+    await sp.setInt(idxKey, pickedIdx);
+    return pair;
+  }
+
+  Future<int> refreshPendingCount() async {
+    if (!_initialized) return 0;
+    try {
+      final list = await _plugin.pendingNotificationRequests();
+      scheduledCount = list.length;
+      notifyListeners();
+      return scheduledCount;
+    } catch (_) {
+      return scheduledCount;
+    }
+  }
+
+  /// Schedules a 7-day rolling sequence of autonomous gentle reminders (max 1 daily + 1 morning/day).
+  /// Day 1 uses the freshest Cloud AI-written copy when online; upcoming days automatically rotate
+  /// through personal direct-address reminders from the local Offline Vault so they never repeat.
+  Future<void> rescheduleAll() async {
+    if (!_initialized) return;
+    try {
+      for (var d = 1; d <= _kHorizonDays; d++) {
+        await _plugin.cancel(_idDailyBase + d);
+        await _plugin.cancel(_idMorningBase + d);
+      }
+    } catch (_) {}
+
+    if (!prefs.enabled) {
+      scheduledCount = 0;
+      notifyListeners();
+      return;
+    }
+
+    const reminderDetails = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _kChannelReminder,
+        'Daily Study Reminder',
+        channelDescription: 'Gentle daily study reminder',
+        importance: Importance.high,
+        priority: Priority.defaultPriority,
+      ),
+      iOS: DarwinNotificationDetails(),
+    );
+
+    const briefDetails = NotificationDetails(
+      android: AndroidNotificationDetails(
+        _kChannelBriefing,
+        'Morning Study Briefing',
+        channelDescription: 'Gentle morning study check-in',
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
+      ),
+      iOS: DarwinNotificationDetails(),
+    );
+
+    try {
+      final firstDaily = _nextInstanceOf(prefs.reminderHour, prefs.reminderMinute);
+      final firstMorning = _nextInstanceOf(8, 15);
+      final ctx = await _readLocalStudentContext();
+
+      if (prefs.streakReminder) {
+        var lastIdx = -1;
+        for (var d = 0; d < _kHorizonDays; d++) {
+          final when = firstDaily.add(Duration(days: d));
+          (String, String) copy;
+          if (d == 0 && _aiDailyCopy != null) {
+            copy = _aiDailyCopy!;
+          } else {
+            final (picked, idx) = pickOfflineReminder(
+              firstName: ctx.firstName,
+              weakTopic: ctx.weakTopic,
+              weakSubject: ctx.weakSubject,
+              mistakes: ctx.mistakes,
+              dueCards: ctx.dueCards,
+              streak: ctx.streak,
+              morning: false,
+              lastIndex: lastIdx,
+              seed: when.day * 31 + when.month * 7 + d,
+            );
+            lastIdx = idx;
+            copy = picked;
+          }
+          await _plugin.zonedSchedule(
+            _idDailyBase + d + 1,
+            copy.$1,
+            copy.$2,
+            when,
+            reminderDetails,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+          );
+        }
+      }
+
+      if (prefs.examBriefing) {
+        var lastIdx = -1;
+        for (var d = 0; d < _kHorizonDays; d++) {
+          final when = firstMorning.add(Duration(days: d));
+          (String, String) copy;
+          if (d == 0 && _aiMorningCopy != null) {
+            copy = _aiMorningCopy!;
+          } else {
+            final (picked, idx) = pickOfflineReminder(
+              firstName: ctx.firstName,
+              weakTopic: ctx.weakTopic,
+              weakSubject: ctx.weakSubject,
+              mistakes: ctx.mistakes,
+              dueCards: ctx.dueCards,
+              streak: ctx.streak,
+              morning: true,
+              lastIndex: lastIdx,
+              seed: when.day * 17 + when.month * 13 + d,
+            );
+            lastIdx = idx;
+            copy = picked;
+          }
+          await _plugin.zonedSchedule(
+            _idMorningBase + d + 1,
+            copy.$1,
+            copy.$2,
+            when,
+            briefDetails,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+          );
+        }
+      }
+      await refreshPendingCount();
+    } catch (_) {}
+  }
+
+  Future<({String firstName, String weakTopic, String weakSubject, int mistakes, int dueCards, int streak})>
+      _readLocalStudentContext() async {
+    final sp = await SharedPreferences.getInstance();
     var firstName = '';
     try {
       final rawU = sp.getString('pp_cached_user');
@@ -380,7 +532,6 @@ class NotificationService extends ChangeNotifier {
     var mistakes = 0;
     var streak = 0;
     var dueCards = 0;
-
     try {
       final store = OfflineStore.instance;
       final vq = await store.readVaultQuestions();
@@ -406,85 +557,14 @@ class NotificationService extends ChangeNotifier {
       dueCards = due.length;
     } catch (_) {}
 
-    final idxKey = '${_kOfflineLastIdx}_${morning ? 'm' : 'd'}';
-    final lastIdx = sp.getInt(idxKey) ?? -1;
-    final (pair, pickedIdx) = pickOfflineReminder(
+    return (
       firstName: firstName,
       weakTopic: weakTopic,
       weakSubject: weakSubj,
       mistakes: mistakes,
       dueCards: dueCards,
       streak: streak,
-      morning: morning,
-      lastIndex: lastIdx,
     );
-    await sp.setInt(idxKey, pickedIdx);
-    return pair;
-  }
-
-  /// Schedules at most 1 gentle daily reminder (and 1 gentle morning briefing if enabled).
-  /// Uses the freshest AI-written copy from Cloud if online recently; otherwise picks
-  /// from the personal, direct-address offline reminder pool.
-  Future<void> rescheduleAll() async {
-    if (!_initialized) return;
-    try {
-      await _plugin.cancel(_idDailyReminder);
-      await _plugin.cancel(4102);
-      await _plugin.cancel(4103);
-      await _plugin.cancel(_idMorningBrief);
-    } catch (_) {}
-
-    if (!prefs.enabled) return;
-
-    const reminderDetails = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _kChannelReminder,
-        'Daily Study Reminder',
-        channelDescription: 'Gentle daily study reminder',
-        importance: Importance.defaultImportance,
-        priority: Priority.defaultPriority,
-      ),
-    );
-
-    const briefDetails = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _kChannelBriefing,
-        'Morning Study Briefing',
-        channelDescription: 'Gentle morning study check-in',
-        importance: Importance.defaultImportance,
-        priority: Priority.defaultPriority,
-      ),
-    );
-
-    try {
-      if (prefs.streakReminder) {
-        final daily = _aiDailyCopy ?? await _nextLocalOfflineCopy(morning: false);
-        await _plugin.zonedSchedule(
-          _idDailyReminder,
-          daily.$1,
-          daily.$2,
-          _nextInstanceOf(prefs.reminderHour, prefs.reminderMinute),
-          reminderDetails,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: DateTimeComponents.time,
-        );
-      }
-
-      if (prefs.examBriefing) {
-        final morning = _aiMorningCopy ?? await _nextLocalOfflineCopy(morning: true);
-        await _plugin.zonedSchedule(
-          _idMorningBrief,
-          morning.$1,
-          morning.$2,
-          _nextInstanceOf(8, 15),
-          briefDetails,
-          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-          uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
-          matchDateTimeComponents: DateTimeComponents.time,
-        );
-      }
-    } catch (_) {}
   }
 
   /// Cloud-only AI notification sync: fetches freshly LLM-written notifications from

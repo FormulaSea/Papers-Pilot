@@ -258,27 +258,187 @@ class Api {
     return c;
   }
 
-  /// Downloads raw bytes (PDFs, images) with optional session cookie.
-  Future<Uint8List> bytes(String pathOrUrl, {bool withAuth = true}) async {
-    final u = Uri.parse(absolute(pathOrUrl));
-    for (var attempt = 1;; attempt++) {
-      try {
-        final resp = await _client.get(u, headers: withAuth ? authHeaders : null).timeout(const Duration(seconds: 90));
-        if (withAuth) _storeCookies(resp);
-        if ((resp.statusCode == 429 || resp.statusCode == 503) && attempt < 3) {
-          final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? 2;
-          await Future.delayed(Duration(seconds: retrySec.clamp(1, 6)));
-          continue;
-        }
-        if (resp.statusCode < 200 || resp.statusCode >= 300) {
-          throw ApiException(resp.statusCode, 'Download failed (HTTP ${resp.statusCode})');
-        }
-        return resp.bodyBytes;
-      } catch (e) {
-        if (e is ApiException || attempt >= 2) rethrow;
-        await Future.delayed(const Duration(milliseconds: 500));
+  /// True when [url] targets the same scheme+host+port as our PaperPilot server.
+  /// Never send session cookies or custom CSRF headers to external CDNs (B2/R2/S3).
+  bool isSameOrigin(String url) {
+    final trimmed = url.trim();
+    if (trimmed.isEmpty) return false;
+    if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) return true;
+    final serverOrigin = _origin(baseUrl.isEmpty ? kDefaultServer : baseUrl);
+    return _origin(trimmed) == serverOrigin;
+  }
+
+  /// Checks `%PDF-` magic header within the first 1024 bytes so HTML/JSON error pages
+  /// are never mistakenly cached or opened as PDF files.
+  static bool isValidPdfBytes(Uint8List data) {
+    if (data.length < 16) return false;
+    final scan = data.length < 1024 ? data.length : 1024;
+    for (var i = 0; i <= scan - 5; i++) {
+      if (data[i] == 0x25 && // %
+          data[i + 1] == 0x50 && // P
+          data[i + 2] == 0x44 && // D
+          data[i + 3] == 0x46 && // F
+          data[i + 4] == 0x2D) { // -
+        return true;
       }
     }
+    return false;
+  }
+
+  /// Binary download headers (no `Accept: application/json`, and Cookie only on same-origin).
+  Map<String, String> _binaryHeadersFor(Uri u, bool allowAuth) {
+    if (!allowAuth || !isSameOrigin(u.toString())) {
+      return const {'Accept': '*/*'};
+    }
+    final h = <String, String>{'Accept': '*/*', 'X-Requested-With': 'PaperPilotApp'};
+    if (_cookies.isNotEmpty) {
+      h['Cookie'] = _cookies.entries.map((e) => '${e.key}=${e.value}').join('; ');
+    }
+    return h;
+  }
+
+  /// Downloads raw bytes (PDFs, images) safely across redirects:
+  /// - Never leaks cookies or JSON headers to external B2/R2/S3 URLs
+  /// - Invokes `onSlow` and `onUnauthorized`
+  /// - Retries transient 429/503/network errors and always throws `ApiException`
+  /// - Validates `%PDF-` magic bytes when `expectPdf` is true
+  Future<Uint8List> bytes(String pathOrUrl, {bool? withAuth, bool expectPdf = false}) async {
+    final rawTarget = pathOrUrl.trim();
+    if (rawTarget.isEmpty || rawTarget.startsWith('data:')) {
+      throw ApiException(400, 'Invalid download URL');
+    }
+    final initialUri = Uri.parse(absolute(rawTarget));
+    final allowAuth = withAuth ?? isSameOrigin(initialUri.toString());
+
+    var slowShown = false;
+    final slowTimer = Timer(const Duration(seconds: 4), () {
+      slowShown = true;
+      _slowCount++;
+      if (_slowCount == 1) onSlow?.call(true);
+    });
+
+    try {
+      for (var attempt = 1;; attempt++) {
+        try {
+          var currentUri = initialUri;
+          late http.Response resp;
+          for (var hop = 0; hop < 6; hop++) {
+            final req = http.Request('GET', currentUri)
+              ..followRedirects = false
+              ..headers.addAll(_binaryHeadersFor(currentUri, allowAuth));
+            final streamed = await _client.send(req).timeout(const Duration(seconds: 95));
+            if (streamed.isRedirect ||
+                (streamed.statusCode >= 300 && streamed.statusCode < 400 && streamed.headers['location'] != null)) {
+              final loc = streamed.headers['location'] ?? '';
+              await streamed.stream.drain<void>();
+              if (loc.isEmpty) throw ApiException(streamed.statusCode, 'Broken redirect');
+              currentUri = currentUri.resolve(loc);
+              continue;
+            }
+            resp = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 95));
+            break;
+          }
+
+          if (allowAuth && isSameOrigin(currentUri.toString())) {
+            _storeCookies(resp);
+          }
+          if ((resp.statusCode == 429 || resp.statusCode == 503) && attempt < 3) {
+            final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? 2;
+            await Future.delayed(Duration(seconds: retrySec.clamp(1, 6)));
+            continue;
+          }
+          if (resp.statusCode == 401) {
+            onUnauthorized?.call();
+            throw ApiException(401, 'Session expired — please sign in again');
+          }
+          if (resp.statusCode < 200 || resp.statusCode >= 300) {
+            throw ApiException(resp.statusCode, 'Download failed (HTTP ${resp.statusCode})');
+          }
+          final body = resp.bodyBytes;
+          if (body.isEmpty) {
+            throw ApiException(502, 'Server returned an empty file');
+          }
+          final ct = (resp.headers['content-type'] ?? '').toLowerCase();
+          if (ct.contains('text/html')) {
+            throw ApiException(502, 'Server returned an HTML page instead of file data');
+          }
+          if (expectPdf && !isValidPdfBytes(body)) {
+            throw ApiException(502, 'Downloaded file is not a valid PDF');
+          }
+          return body;
+        } catch (e) {
+          if (e is ApiException) {
+            if ((e.status == 429 || e.status >= 500) && attempt < 3) {
+              await Future.delayed(Duration(milliseconds: attempt == 1 ? 500 : 1200));
+              continue;
+            }
+            rethrow;
+          }
+          if (attempt >= 3) {
+            throw ApiException(
+              0,
+              e is TimeoutException ? 'Download timed out — please retry' : 'No connection — check your internet',
+              offline: true,
+            );
+          }
+          await Future.delayed(Duration(milliseconds: attempt == 1 ? 450 : 1000));
+        }
+      }
+    } finally {
+      slowTimer.cancel();
+      if (slowShown) {
+        _slowCount--;
+        if (_slowCount == 0) onSlow?.call(false);
+      }
+    }
+  }
+
+  /// Downloads a revision note PDF in a single pass:
+  /// handles JSON `{url, external}` responses, direct binary PDF streams, and B2/R2 302 redirects
+  /// without ever double-downloading or leaking cookies to external storage hosts.
+  Future<Uint8List> downloadNotePdf(int noteId) async {
+    final resolveUri = uri('/api/notes/$noteId/pdf', {'resolve': '1'});
+    try {
+      final req = http.Request('GET', resolveUri)
+        ..followRedirects = false
+        ..headers.addAll(authHeaders);
+      final streamed = await _client.send(req).timeout(const Duration(seconds: 75));
+      if (streamed.isRedirect ||
+          (streamed.statusCode >= 300 && streamed.statusCode < 400 && streamed.headers['location'] != null)) {
+        final loc = streamed.headers['location'] ?? '';
+        await streamed.stream.drain<void>();
+        if (loc.isNotEmpty) {
+          final target = resolveUri.resolve(loc).toString();
+          return await bytes(target, withAuth: isSameOrigin(target), expectPdf: true);
+        }
+      }
+      final resp = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 95));
+      _storeCookies(resp);
+      if (resp.statusCode == 401) {
+        onUnauthorized?.call();
+        throw ApiException(401, 'Session expired — please sign in again');
+      }
+      if (resp.statusCode >= 200 && resp.statusCode < 300) {
+        final ct = (resp.headers['content-type'] ?? '').toLowerCase();
+        if (isValidPdfBytes(resp.bodyBytes)) {
+          return resp.bodyBytes;
+        }
+        if (ct.contains('json') && resp.bodyBytes.isNotEmpty) {
+          final meta = asMap(jsonDecode(utf8.decode(resp.bodyBytes)));
+          final url = asStr(meta['url']).trim();
+          if (url.isNotEmpty) {
+            return await bytes(url, withAuth: isSameOrigin(url), expectPdf: true);
+          }
+        }
+      }
+      if (resp.statusCode == 404) {
+        throw ApiException(404, 'PDF is not available for this note yet');
+      }
+    } on ApiException catch (e) {
+      if (e.status == 401 || e.status == 404) rethrow;
+    } catch (_) {}
+    // Direct fallback
+    return bytes('/api/notes/$noteId/pdf', withAuth: true, expectPdf: true);
   }
 }
 

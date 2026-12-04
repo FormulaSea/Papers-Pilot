@@ -66,7 +66,14 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                     padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
                     child: Row(children: [
                       IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-                      Text('Cloud & Offline Vault', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                      Expanded(
+                        child: Text(
+                          'Cloud & Offline Vault',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PPType.display(context, size: 20, weight: FontWeight.w600),
+                        ),
+                      ),
                     ]),
                   ),
                 ),
@@ -240,9 +247,13 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                           color: pinned ? c.ok : c.ink2,
                                         ),
                                         const SizedBox(width: 6),
-                                        Text(
-                                          '${shortSubject(sp.subject)} ${sp.level}',
-                                          style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: pinned ? c.ok : c.ink),
+                                        Flexible(
+                                          child: Text(
+                                            '${shortSubject(sp.subject)} ${sp.level}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: pinned ? c.ok : c.ink),
+                                          ),
                                         ),
                                       ]),
                                     ),
@@ -491,7 +502,14 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                     padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
                     child: Row(children: [
                       IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-                      Text('Notifications & Coach', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                      Expanded(
+                        child: Text(
+                          'Notifications & Coach',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PPType.display(context, size: 20, weight: FontWeight.w600),
+                        ),
+                      ),
                     ]),
                   ),
                 ),
@@ -519,7 +537,11 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text('Enable notifications', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
                             Text(
-                              p.enabled ? 'AI-written online · personal reminders offline' : 'All notifications muted',
+                              p.enabled
+                                  ? (ns.scheduledCount > 0
+                                      ? '${ns.scheduledCount} autonomous alerts scheduled · AI online'
+                                      : 'AI-written online · personal reminders offline')
+                                  : 'All notifications muted',
                               style: PPType.body(context, size: 12.5, color: c.muted),
                             ),
                           ]),

@@ -34,6 +34,15 @@ def patch_kts(path: Path) -> None:
         else:
             s = s.rstrip() + '\n\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
         changed = True
+    if "proguard-rules.pro" not in s:
+        m = re.search(r"(release\s*\{)", s)
+        if m:
+            s = (
+                s[: m.end()]
+                + '\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+                + s[m.end() :]
+            )
+            changed = True
     if changed:
         path.write_text(s)
         print(f"{path}: core library desugaring enabled")
@@ -62,6 +71,15 @@ def patch_groovy(path: Path) -> None:
         else:
             s = s.rstrip() + "\n\ndependencies {\n    coreLibraryDesugaring 'com.android.tools:desugar_jdk_libs:2.1.4'\n}\n"
         changed = True
+    if "proguard-rules.pro" not in s:
+        m = re.search(r"(release\s*\{)", s)
+        if m:
+            s = (
+                s[: m.end()]
+                + '\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+                + s[m.end() :]
+            )
+            changed = True
     if changed:
         path.write_text(s)
         print(f"{path}: core library desugaring enabled")

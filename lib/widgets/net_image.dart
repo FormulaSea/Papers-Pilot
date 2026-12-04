@@ -170,8 +170,7 @@ class _NetImageState extends State<NetImage> {
 
       var raw = await store.readCachedImage(url);
       if (raw == null) {
-        final isExternal = url.startsWith('http://') || url.startsWith('https://');
-        raw = await api.bytes(url, withAuth: !isExternal || url.startsWith(api.baseUrl));
+        raw = await api.bytes(url, withAuth: api.isSameOrigin(url));
         unawaited(store.writeCachedImage(url, raw));
       }
       if (!mounted) return;

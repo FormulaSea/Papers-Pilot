@@ -26,7 +26,7 @@ class PPButton extends StatelessWidget {
       this.icon,
       this.trailingIcon,
       this.expand = false,
-      this.height = 44,
+      this.height = 38,
       this.busy = false,
       this.color});
 
@@ -72,28 +72,29 @@ class PPButton extends StatelessWidget {
             child: SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: fg)),
           )
         else if (icon != null)
-          Padding(padding: const EdgeInsets.only(right: 8), child: PPIcon(icon!, size: 17, color: fg)),
+          Padding(padding: const EdgeInsets.only(right: 6), child: PPIcon(icon!, size: height <= 36 ? 14.5 : 15.5, color: fg)),
         Flexible(
           child: Text(label,
               overflow: TextOverflow.ellipsis,
-              style: PPType.body(context, size: 14.5, weight: FontWeight.w600, color: fg, height: 1.1)),
+              style: PPType.body(context, size: height <= 36 ? 13 : 13.5, weight: FontWeight.w600, color: fg, height: 1.1)),
         ),
         if (trailingIcon != null)
-          Padding(padding: const EdgeInsets.only(left: 8), child: PPIcon(trailingIcon!, size: 16, color: fg)),
+          Padding(padding: const EdgeInsets.only(left: 6), child: PPIcon(trailingIcon!, size: height <= 36 ? 14 : 15, color: fg)),
       ],
     );
+    final radius = height >= 46 ? 13.0 : (height <= 34 ? 9.0 : 10.5);
     return Opacity(
       opacity: disabled && !busy ? 0.45 : 1,
       child: Material(
         color: bg,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(height >= 48 ? 16 : 12), side: BorderSide(color: border, width: kind == BtnKind.ghost ? 0 : (kind == BtnKind.outline ? 1.2 : 1))),
+            borderRadius: BorderRadius.circular(radius), side: BorderSide(color: border, width: kind == BtnKind.ghost ? 0 : (kind == BtnKind.outline ? 1.15 : 1))),
         child: InkWell(
-          borderRadius: BorderRadius.circular(height >= 48 ? 16 : 12),
+          borderRadius: BorderRadius.circular(radius),
           onTap: disabled ? null : onPressed,
           child: Container(
             height: height,
-            padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 16),
+            padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 13),
             alignment: Alignment.center,
             child: child,
           ),
@@ -112,24 +113,25 @@ class PPIconButton extends StatelessWidget {
   final double size;
   final Widget? badge;
   const PPIconButton(this.icon,
-      {super.key, required this.tooltip, this.onPressed, this.active = false, this.size = 44, this.badge});
+      {super.key, required this.tooltip, this.onPressed, this.active = false, this.size = 38, this.badge});
 
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
+    final radius = size >= 46 ? 13.0 : (size <= 34 ? 9.0 : 10.5);
     final btn = Tooltip(
       message: tooltip,
       child: Material(
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(size >= 48 ? 16 : 12), side: BorderSide(color: active ? c.primary : c.line)),
+            borderRadius: BorderRadius.circular(radius), side: BorderSide(color: active ? c.primary : c.line)),
         color: active ? c.primary : c.paper,
         child: InkWell(
-          borderRadius: BorderRadius.circular(size >= 48 ? 16 : 12),
+          borderRadius: BorderRadius.circular(radius),
           onTap: onPressed,
           child: SizedBox(
             width: size,
             height: size,
-            child: Center(child: PPIcon(icon, size: size >= 48 ? 22 : 18, color: active ? c.onPrimary : (onPressed == null ? c.line2 : c.ink))),
+            child: Center(child: PPIcon(icon, size: size >= 46 ? 19 : (size <= 34 ? 16 : 17.5), color: active ? c.onPrimary : (onPressed == null ? c.line2 : c.ink))),
           ),
         ),
       ),
@@ -238,9 +240,13 @@ class PPChip extends StatelessWidget {
                 Padding(
                     padding: const EdgeInsets.only(right: 6),
                     child: PPIcon(icon!, size: 16, color: selected ? c.onPrimary : c.sl)),
-              Text(label,
-                  style: PPType.body(context,
-                      size: 13.5, weight: selected ? FontWeight.w600 : FontWeight.w500, color: selected ? c.onPrimary : c.ink, height: 1.1)),
+              Flexible(
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.body(context,
+                        size: 13.5, weight: selected ? FontWeight.w600 : FontWeight.w500, color: selected ? c.onPrimary : c.ink, height: 1.1)),
+              ),
             ]),
           ),
         ),
@@ -587,34 +593,38 @@ class UnderlineTabs extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     return Container(
+      width: double.infinity,
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-      child: Row(children: [
-        for (var i = 0; i < labels.length; i++)
-          Padding(
-            padding: const EdgeInsets.only(right: 22),
-            child: Semantics(
-              selected: i == index,
-              button: true,
-              child: InkWell(
-                onTap: () => onChanged(i),
-                child: Container(
-                  padding: const EdgeInsets.only(top: 10, bottom: 11),
-                  decoration: BoxDecoration(
-                      border: Border(bottom: BorderSide(color: i == index ? c.ink : Colors.transparent, width: 2))),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text(labels[i],
-                        style: PPType.body(context,
-                            size: 15, weight: i == index ? FontWeight.w600 : FontWeight.w400, color: i == index ? c.ink : c.muted, height: 1.2)),
-                    if (dots.contains(i)) ...[
-                      const SizedBox(width: 6),
-                      Container(width: 7, height: 7, decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle)),
-                    ],
-                  ]),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(children: [
+          for (var i = 0; i < labels.length; i++)
+            Padding(
+              padding: const EdgeInsets.only(right: 22),
+              child: Semantics(
+                selected: i == index,
+                button: true,
+                child: InkWell(
+                  onTap: () => onChanged(i),
+                  child: Container(
+                    padding: const EdgeInsets.only(top: 10, bottom: 11),
+                    decoration: BoxDecoration(
+                        border: Border(bottom: BorderSide(color: i == index ? c.ink : Colors.transparent, width: 2))),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text(labels[i],
+                          style: PPType.body(context,
+                              size: 15, weight: i == index ? FontWeight.w600 : FontWeight.w400, color: i == index ? c.ink : c.muted, height: 1.2)),
+                      if (dots.contains(i)) ...[
+                        const SizedBox(width: 6),
+                        Container(width: 7, height: 7, decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle)),
+                      ],
+                    ]),
+                  ),
                 ),
               ),
             ),
-          ),
-      ]),
+        ]),
+      ),
     );
   }
 }
@@ -687,7 +697,7 @@ class ActionBar extends StatelessWidget {
     final row = Row(children: children);
     return Container(
       decoration: BoxDecoration(color: c.bg, border: border ? Border(top: BorderSide(color: c.line)) : null),
-      padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
+      padding: const EdgeInsets.fromLTRB(14, 7, 14, 7),
       child: SafeArea(
         top: false,
         child: maxWidth == null

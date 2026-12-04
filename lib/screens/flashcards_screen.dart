@@ -428,7 +428,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
               ),
             ],
             const SizedBox(height: 20),
-            PPButton('Apply', kind: BtnKind.primary, expand: true, height: 50, onPressed: () => Navigator.pop(ctx)),
+            PPButton('Apply', kind: BtnKind.primary, expand: true, height: 40, onPressed: () => Navigator.pop(ctx)),
           ]),
         );
       }),
@@ -458,30 +458,38 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         child: Padding(
           padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 8, wide ? 32 : 12, 6),
           child: Row(children: [
-            Segmented<String>(
-              dense: true,
-              options: const [('mcq', 'Paper 1'), ('concept', 'Concepts')],
-              value: deck,
-              onChanged: _switchDeck,
-            ),
-            const SizedBox(width: 8),
             Expanded(
-              child: Text(
-                subject.isNotEmpty ? shortSubject(subject) : count,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                textAlign: TextAlign.right,
-                style: PPType.mono(context, size: 11.5, color: c.muted),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  Segmented<String>(
+                    dense: true,
+                    options: const [('mcq', 'Paper 1'), ('concept', 'Concepts')],
+                    value: deck,
+                    onChanged: _switchDeck,
+                  ),
+                  if (subject.isNotEmpty || count.isNotEmpty) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      subject.isNotEmpty ? shortSubject(subject) : count,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PPType.mono(context, size: 11.5, color: c.muted),
+                    ),
+                  ],
+                  if (subject.isNotEmpty && count.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    MonoLabel(count, size: 11),
+                  ],
+                ]),
               ),
             ),
-            if (subject.isNotEmpty && count.isNotEmpty) ...[
+            if (deck == 'mcq') ...[
               const SizedBox(width: 6),
-              MonoLabel(count, size: 11),
-            ],
-            if (deck == 'mcq')
-              IconButton(
+              PPIconButton(
+                'shuffle',
                 tooltip: 'Shuffle',
-                visualDensity: VisualDensity.compact,
+                size: 34,
                 onPressed: () {
                   setState(() {
                     sort = 'random';
@@ -489,13 +497,13 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                   });
                   _loadMcq(toPage: 1);
                 },
-                icon: PPIcon('shuffle', size: 18, color: c.ink),
               ),
-            const SizedBox(width: 2),
+            ],
+            const SizedBox(width: 6),
             PPIconButton(
               'filter',
               tooltip: 'Filters',
-              size: 38,
+              size: 34,
               onPressed: _openFilterSheet,
               badge: fCount > 0 ? CountBadge('$fCount') : null,
             ),
@@ -578,10 +586,10 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                         ],
                       ]
                     : [
-                        PPIconButton('chev-left', tooltip: 'Previous card', size: 50, onPressed: cIndex > 0 ? () => setState(() => cIndex--) : null),
+                        PPIconButton('chev-left', tooltip: 'Previous card', size: 40, onPressed: cIndex > 0 ? () => setState(() => cIndex--) : null),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: PPButton('Show answer', kind: BtnKind.primary, expand: true, height: 50, onPressed: () => setState(() => flipped = true)),
+                          child: PPButton('Show answer', kind: BtnKind.primary, expand: true, height: 40, onPressed: () => setState(() => flipped = true)),
                         ),
                       ],
               ),
@@ -641,7 +649,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           Builder(builder: (ctx) {
             final sz = MediaQuery.sizeOf(ctx);
             final landscapeSplit = sz.width >= 900 && sz.width > sz.height;
-            Widget buildChoiceTile(String letter, {double height = 52}) => Material(
+            Widget buildChoiceTile(String letter, {double height = 44}) => Material(
                   color: p1Pick == letter ? c.primary : c.surface2,
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(14),
@@ -864,7 +872,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         PPIconButton(
           'chev-left',
           tooltip: 'Previous card',
-          size: 48,
+          size: 40,
           onPressed: page > 1 ? () => _loadMcq(toPage: page - 1) : null,
         ),
         const SizedBox(width: 8),
@@ -874,7 +882,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             icon: 'refresh',
             kind: p1Flipped ? BtnKind.outline : BtnKind.primary,
             expand: true,
-            height: 48,
+            height: 40,
             onPressed: () => setState(() => p1Flipped = !p1Flipped),
           ),
         ),
@@ -885,7 +893,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             kind: p1Flipped ? BtnKind.primary : BtnKind.outline,
             trailingIcon: 'arrow-right',
             expand: true,
-            height: 48,
+            height: 40,
             onPressed: () => _loadMcq(toPage: page < totalPages ? page + 1 : 1),
           ),
         ),
@@ -903,7 +911,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         borderRadius: BorderRadius.circular(14),
         onTap: () => _rate(rating),
         child: SizedBox(
-          height: 56,
+          height: 46,
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Text(label, style: PPType.body(context, size: 14, weight: FontWeight.w600, color: col, height: 1.1)),
             if (sub.isNotEmpty) Text(sub, style: PPType.body(context, size: 11, color: c.muted, height: 1.3)),

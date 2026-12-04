@@ -5,6 +5,7 @@ import '../core/api.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 
@@ -72,8 +73,9 @@ class _LoginScreenState extends State<LoginScreen> {
     final serverWaking = context.select<AppState, bool>((s) => s.serverWaking);
     final reg = mode == 'register';
     return Scaffold(
-      body: SafeArea(
-        child: Center(
+      body: AtmosphericBackdrop(
+        child: SafeArea(
+          child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
@@ -127,7 +129,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                   const SizedBox(height: 20),
-                  PPButton(reg ? 'Create account' : 'Sign in', kind: BtnKind.primary, expand: true, height: 50, busy: busy, onPressed: _submit),
+                  PPButton(reg ? 'Create account' : 'Sign in', kind: BtnKind.primary, expand: true, height: 42, busy: busy, onPressed: _submit),
                   const SizedBox(height: 10),
                   PPButton(reg ? 'I already have an account' : 'I have an invite code',
                       kind: BtnKind.ghost, expand: true, onPressed: () => setState(() {
@@ -150,6 +152,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

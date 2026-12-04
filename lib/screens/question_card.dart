@@ -392,7 +392,7 @@ class _QuestionCardState extends State<QuestionCard> {
                   'Merge both${mergedCount > 0 ? ' ($mergedCount strokes)' : ''}',
                   kind: BtnKind.primary,
                   expand: true,
-                  height: 48,
+                  height: 40,
                   onPressed: () => Navigator.pop(ctx, 'merge'),
                 ),
                 const SizedBox(height: 8),
@@ -533,20 +533,20 @@ class _QuestionCardState extends State<QuestionCard> {
               child: Row(children: [
                 Expanded(
                   child: _markedHere && widget.onNext != null
-                      ? PPButton(widget.nextLabel, kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 52, onPressed: widget.onNext)
+                      ? PPButton(widget.nextLabel, kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 40, onPressed: widget.onNext)
                       : PPButton(
                           msOpen ? 'Hide markscheme' : 'Markscheme',
                           icon: 'eye',
                           kind: msOpen ? BtnKind.outline : BtnKind.primary,
                           expand: true,
-                          height: 52,
+                          height: 40,
                           onPressed: () => setState(() => msOpen = !msOpen),
                         ),
                 ),
-                const SizedBox(width: 10),
-                PPIconButton('pen', tooltip: 'Draw & Scratchpad', size: 52, active: anyDrawing, onPressed: _toggleDrawing),
-                const SizedBox(width: 10),
-                PPIconButton('more', tooltip: 'More actions', size: 52, onPressed: () => _openMore(app)),
+                const SizedBox(width: 8),
+                PPIconButton('pen', tooltip: 'Draw & Scratchpad', size: 40, active: anyDrawing, onPressed: _toggleDrawing),
+                const SizedBox(width: 8),
+                PPIconButton('more', tooltip: 'More actions', size: 40, onPressed: () => _openMore(app)),
               ]),
             ),
           ),
@@ -788,7 +788,7 @@ class _QuestionCardState extends State<QuestionCard> {
           borderRadius: BorderRadius.circular(14),
           onTap: () => _mark(status),
           child: SizedBox(
-            height: 48,
+            height: 40,
             child: Center(
               child: Text(
                 label,
@@ -833,7 +833,7 @@ class _QuestionCardState extends State<QuestionCard> {
             borderRadius: BorderRadius.circular(16),
             onTap: () => _pickMcq(l),
             child: Container(
-              height: 54,
+              height: 44,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(children: [
                 Container(

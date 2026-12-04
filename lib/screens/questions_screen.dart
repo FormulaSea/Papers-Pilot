@@ -373,7 +373,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 child: TextField(
                   controller: _search,
                   textInputAction: TextInputAction.search,
-                  decoration: ppInput(context, hint: 'Search questions', prefix: Padding(
+                  decoration: ppInput(context, hint: 'Search Questions', prefix: Padding(
                     padding: const EdgeInsets.all(12),
                     child: PPIcon('search', size: 18, color: c.muted),
                   )).copyWith(
@@ -393,7 +393,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               const SizedBox(width: 10),
               PPIconButton('filter',
                   tooltip: f.count > 0 ? 'Filters, ${f.count} on' : 'Filters',
-                  size: 48,
+                  size: 42,
                   onPressed: _openFilters,
                   badge: f.count > 0 ? CountBadge('${f.count}') : null),
             ]),
@@ -502,7 +502,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         const SizedBox(width: 10),
         Expanded(
           child: PPButton('Start one at a time',
-              kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 52, onPressed: questions.isEmpty ? null : () => _openPager(0)),
+              kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
         ),
       ]),
     ]);
@@ -521,7 +521,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           borderRadius: BorderRadius.circular(16),
           onTap: () => nav.openPacks(step: s.packItems.isEmpty ? 1 : 2),
           child: SizedBox(
-            height: 52,
+            height: 38,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(mainAxisSize: MainAxisSize.min, children: [

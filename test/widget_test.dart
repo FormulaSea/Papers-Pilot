@@ -1,9 +1,11 @@
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:paperpilot/core/api.dart';
 import 'package:paperpilot/core/local_analytics.dart';
 import 'package:paperpilot/core/models.dart';
 import 'package:paperpilot/core/notification_service.dart';
@@ -399,5 +401,120 @@ void main() {
     expect(doc.selectedId, isNot('t1'));
     expect(doc.selectedObject!['text'], 'Force = ma');
     expect((doc.selectedObject!['x'] as double), greaterThan(0.2));
+  });
+
+  test('Api.isValidPdfBytes rejects HTML/JSON and Api.isSameOrigin protects external B2/R2 URLs', () {
+    expect(Api.isValidPdfBytes(Uint8List.fromList('<html>502 Bad Gateway</html>'.codeUnits)), isFalse);
+    expect(Api.isValidPdfBytes(Uint8List.fromList('{"url":"https://example.com/a.pdf"}'.codeUnits)), isFalse);
+    expect(Api.isValidPdfBytes(Uint8List.fromList('%PDF-1.7\n1 0 obj\n<<>>\nendobj'.codeUnits)), isTrue);
+
+    final api = Api.instance;
+    api.baseUrl = 'https://ibpaperpilot.onrender.com';
+    expect(api.isSameOrigin('/api/notes/1/pdf'), isTrue);
+    expect(api.isSameOrigin('https://ibpaperpilot.onrender.com/api/assets/42'), isTrue);
+    expect(api.isSameOrigin('https://f005.backblazeb2.com/file/paperpilot/note.pdf'), isFalse);
+  });
+
+  test('PackPdfEngine builds valid A4 PDFs on-device across classic & night palettes without MultiPage assertion errors', () async {
+    TestWidgetsFlutterBinding.ensureInitialized();
+    final tmp = await Directory.systemTemp.createTemp('pp_pdf_build_test_');
+    try {
+      final store = OfflineStore.instance;
+      store.configureTestDirectories(tmp);
+      store.setUserScope(77);
+      final api = Api.instance..baseUrl = 'http://127.0.0.1:9'; // forces instant fallback to fallbackQuestions
+
+      final sampleQs = [
+        {
+          'db_id': 101,
+          'title': 'Kinematics — Free Fall',
+          'subject_name': 'Physics',
+          'topic': 'Mechanics',
+          'marks': 4,
+          'question_text': 'A ball is dropped from rest from a height of 20 m. Calculate its impact velocity.',
+          'answer_text': 'v = sqrt(2gh) = sqrt(2 * 9.81 * 20) = 19.8 m/s.',
+          'question_urls': const <String>[],
+          'markscheme_urls': const <String>[],
+        },
+        {
+          'db_id': 102,
+          'title': 'Atomic Structure — Shells',
+          'subject_name': 'Chemistry',
+          'topic': 'Structure 1',
+          'marks': 1,
+          'is_mcq': true,
+          'mcq_answer': 'D',
+          'question_text': 'Maximum electrons in n=4 shell? A. 8  B. 16  C. 18  D. 32',
+          'question_urls': const <String>[],
+          'markscheme_urls': const <String>[],
+        },
+      ];
+
+      for (final palette in const ['classic', 'night']) {
+        final saved = await PackPdfEngine.buildAndSave(
+          api: api,
+          store: store,
+          questionIds: const [101, 102],
+          meta: {
+            'pack_title': 'Test Pack $palette',
+            'pack_subtitle': 'Unit Test',
+            'subject_header': 'IB Physics',
+            'theme': palette,
+            'dot_style': 'grid_5mm',
+            'include_working_space': true,
+            'link_continuation_pages': true,
+          },
+          fallbackQuestions: sampleQs,
+        );
+        final file = File(saved.filePath);
+        expect(await file.exists(), isTrue);
+        final bytes = await file.readAsBytes();
+        expect(Api.isValidPdfBytes(bytes), isTrue);
+        expect(bytes.length, greaterThan(1500));
+      }
+      final listed = await store.listLocalPdfs();
+      expect(listed.length, 2);
+    } finally {
+      if (await tmp.exists()) await tmp.delete(recursive: true);
+    }
+  });
+
+  testWidgets('Full interactive navigation crawl across all tabs on phone (412x915) with atmospheric Today UI', (tester) async {
+    final state = AppState()
+      ..auth = AuthStatus.signedIn
+      ..user = User.fromJson({
+        'id': 5,
+        'username': 'e2e_student',
+        'display_name': 'Mustafa',
+        'my_subjects': [
+          {'subject': 'Physics', 'level': 'HL'},
+          {'subject': 'Chemistry', 'level': 'SL'},
+        ],
+      });
+
+    await tester.binding.setSurfaceSize(const Size(412, 915));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: state),
+          ChangeNotifierProvider.value(value: Updater()),
+        ],
+        child: MaterialApp(
+          theme: buildTheme(PPTheme.midnight, accentFor(PPTheme.midnight, 'violet')),
+          home: const AppShell(),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(tester.takeException(), isNull);
+
+    // Crawl every bottom nav tab and verify zero layout/runtime exceptions
+    for (final label in const ['Practice', 'Notes', 'You', 'Today']) {
+      await tester.tap(find.text(label).last);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.takeException(), isNull);
+    }
   });
 }

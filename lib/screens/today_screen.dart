@@ -11,6 +11,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/update_ui.dart';
@@ -246,12 +247,21 @@ class _TodayScreenState extends State<TodayScreen> {
     final cards = asList(h?['subject_cards']).map(asMap).toList();
     final ann = announcements.where((a) => !dismissed.contains(asStr(a['id']))).toList();
 
+    final hour = DateTime.now().hour;
+    final moodLabel = s.sync == SyncState.offline
+        ? 'Offline Vault'
+        : (hour < 12 ? 'Morning Flight · Cloud' : (hour < 18 ? 'Afternoon Focus · Cloud' : 'Evening Study · Cloud'));
+    final moodDot = s.sync == SyncState.offline ? c.warn : c.ok;
+
     final children = <Widget>[
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            MonoLabel(_dateLine()),
-            const SizedBox(height: 6),
+            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              MonoLabel(_dateLine()),
+              FlightMoodPill(label: moodLabel, dotColor: moodDot),
+            ]),
+            const SizedBox(height: 8),
             Text(_greeting(s.user?.name ?? ''), style: PPType.display(context, size: 28, weight: FontWeight.w600)),
           ]),
         ),
@@ -354,11 +364,13 @@ class _TodayScreenState extends State<TodayScreen> {
     ];
     final screenW = MediaQuery.of(context).size.width;
     final wide = screenW >= 700;
-    return PageBody(
-      maxWidth: screenW >= 960 ? 960 : 680,
-      onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
-      children: children,
+    return AtmosphericBackdrop(
+      child: PageBody(
+        maxWidth: screenW >= 960 ? 960 : 680,
+        onRefresh: _load,
+        padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
+        children: children,
+      ),
     );
   }
 
@@ -608,19 +620,19 @@ class _TodayScreenState extends State<TodayScreen> {
               reason.isNotEmpty && reason != '—' ? reason : (hasTopic ? 'Your weakest topic right now.' : 'Finishing 3 or more keeps your streak alive.'),
               style: PPType.body(context, size: 13, color: c.ink2, height: 1.45),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(children: [
               Expanded(
-                child: PPButton('Start practice',
+                child: PPButton('Start Practice',
                     kind: BtnKind.primary,
                     trailingIcon: 'arrow-right',
                     expand: true,
-                    height: 50,
+                    height: 38,
                     onPressed: () => hasTopic ? nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest')) : _startPack('unseen')),
               ),
               if (hasTopic) ...[
-                const SizedBox(width: 10),
-                PPIconButton('notes', tooltip: 'Read the note first', size: 50, onPressed: () => nav.openNote(subject: subject, topic: topic)),
+                const SizedBox(width: 8),
+                PPIconButton('notes', tooltip: 'Read the note first', size: 38, onPressed: () => nav.openNote(subject: subject, topic: topic)),
               ],
             ]),
           ]),

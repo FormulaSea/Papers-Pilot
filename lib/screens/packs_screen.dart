@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
+import 'package:pdfx/pdfx.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
@@ -274,10 +275,16 @@ class _PacksScreenState extends State<PacksScreen> {
     try {
       final res = await OpenFilex.open(pdf.filePath, type: 'application/pdf');
       if (res.type != ResultType.done && mounted) {
-        toast(context, 'Saved to device (${res.message})');
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => _LocalPdfViewerScreen(pdf: pdf)),
+        );
       }
-    } catch (e) {
-      if (mounted) toast(context, 'Couldn\'t open the PDF: $e');
+    } catch (_) {
+      if (mounted) {
+        await Navigator.of(context).push(
+          MaterialPageRoute(builder: (_) => _LocalPdfViewerScreen(pdf: pdf)),
+        );
+      }
     }
   }
 
@@ -410,8 +417,8 @@ class _PacksScreenState extends State<PacksScreen> {
       ),
       ActionBar(children: [
         if (step > 1) ...[
-          PPIconButton('chev-left', tooltip: 'Back a step', size: 52, onPressed: () => setState(() => step--)),
-          const SizedBox(width: 10),
+          PPIconButton('chev-left', tooltip: 'Back a step', size: 40, onPressed: () => setState(() => step--)),
+          const SizedBox(width: 8),
         ],
         Expanded(
           child: PPButton(
@@ -419,7 +426,7 @@ class _PacksScreenState extends State<PacksScreen> {
             kind: BtnKind.primary,
             trailingIcon: step < 3 ? 'arrow-right' : null,
             expand: true,
-            height: 52,
+            height: 40,
             busy: busy,
             onPressed: cta,
           ),
@@ -583,7 +590,7 @@ class _PacksScreenState extends State<PacksScreen> {
           Row(children: [
             if (!fillAll) ...[
               Container(
-                height: 48,
+                height: 40,
                 decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(14)),
                 child: Row(children: [
                   IconButton(
@@ -608,7 +615,7 @@ class _PacksScreenState extends State<PacksScreen> {
               child: PPButton(
                 fillAll ? 'Fill with all matching' : 'Fill with $count',
                 expand: true,
-                height: 48,
+                height: 40,
                 busy: filling,
                 onPressed: _fill,
               ),
@@ -761,7 +768,7 @@ class _PacksScreenState extends State<PacksScreen> {
           'Practise these in the app',
           icon: 'bank',
           expand: true,
-          height: 48,
+          height: 40,
           onPressed: () => Navigator.of(context).push(MaterialPageRoute(
             builder: (_) => PracticeSession(
               title: _title.text.trim().isEmpty ? 'Practice pack' : _title.text.trim(),
@@ -925,12 +932,88 @@ class _PacksScreenState extends State<PacksScreen> {
         Text(buildStage, style: PPType.body(context, size: 13, color: c.accent)),
         const SizedBox(height: 12),
       ],
-      PPButton('Save pack for later', expand: true, height: 48, onPressed: s.packItems.isEmpty ? null : _savePack),
+      PPButton('Save pack for later', expand: true, height: 40, onPressed: s.packItems.isEmpty ? null : _savePack),
       const SizedBox(height: 10),
       Text(
         'PDFs assemble right on your device in seconds — zero server queue wait and saved offline under Your PDFs.',
         style: PPType.body(context, size: 13, color: c.muted),
       ),
     ];
+  }
+}
+
+/// Built-in crisp pinch-zoom PDF viewer fallback so generated Practice Pack PDFs
+/// ALWAYS open smoothly even on devices without a third-party PDF viewer app.
+class _LocalPdfViewerScreen extends StatefulWidget {
+  final LocalPackPdf pdf;
+  const _LocalPdfViewerScreen({required this.pdf});
+
+  @override
+  State<_LocalPdfViewerScreen> createState() => _LocalPdfViewerScreenState();
+}
+
+class _LocalPdfViewerScreenState extends State<_LocalPdfViewerScreen> {
+  PdfControllerPinch? _controller;
+  String? _err;
+  int _page = 1;
+  int _total = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    try {
+      _controller = PdfControllerPinch(
+        document: PdfDocument.openFile(widget.pdf.filePath),
+      );
+    } catch (e) {
+      _err = 'Couldn\'t open PDF: $e';
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    return Scaffold(
+      body: SafeArea(
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
+            child: Row(children: [
+              IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+              Expanded(
+                child: Text(widget.pdf.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+              ),
+              if (_total > 0) MonoLabel('$_page / $_total'),
+              const SizedBox(width: 6),
+              IconButton(
+                tooltip: 'Open externally',
+                onPressed: () => OpenFilex.open(widget.pdf.filePath, type: 'application/pdf'),
+                icon: Icon(Icons.open_in_new_rounded, size: 20, color: c.ink),
+              ),
+            ]),
+          ),
+          Divider(height: 1, color: c.line),
+          Expanded(
+            child: _err != null
+                ? MessageView(title: 'Couldn\'t open PDF', body: _err)
+                : PdfViewPinch(
+                    controller: _controller!,
+                    onDocumentLoaded: (d) {
+                      if (mounted) setState(() => _total = d.pagesCount);
+                    },
+                    onPageChanged: (p) {
+                      if (mounted) setState(() => _page = p);
+                    },
+                  ),
+          ),
+        ]),
+      ),
+    );
   }
 }

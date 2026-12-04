@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
@@ -203,16 +204,27 @@ _PreparedImage? _prepImageIsolate(_ImagePrepArgs args) {
     if (decoded.width > 1200) {
       decoded = img.copyResize(decoded, width: 1200, interpolation: img.Interpolation.linear);
     }
+    // Composite RGBA over pure white first so transparent PNG diagrams never turn
+    // solid black on JPEG encode or solid white boxes under Night/Plum dark LUT inversion.
+    final rgba = decoded.convert(numChannels: 4);
+    for (final p in rgba) {
+      final a = p.a.toDouble() / 255.0;
+      if (a < 0.999) {
+        p
+          ..r = (p.r.toDouble() * a + 255.0 * (1.0 - a)).round().clamp(0, 255)
+          ..g = (p.g.toDouble() * a + 255.0 * (1.0 - a)).round().clamp(0, 255)
+          ..b = (p.b.toDouble() * a + 255.0 * (1.0 - a)).round().clamp(0, 255)
+          ..a = 255;
+      }
+    }
     if (args.lutBg != null && args.lutFg != null) {
       final bg = args.lutBg!;
       final fg = args.lutFg!;
-      final rgba = decoded.convert(numChannels: 4);
       for (final p in rgba) {
         final r = p.r.toInt();
         final g = p.g.toInt();
         final b = p.b.toInt();
         final luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
-        // High-luma paper -> bg; dark ink -> fg; preserve mid-tone chromatic tint slightly.
         final inv = (1.0 - luma).clamp(0.0, 1.0);
         final t = math.pow(inv, 0.85).toDouble();
         p
@@ -221,10 +233,9 @@ _PreparedImage? _prepImageIsolate(_ImagePrepArgs args) {
           ..b = (bg[2] + (fg[2] - bg[2]) * t).round().clamp(0, 255)
           ..a = 255;
       }
-      decoded = rgba;
     }
-    final out = Uint8List.fromList(img.encodeJpg(decoded, quality: 86));
-    return _PreparedImage(out, decoded.width, decoded.height);
+    final out = Uint8List.fromList(img.encodeJpg(rgba, quality: 88));
+    return _PreparedImage(out, rgba.width, rgba.height);
   } catch (_) {
     return null;
   }
@@ -240,7 +251,7 @@ class PackPdfEngine {
   static pw.Font? _fontMono;
 
   static Future<void> _ensureFonts() async {
-    if (_fontRegular != null) return;
+    if (_fontRegular != null && _fontBold != null && _fontMono != null) return;
     final reg = await rootBundle.load('assets/fonts/Inter-Regular.ttf');
     final bold = await rootBundle.load('assets/fonts/Inter-Bold.ttf');
     final mono = await rootBundle.load('assets/fonts/JetBrainsMono-Regular.ttf');
@@ -272,8 +283,8 @@ class PackPdfEngine {
         'question_ids': questionIds,
         'meta': cleanMeta,
       }));
-    } on ApiException catch (e) {
-      if (e.offline && fallbackQuestions != null && fallbackQuestions.isNotEmpty) {
+    } on ApiException {
+      if (fallbackQuestions != null && fallbackQuestions.isNotEmpty) {
         manifest = {
           ...cleanMeta,
           'questions': fallbackQuestions,
@@ -317,16 +328,28 @@ class PackPdfEngine {
       final slice = assetUrls.sublist(i, math.min(i + batchSize, assetUrls.length));
       await Future.wait(slice.map((url) async {
         try {
-          Uint8List? raw = await store.readCachedImage(url);
-          if (raw == null) {
-            raw = await api.bytes(url, withAuth: true);
-            unawaited(store.writeCachedImage(url, raw));
+          Uint8List? raw;
+          if (url.startsWith('data:')) {
+            final comma = url.indexOf(',');
+            if (comma > 0 && !url.substring(0, comma).toLowerCase().contains('svg')) {
+              raw = base64Decode(url.substring(comma + 1));
+            }
+          } else {
+            raw = await store.readCachedImage(url);
+            raw ??= await api.bytes(url, withAuth: api.isSameOrigin(url));
           }
-          final prep = await compute(
-            _prepImageIsolate,
-            _ImagePrepArgs(raw, normalizedPalette.lutBg, normalizedPalette.lutFg),
-          );
-          if (prep != null) prepared[url] = prep;
+          if (raw != null && raw.isNotEmpty) {
+            final prep = await compute(
+              _prepImageIsolate,
+              _ImagePrepArgs(raw, normalizedPalette.lutBg, normalizedPalette.lutFg),
+            );
+            if (prep != null) {
+              prepared[url] = prep;
+              if (!url.startsWith('data:')) {
+                unawaited(store.writeCachedImage(url, raw));
+              }
+            }
+          }
         } catch (_) {}
         fetched++;
         final pct = 0.10 + (assetUrls.isEmpty ? 0.55 : (fetched / assetUrls.length) * 0.55);
@@ -375,9 +398,6 @@ class PackPdfEngine {
     // 2. Table of Contents
     doc.addPage(
       pw.MultiPage(
-        pageFormat: PdfPageFormat.a4,
-        margin: const pw.EdgeInsets.fromLTRB(36, 36, 36, 36),
-        theme: baseTheme,
         pageTheme: _pageTheme(normalizedPalette, baseTheme),
         build: (ctx) => [
           pw.Text(
@@ -390,12 +410,12 @@ class PackPdfEngine {
             style: pw.TextStyle(font: _fontBold, fontSize: 20, color: normalizedPalette.ink),
           ),
           pw.SizedBox(height: 14),
-          for (final q in questions)
+          for (var qi = 0; qi < questions.length; qi++)
             _tocRow(
               p: normalizedPalette,
-              qNum: asInt(q['q_num']),
-              title: asStr(q['title']),
-              meta: asStr(q['toc_meta'], '${asStr(q['topic'])} · ${asInt(q['marks'])}m'),
+              qNum: asInt(questions[qi]['q_num'], qi + 1),
+              title: asStr(questions[qi]['title']),
+              meta: asStr(questions[qi]['toc_meta'], '${asStr(questions[qi]['topic'])} · ${asInt(questions[qi]['marks'])}m'),
               includeLinks: includeLinks,
             ),
         ],
@@ -411,8 +431,6 @@ class PackPdfEngine {
 
       doc.addPage(
         pw.MultiPage(
-          pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.fromLTRB(36, 34, 36, 34),
           pageTheme: _pageTheme(normalizedPalette, baseTheme),
           footer: (ctx) => _footer(normalizedPalette, title, ctx.pageNumber, ctx.pagesCount),
           build: (ctx) {
@@ -449,25 +467,23 @@ class PackPdfEngine {
               pw.SizedBox(height: 10),
             ];
 
-            if (qUrls.isNotEmpty) {
-              for (final u in qUrls) {
-                final pi = prepared[u];
-                if (pi != null) {
-                  widgets.add(_diagramWidget(normalizedPalette, pi));
-                  widgets.add(pw.SizedBox(height: 8));
-                }
+            var renderedImgs = 0;
+            for (final u in qUrls) {
+              final pi = prepared[u];
+              if (pi != null) {
+                widgets.add(_diagramWidget(normalizedPalette, pi));
+                widgets.add(pw.SizedBox(height: 8));
+                renderedImgs++;
               }
             }
-            if (qUrls.isEmpty || qText.isNotEmpty && prepared.isEmpty) {
-              if (qText.isNotEmpty) {
-                widgets.add(
-                  pw.Text(
-                    qText,
-                    style: pw.TextStyle(fontSize: 11, color: normalizedPalette.ink, lineSpacing: 3),
-                  ),
-                );
-                widgets.add(pw.SizedBox(height: 10));
-              }
+            if (renderedImgs == 0 && qText.isNotEmpty) {
+              widgets.add(
+                pw.Text(
+                  qText,
+                  style: pw.TextStyle(fontSize: 11, color: normalizedPalette.ink, lineSpacing: 3),
+                ),
+              );
+              widgets.add(pw.SizedBox(height: 10));
             }
 
             if (workingSpace) {
@@ -491,8 +507,6 @@ class PackPdfEngine {
 
       doc.addPage(
         pw.MultiPage(
-          pageFormat: PdfPageFormat.a4,
-          margin: const pw.EdgeInsets.fromLTRB(36, 34, 36, 34),
           pageTheme: _pageTheme(normalizedPalette, baseTheme),
           footer: (ctx) => _footer(normalizedPalette, '$title · Markscheme', ctx.pageNumber, ctx.pagesCount),
           build: (ctx) {
@@ -564,22 +578,24 @@ class PackPdfEngine {
               widgets.add(pw.SizedBox(height: 10));
             }
 
+            var renderedMs = 0;
             for (final u in mUrls) {
               final pi = prepared[u];
               if (pi != null) {
                 widgets.add(_diagramWidget(normalizedPalette, pi));
                 widgets.add(pw.SizedBox(height: 8));
+                renderedMs++;
               }
             }
 
-            if (mUrls.isEmpty && ansText.isNotEmpty) {
+            if (renderedMs == 0 && ansText.isNotEmpty) {
               widgets.add(
                 pw.Text(
                   ansText,
                   style: pw.TextStyle(fontSize: 11, color: normalizedPalette.ink, lineSpacing: 3),
                 ),
               );
-            } else if (mUrls.isEmpty && mcqAns.isEmpty) {
+            } else if (renderedMs == 0 && mcqAns.isEmpty) {
               widgets.add(
                 pw.Text(
                   'Markscheme not available for this question yet.',
@@ -729,34 +745,40 @@ class PackPdfEngine {
     required String meta,
     required bool includeLinks,
   }) {
-    final row = pw.Container(
+    final labelCol = pw.Row(
+      children: [
+        pw.SizedBox(
+          width: 30,
+          child: pw.Text('Q$qNum', style: pw.TextStyle(font: _fontBold, fontSize: 10.5, color: p.qBanner)),
+        ),
+        pw.Expanded(
+          child: pw.Column(
+            crossAxisAlignment: pw.CrossAxisAlignment.start,
+            children: [
+              pw.Text(title.isNotEmpty ? title : 'Question $qNum',
+                  maxLines: 1, style: pw.TextStyle(fontSize: 10.5, color: p.ink)),
+              pw.Text(meta, maxLines: 1, style: pw.TextStyle(font: _fontMono, fontSize: 8.5, color: p.muted)),
+            ],
+          ),
+        ),
+      ],
+    );
+    return pw.Container(
       padding: const pw.EdgeInsets.symmetric(vertical: 7),
       decoration: pw.BoxDecoration(border: pw.Border(bottom: pw.BorderSide(color: p.rule, width: 0.5))),
       child: pw.Row(
         children: [
-          pw.SizedBox(
-            width: 30,
-            child: pw.Text('Q$qNum', style: pw.TextStyle(font: _fontBold, fontSize: 10.5, color: p.qBanner)),
-          ),
-          pw.Expanded(
-            child: pw.Column(
-              crossAxisAlignment: pw.CrossAxisAlignment.start,
-              children: [
-                pw.Text(title.isNotEmpty ? title : 'Question $qNum',
-                    maxLines: 1, style: pw.TextStyle(fontSize: 10.5, color: p.ink)),
-                pw.Text(meta, maxLines: 1, style: pw.TextStyle(font: _fontMono, fontSize: 8.5, color: p.muted)),
-              ],
-            ),
-          ),
-          if (includeLinks)
+          pw.Expanded(child: includeLinks ? pw.Link(destination: 'q_$qNum', child: labelCol) : labelCol),
+          if (includeLinks) ...[
+            pw.SizedBox(width: 8),
             pw.Link(
               destination: 'ms_$qNum',
               child: pw.Text('MS', style: pw.TextStyle(font: _fontMono, fontSize: 9, color: p.msBanner)),
             ),
+          ],
         ],
       ),
     );
-    return includeLinks ? pw.Link(destination: 'q_$qNum', child: row) : row;
   }
 
   static pw.Widget _sectionBanner({

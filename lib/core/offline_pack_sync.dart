@@ -146,26 +146,23 @@ class OfflineVaultSync extends ChangeNotifier {
         } catch (_) {}
         if (includeNotePdfs && n.hasPdf) {
           final pdfFile = File('${docs.path}/pp_note_${n.id}.pdf');
-          if (await pdfFile.exists() && await pdfFile.length() > 100) {
+          var alreadyValid = false;
+          if (await pdfFile.exists()) {
+            try {
+              final existingBytes = await pdfFile.readAsBytes();
+              alreadyValid = Api.isValidPdfBytes(existingBytes);
+              if (!alreadyValid) await pdfFile.delete();
+            } catch (_) {}
+          }
+          if (alreadyValid) {
             pdfCountAdded++;
           } else {
             try {
-              var url = '/api/notes/${n.id}/pdf';
-              var withAuth = true;
-              try {
-                final m = asMap(await api.get('/api/notes/${n.id}/pdf', query: {'resolve': '1'}));
-                if (asStr(m['url']).isNotEmpty) {
-                  url = asStr(m['url']);
-                  withAuth = !asBool(m['external']);
-                }
-              } catch (_) {}
-              final bytes = await api.bytes(url, withAuth: withAuth);
-              if (bytes.length > 100) {
-                final tmp = File('${pdfFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
-                await tmp.writeAsBytes(bytes, flush: true);
-                await tmp.rename(pdfFile.path);
-                pdfCountAdded++;
-              }
+              final bytes = await api.downloadNotePdf(n.id);
+              final tmp = File('${pdfFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+              await tmp.writeAsBytes(bytes, flush: true);
+              await tmp.rename(pdfFile.path);
+              pdfCountAdded++;
             } catch (_) {}
           }
         }
@@ -326,7 +323,6 @@ class OfflineVaultSync extends ChangeNotifier {
         allNotes = myOnly && mySubjSet.isNotEmpty
             ? rawNotes.where((m) => mySubjSet.contains('${m['subject_name'] ?? ''}'.trim().toLowerCase())).toList()
             : rawNotes;
-        if (allNotes.isEmpty) allNotes = rawNotes;
         await store.writeVaultNotes(allNotes);
 
         final docs = await getApplicationDocumentsDirectory();
@@ -345,26 +341,23 @@ class OfflineVaultSync extends ChangeNotifier {
           } catch (_) {}
           if (includeNotePdfs && n.hasPdf) {
             final pdfFile = File('${docs.path}/pp_note_${n.id}.pdf');
-            if (await pdfFile.exists() && await pdfFile.length() > 100) {
+            var alreadyValid = false;
+            if (await pdfFile.exists()) {
+              try {
+                final existingBytes = await pdfFile.readAsBytes();
+                alreadyValid = Api.isValidPdfBytes(existingBytes);
+                if (!alreadyValid) await pdfFile.delete();
+              } catch (_) {}
+            }
+            if (alreadyValid) {
               downloadedPdfs++;
             } else {
               try {
-                var url = '/api/notes/${n.id}/pdf';
-                var withAuth = true;
-                try {
-                  final m = asMap(await api.get('/api/notes/${n.id}/pdf', query: {'resolve': '1'}));
-                  if (asStr(m['url']).isNotEmpty) {
-                    url = asStr(m['url']);
-                    withAuth = !asBool(m['external']);
-                  }
-                } catch (_) {}
-                final bytes = await api.bytes(url, withAuth: withAuth);
-                if (bytes.length > 100) {
-                  final tmp = File('${pdfFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
-                  await tmp.writeAsBytes(bytes, flush: true);
-                  await tmp.rename(pdfFile.path);
-                  downloadedPdfs++;
-                }
+                final bytes = await api.downloadNotePdf(n.id);
+                final tmp = File('${pdfFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+                await tmp.writeAsBytes(bytes, flush: true);
+                await tmp.rename(pdfFile.path);
+                downloadedPdfs++;
               } catch (_) {}
             }
           }
@@ -478,8 +471,7 @@ class OfflineVaultSync extends ChangeNotifier {
           if (await store.hasVaultMedia(u)) {
             savedMedia++;
           } else {
-            final isExt = u.startsWith('http://') || u.startsWith('https://');
-            final bytes = await api.bytes(u, withAuth: !isExt || u.startsWith(api.baseUrl));
+            final bytes = await api.bytes(u, withAuth: api.isSameOrigin(u));
             if (bytes.isNotEmpty) {
               await store.writeVaultMedia(u, bytes);
               savedMedia++;

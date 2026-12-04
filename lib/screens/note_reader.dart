@@ -69,6 +69,7 @@ class _NoteReaderState extends State<NoteReader> {
   final List<int> _lruOrder = [];
   Future<void> _renderChain = Future.value();
   bool savedOffline = false;
+  bool _savingOffline = false;
 
   // Annotation
   final InkTools tools = InkTools();
@@ -299,25 +300,25 @@ class _NoteReaderState extends State<NoteReader> {
 
     if (note.hasPdf) {
       try {
-        Uint8List bytes;
+        PdfDocument? doc;
         final f = await _offlineFile();
         if (await f.exists()) {
-          bytes = await f.readAsBytes();
-          savedOffline = true;
-        } else {
-          var url = '/api/notes/${note.id}/pdf';
-          var withAuth = true;
-          try {
-            final meta = asMap(await api.get('/api/notes/${note.id}/pdf', query: {'resolve': '1'}));
-            if (asStr(meta['url']).isNotEmpty) {
-              url = asStr(meta['url']);
-              withAuth = !asBool(meta['external']);
-            }
-          } catch (_) {}
-          bytes = await api.bytes(url, withAuth: withAuth);
+          final existing = await f.readAsBytes();
+          if (Api.isValidPdfBytes(existing)) {
+            savedOffline = true;
+            doc = await PdfDocument.openFile(f.path);
+          } else {
+            // Auto-heal corrupt/HTML cached PDF so it never bricks opening the note.
+            try {
+              await f.delete();
+            } catch (_) {}
+          }
         }
-        if (_disposed) return;
-        final doc = await PdfDocument.openData(bytes);
+        if (doc == null) {
+          final bytes = await api.downloadNotePdf(note.id);
+          if (_disposed) return;
+          doc = await PdfDocument.openData(bytes);
+        }
         if (_disposed) {
           await doc.close();
           return;
@@ -524,33 +525,32 @@ class _NoteReaderState extends State<NoteReader> {
   }
 
   Future<void> _toggleOffline() async {
-    final f = await _offlineFile();
-    if (savedOffline) {
-      if (await f.exists()) await f.delete();
-      if (mounted) {
-        setState(() => savedOffline = false);
-        toast(context, 'Removed from this device');
-      }
-      return;
-    }
+    if (_savingOffline) return;
+    _savingOffline = true;
     try {
-      var url = '/api/notes/${note.id}/pdf';
-      var withAuth = true;
-      try {
-        final meta = asMap(await _app.api.get('/api/notes/${note.id}/pdf', query: {'resolve': '1'}));
-        if (asStr(meta['url']).isNotEmpty) {
-          url = asStr(meta['url']);
-          withAuth = !asBool(meta['external']);
+      final f = await _offlineFile();
+      if (savedOffline) {
+        if (await f.exists()) await f.delete();
+        if (mounted) {
+          setState(() => savedOffline = false);
+          toast(context, 'Removed from this device');
         }
-      } catch (_) {}
-      final bytes = await _app.api.bytes(url, withAuth: withAuth);
-      await f.writeAsBytes(bytes, flush: true);
+        return;
+      }
+      final bytes = await _app.api.downloadNotePdf(note.id);
+      final tmp = File('${f.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(f.path);
       if (mounted) {
         setState(() => savedOffline = true);
         toast(context, 'Saved — this note opens without internet');
       }
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
+    } catch (e) {
+      if (mounted) toast(context, 'Couldn\'t save PDF offline');
+    } finally {
+      _savingOffline = false;
     }
   }
 
@@ -918,7 +918,7 @@ class _NoteReaderState extends State<NoteReader> {
                 const SizedBox(height: 10),
                 SwitchRow('Save for offline', value: savedOffline, onChanged: (_) async {
                   await _toggleOffline();
-                  setSt(() {});
+                  if (ctx.mounted) setSt(() {});
                 }),
               ],
               if (note.keyTerms.isNotEmpty) ...[

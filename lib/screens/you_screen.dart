@@ -9,6 +9,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import 'cloud_offline_settings.dart';
@@ -154,7 +155,7 @@ class _YouScreenState extends State<YouScreen> {
             ),
           ]),
         ),
-        PPIconButton('settings', tooltip: 'Settings', size: 46, onPressed: () => openSettings(context)),
+        PPIconButton('settings', tooltip: 'Settings', size: 40, onPressed: () => openSettings(context)),
       ]),
       const SizedBox(height: 14),
       ListenableBuilder(
@@ -290,7 +291,7 @@ class _YouScreenState extends State<YouScreen> {
               PPButton('Mistake drill · $mistakes',
                   icon: 'refresh',
                   expand: true,
-                  height: 50,
+                  height: 40,
                   onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
               if (topics.isNotEmpty) ...[
                 const SizedBox(height: 22),
@@ -320,7 +321,7 @@ class _YouScreenState extends State<YouScreen> {
         PPButton('Mistake drill · $mistakes',
             icon: 'refresh',
             expand: true,
-            height: 50,
+            height: 40,
             onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
         const SizedBox(height: 26),
         _activity(context, c),
@@ -339,11 +340,13 @@ class _YouScreenState extends State<YouScreen> {
     ];
     final screenW = MediaQuery.of(context).size.width;
     final wide = screenW >= 700;
-    return PageBody(
-      maxWidth: screenW >= 960 ? 960 : 680,
-      onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
-      children: children,
+    return AtmosphericBackdrop(
+      child: PageBody(
+        maxWidth: screenW >= 960 ? 960 : 680,
+        onRefresh: _load,
+        padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
+        children: children,
+      ),
     );
   }
 
