@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
@@ -99,8 +100,12 @@ class NotificationService extends ChangeNotifier {
   static const _kHorizonDays = 7;
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
+  static const MethodChannel _powerChannel = MethodChannel('org.paperpilot/device_power');
   bool _initialized = false;
   bool permissionGranted = true;
+  bool exactAlarmsGranted = true;
+  bool batteryUnrestricted = true;
+  bool isXiaomiDevice = false;
   int scheduledCount = 0;
   NotificationPrefs prefs = const NotificationPrefs();
   Map<String, dynamic>? lastCloudCoachData;
@@ -138,7 +143,10 @@ class NotificationService extends ChangeNotifier {
         if (androidImpl != null) {
           final granted = await androidImpl.areNotificationsEnabled();
           if (granted != null) permissionGranted = granted;
+          final exact = await androidImpl.canScheduleExactNotifications();
+          if (exact != null) exactAlarmsGranted = exact;
         }
+        await refreshDevicePowerState();
         _initialized = true;
         if (prefs.enabled) {
           unawaited(rescheduleAll());
@@ -146,6 +154,90 @@ class NotificationService extends ChangeNotifier {
       } catch (_) {}
     }
     notifyListeners();
+  }
+
+  Future<void> refreshDevicePowerState() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      if (androidImpl != null) {
+        final granted = await androidImpl.areNotificationsEnabled();
+        if (granted != null) permissionGranted = granted;
+        final exact = await androidImpl.canScheduleExactNotifications();
+        if (exact != null) exactAlarmsGranted = exact;
+      }
+    } catch (_) {}
+    try {
+      final mfg = ((await _powerChannel.invokeMethod<String>('deviceManufacturer')) ?? '').toLowerCase();
+      isXiaomiDevice = mfg.contains('xiaomi') || mfg.contains('redmi') || mfg.contains('poco');
+    } catch (_) {}
+    try {
+      final ignoring = await _powerChannel.invokeMethod<bool>('isIgnoringBatteryOptimizations');
+      if (ignoring != null) batteryUnrestricted = ignoring;
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<bool> requestExactAlarms() async {
+    if (kIsWeb || !Platform.isAndroid) return true;
+    try {
+      final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+      final ok = await androidImpl?.requestExactAlarmsPermission();
+      if (ok != null) exactAlarmsGranted = ok;
+      await refreshDevicePowerState();
+      if (prefs.enabled) await rescheduleAll();
+      return exactAlarmsGranted;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> requestBatteryUnrestricted() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _powerChannel.invokeMethod<bool>('requestIgnoreBatteryOptimizations');
+    } catch (_) {}
+    await Future<void>.delayed(const Duration(milliseconds: 500));
+    await refreshDevicePowerState();
+  }
+
+  Future<void> openAutostartSettings() async {
+    if (kIsWeb || !Platform.isAndroid) return;
+    try {
+      await _powerChannel.invokeMethod<bool>('openMiuiAutostart');
+    } catch (_) {}
+  }
+
+  Future<AndroidScheduleMode> _zonedScheduleReliable({
+    required int id,
+    required String title,
+    required String body,
+    required tz.TZDateTime when,
+    required NotificationDetails details,
+  }) async {
+    // Xiaomi HyperOS / MIUI aggressively drops inexact alarms in background.
+    // Use alarmClock on Xiaomi (never throttled by MIUI PowerKeeper) and exactAllowWhileIdle elsewhere,
+    // falling back cleanly if exact alarm permission is denied.
+    final candidates = <AndroidScheduleMode>[
+      if (isXiaomiDevice && exactAlarmsGranted) AndroidScheduleMode.alarmClock,
+      if (exactAlarmsGranted) AndroidScheduleMode.exactAllowWhileIdle,
+      AndroidScheduleMode.inexactAllowWhileIdle,
+    ];
+    for (final mode in candidates) {
+      try {
+        await _plugin.zonedSchedule(
+          id,
+          title,
+          body,
+          when,
+          details,
+          androidScheduleMode: mode,
+          uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+        );
+        return mode;
+      } catch (_) {}
+    }
+    return AndroidScheduleMode.inexactAllowWhileIdle;
   }
 
   static (String, String)? _decodePair(String? raw) {
@@ -416,28 +508,6 @@ class NotificationService extends ChangeNotifier {
       return;
     }
 
-    const reminderDetails = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _kChannelReminder,
-        'Daily Study Reminder',
-        channelDescription: 'Gentle daily study reminder',
-        importance: Importance.high,
-        priority: Priority.defaultPriority,
-      ),
-      iOS: DarwinNotificationDetails(),
-    );
-
-    const briefDetails = NotificationDetails(
-      android: AndroidNotificationDetails(
-        _kChannelBriefing,
-        'Morning Study Briefing',
-        channelDescription: 'Gentle morning study check-in',
-        importance: Importance.defaultImportance,
-        priority: Priority.defaultPriority,
-      ),
-      iOS: DarwinNotificationDetails(),
-    );
-
     try {
       final firstDaily = _nextInstanceOf(prefs.reminderHour, prefs.reminderMinute);
       final firstMorning = _nextInstanceOf(8, 15);
@@ -465,14 +535,22 @@ class NotificationService extends ChangeNotifier {
             lastIdx = idx;
             copy = picked;
           }
-          await _plugin.zonedSchedule(
-            _idDailyBase + d + 1,
-            copy.$1,
-            copy.$2,
-            when,
-            reminderDetails,
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-            uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+          await _zonedScheduleReliable(
+            id: _idDailyBase + d + 1,
+            title: copy.$1,
+            body: copy.$2,
+            when: when,
+            details: NotificationDetails(
+              android: AndroidNotificationDetails(
+                _kChannelReminder,
+                'Daily Study Reminder',
+                channelDescription: 'Gentle daily study reminder',
+                importance: Importance.high,
+                priority: Priority.high,
+                styleInformation: BigTextStyleInformation(copy.$2),
+              ),
+              iOS: const DarwinNotificationDetails(),
+            ),
           );
         }
       }
@@ -499,14 +577,22 @@ class NotificationService extends ChangeNotifier {
             lastIdx = idx;
             copy = picked;
           }
-          await _plugin.zonedSchedule(
-            _idMorningBase + d + 1,
-            copy.$1,
-            copy.$2,
-            when,
-            briefDetails,
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-            uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+          await _zonedScheduleReliable(
+            id: _idMorningBase + d + 1,
+            title: copy.$1,
+            body: copy.$2,
+            when: when,
+            details: NotificationDetails(
+              android: AndroidNotificationDetails(
+                _kChannelBriefing,
+                'Morning Study Briefing',
+                channelDescription: 'Gentle morning study check-in',
+                importance: Importance.high,
+                priority: Priority.defaultPriority,
+                styleInformation: BigTextStyleInformation(copy.$2),
+              ),
+              iOS: const DarwinNotificationDetails(),
+            ),
           );
         }
       }
@@ -696,6 +782,36 @@ class NotificationService extends ChangeNotifier {
       body: offlinePair.$2,
     );
     return false;
+  }
+
+  /// Schedules a REAL autonomous AlarmManager notification [delaySeconds] from now
+  /// so the student can background the app or lock their phone and verify delivery.
+  Future<AndroidScheduleMode> scheduleBackgroundTest(Api api, {int delaySeconds = 15}) async {
+    if (!_initialized) await init();
+    await requestPermission();
+    await refreshDevicePowerState();
+    final copy = await _nextLocalOfflineCopy(morning: false);
+    final when = tz.TZDateTime.now(tz.local).add(Duration(seconds: delaySeconds));
+    final body = '${copy.$2} (Background alarm verified!)';
+    final mode = await _zonedScheduleReliable(
+      id: 4902,
+      title: copy.$1,
+      body: body,
+      when: when,
+      details: NotificationDetails(
+        android: AndroidNotificationDetails(
+          _kChannelReminder,
+          'Daily Study Reminder',
+          channelDescription: 'Gentle daily study reminder',
+          importance: Importance.high,
+          priority: Priority.high,
+          styleInformation: BigTextStyleInformation(body),
+        ),
+        iOS: const DarwinNotificationDetails(),
+      ),
+    );
+    await refreshPendingCount();
+    return mode;
   }
 
   Future<void> _showImmediate({

@@ -246,21 +246,47 @@ class OfflineVaultSync extends ChangeNotifier {
     final subjectNames = myOnly ? user!.subjects.map((s) => s.subject).toList() : <String>[];
 
     try {
-      // 1. Snapshot Home, Study Plan & Analytics (exam dates + baseline streak)
+      // 1. Snapshot Home, Study Plan & Analytics in parallel (fails fast if offline)
       stage = 'Syncing study plan & exam dates…';
       progress = 0.05;
       notifyListeners();
       final tz = DateTime.now().timeZoneOffset.inMinutes;
-      try {
-        await store.writeJson('home', await api.get('/api/home', query: {'tz_offset': '$tz'}));
-      } catch (_) {}
-      try {
-        await store.writeJson('study_plan', await api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
-      } catch (_) {}
-      try {
-        await store.writeJson('analytics', await api.get('/api/analytics'));
-      } catch (_) {}
+      var offlineHits = 0;
+      ApiException? firstOffline;
+      await Future.wait([
+        () async {
+          try {
+            await store.writeJson('home', await api.get('/api/home', query: {'tz_offset': '$tz'}));
+          } on ApiException catch (e) {
+            if (e.offline) {
+              offlineHits++;
+              firstOffline ??= e;
+            }
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            await store.writeJson('study_plan', await api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
+          } on ApiException catch (e) {
+            if (e.offline) {
+              offlineHits++;
+              firstOffline ??= e;
+            }
+          } catch (_) {}
+        }(),
+        () async {
+          try {
+            await store.writeJson('analytics', await api.get('/api/analytics'));
+          } on ApiException catch (e) {
+            if (e.offline) {
+              offlineHits++;
+              firstOffline ??= e;
+            }
+          } catch (_) {}
+        }(),
+      ]);
       if (_cancelRequested) return _abort();
+      if (offlineHits == 3 && firstOffline != null) throw firstOffline!;
 
       // 2. Paginate all questions for student's syllabus
       stage = 'Downloading question bank…';
@@ -407,18 +433,22 @@ class OfflineVaultSync extends ChangeNotifier {
       }
 
       // 6. Persist Vault Metadata
-      final finalSubjects = subjectNames.isNotEmpty
-          ? subjectNames
-          : (allQuestions.map((m) => '${m['subject_name'] ?? ''}'.trim()).where((s) => s.isNotEmpty).toSet().toList()..sort());
+      final finalSubjects = List<String>.from(
+        subjectNames.isNotEmpty
+            ? subjectNames
+            : allQuestions.map((m) => '${m['subject_name'] ?? ''}'.trim()).where((s) => s.isNotEmpty).toSet(),
+      )..sort();
       final prevMeta = await store.readVaultMeta();
-      final pinned = (includeNotePdfs && maxImagesLimit == null)
-          ? {...prevMeta.pinnedSubjects, ...finalSubjects}.toList()
-          : prevMeta.pinnedSubjects;
+      final pinned = List<String>.from(
+        (includeNotePdfs && maxImagesLimit == null)
+            ? {...prevMeta.pinnedSubjects, ...finalSubjects}
+            : prevMeta.pinnedSubjects,
+      )..sort();
 
       meta = OfflineVaultMeta(
         downloadedAt: DateTime.now(),
         subjects: finalSubjects,
-        pinnedSubjects: pinned..sort(),
+        pinnedSubjects: pinned,
         questionCount: allQuestions.length,
         noteCount: allNotes.length,
         pdfCount: downloadedPdfs,

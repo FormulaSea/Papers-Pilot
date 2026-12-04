@@ -343,6 +343,19 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     return out;
   }
 
+  final Set<int> _drawingCards = {};
+
+  void _onFeedDrawToggle(int qid, bool active) {
+    final changed = active ? _drawingCards.add(qid) : _drawingCards.remove(qid);
+    if (changed && mounted) setState(() {});
+  }
+
+  void _scrollFeedBy(double dy) {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    _scroll.jumpTo((pos.pixels - dy).clamp(pos.minScrollExtent, pos.maxScrollExtent));
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -472,6 +485,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         onRefresh: _load,
         child: ListView.separated(
           controller: _scroll,
+          physics: _drawingCards.isNotEmpty ? const NeverScrollableScrollPhysics() : null,
           padding: EdgeInsets.fromLTRB(hp, 8, hp, 16),
           itemCount: questions.length + 1,
           separatorBuilder: (_, __) => SizedBox(height: feed ? 28 : 10),
@@ -486,7 +500,15 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 ),
               );
             }
-            final child = feed ? QuestionCard(key: ValueKey('feed${questions[i].id}'), q: questions[i]) : _row(context, c, s, i);
+            final qItem = questions[i];
+            final child = feed
+                ? QuestionCard(
+                    key: ValueKey('feed${qItem.id}'),
+                    q: qItem,
+                    onDrawingActiveChanged: (active) => _onFeedDrawToggle(qItem.id, active),
+                    onParentTwoFingerScroll: _scrollFeedBy,
+                  )
+                : _row(context, c, s, i);
             return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: child));
           },
         ),

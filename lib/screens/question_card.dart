@@ -24,6 +24,11 @@ class QuestionCard extends StatefulWidget {
   final bool paged;
   final VoidCallback? onNext;
   final String nextLabel;
+
+  /// Optional hooks for feed-mode parent list scroll-lock & 2-finger scrolling while drawing.
+  final ValueChanged<bool>? onDrawingActiveChanged;
+  final ValueChanged<double>? onParentTwoFingerScroll;
+
   const QuestionCard({
     super.key,
     required this.q,
@@ -31,6 +36,8 @@ class QuestionCard extends StatefulWidget {
     this.paged = false,
     this.onNext,
     this.nextLabel = 'Next question',
+    this.onDrawingActiveChanged,
+    this.onParentTwoFingerScroll,
   });
 
   @override
@@ -48,8 +55,13 @@ class _QuestionCardState extends State<QuestionCard> {
   bool busy = false;
   bool _markedHere = false;
   bool _disposed = false;
-  final DateTime _shownAt = DateTime.now();
-  late final String _instancePassId = 'app-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${widget.q.id}';
+  DateTime _shownAt = DateTime.now();
+  late String _passId = _mintPassId(widget.q.id);
+  final ScrollController _listScroll = ScrollController();
+  bool _lastReportedLock = false;
+
+  static String _mintPassId(int qid) =>
+      'app-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-$qid';
 
   InkDoc? _sp;
   final InkTools _spTools = InkTools()..tool = InkTool.pen;
@@ -64,6 +76,64 @@ class _QuestionCardState extends State<QuestionCard> {
   Question get q => widget.q;
   late AppState _app;
   AppState get s => _app;
+
+  bool get _lockFingerScroll => (spOpen || drawOnQuestion) && !_spTools.stylusOnly && _spTools.tool != InkTool.read;
+
+  void _syncDrawLock() {
+    final locked = _lockFingerScroll;
+    if (locked != _lastReportedLock) {
+      _lastReportedLock = locked;
+      widget.onDrawingActiveChanged?.call(locked);
+    }
+  }
+
+  void _scrollBy(double dy) {
+    if (widget.paged) {
+      if (!_listScroll.hasClients) return;
+      final pos = _listScroll.position;
+      final target = (pos.pixels - dy).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      _listScroll.jumpTo(target);
+    } else {
+      widget.onParentTwoFingerScroll?.call(dy);
+    }
+  }
+
+  void _resetForRetry() {
+    setState(() {
+      pick = null;
+      _markedHere = false;
+      msOpen = false;
+      _shownAt = DateTime.now();
+      _passId = _mintPassId(q.id);
+    });
+    toast(context, 'Ready for a new attempt');
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _spTools.addListener(_onToolsChanged);
+  }
+
+  void _onToolsChanged() {
+    if (_disposed || !mounted) return;
+    _syncDrawLock();
+    setState(() {});
+  }
+
+  @override
+  void didUpdateWidget(covariant QuestionCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.q.id != widget.q.id) {
+      pick = null;
+      _markedHere = false;
+      msOpen = false;
+      _shownAt = DateTime.now();
+      _passId = _mintPassId(widget.q.id);
+      _notes.text = widget.q.userNotes;
+      _notesDirty = false;
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -107,8 +177,14 @@ class _QuestionCardState extends State<QuestionCard> {
         }),
       );
     }
+    if (_lastReportedLock) {
+      _lastReportedLock = false;
+      widget.onDrawingActiveChanged?.call(false);
+    }
+    _listScroll.dispose();
     _notes.dispose();
     _sp?.dispose();
+    _spTools.removeListener(_onToolsChanged);
     _spTools.dispose();
     super.dispose();
   }
@@ -151,7 +227,7 @@ class _QuestionCardState extends State<QuestionCard> {
           method: 'POST',
           path: '/api/bank/question/${q.id}/attempt',
           body: body,
-          dedupeKey: 'attempt:${q.id}:$_instancePassId',
+          dedupeKey: 'attempt:${q.id}:$_passId',
         );
         widget.onChanged?.call();
         if (mounted) {
@@ -171,6 +247,10 @@ class _QuestionCardState extends State<QuestionCard> {
   Future<void> _pickMcq(String letter) async {
     if (busy) return;
     final official = q.mcqAnswer;
+    // Always mint a fresh pass_id when re-answering so previous attempts never block or dedupe a retry.
+    if (_markedHere || pick != null || q.status.isNotEmpty) {
+      _passId = _mintPassId(q.id);
+    }
     setState(() => pick = letter);
     if (!RegExp(r'^[ABCD]$').hasMatch(official)) {
       toast(context, 'No official answer stored for this one — open the markscheme and mark yourself.');
@@ -185,21 +265,22 @@ class _QuestionCardState extends State<QuestionCard> {
         'marks_earned': ok ? q.marks : 0,
         'duration_sec': _duration,
         'notes': 'MCQ:$letter',
-        'pass_id': _instancePassId,
+        'pass_id': _passId,
       }, newStatus: ok ? 'correct' : 'wrong');
-      if (saved && mounted) setState(() => _markedHere = true);
+      if (saved && mounted) {
+        setState(() => _markedHere = true);
+        toast(context, ok ? 'Correct!' : 'Recorded — official answer is $official');
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
   }
 
   Future<void> _mark(String status) async {
-    if (q.status == status) {
-      // Tap again = undo (unless mistake history is server-locked for non-admins).
-      if (q.wrongCount > 0 && !(s.user?.isAdmin ?? false)) {
-        if (mounted) toast(context, 'Mistake history is kept for revision tracking — mark a new attempt instead.');
-        return;
-      }
+    if (busy) return;
+    // Only treat same-status tap as an undo when the student JUST tapped it in this session and history isn't locked.
+    // Otherwise (including after refresh / re-visiting an already answered question), record a fresh new attempt!
+    if (_markedHere && q.status == status && (q.wrongCount == 0 || (s.user?.isAdmin ?? false))) {
       final prev = q.status;
       setState(() {
         q.status = '';
@@ -217,17 +298,29 @@ class _QuestionCardState extends State<QuestionCard> {
       }
       return;
     }
+    final isFreshPass = !_markedHere;
+    if (isFreshPass) {
+      _passId = _mintPassId(q.id);
+    }
     final earned = status == 'correct' ? q.marks : status == 'partial' ? (q.marks / 2).ceil() : 0;
     final tag = q.errorTags.isNotEmpty ? q.errorTags.first : '';
-    final saved = await _attempt({
-      'status': status,
-      'error_tag': status == 'correct' ? '' : tag,
-      'marks_earned': earned,
-      'duration_sec': _duration,
-      'pass_id': _instancePassId,
-      'update_latest': q.status == 'wrong' || q.status == 'partial',
-    }, newStatus: status);
-    if (saved && mounted) setState(() => _markedHere = true);
+    setState(() => busy = true);
+    try {
+      final saved = await _attempt({
+        'status': status,
+        'error_tag': status == 'correct' ? '' : tag,
+        'marks_earned': earned,
+        'duration_sec': _duration,
+        'pass_id': _passId,
+        'update_latest': !isFreshPass && (q.status == 'wrong' || q.status == 'partial'),
+      }, newStatus: status);
+      if (saved && mounted) {
+        setState(() => _markedHere = true);
+        if (isFreshPass) toast(context, 'New attempt saved (${_statusLabel(status)})');
+      }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> _setTag(String tag) async {
@@ -238,7 +331,7 @@ class _QuestionCardState extends State<QuestionCard> {
       'error_tag': next.isEmpty ? '' : tag,
       'marks_earned': q.status == 'partial' ? (q.marks / 2).ceil() : 0,
       'duration_sec': 0,
-      'pass_id': _instancePassId,
+      'pass_id': _passId,
       'update_latest': true,
     });
   }
@@ -322,6 +415,7 @@ class _QuestionCardState extends State<QuestionCard> {
       }
     });
     if (next) await _ensureScratchpadLoaded();
+    _syncDrawLock();
   }
 
   void _onSpChange() {
@@ -468,6 +562,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 drawOnQuestion = !drawOnQuestion;
                 if (drawOnQuestion && _spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
               });
+              _syncDrawLock();
               if (drawOnQuestion) await _ensureScratchpadLoaded();
             }),
             row('note', q.userNotes.isNotEmpty ? 'Edit your note' : 'Add a note', '', () => setState(() => notesOpen = true)),
@@ -511,6 +606,8 @@ class _QuestionCardState extends State<QuestionCard> {
     return Column(children: [
       Expanded(
         child: ListView(
+          controller: _listScroll,
+          physics: _lockFingerScroll ? const NeverScrollableScrollPhysics() : null,
           padding: EdgeInsets.fromLTRB(wide ? 40 : 6, 8, wide ? 40 : 6, 20),
           children: [
             Center(
@@ -622,6 +719,7 @@ class _QuestionCardState extends State<QuestionCard> {
             tools: drawOnQuestion ? _spTools : (InkTools()..tool = InkTool.read),
             surface: 'q',
             textScaleBase: 760,
+            onTwoFingerScroll: _scrollBy,
             child: questionSheet,
           ),
         )
@@ -660,7 +758,28 @@ class _QuestionCardState extends State<QuestionCard> {
       ],
       if (showMarking) ...[
         const SizedBox(height: 14),
-        const MonoLabel('How did it go?'),
+        Row(children: [
+          Expanded(
+            child: MonoLabel(
+              !_markedHere && q.status.isNotEmpty
+                  ? 'Previously: ${_statusLabel(q.status)} · Mark new attempt'
+                  : 'How did it go?',
+            ),
+          ),
+          if (q.status.isNotEmpty)
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: _resetForRetry,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  PPIcon('refresh', size: 12.5, color: c.accent),
+                  const SizedBox(width: 4),
+                  Text('Try again', style: PPType.body(context, size: 12, weight: FontWeight.w600, color: c.accent)),
+                ]),
+              ),
+            ),
+        ]),
         const SizedBox(height: 8),
         Row(children: [
           Expanded(child: _markBtn(context, c, 'Got it', 'correct', c.ok, c.okSoft)),
@@ -711,6 +830,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 if (!onQ) spOpen = true;
                 if (_spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
               });
+              _syncDrawLock();
               await _ensureScratchpadLoaded();
             },
           ),
@@ -731,10 +851,13 @@ class _QuestionCardState extends State<QuestionCard> {
         doc: doc,
         saveLabel: _spLabel.isEmpty ? null : _spLabel,
         onClear: doc == null ? null : () => doc.clearSurface(drawOnQuestion ? 'q' : 'sp'),
-        onDone: () => setState(() {
-          spOpen = false;
-          drawOnQuestion = false;
-        }),
+        onDone: () {
+          setState(() {
+            spOpen = false;
+            drawOnQuestion = false;
+          });
+          _syncDrawLock();
+        },
       ),
       if (!drawOnQuestion && spOpen) ...[
         const SizedBox(height: 8),
@@ -754,6 +877,7 @@ class _QuestionCardState extends State<QuestionCard> {
                   surface: 'sp',
                   nightInvert: c.dark,
                   textScaleBase: 700,
+                  onTwoFingerScroll: _scrollBy,
                   child: CustomPaint(painter: _DotGrid(c.line2), size: Size.infinite),
                 ),
         ),
@@ -870,28 +994,55 @@ class _QuestionCardState extends State<QuestionCard> {
       );
     }
 
-    if (isWide) {
-      return Column(children: [
-        Row(children: [
-          Expanded(child: buildOpt('A')),
-          const SizedBox(width: 10),
-          Expanded(child: buildOpt('B')),
-        ]),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: buildOpt('C')),
-          const SizedBox(width: 10),
-          Expanded(child: buildOpt('D')),
-        ]),
-      ]);
-    }
+    final grid = isWide
+        ? Column(children: [
+            Row(children: [
+              Expanded(child: buildOpt('A')),
+              const SizedBox(width: 10),
+              Expanded(child: buildOpt('B')),
+            ]),
+            const SizedBox(height: 10),
+            Row(children: [
+              Expanded(child: buildOpt('C')),
+              const SizedBox(width: 10),
+              Expanded(child: buildOpt('D')),
+            ]),
+          ])
+        : Column(children: [
+            for (final l in const ['A', 'B', 'C', 'D'])
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: buildOpt(l),
+              ),
+          ]);
 
-    return Column(children: [
-      for (final l in const ['A', 'B', 'C', 'D'])
-        Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: buildOpt(l),
-        ),
+    if (q.status.isEmpty && pick == null) return grid;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Row(children: [
+          Expanded(
+            child: MonoLabel(
+              pick == null
+                  ? 'Previously: ${_statusLabel(q.status)} · Tap any option to retry'
+                  : (q.status == 'correct' ? 'Correct' : 'Answered · Tap any option to retry'),
+            ),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: _resetForRetry,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                PPIcon('refresh', size: 12.5, color: c.accent),
+                const SizedBox(width: 4),
+                Text('Try again', style: PPType.body(context, size: 12, weight: FontWeight.w600, color: c.accent)),
+              ]),
+            ),
+          ),
+        ]),
+      ),
+      grid,
     ]);
   }
 }

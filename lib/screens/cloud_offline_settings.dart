@@ -469,8 +469,29 @@ class NotificationsSettingsPage extends StatefulWidget {
   State<NotificationsSettingsPage> createState() => _NotificationsSettingsPageState();
 }
 
-class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
+class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> with WidgetsBindingObserver {
   bool _sendingTest = false;
+  bool _schedulingBgTest = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    NotificationService.instance.refreshDevicePowerState();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      NotificationService.instance.refreshDevicePowerState();
+    }
+  }
 
   Future<void> _pickTime(NotificationService ns) async {
     final picked = await showTimePicker(
@@ -563,6 +584,67 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                             child: Text('Android notification permission is currently off.', style: PPType.body(context, size: 13, color: c.ink)),
                           ),
                           PPButton('Allow', height: 34, kind: BtnKind.primary, onPressed: () => ns.requestPermission()),
+                        ]),
+                      ),
+                    ],
+
+                    if (p.enabled && (!ns.exactAlarmsGranted || !ns.batteryUnrestricted || ns.isXiaomiDevice)) ...[
+                      const SizedBox(height: 12),
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: c.paper,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: (!ns.exactAlarmsGranted || !ns.batteryUnrestricted) ? c.warn.withValues(alpha: 0.55) : c.line),
+                        ),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Row(children: [
+                            Icon(
+                              (!ns.exactAlarmsGranted || !ns.batteryUnrestricted) ? Icons.bolt_rounded : Icons.verified_outlined,
+                              size: 18,
+                              color: (!ns.exactAlarmsGranted || !ns.batteryUnrestricted) ? c.warn : c.ok,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                ns.isXiaomiDevice
+                                    ? 'Xiaomi / HyperOS background delivery'
+                                    : 'Background alarm reliability',
+                                style: PPType.body(context, size: 14, weight: FontWeight.w600),
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 6),
+                          Text(
+                            ns.isXiaomiDevice
+                                ? 'Xiaomi HyperOS & MIUI pause background alarms unless Exact Alarms, No Battery Restrictions, and Autostart are enabled.'
+                                : 'Allow exact alarms and unrestricted battery so scheduled reminders wake up on time while the app is closed.',
+                            style: PPType.body(context, size: 12.5, color: c.muted, height: 1.4),
+                          ),
+                          const SizedBox(height: 10),
+                          Wrap(spacing: 8, runSpacing: 8, children: [
+                            if (!ns.exactAlarmsGranted)
+                              PPButton(
+                                'Allow exact alarms',
+                                height: 34,
+                                kind: BtnKind.primary,
+                                onPressed: () => ns.requestExactAlarms(),
+                              ),
+                            if (!ns.batteryUnrestricted)
+                              PPButton(
+                                'No battery restrictions',
+                                height: 34,
+                                kind: ns.exactAlarmsGranted ? BtnKind.primary : BtnKind.outline,
+                                onPressed: () => ns.requestBatteryUnrestricted(),
+                              ),
+                            if (ns.isXiaomiDevice)
+                              PPButton(
+                                'Enable Autostart',
+                                height: 34,
+                                kind: BtnKind.outline,
+                                onPressed: () => ns.openAutostartSettings(),
+                              ),
+                          ]),
                         ]),
                       ),
                     ],
@@ -682,11 +764,12 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                           ),
 
                           const SizedBox(height: 20),
-                          const MonoLabel('Preview'),
+                          const MonoLabel('Verify delivery'),
                           const SizedBox(height: 8),
                           PPButton(
                             'Send live notification',
                             kind: BtnKind.outline,
+                            expand: true,
                             busy: _sendingTest,
                             onPressed: () async {
                               setState(() => _sendingTest = true);
@@ -702,6 +785,24 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                                 }
                               } finally {
                                 if (mounted) setState(() => _sendingTest = false);
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                          PPButton(
+                            'Test background alert (15s)',
+                            kind: BtnKind.soft,
+                            expand: true,
+                            busy: _schedulingBgTest,
+                            onPressed: () async {
+                              setState(() => _schedulingBgTest = true);
+                              try {
+                                await ns.scheduleBackgroundTest(s.api, delaySeconds: 15);
+                                if (context.mounted) {
+                                  toast(context, 'Scheduled for 15s — lock screen or switch apps to verify!');
+                                }
+                              } finally {
+                                if (mounted) setState(() => _schedulingBgTest = false);
                               }
                             },
                           ),

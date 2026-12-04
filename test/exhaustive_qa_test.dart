@@ -237,7 +237,88 @@ void main() {
       expect(find.text('Notifications & Coach'), findsOneWidget);
       expect(find.text('Enable notifications'), findsOneWidget);
       expect(find.text('Send live notification'), findsOneWidget);
+      expect(find.text('Test background alert (15s)'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    test('Midnight greeting (00:00-04:59) says Late night instead of Good morning', () {
+      expect(TodayScreen.greetingForHour(0, 'Mustafa'), 'Late night, Mustafa');
+      expect(TodayScreen.greetingForHour(3, 'Mustafa'), 'Late night, Mustafa');
+      expect(TodayScreen.greetingForHour(5, 'Mustafa'), 'Good morning, Mustafa');
+      expect(TodayScreen.greetingForHour(13, 'Mustafa'), 'Good afternoon, Mustafa');
+      expect(TodayScreen.greetingForHour(21, 'Mustafa'), 'Good evening, Mustafa');
+      expect(TodayScreen.moodLabelForHour(0, false), 'Night Owl Flight · Cloud');
+      expect(TodayScreen.moodLabelForHour(0, true), 'Offline Vault');
+    });
+
+    testWidgets('Already answered QuestionCard allows Try again & re-answering cleanly', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final answeredQ = Question({
+        'db_id': 901,
+        'subject_name': 'Physics',
+        'topic': 'Waves',
+        'level': 'HL',
+        'paper': 'Paper 2',
+        'year': 2025,
+        'marks': 4,
+        'is_mcq': false,
+        'mastery_status': 'wrong',
+        'wrong_count': 2,
+        'attempts_count': 2,
+        'question_text': 'State the principle of superposition.',
+      });
+
+      await tester.pumpWidget(_wrap(Scaffold(body: QuestionCard(q: answeredQ))));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Try again'), findsOneWidget);
+      expect(find.text('Review again'), findsWidgets);
+      await tester.tap(find.text('Try again'));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('Single-finger drag on InkLayer draws a stroke instead of scrolling ListView', (tester) async {
+      await tester.binding.setSurfaceSize(const Size(412, 915));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final doc = InkDoc();
+      final tools = InkTools()..tool = InkTool.pen..stylusOnly = false;
+      final scroll = ScrollController();
+      addTearDown(scroll.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildTheme(PPTheme.light, accentFor(PPTheme.light, 'clay')),
+          home: Scaffold(
+            body: ListView(
+              controller: scroll,
+              children: [
+                SizedBox(
+                  height: 500,
+                  child: InkLayer(doc: doc, tools: tools, surface: 'q', child: const ColoredBox(color: Colors.white)),
+                ),
+                const SizedBox(height: 1200),
+              ],
+            ),
+          ),
+        ),
+      );
+
+      // Drag vertically downward with 1 finger directly on the InkLayer
+      await tester.drag(find.byType(InkLayer), const Offset(0, -140));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(doc.objects.length, 1, reason: 'Single-finger drag must record a pen stroke');
+      expect(scroll.offset, 0.0, reason: 'Single-finger drag on InkLayer must NOT scroll parent ListView');
+      expect(tester.takeException(), isNull);
+    });
+
+    test('OfflineVaultMeta default pinnedSubjects copy & sort never throws UnmodifiableList error', () {
+      const meta = OfflineVaultMeta();
+      final copied = List<String>.from(meta.pinnedSubjects)..sort();
+      expect(copied, isEmpty);
     });
   });
 

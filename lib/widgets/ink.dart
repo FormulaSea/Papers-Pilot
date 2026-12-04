@@ -607,6 +607,10 @@ class InkLayer extends StatefulWidget {
   /// When true (Night comfort mode), very dark inks invert to light ink and highlighters use screen blend.
   final bool nightInvert;
 
+  /// Optional callback invoked with vertical delta (px) when two fingers drag on the canvas
+  /// while the parent scrollable is locked for single-finger drawing.
+  final ValueChanged<double>? onTwoFingerScroll;
+
   const InkLayer({
     super.key,
     required this.doc,
@@ -615,6 +619,7 @@ class InkLayer extends StatefulWidget {
     this.textScaleBase = 800,
     this.surface,
     this.nightInvert = false,
+    this.onTwoFingerScroll,
   });
 
   @override
@@ -1099,6 +1104,9 @@ class _InkLayerState extends State<InkLayer> {
             onPointerMove: (e) {
               if (_downPointers.length > 1 && e.kind == PointerDeviceKind.touch) {
                 _abortActiveForMultiTouch();
+                if (e.delta.dy != 0) {
+                  widget.onTwoFingerScroll?.call(e.delta.dy / _downPointers.length);
+                }
                 return;
               }
               if (e.pointer != _pointer) return;
@@ -1189,14 +1197,18 @@ class _InkLayerState extends State<InkLayer> {
               _downPointers.remove(e.pointer);
               _finish(e.pointer);
             },
-            child: GestureDetector(
-              behavior: HitTestBehavior.translucent,
-              supportedDevices: widget.tools.stylusOnly
-                  ? {PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus}
-                  : null,
-              onPanStart: _downPointers.length > 1 ? null : (_) {},
-              onPanUpdate: _downPointers.length > 1 ? null : (_) {},
-              onPanEnd: _downPointers.length > 1 ? null : (_) {},
+            child: RawGestureDetector(
+              behavior: HitTestBehavior.opaque,
+              gestures: <Type, GestureRecognizerFactory>{
+                EagerGestureRecognizer: GestureRecognizerFactoryWithHandlers<EagerGestureRecognizer>(
+                  () => EagerGestureRecognizer(
+                    supportedDevices: widget.tools.stylusOnly
+                        ? const {PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus}
+                        : null,
+                  ),
+                  (_) {},
+                ),
+              },
               child: painter,
             ),
           );

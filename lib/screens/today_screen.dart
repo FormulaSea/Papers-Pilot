@@ -24,6 +24,30 @@ import 'settings_screen.dart';
 /// boarding pass, quick starts and your subjects.
 class TodayScreen extends StatefulWidget {
   const TodayScreen({super.key});
+
+  static String greetingForHour(int hour, String name) {
+    final String part;
+    if (hour < 5) {
+      part = 'Late night';
+    } else if (hour < 12) {
+      part = 'Good morning';
+    } else if (hour < 18) {
+      part = 'Good afternoon';
+    } else {
+      part = 'Good evening';
+    }
+    final first = name.trim().split(' ').first;
+    return first.isEmpty ? part : '$part, $first';
+  }
+
+  static String moodLabelForHour(int hour, bool offline) {
+    if (offline) return 'Offline Vault';
+    if (hour < 5) return 'Night Owl Flight · Cloud';
+    if (hour < 12) return 'Morning Flight · Cloud';
+    if (hour < 18) return 'Afternoon Focus · Cloud';
+    return 'Evening Study · Cloud';
+  }
+
   @override
   State<TodayScreen> createState() => _TodayScreenState();
 }
@@ -193,12 +217,7 @@ class _TodayScreenState extends State<TodayScreen> {
     }
   }
 
-  String _greeting(String name) {
-    final h = DateTime.now().hour;
-    final part = h < 12 ? 'Good morning' : (h < 18 ? 'Good afternoon' : 'Good evening');
-    final first = name.split(' ').first;
-    return first.isEmpty ? part : '$part, $first';
-  }
+  String _greeting(String name) => TodayScreen.greetingForHour(DateTime.now().hour, name);
 
   String _dateLine() {
     const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -248,9 +267,7 @@ class _TodayScreenState extends State<TodayScreen> {
     final ann = announcements.where((a) => !dismissed.contains(asStr(a['id']))).toList();
 
     final hour = DateTime.now().hour;
-    final moodLabel = s.sync == SyncState.offline
-        ? 'Offline Vault'
-        : (hour < 12 ? 'Morning Flight · Cloud' : (hour < 18 ? 'Afternoon Focus · Cloud' : 'Evening Study · Cloud'));
+    final moodLabel = TodayScreen.moodLabelForHour(hour, s.sync == SyncState.offline);
     final moodDot = s.sync == SyncState.offline ? c.warn : c.ok;
 
     final children = <Widget>[
@@ -475,18 +492,16 @@ class _TodayScreenState extends State<TodayScreen> {
         Semantics(
           label: 'Today\'s plan: $done of ${blocks.length} done',
           child: SizedBox(
-            height: 76,
-            child: CustomPaint(
-              painter: FlightPathPainter(
-                stops: blocks.length,
-                done: [for (final b in blocks) blockDone(b)],
-                accent: c.accent,
-                ink: c.ink,
-                line: c.line2,
-                paper: c.paper,
-                onAccent: c.onAccent,
-              ),
-              size: Size.infinite,
+            height: 80,
+            child: _AnimatedFlightPath(
+              stops: blocks.length,
+              done: [for (final b in blocks) blockDone(b)],
+              todayQuestions: asInt(asMap(home?['streak'])['today_distinct_questions']),
+              accent: c.accent,
+              ink: c.ink,
+              line: c.line2,
+              paper: c.paper,
+              onAccent: c.onAccent,
             ),
           ),
         ),
@@ -712,10 +727,115 @@ class _TodayScreenState extends State<TodayScreen> {
 }
 
 /// Today's plan as a dotted flight path: done stops filled, the plane heading to the next one.
+class _AnimatedFlightPath extends StatefulWidget {
+  final int stops;
+  final List<bool> done;
+  final int todayQuestions;
+  final Color accent, ink, line, paper, onAccent;
+  const _AnimatedFlightPath({
+    required this.stops,
+    required this.done,
+    required this.todayQuestions,
+    required this.accent,
+    required this.ink,
+    required this.line,
+    required this.paper,
+    required this.onAccent,
+  });
+
+  @override
+  State<_AnimatedFlightPath> createState() => _AnimatedFlightPathState();
+}
+
+class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerProviderStateMixin {
+  late final AnimationController _ambient = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3600),
+  )..repeat();
+
+  late final AnimationController _flight = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1050),
+  );
+  late Animation<double> _progressAnim;
+  double _currentFrac = 0.0;
+
+  double _targetFraction(int stops, List<bool> done, int todayQ) {
+    final n = math.max(stops, 1);
+    final doneCount = done.where((x) => x).length;
+    if (doneCount >= n) return 1.0;
+    if (n == 1) {
+      return (0.28 + (todayQ.clamp(0, 5) / 5.0) * 0.52).clamp(0.28, 0.86);
+    }
+    final seg = 1.0 / (n - 1);
+    final lastDone = done.lastIndexWhere((x) => x);
+    // Active intra-leg nudge based on today's live answered questions so the plane visibly advances!
+    final legBoost = (todayQ.clamp(0, 5) / 5.0) * 0.28;
+    if (lastDone < 0) {
+      return (seg * (0.26 + legBoost)).clamp(0.06, seg * 0.85);
+    }
+    return (seg * lastDone + seg * (0.45 + legBoost)).clamp(0.0, 0.96);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final target = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
+    _progressAnim = Tween<double>(begin: 0.0, end: target).animate(
+      CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
+    )..addListener(() => _currentFrac = _progressAnim.value);
+    _flight.forward(from: 0.0);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedFlightPath oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
+    if ((next - _progressAnim.value).abs() > 0.005 || oldWidget.stops != widget.stops) {
+      _progressAnim = Tween<double>(begin: _currentFrac, end: next).animate(
+        CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
+      )..addListener(() => _currentFrac = _progressAnim.value);
+      _flight.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ambient.dispose();
+    _flight.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_ambient, _flight]),
+        builder: (_, __) => CustomPaint(
+          painter: FlightPathPainter(
+            stops: widget.stops,
+            done: widget.done,
+            accent: widget.accent,
+            ink: widget.ink,
+            line: widget.line,
+            paper: widget.paper,
+            onAccent: widget.onAccent,
+            progressFraction: _progressAnim.value,
+            phase: _ambient.value,
+          ),
+          size: Size.infinite,
+        ),
+      ),
+    );
+  }
+}
+
 class FlightPathPainter extends CustomPainter {
   final int stops;
   final List<bool> done;
   final Color accent, ink, line, paper, onAccent;
+  final double? progressFraction;
+  final double phase;
   FlightPathPainter({
     required this.stops,
     required this.done,
@@ -724,14 +844,22 @@ class FlightPathPainter extends CustomPainter {
     required this.line,
     required this.paper,
     required this.onAccent,
+    this.progressFraction,
+    this.phase = 0.0,
   });
 
   List<Offset> _points(Size size) {
-    const pad = 12.0;
+    const pad = 14.0;
     final n = math.max(stops, 1);
+    if (n == 1) {
+      return [
+        Offset(pad, size.height * 0.72),
+        Offset(size.width - pad, size.height * 0.30),
+      ];
+    }
     final pts = <Offset>[];
     for (var i = 0; i < n; i++) {
-      final t = n == 1 ? 0.5 : i / (n - 1);
+      final t = i / (n - 1);
       final x = pad + t * (size.width - 2 * pad);
       // Climbs from bottom-left to top-right with a gentle wave.
       final y = size.height * 0.74 - t * size.height * 0.48 + math.sin(t * math.pi * 2) * size.height * 0.1;
@@ -762,46 +890,65 @@ class FlightPathPainter extends CustomPainter {
     final metric = path.computeMetrics().first;
     final total = metric.length;
 
-    // Dotted full route.
+    // Animated flowing dotted route (glides gently forward along the flight path).
+    final dashPeriod = 9.0;
+    final dashShift = (phase * dashPeriod * 2) % dashPeriod;
     final dotPaint = Paint()
       ..color = line
       ..strokeWidth = 2
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
-    for (double d = 0; d < total; d += 8) {
-      canvas.drawPath(metric.extractPath(d, math.min(d + 2, total)), dotPaint);
+    for (double d = dashShift; d < total; d += dashPeriod) {
+      canvas.drawPath(metric.extractPath(d, math.min(d + 2.4, total)), dotPaint);
     }
 
-    // Progress: up to the plane, which sits between the last done stop and the next.
+    // Smooth animated plane position along the path.
     final doneCount = done.where((x) => x).length;
-    final segLen = total / (pts.length - 1);
     double planeAt;
-    if (doneCount >= pts.length) {
+    if (progressFraction != null) {
+      planeAt = total * progressFraction!.clamp(0.0, 1.0);
+    } else if (doneCount >= math.max(stops, 1)) {
       planeAt = total;
     } else {
+      final segLen = total / (pts.length - 1);
       final lastDone = done.lastIndexWhere((x) => x);
       planeAt = lastDone < 0 ? segLen * 0.35 : segLen * lastDone + segLen * 0.6;
     }
-    planeAt = planeAt.clamp(0, total).toDouble();
+    // Gentle forward-glide breathing when actively en-route.
+    if (doneCount < math.max(stops, 1) && total > 0) {
+      planeAt = (planeAt + math.sin(phase * math.pi * 2) * 3.0).clamp(0.0, total);
+    }
+
+    // Soft glowing contrail under completed route.
+    final activePath = metric.extractPath(0, planeAt);
     canvas.drawPath(
-      metric.extractPath(0, planeAt),
+      activePath,
+      Paint()
+        ..color = accent.withValues(alpha: 0.22)
+        ..strokeWidth = 6.5
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke,
+    );
+    canvas.drawPath(
+      activePath,
       Paint()
         ..color = accent
-        ..strokeWidth = 2.5
+        ..strokeWidth = 2.6
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke,
     );
 
-    // Stops.
+    // Stops (with expanding radar pulse on active "next up" beacon).
+    final stopPts = stops == 1 ? [pts.last] : pts;
     final nextIdx = done.indexWhere((x) => !x);
-    for (var i = 0; i < pts.length; i++) {
+    for (var i = 0; i < stopPts.length; i++) {
       final isDone = i < done.length && done[i];
       if (isDone) {
-        canvas.drawCircle(pts[i], 9, Paint()..color = accent);
+        canvas.drawCircle(stopPts[i], 9, Paint()..color = accent);
         final tick = Path()
-          ..moveTo(pts[i].dx - 4, pts[i].dy + 0.5)
-          ..lineTo(pts[i].dx - 1, pts[i].dy + 3.5)
-          ..lineTo(pts[i].dx + 4, pts[i].dy - 2.5);
+          ..moveTo(stopPts[i].dx - 4, stopPts[i].dy + 0.5)
+          ..lineTo(stopPts[i].dx - 1, stopPts[i].dy + 3.5)
+          ..lineTo(stopPts[i].dx + 4, stopPts[i].dy - 2.5);
         canvas.drawPath(
             tick,
             Paint()
@@ -811,9 +958,22 @@ class FlightPathPainter extends CustomPainter {
               ..strokeCap = StrokeCap.round
               ..strokeJoin = StrokeJoin.round);
       } else {
-        canvas.drawCircle(pts[i], 8, Paint()..color = paper);
+        if (i == nextIdx) {
+          final pulse = (phase * 1.4) % 1.0;
+          final pulseR = 8.0 + pulse * 10.0;
+          final pulseAlpha = (1.0 - pulse) * 0.38;
+          canvas.drawCircle(
+            stopPts[i],
+            pulseR,
+            Paint()
+              ..color = accent.withValues(alpha: pulseAlpha)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.8,
+          );
+        }
+        canvas.drawCircle(stopPts[i], 8, Paint()..color = paper);
         canvas.drawCircle(
-            pts[i],
+            stopPts[i],
             8,
             Paint()
               ..color = i == nextIdx ? accent : line
@@ -822,15 +982,18 @@ class FlightPathPainter extends CustomPainter {
       }
     }
 
-    // The paper plane, nose along the path.
-    if (doneCount < pts.length) {
+    // The paper plane, gliding smoothly with nose aligned to tangent + soft halo.
+    if (doneCount < math.max(stops, 1)) {
       final tan = metric.getTangentForOffset(planeAt);
       if (tan != null) {
+        final bob = math.sin(phase * math.pi * 4) * 1.4;
         canvas.save();
-        canvas.translate(tan.position.dx, tan.position.dy);
+        canvas.translate(tan.position.dx, tan.position.dy + bob);
+        // Subtle luminous halo under plane
+        canvas.drawCircle(Offset.zero, 11, Paint()..color = accent.withValues(alpha: 0.14));
         // The mark's nose points up-right (about -43°); turn it to follow the path.
         canvas.rotate(-tan.angle + 0.75);
-        canvas.scale(0.4);
+        canvas.scale(0.42);
         canvas.translate(-32, -32);
         canvas.drawPath(Path()
           ..moveTo(5, 29)
@@ -849,7 +1012,13 @@ class FlightPathPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant FlightPathPainter old) =>
-      old.stops != stops || old.done.toString() != done.toString() || old.accent != accent || old.ink != ink || old.paper != paper;
+      old.stops != stops ||
+      old.done.toString() != done.toString() ||
+      old.progressFraction != progressFraction ||
+      old.phase != phase ||
+      old.accent != accent ||
+      old.ink != ink ||
+      old.paper != paper;
 }
 
 class _PlaneMark extends CustomPainter {
