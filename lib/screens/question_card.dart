@@ -407,15 +407,30 @@ class _QuestionCardState extends State<QuestionCard> {
   Future<void> _toggleDrawing() async {
     final next = !spOpen && !drawOnQuestion;
     setState(() {
-      spOpen = next;
-      if (!next) {
+      if (next) {
+        // Default to drawing directly on the visible question sheet so the student
+        // can write immediately without having to scroll past a tall question first!
+        drawOnQuestion = true;
+        spOpen = false;
+        if (_spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
+      } else {
         drawOnQuestion = false;
-      } else if (_spTools.tool == InkTool.read) {
-        _spTools.setTool(InkTool.pen);
+        spOpen = false;
       }
     });
     if (next) await _ensureScratchpadLoaded();
     _syncDrawLock();
+  }
+
+  void _scrollToScratchpad() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_listScroll.hasClients) return;
+      _listScroll.animateTo(
+        _listScroll.position.maxScrollExtent,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+    });
   }
 
   void _onSpChange() {
@@ -607,7 +622,6 @@ class _QuestionCardState extends State<QuestionCard> {
       Expanded(
         child: ListView(
           controller: _listScroll,
-          physics: _lockFingerScroll ? const NeverScrollableScrollPhysics() : null,
           padding: EdgeInsets.fromLTRB(wide ? 40 : 6, 8, wide ? 40 : 6, 20),
           children: [
             Center(
@@ -619,6 +633,17 @@ class _QuestionCardState extends State<QuestionCard> {
           ],
         ),
       ),
+      if (anyDrawing)
+        Container(
+          decoration: BoxDecoration(color: c.paper, border: Border(top: BorderSide(color: c.line))),
+          padding: EdgeInsets.fromLTRB(wide ? 40 : 12, 8, wide ? 40 : 12, 8),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 760),
+              child: _dockedToolbar(context, c),
+            ),
+          ),
+        ),
       Container(
         decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.line))),
         padding: EdgeInsets.fromLTRB(wide ? 40 : 16, 12, wide ? 40 : 16, 12),
@@ -725,9 +750,9 @@ class _QuestionCardState extends State<QuestionCard> {
         )
       else
         questionSheet,
-      if (anyDrawing) ...[
+      if (anyDrawing && (!widget.paged || spOpen)) ...[
         const SizedBox(height: 12),
-        _drawingPanel(context, c),
+        _drawingPanel(context, c, showToolbar: !widget.paged),
       ],
       if (q.isMcq) ...[
         const SizedBox(height: 12),
@@ -815,23 +840,23 @@ class _QuestionCardState extends State<QuestionCard> {
     ];
   }
 
-  Widget _drawingPanel(BuildContext context, PPColors c) {
+  Widget _dockedToolbar(BuildContext context, PPColors c) {
     final doc = _sp;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      // Surface switcher: Draw on question vs Scratchpad + Expand toggle
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Row(children: [
         Expanded(
           child: WideSegmented<bool>(
-            options: const [(false, 'Scratchpad'), (true, 'On question')],
+            options: const [(true, 'On question'), (false, 'Scratchpad')],
             value: drawOnQuestion,
             onChanged: (onQ) async {
               setState(() {
                 drawOnQuestion = onQ;
-                if (!onQ) spOpen = true;
+                spOpen = !onQ;
                 if (_spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
               });
               _syncDrawLock();
               await _ensureScratchpadLoaded();
+              if (!onQ) _scrollToScratchpad();
             },
           ),
         ),
@@ -840,12 +865,12 @@ class _QuestionCardState extends State<QuestionCard> {
           PPIconButton(
             spExpanded ? 'collapse' : 'expand',
             tooltip: spExpanded ? 'Compact scratchpad' : 'Expand scratchpad',
-            size: 44,
+            size: 36,
             onPressed: () => setState(() => spExpanded = !spExpanded),
           ),
         ],
       ]),
-      const SizedBox(height: 8),
+      const SizedBox(height: 6),
       InkToolbar(
         tools: _spTools,
         doc: doc,
@@ -859,6 +884,55 @@ class _QuestionCardState extends State<QuestionCard> {
           _syncDrawLock();
         },
       ),
+    ]);
+  }
+
+  Widget _drawingPanel(BuildContext context, PPColors c, {bool showToolbar = true}) {
+    final doc = _sp;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (showToolbar) ...[
+        // Surface switcher: Draw on question vs Scratchpad + Expand toggle
+        Row(children: [
+          Expanded(
+            child: WideSegmented<bool>(
+              options: const [(true, 'On question'), (false, 'Scratchpad')],
+              value: drawOnQuestion,
+              onChanged: (onQ) async {
+                setState(() {
+                  drawOnQuestion = onQ;
+                  spOpen = !onQ;
+                  if (_spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
+                });
+                _syncDrawLock();
+                await _ensureScratchpadLoaded();
+              },
+            ),
+          ),
+          if (!drawOnQuestion) ...[
+            const SizedBox(width: 8),
+            PPIconButton(
+              spExpanded ? 'collapse' : 'expand',
+              tooltip: spExpanded ? 'Compact scratchpad' : 'Expand scratchpad',
+              size: 36,
+              onPressed: () => setState(() => spExpanded = !spExpanded),
+            ),
+          ],
+        ]),
+        const SizedBox(height: 8),
+        InkToolbar(
+          tools: _spTools,
+          doc: doc,
+          saveLabel: _spLabel.isEmpty ? null : _spLabel,
+          onClear: doc == null ? null : () => doc.clearSurface(drawOnQuestion ? 'q' : 'sp'),
+          onDone: () {
+            setState(() {
+              spOpen = false;
+              drawOnQuestion = false;
+            });
+            _syncDrawLock();
+          },
+        ),
+      ],
       if (!drawOnQuestion && spOpen) ...[
         const SizedBox(height: 8),
         Container(

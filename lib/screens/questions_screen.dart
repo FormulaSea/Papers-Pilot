@@ -485,7 +485,6 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         onRefresh: _load,
         child: ListView.separated(
           controller: _scroll,
-          physics: _drawingCards.isNotEmpty ? const NeverScrollableScrollPhysics() : null,
           padding: EdgeInsets.fromLTRB(hp, 8, hp, 16),
           itemCount: questions.length + 1,
           separatorBuilder: (_, __) => SizedBox(height: feed ? 28 : 10),
