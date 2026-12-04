@@ -179,7 +179,7 @@ class _YouScreenState extends State<YouScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('Cloud & Offline', style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text('Cloud & Offline', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
                         Text(
                           vm.hasData ? '${vm.questionCount} Qs offline' : 'Download vault',
                           maxLines: 1,
@@ -209,7 +209,7 @@ class _YouScreenState extends State<YouScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('AI Coach Alerts', style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text('AI Coach Alerts', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
                         Text(
                           np.enabled ? (np.aiCoachArtifacts ? 'AI Coach · ${np.formattedTime}' : 'On · ${np.formattedTime}') : 'Muted',
                           maxLines: 1,
@@ -253,7 +253,54 @@ class _YouScreenState extends State<YouScreen> {
       if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 14)],
       if (data == null && error == null) const LoadingView(),
       if (error != null && data == null) MessageView(title: 'Couldn\'t load your progress', body: error, actionLabel: 'Try again', onAction: _load),
-      if (data != null) ...[
+      if (data != null && MediaQuery.sizeOf(context).width >= 960)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            flex: 10,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                stat('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
+                const SizedBox(width: 10),
+                stat('Answered', '$tried'),
+                const SizedBox(width: 10),
+                stat('To redo', '$mistakes', color: mistakes > 0 ? c.bad : null),
+              ]),
+              const SizedBox(height: 14),
+              _countdown(context, c),
+              const SizedBox(height: 22),
+              _activity(context, c),
+              if (sessions.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                const SectionHead('Recent sessions'),
+                const SizedBox(height: 8),
+                for (final se in sessions.take(5)) _sessionRow(context, c, se),
+              ],
+            ]),
+          ),
+          const SizedBox(width: 24),
+          Expanded(
+            flex: 10,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SectionHead('Work on next',
+                  action: recs.length > 3 ? (showAll ? 'Show fewer' : 'All topics') : null, onAction: () => setState(() => showAll = !showAll)),
+              const SizedBox(height: 10),
+              if (recs.isEmpty)
+                Text(tried > 0 ? 'Nothing flagged — nice.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
+              for (final r in (showAll ? recs : recs.take(3))) ...[_topicCard(context, c, nav, r), const SizedBox(height: 10)],
+              PPButton('Mistake drill · $mistakes',
+                  icon: 'refresh',
+                  expand: true,
+                  height: 50,
+                  onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
+              if (topics.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                SectionHead('Topic breakdown', action: showBreakdown ? 'Hide' : 'Show', onAction: () => setState(() => showBreakdown = !showBreakdown)),
+                if (showBreakdown) _breakdown(context, c, topics),
+              ],
+            ]),
+          ),
+        ])
+      else if (data != null) ...[
         Row(children: [
           stat('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
           const SizedBox(width: 10),
@@ -290,11 +337,12 @@ class _YouScreenState extends State<YouScreen> {
         ],
       ],
     ];
-    final wide = MediaQuery.of(context).size.width >= 700;
+    final screenW = MediaQuery.of(context).size.width;
+    final wide = screenW >= 700;
     return PageBody(
-      maxWidth: 640,
+      maxWidth: screenW >= 960 ? 960 : 680,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 40 : 20, wide ? 32 : 18, wide ? 40 : 20, 32),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
       children: children,
     );
   }
@@ -463,39 +511,45 @@ class _YouScreenState extends State<YouScreen> {
       LayoutBuilder(builder: (context, cons) {
         const gap = 4.0;
         final cell = ((cons.maxWidth - gap * 11) / 12).clamp(8.0, 26.0).toDouble();
-        return Row(children: [
-          for (var w = 0; w < 12; w++) ...[
-            Column(children: [
-              for (var dd = 0; dd < 7; dd++)
-                Builder(builder: (context) {
-                  final day = start.add(Duration(days: w * 7 + dd));
-                  final key = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
-                  final future = day.isAfter(today);
-                  final n = byDate[key] ?? 0;
-                  return Tooltip(
-                    message: '${dmy(key)}: $n questions',
-                    child: Container(
-                      width: cell,
-                      height: cell,
-                      margin: EdgeInsets.only(bottom: dd == 6 ? 0 : gap),
-                      decoration: BoxDecoration(color: future ? Colors.transparent : shade(level(n)), borderRadius: BorderRadius.circular(4)),
-                    ),
-                  );
-                }),
+        final gridW = cell * 12 + gap * 11;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            for (var w = 0; w < 12; w++) ...[
+              Column(children: [
+                for (var dd = 0; dd < 7; dd++)
+                  Builder(builder: (context) {
+                    final day = start.add(Duration(days: w * 7 + dd));
+                    final key = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+                    final future = day.isAfter(today);
+                    final n = byDate[key] ?? 0;
+                    return Tooltip(
+                      message: '${dmy(key)}: $n questions',
+                      child: Container(
+                        width: cell,
+                        height: cell,
+                        margin: EdgeInsets.only(bottom: dd == 6 ? 0 : gap),
+                        decoration: BoxDecoration(color: future ? Colors.transparent : shade(level(n)), borderRadius: BorderRadius.circular(4)),
+                      ),
+                    );
+                  }),
+              ]),
+              if (w < 11) const SizedBox(width: gap),
+            ],
+          ]),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: gridW,
+            child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              Text('Less', style: PPType.body(context, size: 11, color: c.muted)),
+              const SizedBox(width: 4),
+              for (var l = 0; l < 5; l++)
+                Container(width: 11, height: 11, margin: const EdgeInsets.symmetric(horizontal: 2), decoration: BoxDecoration(color: shade(l), borderRadius: BorderRadius.circular(3))),
+              const SizedBox(width: 4),
+              Text('More', style: PPType.body(context, size: 11, color: c.muted)),
             ]),
-            if (w < 11) const SizedBox(width: gap),
-          ],
+          ),
         ]);
       }),
-      const SizedBox(height: 8),
-      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-        Text('Less', style: PPType.body(context, size: 11, color: c.muted)),
-        const SizedBox(width: 4),
-        for (var l = 0; l < 5; l++)
-          Container(width: 11, height: 11, margin: const EdgeInsets.symmetric(horizontal: 2), decoration: BoxDecoration(color: shade(l), borderRadius: BorderRadius.circular(3))),
-        const SizedBox(width: 4),
-        Text('More', style: PPType.body(context, size: 11, color: c.muted)),
-      ]),
     ]);
   }
 

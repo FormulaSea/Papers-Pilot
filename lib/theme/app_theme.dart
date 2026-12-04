@@ -112,6 +112,7 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: c.bg,
       surfaceTintColor: Colors.transparent,
+      constraints: const BoxConstraints(maxWidth: 620),
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
     ),
     snackBarTheme: SnackBarThemeData(

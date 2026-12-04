@@ -452,51 +452,56 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final fCount = _activeFilterCount;
 
     // Single compact, focused 1-row top bar so the question/card commands the entire screen.
-    final top = Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 40 : 12, 8, wide ? 40 : 12, 6),
-      child: Row(children: [
-        Segmented<String>(
-          dense: true,
-          options: const [('mcq', 'Paper 1'), ('concept', 'Concepts')],
-          value: deck,
-          onChanged: _switchDeck,
+    final top = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 8, wide ? 32 : 12, 6),
+          child: Row(children: [
+            Segmented<String>(
+              dense: true,
+              options: const [('mcq', 'Paper 1'), ('concept', 'Concepts')],
+              value: deck,
+              onChanged: _switchDeck,
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                subject.isNotEmpty ? shortSubject(subject) : count,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.right,
+                style: PPType.mono(context, size: 11.5, color: c.muted),
+              ),
+            ),
+            if (subject.isNotEmpty && count.isNotEmpty) ...[
+              const SizedBox(width: 6),
+              MonoLabel(count, size: 11),
+            ],
+            if (deck == 'mcq')
+              IconButton(
+                tooltip: 'Shuffle',
+                visualDensity: VisualDensity.compact,
+                onPressed: () {
+                  setState(() {
+                    sort = 'random';
+                    seed = math.Random().nextInt(1 << 30);
+                  });
+                  _loadMcq(toPage: 1);
+                },
+                icon: PPIcon('shuffle', size: 18, color: c.ink),
+              ),
+            const SizedBox(width: 2),
+            PPIconButton(
+              'filter',
+              tooltip: 'Filters',
+              size: 38,
+              onPressed: _openFilterSheet,
+              badge: fCount > 0 ? CountBadge('$fCount') : null,
+            ),
+          ]),
         ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            subject.isNotEmpty ? shortSubject(subject) : count,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            textAlign: TextAlign.right,
-            style: PPType.mono(context, size: 11.5, color: c.muted),
-          ),
-        ),
-        if (subject.isNotEmpty && count.isNotEmpty) ...[
-          const SizedBox(width: 6),
-          MonoLabel(count, size: 11),
-        ],
-        if (deck == 'mcq')
-          IconButton(
-            tooltip: 'Shuffle',
-            visualDensity: VisualDensity.compact,
-            onPressed: () {
-              setState(() {
-                sort = 'random';
-                seed = math.Random().nextInt(1 << 30);
-              });
-              _loadMcq(toPage: 1);
-            },
-            icon: PPIcon('shuffle', size: 18, color: c.ink),
-          ),
-        const SizedBox(width: 2),
-        PPIconButton(
-          'filter',
-          tooltip: 'Filters',
-          size: 38,
-          onPressed: _openFilterSheet,
-          badge: fCount > 0 ? CountBadge('$fCount') : null,
-        ),
-      ]),
+      ),
     );
 
     Widget body;
@@ -632,53 +637,103 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 style: PPType.body(context, size: 12.5, color: c.muted, height: 1.2),
               ),
             ),
-          // Full-bleed smart-trimmed exam scan & crisp LaTeX stem
-          if (q.text.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
-              child: MathText(q.text, style: PPType.serif(context, size: 18)),
-            ),
-          for (final u in q.questionImages)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 6),
-              child: NetImage(u, bleed: true, smartTrim: true),
-            ),
-          // Tactile A / B / C / D answer pills directly under the question
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
-            child: Row(children: [
-              for (final letter in const ['A', 'B', 'C', 'D']) ...[
-                Expanded(
-                  child: Material(
-                    color: p1Pick == letter ? c.primary : c.surface2,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(14),
-                      side: BorderSide(color: p1Pick == letter ? c.primary : c.line2, width: 1.4),
-                    ),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => _pickP1(letter),
-                      child: SizedBox(
-                        height: 52,
-                        child: Center(
-                          child: Text(
-                            letter,
-                            style: PPType.display(
-                              context,
-                              size: 20,
-                              weight: FontWeight.w700,
-                              color: p1Pick == letter ? c.onPrimary : c.ink,
-                            ),
+          // Tactile A / B / C / D answer pills — 2-pane beside question on landscape tablets, row below on phones/portrait
+          Builder(builder: (ctx) {
+            final sz = MediaQuery.sizeOf(ctx);
+            final landscapeSplit = sz.width >= 900 && sz.width > sz.height;
+            Widget buildChoiceTile(String letter, {double height = 52}) => Material(
+                  color: p1Pick == letter ? c.primary : c.surface2,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: BorderSide(color: p1Pick == letter ? c.primary : c.line2, width: 1.4),
+                  ),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => _pickP1(letter),
+                    child: SizedBox(
+                      height: height,
+                      child: Center(
+                        child: Text(
+                          letter,
+                          style: PPType.display(
+                            context,
+                            size: 20,
+                            weight: FontWeight.w700,
+                            color: p1Pick == letter ? c.onPrimary : c.ink,
                           ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                if (letter != 'D') const SizedBox(width: 8),
+                );
+
+            final stemWidget = Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (q.text.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+                    child: MathText(q.text, style: PPType.serif(context, size: 18)),
+                  ),
+                for (final u in q.questionImages)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: NetImage(u, bleed: true, smartTrim: true),
+                  ),
               ],
-            ]),
-          ),
+            );
+
+            if (landscapeSplit) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 16, 16),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Expanded(flex: 6, child: stemWidget),
+                    const SizedBox(width: 20),
+                    Expanded(
+                      flex: 4,
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          const MonoLabel('Choose answer'),
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            Expanded(child: buildChoiceTile('A', height: 64)),
+                            const SizedBox(width: 10),
+                            Expanded(child: buildChoiceTile('B', height: 64)),
+                          ]),
+                          const SizedBox(height: 10),
+                          Row(children: [
+                            Expanded(child: buildChoiceTile('C', height: 64)),
+                            const SizedBox(width: 10),
+                            Expanded(child: buildChoiceTile('D', height: 64)),
+                          ]),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                stemWidget,
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+                  child: Row(children: [
+                    for (final letter in const ['A', 'B', 'C', 'D']) ...[
+                      Expanded(child: buildChoiceTile(letter)),
+                      if (letter != 'D') const SizedBox(width: 8),
+                    ],
+                  ]),
+                ),
+              ],
+            );
+          }),
         ],
       );
     } else {
@@ -860,51 +915,56 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
 
   Widget _conceptCard(BuildContext context, PPColors c, Map<String, dynamic> card) {
     final type = asStr(card['card_type']).replaceAll('_', ' ');
-    return Semantics(
-      button: true,
-      label: flipped ? 'Answer. Tap to see the question' : 'Question. Tap to flip',
-      child: GestureDetector(
-        onTap: () => setState(() => flipped = !flipped),
-        child: Container(
-          width: double.infinity,
-          constraints: const BoxConstraints(minHeight: 300, maxHeight: 540),
-          padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
-          decoration: BoxDecoration(
-            color: c.paper,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: c.line),
-            boxShadow: [
-              BoxShadow(color: c.surface2, offset: const Offset(0, 8), spreadRadius: -4),
-              BoxShadow(color: c.line, offset: const Offset(0, 8), spreadRadius: -5),
-            ],
-          ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            MonoLabel(
-              '${flipped ? 'Answer' : 'Question'} · ${shortSubject(asStr(card['subject_name']))}${asStr(card['topic']).isNotEmpty ? ' · ${asStr(card['topic'])}' : ''}',
+    return LayoutBuilder(builder: (context, cons) {
+      final availH = cons.maxHeight.isFinite ? cons.maxHeight : 540.0;
+      final minH = math.min(220.0, availH);
+      final maxH = math.max(minH, math.min(680.0, availH * 0.94));
+      return Semantics(
+        button: true,
+        label: flipped ? 'Answer. Tap to see the question' : 'Question. Tap to flip',
+        child: GestureDetector(
+          onTap: () => setState(() => flipped = !flipped),
+          child: Container(
+            width: double.infinity,
+            constraints: BoxConstraints(minHeight: minH, maxHeight: maxH),
+            padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
+            decoration: BoxDecoration(
+              color: c.paper,
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(color: c.line),
+              boxShadow: [
+                BoxShadow(color: c.surface2, offset: const Offset(0, 8), spreadRadius: -4),
+                BoxShadow(color: c.line, offset: const Offset(0, 8), spreadRadius: -5),
+              ],
             ),
-            if (type.isNotEmpty) Text(capitalize(type), style: PPType.body(context, size: 12, color: c.muted)),
-            const SizedBox(height: 10),
-            Expanded(
-              child: Center(
-                child: SingleChildScrollView(
-                  child: MathText(
-                    asStr(flipped ? card['back_text'] : card['front_text']),
-                    style: PPType.serif(context, size: flipped ? 18 : 22),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              MonoLabel(
+                '${flipped ? 'Answer' : 'Question'} · ${shortSubject(asStr(card['subject_name']))}${asStr(card['topic']).isNotEmpty ? ' · ${asStr(card['topic'])}' : ''}',
+              ),
+              if (type.isNotEmpty) Text(capitalize(type), style: PPType.body(context, size: 12, color: c.muted)),
+              const SizedBox(height: 10),
+              Expanded(
+                child: Center(
+                  child: SingleChildScrollView(
+                    child: MathText(
+                      asStr(flipped ? card['back_text'] : card['front_text']),
+                      style: PPType.serif(context, size: flipped ? 18 : 22),
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Center(
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                PPIcon('refresh', size: 15, color: c.muted),
-                const SizedBox(width: 6),
-                Text(flipped ? 'Tap to see the question' : 'Tap to flip', style: PPType.body(context, size: 13, color: c.muted)),
-              ]),
-            ),
-          ]),
+              const SizedBox(height: 8),
+              Center(
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  PPIcon('refresh', size: 15, color: c.muted),
+                  const SizedBox(width: 6),
+                  Text(flipped ? 'Tap to see the question' : 'Tap to flip', style: PPType.body(context, size: 13, color: c.muted)),
+                ]),
+              ),
+            ]),
+          ),
         ),
-      ),
-    );
+      );
+    });
   }
 }

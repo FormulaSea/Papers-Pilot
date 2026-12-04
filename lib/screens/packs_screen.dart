@@ -448,6 +448,8 @@ class _PacksScreenState extends State<PacksScreen> {
                   const SizedBox(height: 6),
                   Text(
                     i == 1 ? '2 · Review (${s.packItems.length})' : labels[i],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: PPType.body(
                       context,
                       size: 12,

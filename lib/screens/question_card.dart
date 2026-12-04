@@ -739,7 +739,7 @@ class _QuestionCardState extends State<QuestionCard> {
       if (!drawOnQuestion && spOpen) ...[
         const SizedBox(height: 8),
         Container(
-          height: spExpanded ? 520 : 300,
+          height: spExpanded ? (MediaQuery.sizeOf(context).height * 0.56).clamp(280.0, 520.0) : 300,
           decoration: BoxDecoration(
             color: c.paper,
             borderRadius: BorderRadius.circular(14),
@@ -806,69 +806,91 @@ class _QuestionCardState extends State<QuestionCard> {
   Widget _mcqOptions(BuildContext context, PPColors c) {
     final official = q.mcqAnswer;
     final answered = pick != null && (q.status == 'correct' || q.status == 'wrong');
+    final isWide = MediaQuery.sizeOf(context).width >= 700;
+
+    Widget buildOpt(String l) {
+      final isPick = pick == l;
+      final isRight = (answered || msOpen) && l == official;
+      final isWrong = answered && isPick && l != official;
+      final border = isRight ? c.ok : isWrong ? c.bad : isPick ? c.ink : c.line;
+      final bg = isRight
+          ? (c.dark ? const Color(0xFF143322) : c.okSoft)
+          : isWrong
+              ? (c.dark ? const Color(0xFF3B181A) : c.badSoft)
+              : c.paper;
+      final dotBg = isRight ? c.ok : isWrong ? c.bad : c.surface2;
+      final labelColor = isRight
+          ? (c.dark ? const Color(0xFFBBF7D0) : c.ok)
+          : (c.dark ? const Color(0xFFFECACA) : c.bad);
+      return Semantics(
+        button: true,
+        selected: isPick,
+        label: 'Answer $l',
+        child: Material(
+          color: bg,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border, width: 1.5)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: () => _pickMcq(l),
+            child: Container(
+              height: 54,
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Row(children: [
+                Container(
+                  width: 30,
+                  height: 30,
+                  decoration: BoxDecoration(color: dotBg, shape: BoxShape.circle),
+                  alignment: Alignment.center,
+                  child: Text(
+                    l,
+                    style: PPType.body(
+                      context,
+                      size: 14,
+                      weight: FontWeight.w700,
+                      color: isRight || isWrong ? (c.dark ? const Color(0xFF111110) : Colors.white) : c.ink,
+                      height: 1,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    isRight ? 'Correct answer' : (isWrong ? 'Your answer' : ''),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.body(context, size: 14, weight: FontWeight.w600, color: labelColor),
+                  ),
+                ),
+                if (isRight) PPIcon('check', size: 18, color: labelColor),
+                if (isWrong) PPIcon('close', size: 18, color: labelColor),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (isWide) {
+      return Column(children: [
+        Row(children: [
+          Expanded(child: buildOpt('A')),
+          const SizedBox(width: 10),
+          Expanded(child: buildOpt('B')),
+        ]),
+        const SizedBox(height: 10),
+        Row(children: [
+          Expanded(child: buildOpt('C')),
+          const SizedBox(width: 10),
+          Expanded(child: buildOpt('D')),
+        ]),
+      ]);
+    }
+
     return Column(children: [
       for (final l in const ['A', 'B', 'C', 'D'])
         Padding(
           padding: const EdgeInsets.only(bottom: 8),
-          child: Builder(builder: (context) {
-            final isPick = pick == l;
-            final isRight = (answered || msOpen) && l == official;
-            final isWrong = answered && isPick && l != official;
-            final border = isRight ? c.ok : isWrong ? c.bad : isPick ? c.ink : c.line;
-            final bg = isRight
-                ? (c.dark ? const Color(0xFF143322) : c.okSoft)
-                : isWrong
-                    ? (c.dark ? const Color(0xFF3B181A) : c.badSoft)
-                    : c.paper;
-            final dotBg = isRight ? c.ok : isWrong ? c.bad : c.surface2;
-            final labelColor = isRight
-                ? (c.dark ? const Color(0xFFBBF7D0) : c.ok)
-                : (c.dark ? const Color(0xFFFECACA) : c.bad);
-            return Semantics(
-              button: true,
-              selected: isPick,
-              label: 'Answer $l',
-              child: Material(
-                color: bg,
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border, width: 1.5)),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(16),
-                  onTap: () => _pickMcq(l),
-                  child: Container(
-                    height: 54,
-                    padding: const EdgeInsets.symmetric(horizontal: 12),
-                    child: Row(children: [
-                      Container(
-                        width: 30,
-                        height: 30,
-                        decoration: BoxDecoration(color: dotBg, shape: BoxShape.circle),
-                        alignment: Alignment.center,
-                        child: Text(
-                          l,
-                          style: PPType.body(
-                            context,
-                            size: 14,
-                            weight: FontWeight.w700,
-                            color: isRight || isWrong ? (c.dark ? const Color(0xFF111110) : Colors.white) : c.ink,
-                            height: 1,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 12),
-                      Expanded(
-                        child: Text(
-                          isRight ? 'Correct answer' : (isWrong ? 'Your answer' : ''),
-                          style: PPType.body(context, size: 14, weight: FontWeight.w600, color: labelColor),
-                        ),
-                      ),
-                      if (isRight) PPIcon('check', size: 18, color: labelColor),
-                      if (isWrong) PPIcon('close', size: 18, color: labelColor),
-                    ]),
-                  ),
-                ),
-              ),
-            );
-          }),
+          child: buildOpt(l),
         ),
     ]);
   }

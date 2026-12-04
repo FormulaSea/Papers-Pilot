@@ -289,35 +289,75 @@ class _TodayScreenState extends State<TodayScreen> {
         _announcement(context, c, ann.first),
       ],
       const SizedBox(height: 18),
-      _flight(context, c, nav),
-      const SizedBox(height: 18),
-      if (h == null && error == null) const LoadingView(),
-      if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
-      if (h != null) _boardingPass(context, c, nav),
-      const SizedBox(height: 18),
-      _quick(context, c, nav, s),
-      const SizedBox(height: 22),
-      SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
-      const SizedBox(height: 10),
-      if (h != null && cards.isEmpty)
-        Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
-      if (cards.isNotEmpty)
-        SizedBox(
-          height: 128,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            itemCount: cards.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 10),
-            itemBuilder: (context, i) => _subjectTile(context, c, nav, cards[i]),
+      if (MediaQuery.sizeOf(context).width >= 960)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            flex: 11,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _flight(context, c, nav),
+              const SizedBox(height: 18),
+              if (h == null && error == null) const LoadingView(),
+              if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
+              if (h != null) _boardingPass(context, c, nav),
+            ]),
           ),
-        ),
+          const SizedBox(width: 22),
+          Expanded(
+            flex: 9,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _quick(context, c, nav, s),
+              const SizedBox(height: 22),
+              SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
+              const SizedBox(height: 10),
+              if (h != null && cards.isEmpty)
+                Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
+              if (cards.isNotEmpty)
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [for (final card in cards) _subjectTile(context, c, nav, card)],
+                ),
+            ]),
+          ),
+        ])
+      else ...[
+        _flight(context, c, nav),
+        const SizedBox(height: 18),
+        if (h == null && error == null) const LoadingView(),
+        if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
+        if (h != null) _boardingPass(context, c, nav),
+        const SizedBox(height: 18),
+        _quick(context, c, nav, s),
+        const SizedBox(height: 22),
+        SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
+        const SizedBox(height: 10),
+        if (h != null && cards.isEmpty)
+          Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
+        if (cards.isNotEmpty)
+          (MediaQuery.sizeOf(context).width >= 700
+              ? Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [for (final card in cards) _subjectTile(context, c, nav, card)],
+                )
+              : SizedBox(
+                  height: 128,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    clipBehavior: Clip.none,
+                    itemCount: cards.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 10),
+                    itemBuilder: (context, i) => _subjectTile(context, c, nav, cards[i]),
+                  ),
+                )),
+      ],
     ];
-    final wide = MediaQuery.of(context).size.width >= 700;
+    final screenW = MediaQuery.of(context).size.width;
+    final wide = screenW >= 700;
     return PageBody(
-      maxWidth: 640,
+      maxWidth: screenW >= 960 ? 960 : 680,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 40 : 20, wide ? 32 : 18, wide ? 40 : 20, 32),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
       children: children,
     );
   }

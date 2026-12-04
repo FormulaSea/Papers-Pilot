@@ -362,80 +362,85 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final hp = wide ? 40.0 : 20.0;
     final chips = _activeChips();
 
-    final header = Padding(
-      padding: EdgeInsets.fromLTRB(hp, 14, hp, 4),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _search,
-              textInputAction: TextInputAction.search,
-              decoration: ppInput(context, hint: 'Search questions', prefix: Padding(
-                padding: const EdgeInsets.all(12),
-                child: PPIcon('search', size: 18, color: c.muted),
-              )).copyWith(
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
-                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.ink, width: 1.4)),
+    final header = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 840),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(hp, 14, hp, 4),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  decoration: ppInput(context, hint: 'Search questions', prefix: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: PPIcon('search', size: 18, color: c.muted),
+                  )).copyWith(
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.ink, width: 1.4)),
+                  ),
+                  onChanged: (v) {
+                    _searchTimer?.cancel();
+                    _searchTimer = Timer(const Duration(milliseconds: 450), () {
+                      f.search = v.trim();
+                      _load();
+                    });
+                  },
+                ),
               ),
-              onChanged: (v) {
-                _searchTimer?.cancel();
-                _searchTimer = Timer(const Duration(milliseconds: 450), () {
-                  f.search = v.trim();
-                  _load();
-                });
-              },
-            ),
-          ),
-          const SizedBox(width: 10),
-          PPIconButton('filter',
-              tooltip: f.count > 0 ? 'Filters, ${f.count} on' : 'Filters',
-              size: 48,
-              onPressed: _openFilters,
-              badge: f.count > 0 ? CountBadge('${f.count}') : null),
-        ]),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 34,
-          child: Row(children: [
-            Expanded(
-              child: chips.isEmpty
-                  ? Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(f.myOnly ? 'My subjects' : 'All IB', style: PPType.body(context, size: 13, color: c.muted)),
-                    )
-                  : ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: chips.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 6),
-                      itemBuilder: (context, i) => Semantics(
-                        button: true,
-                        label: 'Remove filter ${chips[i].$1}',
-                        excludeSemantics: true,
-                        child: Material(
-                          color: c.surface2,
-                          shape: const StadiumBorder(),
-                          child: InkWell(
-                            customBorder: const StadiumBorder(),
-                            onTap: chips[i].$2,
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Text(chips[i].$1, style: PPType.body(context, size: 13, weight: FontWeight.w500, height: 1)),
-                                const SizedBox(width: 4),
-                                PPIcon('close', size: 14, color: c.ink),
-                              ]),
+              const SizedBox(width: 10),
+              PPIconButton('filter',
+                  tooltip: f.count > 0 ? 'Filters, ${f.count} on' : 'Filters',
+                  size: 48,
+                  onPressed: _openFilters,
+                  badge: f.count > 0 ? CountBadge('${f.count}') : null),
+            ]),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 34,
+              child: Row(children: [
+                Expanded(
+                  child: chips.isEmpty
+                      ? Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(f.myOnly ? 'My subjects' : 'All IB', style: PPType.body(context, size: 13, color: c.muted)),
+                        )
+                      : ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: chips.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                          itemBuilder: (context, i) => Semantics(
+                            button: true,
+                            label: 'Remove filter ${chips[i].$1}',
+                            excludeSemantics: true,
+                            child: Material(
+                              color: c.surface2,
+                              shape: const StadiumBorder(),
+                              child: InkWell(
+                                customBorder: const StadiumBorder(),
+                                onTap: chips[i].$2,
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                    Text(chips[i].$1, style: PPType.body(context, size: 13, weight: FontWeight.w500, height: 1)),
+                                    const SizedBox(width: 4),
+                                    PPIcon('close', size: 14, color: c.ink),
+                                  ]),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                ),
+                const SizedBox(width: 8),
+                Text(loading ? 'Loading…' : '$total found', style: PPType.body(context, size: 13, color: c.muted)),
+              ]),
             ),
-            const SizedBox(width: 8),
-            Text(loading ? 'Loading…' : '$total found', style: PPType.body(context, size: 13, color: c.muted)),
           ]),
         ),
-      ]),
+      ),
     );
 
     Widget body;

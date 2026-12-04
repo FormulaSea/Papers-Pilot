@@ -679,14 +679,26 @@ class SheetHandle extends StatelessWidget {
 class ActionBar extends StatelessWidget {
   final List<Widget> children;
   final bool border;
-  const ActionBar({super.key, required this.children, this.border = false});
+  final double? maxWidth;
+  const ActionBar({super.key, required this.children, this.border = false, this.maxWidth = 860});
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
+    final row = Row(children: children);
     return Container(
       decoration: BoxDecoration(color: c.bg, border: border ? Border(top: BorderSide(color: c.line)) : null),
       padding: const EdgeInsets.fromLTRB(16, 10, 16, 10),
-      child: SafeArea(top: false, child: Row(children: children)),
+      child: SafeArea(
+        top: false,
+        child: maxWidth == null
+            ? row
+            : Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: maxWidth!),
+                  child: row,
+                ),
+              ),
+      ),
     );
   }
 }

@@ -105,14 +105,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           backgroundColor: c.bg,
           surfaceTintColor: Colors.transparent,
           title: Text('Change password', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            TextField(controller: cur, obscureText: true, decoration: ppInput(ctx, label: 'Current password')),
-            const SizedBox(height: 10),
-            TextField(controller: nw, obscureText: true, decoration: ppInput(ctx, label: 'New password', hint: 'At least 8 characters')),
-            const SizedBox(height: 10),
-            TextField(controller: conf, obscureText: true, decoration: ppInput(ctx, label: 'Confirm new password')),
-            if (err != null) ...[const SizedBox(height: 8), Text(err!, style: PPType.body(ctx, size: 13, color: c.bad))],
-          ]),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextField(controller: cur, obscureText: true, decoration: ppInput(ctx, label: 'Current password')),
+              const SizedBox(height: 10),
+              TextField(controller: nw, obscureText: true, decoration: ppInput(ctx, label: 'New password', hint: 'At least 8 characters')),
+              const SizedBox(height: 10),
+              TextField(controller: conf, obscureText: true, decoration: ppInput(ctx, label: 'Confirm new password')),
+              if (err != null) ...[const SizedBox(height: 8), Text(err!, style: PPType.body(ctx, size: 13, color: c.bad))],
+            ]),
+          ),
           actions: [
             PPButton('Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx)),
             PPButton('Change', kind: BtnKind.primary, busy: busy, onPressed: () async {
@@ -234,12 +236,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
-            child: Row(children: [
-              IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-              Text('Settings', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
-            ]),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 600),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
+                child: Row(children: [
+                  IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+                  Text('Settings', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                ]),
+              ),
+            ),
           ),
           Expanded(
             child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 40), children: [

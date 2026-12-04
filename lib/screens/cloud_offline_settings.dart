@@ -59,17 +59,26 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
         return Scaffold(
           body: SafeArea(
             child: Column(children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
-                child: Row(children: [
-                  IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-                  Text('Cloud & Offline Vault', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
-                ]),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
+                    child: Row(children: [
+                      IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+                      Text('Cloud & Offline Vault', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
               ),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-                  children: [
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+                      children: [
                     // 1. PaperPilot Cloud Advantage Card (Recommended Primary Experience)
                     Container(
                       padding: const EdgeInsets.all(16),
@@ -302,6 +311,8 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                     ),
                   ],
                 ),
+                  ),
+                ),
               ),
             ]),
           ),
@@ -391,17 +402,26 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
         return Scaffold(
           body: SafeArea(
             child: Column(children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
-                child: Row(children: [
-                  IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-                  Text('Notifications & Coach', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
-                ]),
+              Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 680),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
+                    child: Row(children: [
+                      IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+                      Text('Notifications & Coach', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
               ),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
-                  children: [
+                child: Align(
+                  alignment: Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: ListView(
+                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+                      children: [
                     // Master toggle
                     Container(
                       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -585,6 +605,8 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                       ),
                     ),
                   ],
+                ),
+                  ),
                 ),
               ),
             ]),

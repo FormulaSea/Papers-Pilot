@@ -48,7 +48,9 @@ class _AppShellState extends State<AppShell> {
       value: nav,
       child: Consumer2<AppState, NavController>(builder: (context, s, n, _) {
         final c = PPColors.of(context);
-        final wide = MediaQuery.of(context).size.width >= 720;
+        final size = MediaQuery.of(context).size;
+        final wide = size.width >= 700;
+        final railWidth = size.width >= 1024 ? 96.0 : 84.0;
         final body = Column(children: [
           if (s.maintenance.isNotEmpty && !s.maintenanceDismissed)
             Container(
@@ -169,16 +171,18 @@ class _AppShellState extends State<AppShell> {
           return Scaffold(
             body: Row(children: [
               Container(
-                width: 88,
+                width: railWidth,
                 decoration: BoxDecoration(border: Border(right: BorderSide(color: c.line))),
                 child: SafeArea(
                   right: false,
-                  child: Column(children: [
-                    const SizedBox(height: 18),
-                    BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
-                    const SizedBox(height: 24),
-                    for (var i = 0; i < 4; i++) Padding(padding: const EdgeInsets.only(bottom: 10), child: item(i)),
-                  ]),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Column(children: [
+                      BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                      const SizedBox(height: 24),
+                      for (var i = 0; i < 4; i++) Padding(padding: const EdgeInsets.only(bottom: 10), child: item(i)),
+                    ]),
+                  ),
                 ),
               ),
               Expanded(child: SafeArea(left: false, child: body)),

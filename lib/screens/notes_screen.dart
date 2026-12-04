@@ -187,9 +187,9 @@ class _NotesScreenState extends State<NotesScreen> {
     final wide = MediaQuery.of(context).size.width >= 700;
 
     return PageBody(
-      maxWidth: 640,
+      maxWidth: 780,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 40 : 20, wide ? 28 : 18, wide ? 40 : 20, 32),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
       children: [
         const PageTitle('Notes'),
         const SizedBox(height: 14),
@@ -203,26 +203,39 @@ class _NotesScreenState extends State<NotesScreen> {
         ),
         const SizedBox(height: 12),
         if (activeSubs.isNotEmpty)
-          SizedBox(
-            height: 38,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                if (mine.isNotEmpty) ...[
-                  PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
-                  const SizedBox(width: 8),
-                ],
-                for (final sj in activeSubs) ...[
-                  PPChip(shortSubject(sj), selected: sj == subject, onTap: () => setState(() => subject = sj)),
-                  const SizedBox(width: 8),
-                ],
-                for (final lv in const ['HL', 'SL']) ...[
-                  PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
-                  const SizedBox(width: 8),
-                ],
-              ],
-            ),
-          ),
+          wide
+              ? Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (mine.isNotEmpty)
+                      PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
+                    for (final sj in activeSubs)
+                      PPChip(shortSubject(sj), selected: sj == subject, onTap: () => setState(() => subject = sj)),
+                    for (final lv in const ['HL', 'SL'])
+                      PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
+                  ],
+                )
+              : SizedBox(
+                  height: 38,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      if (mine.isNotEmpty) ...[
+                        PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
+                        const SizedBox(width: 8),
+                      ],
+                      for (final sj in activeSubs) ...[
+                        PPChip(shortSubject(sj), selected: sj == subject, onTap: () => setState(() => subject = sj)),
+                        const SizedBox(width: 8),
+                      ],
+                      for (final lv in const ['HL', 'SL']) ...[
+                        PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
+                        const SizedBox(width: 8),
+                      ],
+                    ],
+                  ),
+                ),
         const SizedBox(height: 16),
         if (last.isNotEmpty && search.isEmpty) ...[
           _continueCard(context, c, last),

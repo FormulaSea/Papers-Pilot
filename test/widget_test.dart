@@ -9,7 +9,11 @@ import 'package:paperpilot/core/models.dart';
 import 'package:paperpilot/core/notification_service.dart';
 import 'package:paperpilot/core/offline_store.dart';
 import 'package:paperpilot/core/pack_pdf_engine.dart';
+import 'package:paperpilot/core/updater.dart';
+import 'package:paperpilot/screens/cloud_offline_settings.dart';
 import 'package:paperpilot/screens/login_screen.dart';
+import 'package:paperpilot/screens/question_card.dart';
+import 'package:paperpilot/screens/shell.dart';
 import 'package:paperpilot/state/app_state.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
@@ -241,5 +245,100 @@ void main() {
     );
     expect(idx2, isNot(idx1));
     expect(second.$1.contains('Mustafa'), isTrue);
+  });
+
+  testWidgets('Tablet landscape (1280x800) & portrait (800x1280) render rail, vault, notifications & 2x2 MCQ cleanly', (tester) async {
+    final state = AppState()
+      ..auth = AuthStatus.signedIn
+      ..user = User.fromJson({
+        'id': 1,
+        'username': 'tablet_student',
+        'display_name': 'Ada Lovelace',
+        'my_subjects': [
+          {'subject': 'Physics', 'level': 'HL'},
+          {'subject': 'Chemistry', 'level': 'HL'},
+        ],
+      });
+
+    // 1) Landscape Tablet (1280x800) — AppShell uses left rail without bottom nav overflow
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    addTearDown(() => tester.binding.setSurfaceSize(null));
+    await tester.pumpWidget(
+      MultiProvider(
+        providers: [
+          ChangeNotifierProvider.value(value: state),
+          ChangeNotifierProvider.value(value: Updater()),
+        ],
+        child: MaterialApp(
+          theme: buildTheme(PPTheme.light, accentFor(PPTheme.light, 'clay')),
+          home: const AppShell(),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Today'), findsOneWidget);
+    expect(find.text('Practice'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 2) Compact split-screen tablet (700x500) — scrollable rail does not overflow
+    await tester.binding.setSurfaceSize(const Size(700, 500));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    // 3) Cloud & Offline Vault + Notifications on 1280x800 landscape
+    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(
+          theme: buildTheme(PPTheme.light, accentFor(PPTheme.light, 'clay')),
+          home: const OfflineVaultPage(),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Cloud & Offline Vault'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(
+          theme: buildTheme(PPTheme.light, accentFor(PPTheme.light, 'clay')),
+          home: const NotificationsSettingsPage(),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('Notifications & Coach'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+
+    // 4) QuestionCard MCQ renders 2x2 grid cleanly on 800x1280 portrait tablet
+    await tester.binding.setSurfaceSize(const Size(800, 1280));
+    final mcq = Question({
+      'db_id': 77,
+      'subject_name': 'Physics',
+      'topic': 'Mechanics',
+      'level': 'HL',
+      'paper': 'Paper 1A',
+      'year': 2025,
+      'marks': 1,
+      'is_mcq': true,
+      'mcq_answer': 'B',
+      'question_text': 'What is the SI unit of impulse?',
+    });
+    await tester.pumpWidget(
+      ChangeNotifierProvider.value(
+        value: state,
+        child: MaterialApp(
+          theme: buildTheme(PPTheme.light, accentFor(PPTheme.light, 'clay')),
+          home: Scaffold(body: QuestionCard(q: mcq)),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('A'), findsOneWidget);
+    expect(find.text('D'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

@@ -218,12 +218,14 @@ class _NetImageState extends State<NetImage> {
       return SvgPicture.string(_svgText!, fit: BoxFit.contain);
     }
     if (_bytes != null) {
+      final sz = MediaQuery.sizeOf(context);
       final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
-      final cw = fullRes ? null : (MediaQuery.sizeOf(context).width * dpr * 1.15).round().clamp(720, 2200);
-      return Image.memory(
+      final isTablet = sz.width >= 680;
+      final cw = fullRes ? null : (sz.width * dpr * 1.15).round().clamp(720, 2200);
+      final image = Image.memory(
         _bytes!,
-        width: fullRes ? null : double.infinity,
-        fit: fullRes ? BoxFit.contain : BoxFit.fitWidth,
+        width: (fullRes || isTablet) ? null : double.infinity,
+        fit: (fullRes || isTablet) ? BoxFit.contain : BoxFit.fitWidth,
         cacheWidth: cw,
         filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
@@ -232,6 +234,14 @@ class _NetImageState extends State<NetImage> {
           child: Text('Image could not decode', style: TextStyle(fontFamily: 'Inter', color: c.muted)),
         ),
       );
+      if (!fullRes && isTablet) {
+        final maxH = (sz.height * 0.54).clamp(260.0, 560.0);
+        return ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: maxH),
+          child: Center(child: image),
+        );
+      }
+      return image;
     }
     if (_loading) {
       return const SizedBox(

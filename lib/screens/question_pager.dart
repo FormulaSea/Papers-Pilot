@@ -165,55 +165,62 @@ class QuestionPagerState extends State<QuestionPager> {
     final title = widget.title.isNotEmpty ? widget.title : (q.topic.isNotEmpty ? q.topic : q.subject);
 
     return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-        child: Row(children: [
-          if (widget.onClose != null)
-            IconButton(tooltip: 'Back', onPressed: widget.onClose, icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-          if (widget.onClose == null) const SizedBox(width: 12),
-          Expanded(
-            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2)),
-          ),
-          // Tap to cycle timer: Off -> Stopwatch -> Exam Countdown
-          GestureDetector(
-            onTap: () => setState(() => _timerMode = (_timerMode + 1) % 3),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              margin: const EdgeInsets.only(right: 4),
-              decoration: BoxDecoration(
-                color: _timerMode == 0 ? Colors.transparent : (_timerMode == 2 && _elapsedSec > _budgetSec ? c.badSoft : c.surface2),
-                borderRadius: BorderRadius.circular(8),
-                border: Border.all(color: _timerMode == 0 ? c.line : Colors.transparent),
-              ),
-              child: Text(
-                _timerMode == 0
-                    ? 'Timer'
-                    : (_timerMode == 1 ? _fmtSec(_elapsedSec) : _fmtSec(_budgetSec - _elapsedSec)),
-                style: PPType.mono(
-                  context,
-                  size: 11,
-                  color: _timerMode == 2 && _elapsedSec > _budgetSec ? c.bad : (_timerMode == 0 ? c.muted : c.ink),
-                  weight: FontWeight.w600,
+      Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 800),
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+              child: Row(children: [
+                if (widget.onClose != null)
+                  IconButton(tooltip: 'Back', onPressed: widget.onClose, icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+                if (widget.onClose == null) const SizedBox(width: 12),
+                Expanded(
+                  child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2)),
                 ),
-              ),
+                // Tap to cycle timer: Off -> Stopwatch -> Exam Countdown
+                GestureDetector(
+                  onTap: () => setState(() => _timerMode = (_timerMode + 1) % 3),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    margin: const EdgeInsets.only(right: 4),
+                    decoration: BoxDecoration(
+                      color: _timerMode == 0 ? Colors.transparent : (_timerMode == 2 && _elapsedSec > _budgetSec ? c.badSoft : c.surface2),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: _timerMode == 0 ? c.line : Colors.transparent),
+                    ),
+                    child: Text(
+                      _timerMode == 0
+                          ? 'Timer'
+                          : (_timerMode == 1 ? _fmtSec(_elapsedSec) : _fmtSec(_budgetSec - _elapsedSec)),
+                      style: PPType.mono(
+                        context,
+                        size: 11,
+                        color: _timerMode == 2 && _elapsedSec > _budgetSec ? c.bad : (_timerMode == 0 ? c.muted : c.ink),
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Previous question',
+                  onPressed: index > 0 ? () => go(-1) : null,
+                  icon: PPIcon('chev-left', size: 20, color: index > 0 ? c.ink : c.line2),
+                ),
+                Text('${index + 1} / $_total', style: PPType.mono(context, size: 12, color: c.ink)),
+                IconButton(
+                  tooltip: 'Next question',
+                  onPressed: _loading ? null : () => go(1),
+                  icon: _loading
+                      ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
+                      : PPIcon('chev-right', size: 20, color: c.ink),
+                ),
+              ]),
             ),
-          ),
-          IconButton(
-            tooltip: 'Previous question',
-            onPressed: index > 0 ? () => go(-1) : null,
-            icon: PPIcon('chev-left', size: 20, color: index > 0 ? c.ink : c.line2),
-          ),
-          Text('${index + 1} / $_total', style: PPType.mono(context, size: 12, color: c.ink)),
-          IconButton(
-            tooltip: 'Next question',
-            onPressed: _loading ? null : () => go(1),
-            icon: _loading
-                ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
-                : PPIcon('chev-right', size: 20, color: c.ink),
-          ),
-        ]),
+            Padding(padding: const EdgeInsets.fromLTRB(20, 2, 20, 0), child: _Progress(count: _total, index: index)),
+          ]),
+        ),
       ),
-      Padding(padding: const EdgeInsets.fromLTRB(20, 2, 20, 0), child: _Progress(count: _total, index: index)),
       Expanded(
         child: QuestionCard(
           key: ValueKey('pq${q.id}'),

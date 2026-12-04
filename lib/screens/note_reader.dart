@@ -42,7 +42,7 @@ class _PageInfo {
 
 class _NoteReaderState extends State<NoteReader> {
   static const int _kMaxCachedPages = 6;
-  static const double _kMinZoom = 1.0;
+  static const double _kMinZoom = 0.65;
   static const double _kMaxZoom = 3.5;
 
   late Note note = widget.note;
@@ -86,6 +86,7 @@ class _NoteReaderState extends State<NoteReader> {
   final ScrollController _hScroll = ScrollController();
   double _pageW = 0;
   double _basePageW = 0;
+  double _viewportW = 0;
   int currentPage = 1;
 
   @override
@@ -132,7 +133,8 @@ class _NoteReaderState extends State<NoteReader> {
     final ratio = next / zoom;
     final prevV = _scroll.hasClients ? _scroll.offset : 0.0;
     final prevH = _hScroll.hasClients ? _hScroll.offset : 0.0;
-    final fx = focalViewport?.dx ?? (_basePageW * 0.5);
+    final contentPadLeft = _viewportW > _pageW ? (_viewportW - _pageW) * 0.5 : 0.0;
+    final fx = ((focalViewport?.dx ?? (_viewportW > 0 ? _viewportW * 0.5 : _basePageW * 0.5)) - contentPadLeft).clamp(0.0, math.max(1.0, _pageW));
     final fy = focalViewport?.dy ?? 200.0;
 
     setState(() => zoom = next);
@@ -185,19 +187,19 @@ class _NoteReaderState extends State<NoteReader> {
       final deltaMid = mid - _pinchLastMid;
       _pinchLastMid = mid;
 
-      // Apply smooth focal pinch zoom
+      // Apply smooth focal pinch zoom OR 2-finger pan cleanly without fighting on the same frame
       final targetZoom = (_pinchStartZoom * (dist / _pinchStartDist)).clamp(_kMinZoom, _kMaxZoom).toDouble();
       if ((targetZoom - zoom).abs() >= 0.015) {
         _setZoom(targetZoom, focalViewport: mid);
-      }
-      // Apply smooth 2-finger pan (scrolls both X & Y cleanly even while Annotating!)
-      if (_scroll.hasClients && deltaMid.dy.abs() > 0.2) {
-        final nextY = (_scroll.offset - deltaMid.dy).clamp(0.0, _scroll.position.maxScrollExtent);
-        _scroll.jumpTo(nextY);
-      }
-      if (_hScroll.hasClients && deltaMid.dx.abs() > 0.2) {
-        final nextX = (_hScroll.offset - deltaMid.dx).clamp(0.0, _hScroll.position.maxScrollExtent);
-        _hScroll.jumpTo(nextX);
+      } else {
+        if (_scroll.hasClients && deltaMid.dy.abs() > 0.2) {
+          final nextY = (_scroll.offset - deltaMid.dy).clamp(0.0, _scroll.position.maxScrollExtent);
+          _scroll.jumpTo(nextY);
+        }
+        if (_hScroll.hasClients && deltaMid.dx.abs() > 0.2) {
+          final nextX = (_hScroll.offset - deltaMid.dx).clamp(0.0, _hScroll.position.maxScrollExtent);
+          _hScroll.jumpTo(nextX);
+        }
       }
     }
   }
@@ -431,8 +433,8 @@ class _NoteReaderState extends State<NoteReader> {
       try {
         final page = await _pdf!.getPage(p.number);
         try {
-          final desiredPx = (targetWidth * dpr.clamp(1.25, 2.25)).clamp(600.0, 2600.0);
-          final scale = (desiredPx / p.width).clamp(1.0, 3.2).toDouble();
+          final desiredPx = (targetWidth * dpr.clamp(1.25, 2.25)).clamp(600.0, 3400.0);
+          final scale = (desiredPx / p.width).clamp(1.0, 3.8).toDouble();
           final img = await page.render(
             width: p.width * scale,
             height: p.height * scale,
@@ -552,35 +554,37 @@ class _NoteReaderState extends State<NoteReader> {
           final c = PPColors.of(ctx);
           return Padding(
             padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
-                Expanded(child: Text('Margin note', style: PPType.display(ctx, size: 22))),
-                if (_pages.isNotEmpty) MonoLabel('Page $currentPage'),
-              ]),
-              const SizedBox(height: 12),
-              TextField(controller: quoteCtl, decoration: ppInput(ctx, label: 'Words from the note (optional)')),
-              const SizedBox(height: 10),
-              TextField(controller: commentCtl, autofocus: true, minLines: 2, maxLines: 5, decoration: ppInput(ctx, label: 'Your note')),
-              const SizedBox(height: 12),
-              Row(children: [
-                for (final col in const ['amber', 'blue', 'rose', 'green'])
-                  GestureDetector(
-                    onTap: () => setSt(() => color = col),
-                    child: Container(
-                      width: 28,
-                      height: 28,
-                      margin: const EdgeInsets.only(right: 10),
-                      decoration: BoxDecoration(
-                        color: _noteColor(col),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: color == col ? c.ink : c.line2, width: color == col ? 2.5 : 1),
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  Expanded(child: Text('Margin note', style: PPType.display(ctx, size: 22))),
+                  if (_pages.isNotEmpty) MonoLabel('Page $currentPage'),
+                ]),
+                const SizedBox(height: 12),
+                TextField(controller: quoteCtl, decoration: ppInput(ctx, label: 'Words from the note (optional)')),
+                const SizedBox(height: 10),
+                TextField(controller: commentCtl, autofocus: true, minLines: 2, maxLines: 5, decoration: ppInput(ctx, label: 'Your note')),
+                const SizedBox(height: 12),
+                Row(children: [
+                  for (final col in const ['amber', 'blue', 'rose', 'green'])
+                    GestureDetector(
+                      onTap: () => setSt(() => color = col),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        margin: const EdgeInsets.only(right: 10),
+                        decoration: BoxDecoration(
+                          color: _noteColor(col),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: color == col ? c.ink : c.line2, width: color == col ? 2.5 : 1),
+                        ),
                       ),
                     ),
-                  ),
-                const Spacer(),
-                PPButton('Save', kind: BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
+                  const Spacer(),
+                  PPButton('Save', kind: BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
+                ]),
               ]),
-            ]),
+            ),
           );
         }),
       );
@@ -939,7 +943,10 @@ class _NoteReaderState extends State<NoteReader> {
       content = LayoutBuilder(builder: (context, cons) {
         final hPad = wide ? 24.0 : 4.0;
         final avail = cons.maxWidth - hPad * 2;
-        _basePageW = wide ? avail.clamp(320.0, 940.0).toDouble() : avail;
+        _viewportW = cons.maxWidth;
+        final isLandscapeTablet = wide && cons.maxWidth > cons.maxHeight;
+        final heightFitW = isLandscapeTablet ? (cons.maxHeight * 0.78).clamp(460.0, 860.0) : 940.0;
+        _basePageW = wide ? avail.clamp(320.0, heightFitW).toDouble() : avail;
         final pageW = _basePageW * zoom;
         _pageW = pageW;
 
