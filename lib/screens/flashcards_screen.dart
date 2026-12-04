@@ -49,20 +49,30 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
 
   // Concept deck
   List<Map<String, dynamic>> concepts = [];
+  List<Map<String, dynamic>> deckSources = [];
+  String noteKey = '';
   int cIndex = 0;
   bool flipped = false;
   bool cDone = false;
   bool dueOnly = true;
   bool generating = false;
+  bool bookmarkedOnly = false;
 
   Future<void> _loadMcq({int? toPage}) async {
     final s = context.read<AppState>();
     if (toPage != null) page = toPage;
-    final q = <String, String>{'page': '$page', 'page_size': '1', 'seed': '$seed', 'sort': sort};
+    final q = <String, String>{
+      'page': '$page',
+      'page_size': '1',
+      'seed': '$seed',
+      'sort': sort,
+      if (subjects.isNotEmpty) 'include_facets': '0',
+    };
     if (subject.isNotEmpty) q['subject'] = subject;
     if (subject.isEmpty && (s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
     if (status.isNotEmpty) q['status'] = status;
     if (level.isNotEmpty) q['level'] = level;
+    if (bookmarkedOnly) q['bookmarked'] = 'true';
     final cacheKey = 'p1fc:${q.entries.map((e) => '${e.key}=${e.value}').join('&')}';
 
     setState(() {
@@ -154,6 +164,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     if (dueOnly) q['due_only'] = 'true';
     if (subject.isNotEmpty) q['subject'] = subject;
     if (subject.isEmpty && (s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
+    if (level.isNotEmpty) q['level'] = level;
+    if (noteKey.isNotEmpty) q['note_key'] = noteKey;
     final cacheKey = 'concepts:${q.entries.map((e) => '${e.key}=${e.value}').join('&')}';
 
     setState(() {
@@ -167,6 +179,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       if (!mounted) return;
       setState(() {
         concepts = asList(r['cards']).map(asMap).toList();
+        if (r['deck_sources'] != null) deckSources = asList(r['deck_sources']).map(asMap).toList();
         cIndex = 0;
         flipped = false;
         cDone = false;
@@ -324,6 +337,11 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 }),
                 const SizedBox(width: 6),
               ],
+              PPChip('Saved', selected: bookmarkedOnly, onTap: () {
+                setState(() => bookmarkedOnly = !bookmarkedOnly);
+                _loadMcq(toPage: 1);
+              }),
+              const SizedBox(width: 6),
               PPChip(sort == 'weakest' ? 'Weakest' : (sort == 'random' ? 'Random' : 'Newest'), selected: sort != 'year_desc', onTap: () {
                 setState(() {
                   sort = sort == 'year_desc' ? 'weakest' : (sort == 'weakest' ? 'random' : 'year_desc');
@@ -349,6 +367,21 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 _loadConcepts();
               }),
               const SizedBox(width: 6),
+              for (final lv in const [('HL', 'HL'), ('SL', 'SL')]) ...[
+                PPChip(lv.$2, selected: level == lv.$1, onTap: () {
+                  setState(() => level = level == lv.$1 ? '' : lv.$1);
+                  _loadConcepts();
+                }),
+                const SizedBox(width: 6),
+              ],
+              if (deckSources.isNotEmpty) ...[
+                PPChip(
+                  noteKey.isEmpty ? 'All decks' : '1 deck',
+                  selected: noteKey.isNotEmpty,
+                  onTap: () => _pickDeckSource(context),
+                ),
+                const SizedBox(width: 6),
+              ],
               PPChip(generating ? 'Generating…' : 'Generate', icon: 'sparkle', onTap: generating ? null : _generateConcepts),
             ],
           ]),
@@ -427,6 +460,50 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             ]);
     }
     return Column(children: [top, Expanded(child: body)]);
+  }
+
+  void _pickDeckSource(BuildContext context) {
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.55,
+        builder: (ctx, scroll) {
+          final c = PPColors.of(ctx);
+          return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 28), children: [
+            Text('Note decks', style: PPType.display(ctx, size: 22)),
+            const SizedBox(height: 10),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('All decks', style: PPType.body(ctx, size: 15, weight: noteKey.isEmpty ? FontWeight.w600 : FontWeight.w400)),
+              trailing: noteKey.isEmpty ? PPIcon('check', size: 18, color: c.accent) : null,
+              onTap: () {
+                Navigator.pop(ctx);
+                setState(() => noteKey = '');
+                _loadConcepts();
+              },
+            ),
+            for (final ds in deckSources)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(asStr(ds['title'], asStr(ds['topic'])), maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(ctx, size: 15)),
+                subtitle: Text(
+                  '${shortSubject(asStr(ds['subject_name']))} · ${asInt(ds['card_count'])} cards',
+                  style: PPType.body(ctx, size: 12, color: c.muted),
+                ),
+                trailing: noteKey == asStr(ds['note_key']) ? PPIcon('check', size: 18, color: c.accent) : null,
+                onTap: () {
+                  Navigator.pop(ctx);
+                  setState(() => noteKey = asStr(ds['note_key']));
+                  _loadConcepts();
+                },
+              ),
+          ]);
+        },
+      ),
+    );
   }
 
   /// Dedicated Paper 1 MCQ Flashcard with consistent front/back scale and 4-tile A/B/C/D answer matrix.

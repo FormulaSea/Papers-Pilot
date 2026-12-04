@@ -53,6 +53,8 @@ class AppState extends ChangeNotifier {
 
   /// The note the student read last: {id, title, subject, page, pages}.
   Map<String, dynamic> lastNote = {};
+  Timer? _lastNoteSyncTimer;
+  Timer? _packDraftSyncTimer;
 
   /// Fast local-only initialization (never blocks `runApp()` on network I/O).
   Future<void> init() async {
@@ -139,10 +141,26 @@ class AppState extends ChangeNotifier {
       theme = ppThemeFromName(serverTheme);
       _prefs?.setString('ib_studio_theme', theme.name);
     }
-    final serverAccent = asStr(u.uiPrefs['accent']);
-    if (serverAccent.isNotEmpty) {
-      _accentIds[theme] = serverAccent;
-      _prefs?.setString('pp_accent_${theme.name}', serverAccent);
+    final rawAccent = u.uiPrefs['accent'];
+    if (rawAccent is Map) {
+      for (final t in PPTheme.values) {
+        final col = asStr(rawAccent[t.name]);
+        if (col.isNotEmpty) {
+          _accentIds[t] = col;
+          _prefs?.setString('pp_accent_${t.name}', col);
+        }
+      }
+    } else if (rawAccent is String && rawAccent.isNotEmpty) {
+      _accentIds[theme] = rawAccent;
+      _prefs?.setString('pp_accent_${theme.name}', rawAccent);
+    }
+    final rawLast = u.uiPrefs['last_note'];
+    if (rawLast is Map && lastNote.isEmpty) {
+      final ln = asMap(rawLast);
+      if (asInt(ln['id']) > 0) {
+        lastNote = ln;
+        _prefs?.setString('pp_last_note', jsonEncode(ln));
+      }
     }
   }
 
@@ -164,7 +182,10 @@ class AppState extends ChangeNotifier {
 
   void _syncUiPrefs() {
     if (auth != AuthStatus.signedIn) return;
-    final payload = {'theme': theme.name, 'accent': accent.id};
+    final accMap = <String, String>{
+      for (final t in PPTheme.values) t.name: accentFor(t, _accentIds[t]).id,
+    };
+    final payload = {'theme': theme.name, 'accent': accMap};
     if (user != null) {
       user = user!.copyWith(uiPrefs: {...user!.uiPrefs, ...payload});
       _cacheUser(user);
@@ -206,6 +227,20 @@ class AppState extends ChangeNotifier {
     lastNote = note;
     _prefs?.setString('pp_last_note', jsonEncode(note));
     notifyListeners();
+    if (auth == AuthStatus.signedIn && asInt(note['id']) > 0) {
+      _lastNoteSyncTimer?.cancel();
+      _lastNoteSyncTimer = Timer(const Duration(seconds: 2), () {
+        final slim = {
+          'id': asInt(note['id']),
+          'page': asInt(note['page'], 1),
+          'pages': asInt(note['pages']),
+          'title': asStr(note['title']),
+          'code': asStr(note['code']),
+          'subject': asStr(note['subject']),
+        };
+        unawaited(api.patch('/api/auth/profile', {'ui_prefs': {'last_note': slim}}).catchError((_) => null));
+      });
+    }
   }
 
   void dismissMaintenance() {
@@ -242,6 +277,7 @@ class AppState extends ChangeNotifier {
         if (sync == SyncState.offline) sync = SyncState.synced;
         unawaited(refreshLocalPdfs());
         unawaited(drainOutbox());
+        if (packItems.isEmpty) unawaited(_pullServerPackDraft());
       } else {
         auth = AuthStatus.signedOut;
         user = null;
@@ -285,6 +321,7 @@ class AppState extends ChangeNotifier {
     maintenance = '';
     unawaited(refreshLocalPdfs());
     unawaited(_refreshOutboxCount());
+    if (packItems.isEmpty) unawaited(_pullServerPackDraft());
     notifyListeners();
   }
 
@@ -447,6 +484,32 @@ class AppState extends ChangeNotifier {
 
   void _savePack() {
     _prefs?.setString('pp_pack_items', jsonEncode(packItems.map((q) => q.raw).toList()));
+    if (auth == AuthStatus.signedIn) {
+      _packDraftSyncTimer?.cancel();
+      final ids = packItems.map((q) => q.id).where((id) => id > 0).toList();
+      _packDraftSyncTimer = Timer(const Duration(milliseconds: 900), () {
+        unawaited(api.put('/api/packs/draft', {'question_ids': ids}).catchError((_) => null));
+      });
+    }
+  }
+
+  Future<void> _pullServerPackDraft() async {
+    try {
+      final r = asMap(await api.get('/api/packs/draft'));
+      final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+      if (qs.isNotEmpty && packItems.isEmpty) {
+        packItems.addAll(qs);
+        _prefs?.setString('pp_pack_items', jsonEncode(packItems.map((q) => q.raw).toList()));
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  @override
+  void dispose() {
+    _lastNoteSyncTimer?.cancel();
+    _packDraftSyncTimer?.cancel();
+    super.dispose();
   }
 
   // ---------- Local On-Device Pack PDFs ----------

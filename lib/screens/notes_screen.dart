@@ -22,6 +22,8 @@ class NotesScreen extends StatefulWidget {
 class _NotesScreenState extends State<NotesScreen> {
   List<Note> notes = [];
   String subject = '';
+  String level = '';
+  bool myOnly = true;
   String search = '';
   String? error;
   bool loading = false;
@@ -147,8 +149,12 @@ class _NotesScreenState extends State<NotesScreen> {
       }
     }
     final subs = _subjects();
+    final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
+    final filteredSubs = myOnly && mine.isNotEmpty ? subs.where((x) => mine.contains(x)).toList() : subs;
+    final activeSubs = filteredSubs.isNotEmpty ? filteredSubs : subs;
     final shown = notes.where((n) {
       if (subject.isNotEmpty && n.subject != subject) return false;
+      if (level.isNotEmpty && n.level.isNotEmpty && n.level.toUpperCase() != level) return false;
       if (search.isEmpty) return true;
       final q = search.toLowerCase();
       return n.title.toLowerCase().contains(q) || n.topic.toLowerCase().contains(q) || n.code.toLowerCase().contains(q);
@@ -178,14 +184,25 @@ class _NotesScreenState extends State<NotesScreen> {
           onChanged: (v) => setState(() => search = v.trim()),
         ),
         const SizedBox(height: 12),
-        if (subs.isNotEmpty)
+        if (activeSubs.isNotEmpty)
           SizedBox(
             height: 38,
-            child: ListView.separated(
+            child: ListView(
               scrollDirection: Axis.horizontal,
-              itemCount: subs.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, i) => PPChip(shortSubject(subs[i]), selected: subs[i] == subject, onTap: () => setState(() => subject = subs[i])),
+              children: [
+                if (mine.isNotEmpty) ...[
+                  PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
+                  const SizedBox(width: 8),
+                ],
+                for (final sj in activeSubs) ...[
+                  PPChip(shortSubject(sj), selected: sj == subject, onTap: () => setState(() => subject = sj)),
+                  const SizedBox(width: 8),
+                ],
+                for (final lv in const ['HL', 'SL']) ...[
+                  PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
+                  const SizedBox(width: 8),
+                ],
+              ],
             ),
           ),
         const SizedBox(height: 16),

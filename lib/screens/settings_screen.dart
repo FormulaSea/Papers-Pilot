@@ -1,4 +1,8 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../config.dart';
@@ -138,6 +142,45 @@ class _SettingsScreenState extends State<SettingsScreen> {
     conf.dispose();
   }
 
+  Future<void> _exportBackup(AppState s) async {
+    try {
+      final bytes = await s.api.bytes('/api/account/export-data', withAuth: true);
+      final dir = await getApplicationDocumentsDirectory();
+      final stamp = DateTime.now().toIso8601String().substring(0, 10);
+      final file = File('${dir.path}/PaperPilot_Backup_$stamp.ppenc');
+      await file.writeAsBytes(bytes, flush: true);
+      if (mounted) toast(context, 'Encrypted backup saved (${(bytes.length / 1024).toStringAsFixed(1)} KB)');
+      await OpenFilex.open(file.path);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (e) {
+      if (mounted) toast(context, 'Backup export failed: $e');
+    }
+  }
+
+  Future<void> _resetStats(AppState s) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: PPColors.of(ctx).bg,
+        surfaceTintColor: Colors.transparent,
+        title: const Text('Reset study stats?'),
+        content: const Text('This clears your attempt history and mastery counters. Your notes, bookmarks, and saved packs remain.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Reset stats')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await s.write(() => s.api.post('/api/account/reset-stats', {'confirm': true}));
+      if (mounted) toast(context, 'Study stats reset');
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.message);
+    }
+  }
+
   Future<void> _logOut(AppState s) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -232,6 +275,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                       SettingsRow('Change password', onTap: () => _changePassword(s)),
+                      SettingsRow('Export encrypted backup', value: '.ppenc', onTap: () => _exportBackup(s)),
+                      SettingsRow('Reset study stats', labelColor: c.warn, onTap: () => _resetStats(s)),
                       SettingsRow('Server', value: host, chevron: false),
                       SettingsRow('Log out', labelColor: c.bad, chevron: false, onTap: () => _logOut(s)),
                     ]),
@@ -478,6 +523,16 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
             value: mode == 'meb_ib' ? 'meb_ib' : 'ib',
             onChanged: (v) => _save({'enabled': true, 'curriculum_mode': v, 'reset_dates_to_season': v == 'ib'}),
           ),
+          if (mode == 'meb_ib') ...[
+            const SizedBox(height: 22),
+            const MonoLabel('Grade level'),
+            const SizedBox(height: 8),
+            WideSegmented<int>(
+              options: const [(9, '9th'), (10, '10th'), (11, '11th'), (12, '12th')],
+              value: asInt(p['meb_grade'], 11).clamp(9, 12),
+              onChanged: (g) => _save({'enabled': true, 'curriculum_mode': 'meb_ib', 'meb_grade': g}),
+            ),
+          ],
           if (mode != 'meb_ib' && seasons.isNotEmpty) ...[
             const SizedBox(height: 22),
             const MonoLabel('Exam session'),

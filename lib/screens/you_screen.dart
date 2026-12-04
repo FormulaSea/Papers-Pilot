@@ -102,6 +102,7 @@ class _YouScreenState extends State<YouScreen> {
     final mastery = asDoubleOrNull(f['overall_mastery_pct']) ?? asDoubleOrNull(k['mastery_pct']);
     final recs = asList(d['recommendations']).map(asMap).toList();
     final topics = asList(d['analytics']).isNotEmpty ? asList(d['analytics']).map(asMap).toList() : asList(d['topics']).map(asMap).toList();
+    final sessions = asList(d['sessions']).map(asMap).toList();
     final streak = asMap(home?['streak']);
 
     Widget stat(String label, String value, {Color? color}) => Expanded(
@@ -161,6 +162,12 @@ class _YouScreenState extends State<YouScreen> {
             onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
         const SizedBox(height: 26),
         _activity(context, c),
+        if (sessions.isNotEmpty) ...[
+          const SizedBox(height: 26),
+          const SectionHead('Recent sessions'),
+          const SizedBox(height: 8),
+          for (final se in sessions.take(5)) _sessionRow(context, c, se),
+        ],
         if (topics.isNotEmpty) ...[
           const SizedBox(height: 26),
           SectionHead('Topic breakdown', action: showBreakdown ? 'Hide' : 'Show', onAction: () => setState(() => showBreakdown = !showBreakdown)),
@@ -375,6 +382,27 @@ class _YouScreenState extends State<YouScreen> {
         Text('More', style: PPType.body(context, size: 11, color: c.muted)),
       ]),
     ]);
+  }
+
+  Widget _sessionRow(BuildContext context, PPColors c, Map<String, dynamic> se) {
+    final durMin = (asInt(se['duration_sec']) / 60).round().clamp(1, 999);
+    final qCnt = asInt(se['question_count']);
+    final okCnt = asInt(se['correct_count']);
+    final dt = asStr(se['started_at'], asStr(se['created_at']));
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(asStr(se['title'], shortSubject(asStr(se['subject_name'], 'Practice'))),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w500, height: 1.3)),
+            Text('${dt.length >= 10 ? dmy(dt) : ''} · $durMin min', style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
+          ]),
+        ),
+        if (qCnt > 0) MonoLabel('$okCnt/$qCnt', color: c.ink),
+      ]),
+    );
   }
 
   Widget _breakdown(BuildContext context, PPColors c, List<Map<String, dynamic>> topics) {
