@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/local_analytics.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
@@ -13,6 +14,7 @@ import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/update_ui.dart';
+import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
 import 'practice_session.dart';
 import 'settings_screen.dart';
@@ -72,6 +74,28 @@ class _TodayScreenState extends State<TodayScreen> {
       final u = h['user'];
       if (u != null) app.setUser(User.fromJson(u));
     } on ApiException catch (e) {
+      if (e.offline) {
+        final vq = await app.store.readVaultQuestions();
+        final la = await app.store.readLocalAttempts();
+        if (vq.isNotEmpty) {
+          final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: app.user, cachedHome: home);
+          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
+          final offAn = LocalAnalytics.buildOfflineAnalytics(vq);
+          final offDue = await app.store.queryOfflineConcepts(dueOnly: true);
+          final recs = asList(offAn['recommendations']).map(asMap).toList();
+          if (mounted) {
+            setState(() {
+              home = offHome;
+              plan = offPlan;
+              rec = recs.isNotEmpty ? recs.first : null;
+              mistakes = asInt(asMap(offAn['kpis'])['mistakes']);
+              dueCards = offDue.length;
+              error = null;
+            });
+          }
+          return;
+        }
+      }
       if (mounted && home == null) setState(() => error = e.message);
     }
     // The rest is extra; each part fails quietly.
@@ -142,6 +166,28 @@ class _TodayScreenState extends State<TodayScreen> {
       ));
       _load();
     } on ApiException catch (e) {
+      if (e.offline) {
+        final local = await s.store.queryOfflineBank(
+          status: kind == 'mistakes' ? 'mistakes' : 'unseen',
+          sort: kind == 'mistakes' ? 'weakest' : 'random',
+          page: 1,
+          pageSize: 10,
+        );
+        final qs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        if (!mounted) return;
+        if (qs.isEmpty) {
+          toast(context, 'No matching questions in Offline Vault — download your vault in Settings.');
+          return;
+        }
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => PracticeSession(
+            title: kind == 'mistakes' ? 'Mistake drill (Offline)' : 'Unseen drill (Offline)',
+            questions: qs,
+          ),
+        ));
+        _load();
+        return;
+      }
       if (mounted) toast(context, e.message);
     }
   }
@@ -212,6 +258,32 @@ class _TodayScreenState extends State<TodayScreen> {
         if (streak.isNotEmpty) _streakChip(context, c, nav, streak),
       ]),
       const UpdateCard(),
+      if (asBool(h?['is_offline_deterministic']) || s.sync == SyncState.offline) ...[
+        const SizedBox(height: 12),
+        InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => openOfflineVaultSettings(context),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: c.surface2,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.line),
+            ),
+            child: Row(children: [
+              Icon(Icons.offline_bolt_rounded, size: 18, color: c.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Offline Mode · Deterministic report active. Reconnect to PaperPilot Cloud for 24/7 sync, AI artifacts & coach alerts.',
+                  style: PPType.body(context, size: 12, color: c.ink2, height: 1.35),
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
+            ]),
+          ),
+        ),
+      ],
       if (ann.isNotEmpty) ...[
         const SizedBox(height: 18),
         _announcement(context, c, ann.first),

@@ -82,6 +82,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   Map<String, dynamic> facets = {};
   bool loading = false;
   bool loadingMore = false;
+  bool servingOfflineVault = false;
   String? error;
   final _search = TextEditingController();
   final _scroll = ScrollController();
@@ -141,10 +142,48 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         total = asInt(r['total_matching'], asInt(r['total'], questions.length));
         totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
         if (r['facets'] != null) facets = asMap(r['facets']);
+        servingOfflineVault = false;
         loading = false;
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
     } on ApiException catch (e) {
+      if (e.offline) {
+        final local = await s.store.queryOfflineBank(
+          subject: f.subject,
+          topics: f.topics.toList(),
+          level: f.level,
+          paper: f.paper,
+          difficulty: f.difficulty,
+          status: f.status,
+          yearMin: f.yearMin,
+          marksMin: f.marksMin,
+          marksMax: f.marksMax,
+          tz: f.tz,
+          bookmarked: f.bookmarked,
+          search: f.search,
+          sort: f.sort,
+          page: 1,
+          pageSize: pageSize,
+        );
+        final localQs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        final hasVault = (await s.store.readVaultMeta()).hasData;
+        if (mounted) {
+          setState(() {
+            if (localQs.isNotEmpty || hasVault) {
+              questions = localQs;
+              total = asInt(local['total_matching'], localQs.length);
+              totalPages = asInt(local['total_pages'], 1).clamp(1, 100000).toInt();
+              if (local['facets'] != null) facets = asMap(local['facets']);
+              servingOfflineVault = true;
+              error = null;
+            } else if (questions.isEmpty) {
+              error = '${e.message}. Download your Full Offline Vault in Settings to browse all past papers offline.';
+            }
+            loading = false;
+          });
+        }
+        return;
+      }
       if (mounted) {
         setState(() {
           if (questions.isEmpty) error = e.message;
@@ -160,6 +199,34 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final s = context.read<AppState>();
     setState(() => loadingMore = true);
     try {
+      if (servingOfflineVault) {
+        final local = await s.store.queryOfflineBank(
+          subject: f.subject,
+          topics: f.topics.toList(),
+          level: f.level,
+          paper: f.paper,
+          difficulty: f.difficulty,
+          status: f.status,
+          yearMin: f.yearMin,
+          marksMin: f.marksMin,
+          marksMax: f.marksMax,
+          tz: f.tz,
+          bookmarked: f.bookmarked,
+          search: f.search,
+          sort: f.sort,
+          page: page + 1,
+          pageSize: pageSize,
+        );
+        final more = asList(local['questions']).map((e) => Question(asMap(e))).toList();
+        if (mounted) {
+          setState(() {
+            page++;
+            questions.addAll(more);
+            loadingMore = false;
+          });
+        }
+        return more;
+      }
       final hasMine = (s.user?.subjects ?? []).isNotEmpty;
       final r = asMap(await s.api.get('/api/bank', query: f.query(page + 1, pageSize, hasMine)));
       final more = asList(r['questions']).map((e) => Question(asMap(e))).toList();

@@ -118,9 +118,30 @@ class _QuestionCardState extends State<QuestionCard> {
   Future<bool> _attempt(Map<String, dynamic> body, {String? newStatus}) async {
     final prev = q.status;
     if (newStatus != null) setState(() => q.status = newStatus);
+    final effectiveStatus = newStatus ?? q.status;
+    if (effectiveStatus.isNotEmpty) {
+      unawaited(s.store.updateOfflineQuestion(q.id, {
+        'mastery_status': effectiveStatus,
+        'error_tags': q.errorTags,
+        'attempts_count': q.attempts + 1,
+        if (effectiveStatus == 'wrong' || effectiveStatus == 'partial') 'wrong_count': q.wrongCount + 1,
+      }));
+      unawaited(s.store.recordLocalAttempt(
+        qid: q.id,
+        subject: q.subject,
+        topic: q.topic,
+        status: effectiveStatus,
+        marksAwarded: asInt(body['marks_earned']),
+        maxMarks: q.marks,
+      ));
+    }
     try {
       final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body)));
-      if (r['question'] != null) q.raw.addAll(asMap(r['question']));
+      if (r['question'] != null) {
+        final merged = asMap(r['question']);
+        q.raw.addAll(merged);
+        unawaited(s.store.updateOfflineQuestion(q.id, merged));
+      }
       widget.onChanged?.call();
       if (mounted) setState(() {});
       return true;
@@ -225,6 +246,7 @@ class _QuestionCardState extends State<QuestionCard> {
   Future<void> _saveState() async {
     _notesDirty = false;
     final payload = {'is_bookmarked': q.bookmarked, 'user_notes': q.userNotes};
+    unawaited(s.store.updateOfflineQuestion(q.id, payload));
     try {
       await s.write(() => s.api.post('/api/bank/question/${q.id}/user-state', payload));
     } on ApiException catch (e) {

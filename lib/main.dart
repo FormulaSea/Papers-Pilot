@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'config.dart';
+import 'core/notification_service.dart';
 import 'core/updater.dart';
 import 'screens/login_screen.dart';
 import 'screens/shell.dart';
@@ -40,8 +41,9 @@ Future<void> main() async {
     child: const PaperPilotApp(),
   ));
 
-  // Defer temp APK cleanup and release check until after first frame paints.
+  // Defer temp APK cleanup, release check, and notification engine init until after first frame paints.
   unawaited(updater.init().then((_) => updater.check()));
+  unawaited(NotificationService.instance.init());
   WidgetsBinding.instance.addObserver(_ResumeCheck(updater, state));
 }
 
@@ -54,8 +56,11 @@ class _ResumeCheck extends WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState appState) {
     if (appState == AppLifecycleState.resumed) {
       unawaited(updater.check());
-      if (state.auth == AuthStatus.signedIn && state.outboxCount > 0) {
-        unawaited(state.drainOutbox());
+      if (state.auth == AuthStatus.signedIn) {
+        if (state.outboxCount > 0) {
+          unawaited(state.drainOutbox());
+        }
+        unawaited(NotificationService.instance.checkCloudCoachNudges(state.api));
       }
     }
   }

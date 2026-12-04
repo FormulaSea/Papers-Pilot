@@ -1,8 +1,13 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import 'package:paperpilot/core/local_analytics.dart';
 import 'package:paperpilot/core/models.dart';
+import 'package:paperpilot/core/notification_service.dart';
+import 'package:paperpilot/core/offline_store.dart';
 import 'package:paperpilot/core/pack_pdf_engine.dart';
 import 'package:paperpilot/screens/login_screen.dart';
 import 'package:paperpilot/state/app_state.dart';
@@ -114,5 +119,105 @@ void main() {
     await tester.pump();
     expect(find.text('Fine'), findsOneWidget);
     expect(find.text('Bold'), findsOneWidget);
+  });
+
+  test('OfflineStore vault query engine + LocalAnalytics deterministic report', () async {
+    final tmp = await Directory.systemTemp.createTemp('pp_offline_test_');
+    try {
+      final store = OfflineStore.instance;
+      store.configureTestDirectories(tmp);
+      store.setUserScope(99);
+
+      await store.writeVaultQuestions([
+        {
+          'db_id': 1,
+          'subject_name': 'Physics',
+          'topic': 'Mechanics',
+          'level': 'HL',
+          'paper': 'Paper 1A',
+          'is_mcq': true,
+          'year': 2024,
+          'marks': 1,
+          'difficulty': 'medium',
+          'mastery_status': 'wrong',
+          'wrong_count': 2,
+          'is_bookmarked': true,
+        },
+        {
+          'db_id': 2,
+          'subject_name': 'Physics',
+          'topic': 'Waves',
+          'level': 'HL',
+          'paper': 'Paper 2',
+          'is_mcq': false,
+          'year': 2025,
+          'marks': 6,
+          'difficulty': 'hard',
+          'mastery_status': 'correct',
+          'wrong_count': 0,
+        },
+        {
+          'db_id': 3,
+          'subject_name': 'Chemistry',
+          'topic': 'Bonding',
+          'level': 'SL',
+          'paper': 'Paper 1',
+          'is_mcq': true,
+          'year': 2023,
+          'marks': 1,
+          'difficulty': 'easy',
+          'mastery_status': 'unseen',
+          'wrong_count': 0,
+        },
+      ]);
+
+      final res = await store.queryOfflineBank(subject: 'Physics', status: 'mistakes');
+      expect(res['total_matching'], 1);
+      expect((res['questions'] as List).length, 1);
+
+      final p1 = await store.queryOfflinePaper1();
+      expect(p1.length, 2);
+
+      // Update local attempt & check deterministic report
+      await store.updateOfflineQuestion(3, {'mastery_status': 'correct', 'attempts_count': 1});
+      await store.recordLocalAttempt(qid: 3, subject: 'Chemistry', topic: 'Bonding', status: 'correct', marksAwarded: 1, maxMarks: 1);
+
+      final vq = await store.readVaultQuestions();
+      final la = await store.readLocalAttempts();
+      final an = LocalAnalytics.buildOfflineAnalytics(vq);
+      expect(an['is_offline_deterministic'], isTrue);
+      expect((an['kpis'] as Map)['attempted'], 3);
+      expect((an['kpis'] as Map)['mistakes'], 1);
+      // Mechanics has a wrong attempt so it must rank #1 priority recommendation!
+      expect(((an['recommendations'] as List).first as Map)['topic'], 'Mechanics');
+
+      final home = LocalAnalytics.buildOfflineHome(vq, la);
+      expect((home['streak'] as Map)['today_distinct_questions'], 1);
+      expect((home['subject_cards'] as List).length, 2);
+
+      final plan = LocalAnalytics.buildOfflineStudyPlan(vq, la);
+      expect(plan['enabled'], isTrue);
+      expect((plan['today_schedule'] as List).isNotEmpty, isTrue);
+
+      // Logout wipe clears vault completely
+      await store.purgeAllUserData();
+      store.setUserScope(99);
+      expect(await store.readVaultQuestions(), isEmpty);
+    } finally {
+      if (await tmp.exists()) await tmp.delete(recursive: true);
+    }
+  });
+
+  test('NotificationPrefs roundtrip and defaults stay valid', () {
+    const p = NotificationPrefs();
+    expect(p.enabled, isTrue);
+    expect(p.streakIntensity, 'persistent');
+    expect(p.formattedTime, '19:30');
+
+    final custom = p.copyWith(streakIntensity: 'obsessive', reminderHour: 21, reminderMinute: 5, aiCoachArtifacts: false);
+    final decoded = NotificationPrefs.fromJson(custom.toJson());
+    expect(decoded.streakIntensity, 'obsessive');
+    expect(decoded.formattedTime, '21:05');
+    expect(decoded.aiCoachArtifacts, isFalse);
   });
 }

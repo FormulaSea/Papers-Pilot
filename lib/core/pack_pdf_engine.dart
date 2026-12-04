@@ -254,6 +254,7 @@ class PackPdfEngine {
     required OfflineStore store,
     required List<int> questionIds,
     required Map<String, dynamic> meta,
+    List<Map<String, dynamic>>? fallbackQuestions,
     PdfProgressCallback? onProgress,
   }) async {
     onProgress?.call(0.04, 'Preparing pack manifest…');
@@ -265,10 +266,22 @@ class PackPdfEngine {
       'theme': normalizedPalette.id,
     };
 
-    final manifest = asMap(await api.post('/api/export/pack-manifest', {
-      'question_ids': questionIds,
-      'meta': cleanMeta,
-    }));
+    Map<String, dynamic> manifest;
+    try {
+      manifest = asMap(await api.post('/api/export/pack-manifest', {
+        'question_ids': questionIds,
+        'meta': cleanMeta,
+      }));
+    } on ApiException catch (e) {
+      if (e.offline && fallbackQuestions != null && fallbackQuestions.isNotEmpty) {
+        manifest = {
+          ...cleanMeta,
+          'questions': fallbackQuestions,
+        };
+      } else {
+        rethrow;
+      }
+    }
 
     final questions = asList(manifest['questions']).map(asMap).toList();
     if (questions.isEmpty) {

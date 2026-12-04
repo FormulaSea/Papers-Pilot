@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/local_analytics.dart';
+import '../core/notification_service.dart';
+import '../core/offline_pack_sync.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import 'cloud_offline_settings.dart';
 import 'settings_screen.dart';
 
 /// You: profile, streak, headline numbers, exam countdown, topics to work on and activity.
@@ -53,6 +57,24 @@ class _YouScreenState extends State<YouScreen> {
         });
       }
     } on ApiException catch (e) {
+      if (e.offline) {
+        final vq = await s.store.readVaultQuestions();
+        final la = await s.store.readLocalAttempts();
+        if (vq.isNotEmpty) {
+          final offAn = LocalAnalytics.buildOfflineAnalytics(vq, cachedAnalytics: data);
+          final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: s.user, cachedHome: home);
+          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
+          if (mounted) {
+            setState(() {
+              data = offAn;
+              home = offHome;
+              plan = offPlan;
+              error = null;
+            });
+          }
+          return;
+        }
+      }
       if (mounted && data == null) setState(() => error = e.message);
     }
     try {
@@ -134,7 +156,100 @@ class _YouScreenState extends State<YouScreen> {
         ),
         PPIconButton('settings', tooltip: 'Settings', size: 46, onPressed: () => openSettings(context)),
       ]),
-      const SizedBox(height: 22),
+      const SizedBox(height: 14),
+      ListenableBuilder(
+        listenable: Listenable.merge([OfflineVaultSync.instance, NotificationService.instance]),
+        builder: (context, _) {
+          final vm = OfflineVaultSync.instance.meta;
+          final np = NotificationService.instance.prefs;
+          return Row(children: [
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => openOfflineVaultSettings(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: c.paper,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Row(children: [
+                    Icon(s.sync == SyncState.offline ? Icons.cloud_off_rounded : Icons.cloud_done_rounded, size: 17, color: c.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('Cloud & Offline', style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text(
+                          vm.hasData ? '${vm.questionCount} Qs offline' : 'Download vault',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PPType.body(context, size: 11, color: c.muted),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => openNotificationsSettings(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: c.paper,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Row(children: [
+                    Icon(np.enabled ? Icons.notifications_active_rounded : Icons.notifications_off_outlined, size: 17, color: np.enabled ? c.accent : c.muted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('AI Coach Alerts', style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text(
+                          np.enabled ? '${np.streakIntensity[0].toUpperCase()}${np.streakIntensity.substring(1)} · ${np.formattedTime}' : 'Muted',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PPType.body(context, size: 11, color: c.muted),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ]);
+        },
+      ),
+      if (asBool(d['is_offline_deterministic'])) ...[
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: c.accentSoft,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.accent.withValues(alpha: 0.3)),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.analytics_outlined, size: 16, color: c.accent),
+              const SizedBox(width: 6),
+              Text('Deterministic Offline Report (No AI)', style: PPType.body(context, size: 13, weight: FontWeight.w700)),
+            ]),
+            const SizedBox(height: 4),
+            Text(
+              asStr(asMap(d['deterministic_summary'])['headline'],
+                  'Computed locally from your Offline Vault. Reconnect to PaperPilot Cloud for 24/7 sync, AI practice artifacts, and live notifications.'),
+              style: PPType.body(context, size: 12.5, color: c.ink2, height: 1.35),
+            ),
+          ]),
+        ),
+      ],
+      const SizedBox(height: 18),
       if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 14)],
       if (data == null && error == null) const LoadingView(),
       if (error != null && data == null) MessageView(title: 'Couldn\'t load your progress', body: error, actionLabel: 'Try again', onAction: _load),

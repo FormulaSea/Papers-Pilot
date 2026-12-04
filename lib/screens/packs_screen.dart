@@ -178,7 +178,37 @@ class _PacksScreenState extends State<PacksScreen> {
         setState(() => step = 2);
       }
     } on ApiException catch (e) {
-      if (mounted) toast(context, e.message);
+      if (e.offline) {
+        final local = await s.store.queryOfflineBank(
+          subject: subject,
+          topics: topics.toList(),
+          level: level,
+          paper: paper,
+          status: status,
+          sort: randomize ? 'random' : 'weakest',
+          page: 1,
+          pageSize: 60,
+        );
+        final pool = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        final picked = <Question>[];
+        final cap = fillAll ? 60 : count.clamp(1, 50);
+        for (final q in pool) {
+          if (excludeCurrent && s.inPack(q.id)) continue;
+          picked.add(q);
+          if (picked.length >= cap) break;
+        }
+        if (mounted) {
+          if (picked.isEmpty) {
+            toast(context, 'No offline vault questions match — download your offline vault in Settings.');
+          } else {
+            s.setPack(picked);
+            setState(() => step = 2);
+            toast(context, 'Filled ${picked.length} questions from Offline Vault');
+          }
+        }
+      } else if (mounted) {
+        toast(context, e.message);
+      }
     } finally {
       if (mounted) setState(() => filling = false);
     }
@@ -212,6 +242,7 @@ class _PacksScreenState extends State<PacksScreen> {
         store: s.store,
         questionIds: s.packItems.map((q) => q.id).toList(),
         meta: _meta(),
+        fallbackQuestions: s.packItems.map((q) => q.raw).toList(),
         onProgress: (p, st) {
           if (!mounted) return;
           setState(() {

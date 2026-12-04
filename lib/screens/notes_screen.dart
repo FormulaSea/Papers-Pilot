@@ -69,11 +69,29 @@ class _NotesScreenState extends State<NotesScreen> {
       });
       _scanOffline();
     } on ApiException catch (e) {
+      if (notes.isEmpty) {
+        final vn = await s.store.readVaultNotes();
+        if (vn.isNotEmpty && mounted) {
+          setState(() {
+            notes = vn.map((m) => Note(m)).toList();
+            final mine = (s.user?.subjects ?? []).map((x) => x.subject).toSet();
+            final subs = _subjects();
+            if (subject.isEmpty || !subs.contains(subject)) {
+              subject = subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
+            }
+            error = null;
+            loading = false;
+          });
+          _scanOffline();
+          return;
+        }
+      }
       if (mounted) {
         setState(() {
           if (notes.isEmpty) error = e.message;
           loading = false;
         });
+        _scanOffline();
       }
     }
   }

@@ -7,6 +7,8 @@ import 'package:provider/provider.dart';
 
 import '../config.dart';
 import '../core/api.dart';
+import '../core/notification_service.dart';
+import '../core/offline_pack_sync.dart';
 import '../core/updater.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
@@ -15,6 +17,7 @@ import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/update_ui.dart';
+import 'cloud_offline_settings.dart';
 import 'today_screen.dart';
 
 Future<void> openSettings(BuildContext context) =>
@@ -36,7 +39,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPlan());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadPlan();
+      OfflineVaultSync.instance.refreshStats();
+    });
   }
 
   Future<void> _loadPlan() async {
@@ -259,6 +265,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       SettingsRow('Study plan', value: _planLine(), onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
                       SettingsRow('Exam dates', value: _firstExam(), onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
                     ]),
+                    const SizedBox(height: 28),
+                    ListenableBuilder(
+                      listenable: Listenable.merge([OfflineVaultSync.instance, NotificationService.instance]),
+                      builder: (context, _) {
+                        final vm = OfflineVaultSync.instance.meta;
+                        final np = NotificationService.instance.prefs;
+                        final vaultVal = OfflineVaultSync.instance.running
+                            ? '${(OfflineVaultSync.instance.progress * 100).round()}% downloading'
+                            : (vm.hasData ? '${vm.questionCount} Qs · ${vm.noteCount} notes' : 'Cloud only');
+                        final notifVal = !np.enabled
+                            ? 'Muted'
+                            : '${np.streakIntensity[0].toUpperCase()}${np.streakIntensity.substring(1)} · ${np.formattedTime}';
+                        return SettingsGroup(title: 'Cloud, Offline & Alerts', rows: [
+                          SettingsRow(
+                            'Cloud & Offline Vault',
+                            value: vaultVal,
+                            onTap: () => openOfflineVaultSettings(context),
+                          ),
+                          SettingsRow(
+                            'Notifications & AI Coach',
+                            value: notifVal,
+                            onTap: () => openNotificationsSettings(context),
+                          ),
+                        ]);
+                      },
+                    ),
                     const SizedBox(height: 28),
                     _appGroup(context, c),
                     const SizedBox(height: 28),

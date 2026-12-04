@@ -13,7 +13,7 @@ import '../theme/tokens.dart';
 
 /// Runs in a background isolate: trims wasted A4 whitespace margins from scanned IB exam PNG/JPGs
 /// so mobile screens display exam text ~1.5x-1.9x larger and edge-to-edge readable without zooming.
-Uint8List _smartTrimExamImage(Uint8List raw) {
+Uint8List smartTrimExamImageBytes(Uint8List raw) {
   try {
     final decoded = img.decodeImage(raw);
     if (decoded == null) return raw;
@@ -140,7 +140,7 @@ class _NetImageState extends State<NetImage> {
         } else {
           var decoded = base64Decode(data);
           if (widget.smartTrim) {
-            decoded = await compute(_smartTrimExamImage, decoded);
+            decoded = await compute(smartTrimExamImageBytes, decoded);
           }
           if (mounted) setState(() => _bytes = decoded);
         }
@@ -188,7 +188,7 @@ class _NetImageState extends State<NetImage> {
 
       Uint8List displayBytes = raw;
       if (widget.smartTrim) {
-        displayBytes = await compute(_smartTrimExamImage, raw);
+        displayBytes = await compute(smartTrimExamImageBytes, raw);
         unawaited(store.writeCachedImage(trimKey, displayBytes));
       }
       if (!mounted) return;

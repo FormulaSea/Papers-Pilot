@@ -87,8 +87,56 @@ class OutboxEntry {
       };
 }
 
+/// Metadata describing the user's downloaded Full Offline Study Vault.
+class OfflineVaultMeta {
+  final DateTime? downloadedAt;
+  final List<String> subjects;
+  final int questionCount;
+  final int noteCount;
+  final int pdfCount;
+  final int conceptCount;
+  final int mediaCount;
+  final bool complete;
+
+  const OfflineVaultMeta({
+    this.downloadedAt,
+    this.subjects = const [],
+    this.questionCount = 0,
+    this.noteCount = 0,
+    this.pdfCount = 0,
+    this.conceptCount = 0,
+    this.mediaCount = 0,
+    this.complete = false,
+  });
+
+  bool get hasData => questionCount > 0 || noteCount > 0 || conceptCount > 0;
+
+  factory OfflineVaultMeta.fromJson(Map<String, dynamic> m) => OfflineVaultMeta(
+        downloadedAt: DateTime.tryParse('${m['downloaded_at'] ?? ''}'),
+        subjects: (m['subjects'] is List) ? (m['subjects'] as List).map((e) => '$e').where((e) => e.isNotEmpty).toList() : const [],
+        questionCount: (m['question_count'] as num?)?.toInt() ?? 0,
+        noteCount: (m['note_count'] as num?)?.toInt() ?? 0,
+        pdfCount: (m['pdf_count'] as num?)?.toInt() ?? 0,
+        conceptCount: (m['concept_count'] as num?)?.toInt() ?? 0,
+        mediaCount: (m['media_count'] as num?)?.toInt() ?? 0,
+        complete: m['complete'] == true,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'downloaded_at': downloadedAt?.toIso8601String(),
+        'subjects': subjects,
+        'question_count': questionCount,
+        'note_count': noteCount,
+        'pdf_count': pdfCount,
+        'concept_count': conceptCount,
+        'media_count': mediaCount,
+        'complete': complete,
+      };
+}
+
 /// User-isolated offline storage:
 /// - Per-user JSON SWR cache (`pp_cache/<uid>/...`)
+/// - Per-user persistent Full Offline Study Vault (`pp_vault/<uid>/...`)
 /// - Per-user offline write outbox (`pp_outbox/<uid>.json`)
 /// - Per-user locally generated Practice Pack PDFs (`pp_packs/<uid>/...`)
 /// - Bounded disk cache for immutable question/note images (`pp_img_cache/`)
@@ -101,12 +149,29 @@ class OfflineStore {
   Directory? _docDir;
   Directory? _tempDir;
   final Map<String, dynamic> _memJson = {};
+  List<Map<String, dynamic>>? _memVaultQuestions;
+  List<Map<String, dynamic>>? _memVaultConcepts;
+  List<Map<String, dynamic>>? _memVaultNotes;
+  List<Map<String, dynamic>>? _memLocalAttempts;
+  OfflineVaultMeta? _memVaultMeta;
+
+  /// Optional test hook so unit tests can run without platform channels.
+  void configureTestDirectories(Directory base) {
+    _supportDir = Directory('${base.path}/support')..createSync(recursive: true);
+    _docDir = Directory('${base.path}/docs')..createSync(recursive: true);
+    _tempDir = Directory('${base.path}/temp')..createSync(recursive: true);
+  }
 
   void setUserScope(int? userId) {
     final next = (userId != null && userId > 0) ? 'u_$userId' : 'anon';
     if (_scope != next) {
       _scope = next;
       _memJson.clear();
+      _memVaultQuestions = null;
+      _memVaultConcepts = null;
+      _memVaultNotes = null;
+      _memLocalAttempts = null;
+      _memVaultMeta = null;
     }
   }
 
@@ -282,7 +347,434 @@ class OfflineStore {
     }
   }
 
-  // ---------- Bounded Disk Cache for Immutable Media Images ----------
+  // ---------- Persistent Full Offline Study Vault (`pp_vault/<uid>/`) ----------
+  Future<Directory> _vaultDir() async {
+    final dir = Directory('${(await _support()).path}/pp_vault/$_scope');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<Directory> _vaultMediaDir() async {
+    final dir = Directory('${(await _vaultDir()).path}/media');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return dir;
+  }
+
+  Future<OfflineVaultMeta> readVaultMeta() async {
+    if (_scope == 'anon') return const OfflineVaultMeta();
+    if (_memVaultMeta != null) return _memVaultMeta!;
+    try {
+      final f = File('${(await _vaultDir()).path}/meta.json');
+      if (!await f.exists()) return const OfflineVaultMeta();
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is Map) {
+        _memVaultMeta = OfflineVaultMeta.fromJson(Map<String, dynamic>.from(raw));
+        return _memVaultMeta!;
+      }
+    } catch (_) {}
+    return const OfflineVaultMeta();
+  }
+
+  Future<void> writeVaultMeta(OfflineVaultMeta meta) async {
+    if (_scope == 'anon') return;
+    _memVaultMeta = meta;
+    try {
+      final f = File('${(await _vaultDir()).path}/meta.json');
+      await f.writeAsString(jsonEncode(meta.toJson()));
+    } catch (_) {}
+  }
+
+  Future<List<Map<String, dynamic>>> readVaultQuestions() async {
+    if (_scope == 'anon') return const [];
+    if (_memVaultQuestions != null) return _memVaultQuestions!;
+    try {
+      final f = File('${(await _vaultDir()).path}/questions.json');
+      if (!await f.exists()) return const [];
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is List) {
+        _memVaultQuestions = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        return _memVaultQuestions!;
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> writeVaultQuestions(List<Map<String, dynamic>> items) async {
+    if (_scope == 'anon') return;
+    _memVaultQuestions = items.map((e) => Map<String, dynamic>.from(e)).toList();
+    try {
+      final f = File('${(await _vaultDir()).path}/questions.json');
+      await f.writeAsString(jsonEncode(_memVaultQuestions));
+    } catch (_) {}
+  }
+
+  /// Updates a single question inside the local Offline Vault immediately so offline
+  /// progress, bookmarks, notes, error tags, and deterministic reports stay in sync.
+  Future<void> updateOfflineQuestion(int qid, Map<String, dynamic> patch) async {
+    if (_scope == 'anon' || qid <= 0) return;
+    final list = List<Map<String, dynamic>>.from(await readVaultQuestions());
+    if (list.isEmpty) return;
+    final idx = list.indexWhere((m) => ((m['db_id'] ?? m['id']) as num?)?.toInt() == qid);
+    if (idx < 0) return;
+    final next = Map<String, dynamic>.from(list[idx]);
+    next.addAll(patch);
+    list[idx] = next;
+    await writeVaultQuestions(list);
+  }
+
+  Future<List<Map<String, dynamic>>> readVaultConcepts() async {
+    if (_scope == 'anon') return const [];
+    if (_memVaultConcepts != null) return _memVaultConcepts!;
+    try {
+      final f = File('${(await _vaultDir()).path}/concepts.json');
+      if (!await f.exists()) return const [];
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is List) {
+        _memVaultConcepts = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        return _memVaultConcepts!;
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> writeVaultConcepts(List<Map<String, dynamic>> cards) async {
+    if (_scope == 'anon') return;
+    _memVaultConcepts = cards.map((e) => Map<String, dynamic>.from(e)).toList();
+    try {
+      final f = File('${(await _vaultDir()).path}/concepts.json');
+      await f.writeAsString(jsonEncode(_memVaultConcepts));
+    } catch (_) {}
+  }
+
+  /// Deterministic offline FSRS-like review scheduler when reviewing concept cards offline.
+  Future<void> updateOfflineConceptReview(String cardId, int rating) async {
+    if (_scope == 'anon' || cardId.trim().isEmpty) return;
+    final list = List<Map<String, dynamic>>.from(await readVaultConcepts());
+    if (list.isEmpty) return;
+    final target = cardId.trim();
+    final idx = list.indexWhere((m) => '${m['card_id'] ?? m['id'] ?? ''}'.trim() == target);
+    if (idx < 0) return;
+    final next = Map<String, dynamic>.from(list[idx]);
+    final prevReps = ((next['reps'] ?? 0) as num).toInt();
+    final now = DateTime.now().toUtc();
+    final Duration delta;
+    if (rating <= 1) {
+      delta = const Duration(minutes: 10);
+      next['reps'] = 0;
+    } else if (rating == 2) {
+      delta = Duration(days: (prevReps <= 0 ? 1 : (prevReps + 1)).clamp(1, 14));
+      next['reps'] = prevReps + 1;
+    } else if (rating == 3) {
+      delta = Duration(days: (prevReps <= 0 ? 4 : (prevReps * 3 + 2)).clamp(3, 45));
+      next['reps'] = prevReps + 1;
+    } else {
+      delta = Duration(days: (prevReps <= 0 ? 10 : (prevReps * 5 + 5)).clamp(7, 90));
+      next['reps'] = prevReps + 1;
+    }
+    next['due_at'] = now.add(delta).toIso8601String();
+    next['last_reviewed_at'] = now.toIso8601String();
+    list[idx] = next;
+    await writeVaultConcepts(list);
+  }
+
+  Future<List<Map<String, dynamic>>> readVaultNotes() async {
+    if (_scope == 'anon') return const [];
+    if (_memVaultNotes != null) return _memVaultNotes!;
+    try {
+      final f = File('${(await _vaultDir()).path}/notes_index.json');
+      if (!await f.exists()) return const [];
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is List) {
+        _memVaultNotes = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        return _memVaultNotes!;
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> writeVaultNotes(List<Map<String, dynamic>> notes) async {
+    if (_scope == 'anon') return;
+    _memVaultNotes = notes.map((e) => Map<String, dynamic>.from(e)).toList();
+    try {
+      final f = File('${(await _vaultDir()).path}/notes_index.json');
+      await f.writeAsString(jsonEncode(_memVaultNotes));
+    } catch (_) {}
+  }
+
+  // ---------- Lightweight Local Attempt Log (for Offline Deterministic Reports) ----------
+  Future<List<Map<String, dynamic>>> readLocalAttempts() async {
+    if (_scope == 'anon') return const [];
+    if (_memLocalAttempts != null) return _memLocalAttempts!;
+    try {
+      final f = File('${(await _vaultDir()).path}/attempts_log.json');
+      if (!await f.exists()) return const [];
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is List) {
+        _memLocalAttempts = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        return _memLocalAttempts!;
+      }
+    } catch (_) {}
+    return const [];
+  }
+
+  Future<void> recordLocalAttempt({
+    required int qid,
+    required String subject,
+    required String topic,
+    required String status,
+    int? marksAwarded,
+    int? maxMarks,
+  }) async {
+    if (_scope == 'anon' || qid <= 0) return;
+    final list = List<Map<String, dynamic>>.from(await readLocalAttempts());
+    list.add({
+      'qid': qid,
+      'subject': subject,
+      'topic': topic,
+      'status': status,
+      if (marksAwarded != null) 'marks_awarded': marksAwarded,
+      if (maxMarks != null) 'max_marks': maxMarks,
+      'at': DateTime.now().toIso8601String(),
+    });
+    if (list.length > 2000) {
+      list.removeRange(0, list.length - 2000);
+    }
+    _memLocalAttempts = list;
+    try {
+      final f = File('${(await _vaultDir()).path}/attempts_log.json');
+      await f.writeAsString(jsonEncode(list));
+    } catch (_) {}
+  }
+
+  // ---------- Offline Local Query Engines (Same Contract as FastAPI Server) ----------
+  Future<Map<String, dynamic>> queryOfflineBank({
+    String subject = '',
+    List<String> topics = const [],
+    String level = '',
+    String paper = '',
+    String difficulty = '',
+    String status = '',
+    int? yearMin,
+    int? marksMin,
+    int? marksMax,
+    String tz = '',
+    bool bookmarked = false,
+    String search = '',
+    String sort = 'year_desc',
+    int page = 1,
+    int pageSize = 25,
+  }) async {
+    final all = await readVaultQuestions();
+    if (all.isEmpty) {
+      return {
+        'questions': const <Map<String, dynamic>>[],
+        'items': const <Map<String, dynamic>>[],
+        'total': 0,
+        'total_matching': 0,
+        'total_pages': 1,
+        'page': page,
+        'page_size': pageSize,
+        'facets': <String, dynamic>{},
+        'offline': true,
+      };
+    }
+
+    final subjLow = subject.trim().toLowerCase();
+    final lvlUp = level.trim().toUpperCase();
+    final paperLow = paper.trim().toLowerCase();
+    final diffLow = difficulty.trim().toLowerCase();
+    final statusLow = status.trim().toLowerCase();
+    final tzUp = tz.trim().toUpperCase();
+    final qSearch = search.trim().toLowerCase();
+    final topicSet = topics.map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet();
+
+    // Facets over subject-scoped subset (mirrors server behavior).
+    final topicCounts = <String, int>{};
+    final statusCounts = <String, int>{};
+    final paperSet = <String>{};
+    final subjectCounts = <String, int>{};
+
+    final filtered = <Map<String, dynamic>>[];
+    for (final m in all) {
+      final mSubj = '${m['subject_name'] ?? ''}'.trim();
+      final mTopic = '${m['topic'] ?? m['primary_topic'] ?? ''}'.trim();
+      final mLevel = '${m['level'] ?? ''}'.trim().toUpperCase();
+      final mPaper = '${m['paper'] ?? ''}'.trim();
+      final mDiff = '${m['difficulty'] ?? ''}'.trim().toLowerCase();
+      final mStatus = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
+      final mYear = (m['year'] as num?)?.toInt() ?? 0;
+      final mMarks = (m['marks'] as num?)?.toInt() ?? 0;
+      final mTz = '${m['tz'] ?? ''}'.trim().toUpperCase();
+      final mBm = m['is_bookmarked'] == true || m['is_bookmarked'] == 1;
+
+      if (mSubj.isNotEmpty) {
+        subjectCounts[mSubj] = (subjectCounts[mSubj] ?? 0) + 1;
+      }
+
+      if (subjLow.isNotEmpty && mSubj.toLowerCase() != subjLow) continue;
+
+      if (mTopic.isNotEmpty) topicCounts[mTopic] = (topicCounts[mTopic] ?? 0) + 1;
+      statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] = (statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] ?? 0) + 1;
+      if (mPaper.isNotEmpty) paperSet.add(mPaper);
+
+      if (topicSet.isNotEmpty && !topicSet.contains(mTopic.toLowerCase())) continue;
+      if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp) continue;
+      if (paperLow.isNotEmpty && !mPaper.toLowerCase().contains(paperLow)) continue;
+      if (diffLow.isNotEmpty && mDiff != diffLow) continue;
+      if (statusLow.isNotEmpty) {
+        if (statusLow == 'mistakes') {
+          if (mStatus != 'wrong' && mStatus != 'partial') continue;
+        } else if (statusLow == 'unseen') {
+          if (mStatus.isNotEmpty && mStatus != 'unseen') continue;
+        } else if (mStatus != statusLow) {
+          continue;
+        }
+      }
+      if (yearMin != null && mYear > 0 && mYear < yearMin) continue;
+      if (marksMin != null && mMarks < marksMin) continue;
+      if (marksMax != null && mMarks > marksMax) continue;
+      if (tzUp.isNotEmpty && !mTz.contains(tzUp)) continue;
+      if (bookmarked && !mBm) continue;
+      if (qSearch.isNotEmpty) {
+        final hay = '${m['title'] ?? ''} ${m['question_text'] ?? ''} ${m['reconstructed_text'] ?? ''} $mTopic $mSubj ${m['source_id'] ?? ''}'.toLowerCase();
+        if (!hay.contains(qSearch)) continue;
+      }
+      filtered.add(m);
+    }
+
+    int diffRank(String d) => switch (d.toLowerCase()) { 'hard' => 3, 'medium' => 2, 'easy' => 1, _ => 0 };
+    int weakRank(String s) => switch (s.toLowerCase()) { 'wrong' => 0, 'partial' => 1, 'unseen' => 2, '' => 2, 'correct' => 3, _ => 2 };
+
+    switch (sort) {
+      case 'year_asc':
+        filtered.sort((a, b) => ((a['year'] as num?)?.toInt() ?? 0).compareTo((b['year'] as num?)?.toInt() ?? 0));
+      case 'difficulty_desc':
+        filtered.sort((a, b) => diffRank('${b['difficulty'] ?? ''}').compareTo(diffRank('${a['difficulty'] ?? ''}')));
+      case 'difficulty_asc':
+        filtered.sort((a, b) => diffRank('${a['difficulty'] ?? ''}').compareTo(diffRank('${b['difficulty'] ?? ''}')));
+      case 'marks_desc':
+        filtered.sort((a, b) => ((b['marks'] as num?)?.toInt() ?? 0).compareTo((a['marks'] as num?)?.toInt() ?? 0));
+      case 'marks_asc':
+        filtered.sort((a, b) => ((a['marks'] as num?)?.toInt() ?? 0).compareTo((b['marks'] as num?)?.toInt() ?? 0));
+      case 'topic':
+        filtered.sort((a, b) => '${a['topic'] ?? ''}'.compareTo('${b['topic'] ?? ''}'));
+      case 'weakest':
+        filtered.sort((a, b) {
+          final cmp = weakRank('${a['mastery_status'] ?? ''}').compareTo(weakRank('${b['mastery_status'] ?? ''}'));
+          if (cmp != 0) return cmp;
+          return ((b['wrong_count'] as num?)?.toInt() ?? 0).compareTo((a['wrong_count'] as num?)?.toInt() ?? 0);
+        });
+      case 'random':
+        filtered.shuffle();
+      case 'year_desc':
+      default:
+        filtered.sort((a, b) => ((b['year'] as num?)?.toInt() ?? 0).compareTo((a['year'] as num?)?.toInt() ?? 0));
+    }
+
+    final total = filtered.length;
+    final totalPages = total == 0 ? 1 : ((total + pageSize - 1) ~/ pageSize);
+    final start = ((page - 1) * pageSize).clamp(0, total);
+    final end = (start + pageSize).clamp(start, total);
+    final slice = filtered.sublist(start, end);
+
+    final sortedTopics = topicCounts.entries.toList()..sort((a, b) => b.value.compareTo(a.value));
+    final sortedPapers = paperSet.toList()..sort();
+
+    return {
+      'questions': slice,
+      'items': slice,
+      'total': total,
+      'total_matching': total,
+      'total_pages': totalPages,
+      'page': page,
+      'page_size': pageSize,
+      'offline': true,
+      'facets': {
+        'topics': sortedTopics.map((e) => {'topic': e.key, 'count': e.value}).toList(),
+        'statuses': statusCounts,
+        'papers': sortedPapers,
+        'subjects': subjectCounts,
+      },
+    };
+  }
+
+  Future<List<Map<String, dynamic>>> queryOfflinePaper1({
+    String subject = '',
+    String status = '',
+    bool bookmarked = false,
+    int limit = 120,
+  }) async {
+    final all = await readVaultQuestions();
+    if (all.isEmpty) return const [];
+    final subjLow = subject.trim().toLowerCase();
+    final stLow = status.trim().toLowerCase();
+    final out = <Map<String, dynamic>>[];
+    for (final m in all) {
+      final isMcq = m['is_mcq'] == true || m['is_mcq'] == 1;
+      final paper = '${m['paper'] ?? ''}'.toLowerCase();
+      final isP1 = isMcq || paper.contains('paper 1') || paper == '1' || paper == '1a';
+      if (!isP1) continue;
+      if (subjLow.isNotEmpty && '${m['subject_name'] ?? ''}'.trim().toLowerCase() != subjLow) continue;
+      final mSt = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
+      if (stLow == 'mistakes' && mSt != 'wrong' && mSt != 'partial') continue;
+      if (stLow == 'unseen' && mSt.isNotEmpty && mSt != 'unseen') continue;
+      if (stLow.isNotEmpty && stLow != 'mistakes' && stLow != 'unseen' && mSt != stLow) continue;
+      if (bookmarked && !(m['is_bookmarked'] == true || m['is_bookmarked'] == 1)) continue;
+      out.add(m);
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  Future<List<Map<String, dynamic>>> queryOfflineConcepts({
+    String subject = '',
+    String level = '',
+    String noteKey = '',
+    bool dueOnly = true,
+  }) async {
+    final all = await readVaultConcepts();
+    if (all.isEmpty) return const [];
+    final now = DateTime.now().toUtc();
+    final subjLow = subject.trim().toLowerCase();
+    final lvlUp = level.trim().toUpperCase();
+    final nk = noteKey.trim();
+    final out = <Map<String, dynamic>>[];
+    for (final raw in all) {
+      if (subjLow.isNotEmpty && '${raw['subject_name'] ?? ''}'.trim().toLowerCase() != subjLow) continue;
+      final mLvl = '${raw['level'] ?? ''}'.trim().toUpperCase();
+      if (lvlUp.isNotEmpty && mLvl.isNotEmpty && mLvl != lvlUp) continue;
+      if (nk.isNotEmpty && '${raw['note_key'] ?? ''}'.trim() != nk) continue;
+      if (dueOnly) {
+        final dueStr = '${raw['due_at'] ?? ''}'.trim();
+        final dueDt = DateTime.tryParse(dueStr)?.toUtc();
+        if (dueDt != null && dueDt.isAfter(now)) continue;
+      }
+      final copy = Map<String, dynamic>.from(raw);
+      copy['next_intervals'] ??= const {'1': '10m', '2': '1d', '3': '4d', '4': '10d'};
+      out.add(copy);
+    }
+    return out;
+  }
+
+  // ---------- Persistent Offline Vault Media + Bounded Temp Cache ----------
+  Future<bool> hasVaultMedia(String url) async {
+    if (_scope == 'anon') return false;
+    try {
+      final f = File('${(await _vaultMediaDir()).path}/${_hashKey(url)}.bin');
+      return await f.exists();
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> writeVaultMedia(String url, Uint8List bytes) async {
+    if (_scope == 'anon' || bytes.isEmpty || bytes.length > 10 * 1024 * 1024) return;
+    try {
+      final f = File('${(await _vaultMediaDir()).path}/${_hashKey(url)}.bin');
+      await f.writeAsBytes(bytes, flush: false);
+    } catch (_) {}
+  }
+
   Future<Directory> _imgCacheDir() async {
     final dir = Directory('${(await _temp()).path}/pp_img_cache');
     if (!await dir.exists()) await dir.create(recursive: true);
@@ -291,6 +783,12 @@ class OfflineStore {
 
   Future<Uint8List?> readCachedImage(String url) async {
     try {
+      // 1) Check persistent Full Offline Vault media first (never auto-evicted).
+      if (_scope != 'anon') {
+        final vf = File('${(await _vaultMediaDir()).path}/${_hashKey(url)}.bin');
+        if (await vf.exists()) return await vf.readAsBytes();
+      }
+      // 2) Fall back to bounded temporary image cache.
       final f = File('${(await _imgCacheDir()).path}/${_hashKey(url)}.bin');
       if (!await f.exists()) return null;
       return await f.readAsBytes();
@@ -318,13 +816,80 @@ class OfflineStore {
     } catch (_) {}
   }
 
+  /// Calculates total bytes used on-device by the user's offline vault, note PDFs, and caches.
+  Future<int> computeVaultStorageBytes() async {
+    if (_scope == 'anon') return 0;
+    var total = 0;
+    Future<void> sumDir(Directory d) async {
+      if (!await d.exists()) return;
+      try {
+        await for (final entity in d.list(recursive: true, followLinks: false)) {
+          if (entity is File) {
+            try {
+              total += await entity.length();
+            } catch (_) {}
+          }
+        }
+      } catch (_) {}
+    }
+
+    final sup = await _support();
+    await sumDir(Directory('${sup.path}/pp_vault/$_scope'));
+    await sumDir(Directory('${sup.path}/pp_cache/$_scope'));
+    final docs = await _docs();
+    await sumDir(Directory('${docs.path}/pp_packs/$_scope'));
+    try {
+      await for (final entity in docs.list()) {
+        if (entity is File) {
+          final name = entity.uri.pathSegments.isEmpty ? '' : entity.uri.pathSegments.last;
+          if (name.startsWith('pp_note_') && name.endsWith('.pdf')) {
+            total += await entity.length();
+          }
+        }
+      }
+    } catch (_) {}
+    return total;
+  }
+
+  /// Clears downloaded offline bundle & cached note PDFs (keeps user signed in).
+  Future<void> clearOfflineVault() async {
+    _memVaultQuestions = null;
+    _memVaultConcepts = null;
+    _memVaultNotes = null;
+    _memVaultMeta = null;
+    if (_scope == 'anon') return;
+    try {
+      final sup = await _support();
+      final v = Directory('${sup.path}/pp_vault/$_scope');
+      if (await v.exists()) await v.delete(recursive: true);
+    } catch (_) {}
+    try {
+      final docs = await _docs();
+      await for (final entity in docs.list()) {
+        if (entity is File) {
+          final name = entity.uri.pathSegments.isEmpty ? '' : entity.uri.pathSegments.last;
+          if (name.startsWith('pp_note_') && name.endsWith('.pdf')) {
+            try {
+              await entity.delete();
+            } catch (_) {}
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
   // ---------- Privacy-Strict Logout Wipe ----------
   Future<void> purgeAllUserData() async {
     _memJson.clear();
+    _memVaultQuestions = null;
+    _memVaultConcepts = null;
+    _memVaultNotes = null;
+    _memLocalAttempts = null;
+    _memVaultMeta = null;
     _scope = 'anon';
     try {
       final sup = await _support();
-      for (final sub in ['pp_cache', 'pp_outbox']) {
+      for (final sub in ['pp_cache', 'pp_outbox', 'pp_vault']) {
         final d = Directory('${sup.path}/$sub');
         if (await d.exists()) await d.delete(recursive: true);
       }

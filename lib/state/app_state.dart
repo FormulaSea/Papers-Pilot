@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
 import '../core/models.dart';
+import '../core/notification_service.dart';
+import '../core/offline_pack_sync.dart';
 import '../core/offline_store.dart';
 import '../theme/tokens.dart';
 
@@ -125,9 +127,11 @@ class AppState extends ChangeNotifier {
   Future<void> _postBootSync() async {
     await refreshLocalPdfs();
     await _refreshOutboxCount();
+    unawaited(OfflineVaultSync.instance.refreshStats());
     await refreshMe();
     if (auth == AuthStatus.signedIn) {
       unawaited(drainOutbox());
+      unawaited(NotificationService.instance.checkCloudCoachNudges(api));
     }
   }
 
@@ -321,6 +325,8 @@ class AppState extends ChangeNotifier {
     maintenance = '';
     unawaited(refreshLocalPdfs());
     unawaited(_refreshOutboxCount());
+    unawaited(OfflineVaultSync.instance.refreshStats());
+    unawaited(NotificationService.instance.checkCloudCoachNudges(api));
     if (packItems.isEmpty) unawaited(_pullServerPackDraft());
     notifyListeners();
   }
@@ -332,6 +338,8 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
     await api.clearSession();
     await store.purgeAllUserData();
+    await NotificationService.instance.cancelAll();
+    unawaited(OfflineVaultSync.instance.refreshStats());
 
     final p = _prefs ?? await SharedPreferences.getInstance();
     await p.remove(_kCachedUser);

@@ -97,6 +97,27 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       unawaited(s.store.writeJson(cacheKey, r));
       _applyMcqResponse(r);
     } on ApiException catch (e) {
+      if (e.offline) {
+        final localCards = await s.store.queryOfflinePaper1(
+          subject: subject,
+          status: status,
+          bookmarked: bookmarkedOnly,
+          limit: 500,
+        );
+        if (localCards.isNotEmpty && mounted) {
+          final safeIdx = (page - 1).clamp(0, localCards.length - 1);
+          final subjSet = localCards.map((m) => '${m['subject_name'] ?? ''}'.trim()).where((x) => x.isNotEmpty).toSet().toList()..sort();
+          _applyMcqResponse({
+            'cards': [localCards[safeIdx]],
+            'total': localCards.length,
+            'total_pages': localCards.length,
+            'facets': {
+              'subjects': subjSet.map((name) => {'name': name}).toList(),
+            },
+          });
+          return;
+        }
+      }
       final cached = await s.store.readJson(cacheKey);
       if (cached is Map && mounted) {
         _applyMcqResponse(asMap(cached));
@@ -150,6 +171,21 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       'pass_id': passId,
     };
     setState(() => p1Busy = true);
+    final newSt = ok ? 'correct' : 'wrong';
+    q.status = newSt;
+    unawaited(s.store.updateOfflineQuestion(q.id, {
+      'mastery_status': newSt,
+      'attempts_count': q.attempts + 1,
+      if (!ok) 'wrong_count': q.wrongCount + 1,
+    }));
+    unawaited(s.store.recordLocalAttempt(
+      qid: q.id,
+      subject: q.subject,
+      topic: q.topic,
+      status: newSt,
+      marksAwarded: ok ? math.max(1, q.marks) : 0,
+      maxMarks: math.max(1, q.marks),
+    ));
     try {
       final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body)));
       if (r['question'] != null) q.raw.addAll(asMap(r['question']));
@@ -197,6 +233,24 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         loading = false;
       });
     } on ApiException catch (e) {
+      if (e.offline) {
+        final localCards = await s.store.queryOfflineConcepts(
+          subject: subject,
+          level: level,
+          noteKey: noteKey,
+          dueOnly: dueOnly,
+        );
+        if (localCards.isNotEmpty && mounted) {
+          setState(() {
+            concepts = localCards;
+            cIndex = 0;
+            flipped = false;
+            cDone = false;
+            loading = false;
+          });
+          return;
+        }
+      }
       final cached = await s.store.readJson(cacheKey);
       if (cached is Map && mounted) {
         setState(() {
@@ -240,6 +294,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final s = context.read<AppState>();
     final c = concepts[cIndex];
     final cardId = asStr(c['card_id']);
+    final ratingNum = switch (rating.toLowerCase()) { 'again' => 1, 'hard' => 2, 'good' => 3, 'easy' => 4, _ => int.tryParse(rating) ?? 3 };
+    unawaited(s.store.updateOfflineConceptReview(cardId, ratingNum));
     try {
       await s.write(() => s.api.post('/api/concept-cards/${Uri.encodeComponent(cardId)}/review', {'rating': rating}));
     } on ApiException catch (e) {
