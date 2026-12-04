@@ -355,6 +355,9 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
 }
 
 /// Configurable Notifications & Cloud AI Coach settings page.
+/// Tone stays calm & gentle automatically (never exposed as intensity tiers);
+/// online alerts are written dynamically by PaperPilot Cloud AI, while offline
+/// falls back cleanly to a simple study reminder.
 class NotificationsSettingsPage extends StatefulWidget {
   const NotificationsSettingsPage({super.key});
 
@@ -363,6 +366,8 @@ class NotificationsSettingsPage extends StatefulWidget {
 }
 
 class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
+  bool _sendingTest = false;
+
   Future<void> _pickTime(NotificationService ns) async {
     final picked = await showTimePicker(
       context: context,
@@ -382,12 +387,6 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
       builder: (context, _) {
         final ns = NotificationService.instance;
         final p = ns.prefs;
-
-        final intensityPreview = switch (p.streakIntensity) {
-          'gentle' => '"Time for a quick IB practice session — 5 questions keep your rhythm smooth." (1 alert/day)',
-          'obsessive' => '"PaperPilot is watching your streak… Do NOT let it freeze tonight!" (3 alerts/day: afternoon, evening & late night)',
-          _ => '"Keep your study streak alive! Knock out 5 quick IB questions before midnight." (2 alerts/day)',
-        };
 
         return Scaffold(
           body: SafeArea(
@@ -418,7 +417,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text('Enable notifications', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
                             Text(
-                              p.enabled ? 'Cloud AI Coach & streak reminders active' : 'All notifications muted',
+                              p.enabled ? 'AI-written when online · simple reminder offline' : 'All notifications muted',
                               style: PPType.body(context, size: 12.5, color: c.muted),
                             ),
                           ]),
@@ -446,13 +445,12 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
 
                     const SizedBox(height: 20),
 
-                    // Cloud-Only AI Coach & Artifacts
                     Opacity(
                       opacity: p.enabled ? 1.0 : 0.45,
                       child: IgnorePointer(
                         ignoring: !p.enabled,
                         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    const MonoLabel('Cloud AI Coach (Internet Only)'),
+                          const MonoLabel('Cloud AI Coach (Internet Only)'),
                           const SizedBox(height: 8),
                           Container(
                             padding: const EdgeInsets.all(14),
@@ -466,7 +464,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                                 Expanded(
                                   child: Row(children: [
                                     Flexible(
-                                      child: Text('AI Coach & Compiled Artifacts', style: PPType.body(context, size: 14.5, weight: FontWeight.w600)),
+                                      child: Text('AI-Written Coach & Artifacts', style: PPType.body(context, size: 14.5, weight: FontWeight.w600)),
                                     ),
                                     const SizedBox(width: 6),
                                     Container(
@@ -483,98 +481,14 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                               ]),
                               const SizedBox(height: 4),
                               Text(
-                                'When online, PaperPilot Cloud analyzes your weak topics and sends tailored nudges like: "Need to work harder: Compiled a helpful artifact for your weakest topic — check it out!"',
+                                'When connected to PaperPilot Cloud, AI writes fresh, personalized study notes and practice artifact nudges from your live progress — never repetitive canned messages. Offline falls back to a quiet reminder.',
                                 style: PPType.body(context, size: 12.5, color: c.muted, height: 1.4),
                               ),
                             ]),
                           ),
 
                           const SizedBox(height: 20),
-                          const MonoLabel('Streak Guardian'),
-                          const SizedBox(height: 8),
-                          Container(
-                            padding: const EdgeInsets.all(14),
-                            decoration: BoxDecoration(
-                              color: c.paper,
-                              borderRadius: BorderRadius.circular(14),
-                              border: Border.all(color: c.line),
-                            ),
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Row(children: [
-                                Expanded(
-                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text('Daily streak reminders', style: PPType.body(context, size: 14.5, weight: FontWeight.w600)),
-                                    Text('Choose how aggressively PaperPilot guards your streak', style: PPType.body(context, size: 12.5, color: c.muted)),
-                                  ]),
-                                ),
-                                Switch(
-                                  value: p.streakReminder,
-                                  onChanged: (v) => ns.updatePrefs(p.copyWith(streakReminder: v)),
-                                ),
-                              ]),
-                              if (p.streakReminder) ...[
-                                const SizedBox(height: 12),
-                                Row(children: [
-                                  for (final opt in const [
-                                    ('gentle', 'Gentle'),
-                                    ('persistent', 'Persistent'),
-                                    ('obsessive', 'Obsessive'),
-                                  ])
-                                    Expanded(
-                                      child: Padding(
-                                        padding: const EdgeInsets.symmetric(horizontal: 3),
-                                        child: InkWell(
-                                          borderRadius: BorderRadius.circular(10),
-                                          onTap: () => ns.updatePrefs(p.copyWith(streakIntensity: opt.$1)),
-                                          child: Container(
-                                            padding: const EdgeInsets.symmetric(vertical: 9),
-                                            alignment: Alignment.center,
-                                            decoration: BoxDecoration(
-                                              color: p.streakIntensity == opt.$1 ? c.ink : c.surface2,
-                                              borderRadius: BorderRadius.circular(10),
-                                            ),
-                                            child: Text(
-                                              opt.$2,
-                                              style: PPType.body(
-                                                context,
-                                                size: 13,
-                                                weight: FontWeight.w600,
-                                                color: p.streakIntensity == opt.$1 ? c.bg : c.ink2,
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                ]),
-                                const SizedBox(height: 10),
-                                Container(
-                                  padding: const EdgeInsets.all(10),
-                                  decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(10)),
-                                  child: Text(intensityPreview, style: PPType.body(context, size: 12, color: c.ink2, height: 1.35)),
-                                ),
-                                const SizedBox(height: 10),
-                                InkWell(
-                                  borderRadius: BorderRadius.circular(10),
-                                  onTap: () => _pickTime(ns),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(vertical: 8),
-                                    child: Row(children: [
-                                      Icon(Icons.schedule_rounded, size: 18, color: c.muted),
-                                      const SizedBox(width: 8),
-                                      Expanded(child: Text('Primary reminder time', style: PPType.body(context, size: 14))),
-                                      Text(p.formattedTime, style: PPType.mono(context, size: 14, color: c.accent)),
-                                      const SizedBox(width: 4),
-                                      Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
-                                    ]),
-                                  ),
-                                ),
-                              ],
-                            ]),
-                          ),
-
-                          const SizedBox(height: 20),
-                          const MonoLabel('Other Reminders'),
+                          const MonoLabel('Reminders'),
                           const SizedBox(height: 8),
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -587,8 +501,39 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                               Row(children: [
                                 Expanded(
                                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    Text('Daily study reminder', style: PPType.body(context, size: 14, weight: FontWeight.w500)),
+                                    Text('One calm check-in to keep your study rhythm steady', style: PPType.body(context, size: 12, color: c.muted)),
+                                  ]),
+                                ),
+                                Switch(
+                                  value: p.streakReminder,
+                                  onChanged: (v) => ns.updatePrefs(p.copyWith(streakReminder: v)),
+                                ),
+                              ]),
+                              if (p.streakReminder) ...[
+                                Divider(height: 1, color: c.line),
+                                InkWell(
+                                  borderRadius: BorderRadius.circular(10),
+                                  onTap: () => _pickTime(ns),
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 10),
+                                    child: Row(children: [
+                                      Icon(Icons.schedule_rounded, size: 18, color: c.muted),
+                                      const SizedBox(width: 8),
+                                      Expanded(child: Text('Reminder time', style: PPType.body(context, size: 14))),
+                                      Text(p.formattedTime, style: PPType.mono(context, size: 14, color: c.accent)),
+                                      const SizedBox(width: 4),
+                                      Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
+                                    ]),
+                                  ),
+                                ),
+                              ],
+                              Divider(height: 1, color: c.line),
+                              Row(children: [
+                                Expanded(
+                                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                     Text('Flashcards due for review', style: PPType.body(context, size: 14, weight: FontWeight.w500)),
-                                    Text('Alert when FSRS spaced-repetition cards pile up', style: PPType.body(context, size: 12, color: c.muted)),
+                                    Text('Nudge when spaced-repetition concept cards are ready', style: PPType.body(context, size: 12, color: c.muted)),
                                   ]),
                                 ),
                                 Switch(
@@ -600,8 +545,8 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                               Row(children: [
                                 Expanded(
                                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                    Text('Morning Flight Path & Exam Briefing', style: PPType.body(context, size: 14, weight: FontWeight.w500)),
-                                    Text('08:15 summary of today\'s priority topics', style: PPType.body(context, size: 12, color: c.muted)),
+                                    Text('Morning study briefing', style: PPType.body(context, size: 14, weight: FontWeight.w500)),
+                                    Text('08:15 check-in with today\'s focus topics', style: PPType.body(context, size: 12, color: c.muted)),
                                   ]),
                                 ),
                                 Switch(
@@ -613,32 +558,29 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                           ),
 
                           const SizedBox(height: 20),
-                          const MonoLabel('Preview & Test'),
+                          const MonoLabel('Preview'),
                           const SizedBox(height: 8),
-                          Row(children: [
-                            Expanded(
-                              child: PPButton(
-                                'Test AI Coach',
-                                kind: BtnKind.outline,
-                                onPressed: () async {
-                                  await ns.checkCloudCoachNudges(s.api, force: true);
-                                  await ns.sendTestNotification(kind: 'ai_coach');
-                                  if (context.mounted) toast(context, 'Sent Cloud AI Coach notification!');
-                                },
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: PPButton(
-                                'Test Streak Alert',
-                                kind: BtnKind.ghost,
-                                onPressed: () async {
-                                  await ns.sendTestNotification(kind: 'streak');
-                                  if (context.mounted) toast(context, 'Sent Streak Guardian notification!');
-                                },
-                              ),
-                            ),
-                          ]),
+                          PPButton(
+                            'Send live notification',
+                            kind: BtnKind.outline,
+                            busy: _sendingTest,
+                            onPressed: () async {
+                              setState(() => _sendingTest = true);
+                              try {
+                                final aiWritten = await ns.sendLiveTestNotification(s.api);
+                                if (context.mounted) {
+                                  toast(
+                                    context,
+                                    aiWritten
+                                        ? 'Sent fresh AI-written notification from Cloud!'
+                                        : 'Sent gentle reminder (Cloud AI activates once online)',
+                                  );
+                                }
+                              } finally {
+                                if (mounted) setState(() => _sendingTest = false);
+                              }
+                            },
+                          ),
                         ]),
                       ),
                     ),

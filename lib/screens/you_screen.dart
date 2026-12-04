@@ -211,7 +211,7 @@ class _YouScreenState extends State<YouScreen> {
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('AI Coach Alerts', style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
                         Text(
-                          np.enabled ? '${np.streakIntensity[0].toUpperCase()}${np.streakIntensity.substring(1)} · ${np.formattedTime}' : 'Muted',
+                          np.enabled ? (np.aiCoachArtifacts ? 'AI Coach · ${np.formattedTime}' : 'On · ${np.formattedTime}') : 'Muted',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: PPType.body(context, size: 11, color: c.muted),

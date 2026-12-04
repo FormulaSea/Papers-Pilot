@@ -211,13 +211,13 @@ void main() {
   test('NotificationPrefs roundtrip and defaults stay valid', () {
     const p = NotificationPrefs();
     expect(p.enabled, isTrue);
-    expect(p.streakIntensity, 'persistent');
+    expect(p.aiCoachArtifacts, isTrue);
     expect(p.formattedTime, '19:30');
 
-    final custom = p.copyWith(streakIntensity: 'obsessive', reminderHour: 21, reminderMinute: 5, aiCoachArtifacts: false);
+    final custom = p.copyWith(reminderHour: 21, reminderMinute: 5, aiCoachArtifacts: false, examBriefing: false);
     final decoded = NotificationPrefs.fromJson(custom.toJson());
-    expect(decoded.streakIntensity, 'obsessive');
     expect(decoded.formattedTime, '21:05');
     expect(decoded.aiCoachArtifacts, isFalse);
+    expect(decoded.examBriefing, isFalse);
   });
 }

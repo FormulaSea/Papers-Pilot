@@ -276,7 +276,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             : (vm.hasData ? '${vm.questionCount} Qs · ${vm.noteCount} notes' : 'Cloud only');
                         final notifVal = !np.enabled
                             ? 'Muted'
-                            : '${np.streakIntensity[0].toUpperCase()}${np.streakIntensity.substring(1)} · ${np.formattedTime}';
+                            : (np.aiCoachArtifacts ? 'AI Coach · ${np.formattedTime}' : 'On · ${np.formattedTime}');
                         return SettingsGroup(title: 'Cloud, Offline & Alerts', rows: [
                           SettingsRow(
                             'Cloud & Offline Vault',

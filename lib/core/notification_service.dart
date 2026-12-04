@@ -10,12 +10,11 @@ import 'package:timezone/timezone.dart' as tz;
 
 import 'api.dart';
 
-/// User-configurable notification preferences (persisted locally & toggleable in Settings).
+/// User-configurable notification toggles (always gentle; no aggressiveness tiers).
 class NotificationPrefs {
   final bool enabled;
   final bool aiCoachArtifacts;
   final bool streakReminder;
-  final String streakIntensity; // 'gentle' | 'persistent' | 'obsessive'
   final bool flashcardReminders;
   final bool examBriefing;
   final int reminderHour;
@@ -25,7 +24,6 @@ class NotificationPrefs {
     this.enabled = true,
     this.aiCoachArtifacts = true,
     this.streakReminder = true,
-    this.streakIntensity = 'persistent',
     this.flashcardReminders = true,
     this.examBriefing = true,
     this.reminderHour = 19,
@@ -36,7 +34,6 @@ class NotificationPrefs {
     bool? enabled,
     bool? aiCoachArtifacts,
     bool? streakReminder,
-    String? streakIntensity,
     bool? flashcardReminders,
     bool? examBriefing,
     int? reminderHour,
@@ -46,7 +43,6 @@ class NotificationPrefs {
         enabled: enabled ?? this.enabled,
         aiCoachArtifacts: aiCoachArtifacts ?? this.aiCoachArtifacts,
         streakReminder: streakReminder ?? this.streakReminder,
-        streakIntensity: streakIntensity ?? this.streakIntensity,
         flashcardReminders: flashcardReminders ?? this.flashcardReminders,
         examBriefing: examBriefing ?? this.examBriefing,
         reminderHour: reminderHour ?? this.reminderHour,
@@ -57,9 +53,6 @@ class NotificationPrefs {
         enabled: m['enabled'] == null ? true : m['enabled'] == true,
         aiCoachArtifacts: m['ai_coach_artifacts'] == null ? true : m['ai_coach_artifacts'] == true,
         streakReminder: m['streak_reminder'] == null ? true : m['streak_reminder'] == true,
-        streakIntensity: const {'gentle', 'persistent', 'obsessive'}.contains('${m['streak_intensity'] ?? ''}')
-            ? '${m['streak_intensity']}'
-            : 'persistent',
         flashcardReminders: m['flashcard_reminders'] == null ? true : m['flashcard_reminders'] == true,
         examBriefing: m['exam_briefing'] == null ? true : m['exam_briefing'] == true,
         reminderHour: ((m['reminder_hour'] as num?)?.toInt() ?? 19).clamp(0, 23),
@@ -70,7 +63,6 @@ class NotificationPrefs {
         'enabled': enabled,
         'ai_coach_artifacts': aiCoachArtifacts,
         'streak_reminder': streakReminder,
-        'streak_intensity': streakIntensity,
         'flashcard_reminders': flashcardReminders,
         'exam_briefing': examBriefing,
         'reminder_hour': reminderHour,
@@ -81,21 +73,24 @@ class NotificationPrefs {
       '${reminderHour.toString().padLeft(2, '0')}:${reminderMinute.toString().padLeft(2, '0')}';
 }
 
-/// Manages local scheduled Duolingo-style streak/briefing notifications and
-/// internet-only PaperPilot Cloud AI Coach artifact nudges.
+/// Manages calm, gentle Android notifications:
+/// - Online: dynamically written by PaperPilot Cloud AI from live student progress
+///   (`GET /api/notifications/coach`) — never static repetitive text pools.
+/// - Offline: falls back cleanly to a single simple reminder.
 class NotificationService extends ChangeNotifier {
   NotificationService._();
   static final NotificationService instance = NotificationService._();
 
   static const _kPrefsKey = 'pp_notif_prefs_v1';
   static const _kLastCoachCheck = 'pp_last_coach_check_ms';
+  static const _kCachedAiDaily = 'pp_ai_daily_copy_v1';
+  static const _kCachedAiMorning = 'pp_ai_morning_copy_v1';
+
   static const _kChannelCoach = 'pp_cloud_ai_coach';
-  static const _kChannelStreak = 'pp_streak_guardian';
+  static const _kChannelReminder = 'pp_gentle_reminder';
   static const _kChannelBriefing = 'pp_exam_briefing';
 
-  static const _idStreakPrimary = 4101;
-  static const _idStreakSecond = 4102;
-  static const _idStreakObsessive = 4103;
+  static const _idDailyReminder = 4101;
   static const _idMorningBrief = 4201;
   static const _idCloudCoachBase = 4300;
 
@@ -104,6 +99,9 @@ class NotificationService extends ChangeNotifier {
   bool permissionGranted = true;
   NotificationPrefs prefs = const NotificationPrefs();
   Map<String, dynamic>? lastCloudCoachData;
+
+  (String, String)? _aiDailyCopy;
+  (String, String)? _aiMorningCopy;
 
   Future<void> init() async {
     if (_initialized) return;
@@ -114,13 +112,13 @@ class NotificationService extends ChangeNotifier {
         prefs = NotificationPrefs.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
       } catch (_) {}
     }
+    _aiDailyCopy = _decodePair(sp.getString(_kCachedAiDaily));
+    _aiMorningCopy = _decodePair(sp.getString(_kCachedAiMorning));
 
-    // Skip platform plugin calls when running in headless Dart unit tests.
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {
         tzdata.initializeTimeZones();
-        final offsetMin = DateTime.now().timeZoneOffset.inMinutes;
-        _configureLocalTimezone(offsetMin);
+        _configureLocalTimezone(DateTime.now().timeZoneOffset.inMinutes);
 
         const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
         const initSettings = InitializationSettings(android: androidInit);
@@ -135,11 +133,22 @@ class NotificationService extends ChangeNotifier {
         if (prefs.enabled) {
           unawaited(rescheduleAll());
         }
-      } catch (_) {
-        // Never block app boot if notifications plugin is unavailable on host platform.
-      }
+      } catch (_) {}
     }
     notifyListeners();
+  }
+
+  static (String, String)? _decodePair(String? raw) {
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final m = jsonDecode(raw);
+      if (m is Map) {
+        final t = '${m['title'] ?? ''}'.trim();
+        final b = '${m['body'] ?? ''}'.trim();
+        if (t.isNotEmpty && b.isNotEmpty) return (t, b);
+      }
+    } catch (_) {}
+    return null;
   }
 
   void _configureLocalTimezone(int offsetMinutes) {
@@ -184,6 +193,13 @@ class NotificationService extends ChangeNotifier {
   }
 
   Future<void> cancelAll() async {
+    _aiDailyCopy = null;
+    _aiMorningCopy = null;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      await sp.remove(_kCachedAiDaily);
+      await sp.remove(_kCachedAiMorning);
+    } catch (_) {}
     if (!_initialized) return;
     try {
       await _plugin.cancelAll();
@@ -199,32 +215,34 @@ class NotificationService extends ChangeNotifier {
     return scheduled;
   }
 
+  /// Schedules at most 1 gentle daily reminder (and 1 gentle morning briefing if enabled).
+  /// Uses the freshest AI-written copy from Cloud if online recently; otherwise a single simple reminder.
   Future<void> rescheduleAll() async {
     if (!_initialized) return;
     try {
-      await _plugin.cancel(_idStreakPrimary);
-      await _plugin.cancel(_idStreakSecond);
-      await _plugin.cancel(_idStreakObsessive);
+      await _plugin.cancel(_idDailyReminder);
+      await _plugin.cancel(4102);
+      await _plugin.cancel(4103);
       await _plugin.cancel(_idMorningBrief);
     } catch (_) {}
 
     if (!prefs.enabled) return;
 
-    const streakDetails = NotificationDetails(
+    const reminderDetails = NotificationDetails(
       android: AndroidNotificationDetails(
-        _kChannelStreak,
-        'Streak Guardian',
-        channelDescription: 'Daily study streak reminders (Gentle, Persistent, or Obsessive)',
-        importance: Importance.high,
-        priority: Priority.high,
+        _kChannelReminder,
+        'Daily Study Reminder',
+        channelDescription: 'Gentle daily study reminder',
+        importance: Importance.defaultImportance,
+        priority: Priority.defaultPriority,
       ),
     );
 
     const briefDetails = NotificationDetails(
       android: AndroidNotificationDetails(
         _kChannelBriefing,
-        'Flight Path & Exam Briefings',
-        channelDescription: 'Morning exam readiness briefings and flashcard review reminders',
+        'Morning Study Briefing',
+        channelDescription: 'Gentle morning study check-in',
         importance: Importance.defaultImportance,
         priority: Priority.defaultPriority,
       ),
@@ -232,66 +250,33 @@ class NotificationService extends ChangeNotifier {
 
     try {
       if (prefs.streakReminder) {
-        final primaryCopy = switch (prefs.streakIntensity) {
-          'gentle' => (
-              'Time for a quick IB practice session',
-              '5 past-paper questions keep your study rhythm smooth today.'
-            ),
-          'obsessive' => (
-              'PaperPilot is watching your streak…',
-              'Do NOT let your streak freeze tonight. Open a 3-minute drill right now!'
-            ),
-          _ => (
-              'Keep your study streak alive!',
-              'Knock out 5 quick IB questions before the day ends.'
-            ),
-        };
+        final daily = _aiDailyCopy ??
+            (
+              'PaperPilot reminder',
+              'Open PaperPilot when you\'re ready for a quick study session.',
+            );
         await _plugin.zonedSchedule(
-          _idStreakPrimary,
-          primaryCopy.$1,
-          primaryCopy.$2,
+          _idDailyReminder,
+          daily.$1,
+          daily.$2,
           _nextInstanceOf(prefs.reminderHour, prefs.reminderMinute),
-          streakDetails,
+          reminderDetails,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
           uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
           matchDateTimeComponents: DateTimeComponents.time,
         );
-
-        if (prefs.streakIntensity == 'persistent' || prefs.streakIntensity == 'obsessive') {
-          final lateHour = (prefs.reminderHour + 2).clamp(0, 22);
-          await _plugin.zonedSchedule(
-            _idStreakSecond,
-            prefs.streakIntensity == 'obsessive' ? 'Final warning: Streak in danger!' : 'Still time to save your streak',
-            prefs.streakIntensity == 'obsessive'
-                ? 'Your IB rivals are still solving Paper 2s. 5 minutes now saves everything.'
-                : 'A quick 5-question sprint locks in today on your calendar.',
-            _nextInstanceOf(lateHour, prefs.reminderMinute),
-            streakDetails,
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-            uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
-            matchDateTimeComponents: DateTimeComponents.time,
-          );
-        }
-
-        if (prefs.streakIntensity == 'obsessive') {
-          await _plugin.zonedSchedule(
-            _idStreakObsessive,
-            'Need to work harder — afternoon check-in',
-            'Even 3 flashcards right now beats zero. Open PaperPilot and keep climbing.',
-            _nextInstanceOf(15, 30),
-            streakDetails,
-            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
-            uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
-            matchDateTimeComponents: DateTimeComponents.time,
-          );
-        }
       }
 
       if (prefs.examBriefing) {
+        final morning = _aiMorningCopy ??
+            (
+              'PaperPilot morning reminder',
+              'Check today\'s study plan whenever you have a few quiet minutes.',
+            );
         await _plugin.zonedSchedule(
           _idMorningBrief,
-          'Your daily IB Flight Path is ready',
-          'Check today\'s priority topics and due flashcards before class.',
+          morning.$1,
+          morning.$2,
           _nextInstanceOf(8, 15),
           briefDetails,
           androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -302,27 +287,56 @@ class NotificationService extends ChangeNotifier {
     } catch (_) {}
   }
 
-  /// Cloud-only AI Coach poll: fetches `GET /api/notifications/coach` when connected
-  /// to PaperPilot Cloud and surfaces smart artifact & streak nudges (throttled to 6h).
-  Future<void> checkCloudCoachNudges(Api api, {bool force = false}) async {
-    if (!prefs.enabled || !api.hasSession) return;
+  /// Cloud-only AI notification sync: fetches freshly LLM-written notifications from
+  /// `GET /api/notifications/coach` when online, updates scheduled gentle copy, and surfaces
+  /// at most one live AI coach nudge per wake (throttled to 6h unless `force: true`).
+  Future<bool> checkCloudCoachNudges(Api api, {bool force = false, bool fresh = false}) async {
+    if (!prefs.enabled || !api.hasSession) return false;
     final sp = await SharedPreferences.getInstance();
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final lastMs = sp.getInt(_kLastCoachCheck) ?? 0;
     if (!force && (nowMs - lastMs) < const Duration(hours: 6).inMilliseconds) {
-      return;
+      return false;
     }
 
     try {
       final tzMin = DateTime.now().timeZoneOffset.inMinutes;
-      final res = asMap(await api.get('/api/notifications/coach', query: {'tz_offset': '$tzMin'}));
+      final res = asMap(await api.get('/api/notifications/coach', query: {
+        'tz_offset': '$tzMin',
+        if (fresh) 'fresh': '1',
+      }));
       lastCloudCoachData = res;
       await sp.setInt(_kLastCoachCheck, nowMs);
+
+      final aiGenerated = asBool(res['ai_generated']);
+      final nudges = asList(res['nudges']).map(asMap).toList();
+
+      // Persist fresh AI-written copy for tomorrow's gentle scheduled reminders.
+      if (aiGenerated) {
+        for (final n in nudges) {
+          if (asStr(n['category']) == 'streak') {
+            final t = asStr(n['title']);
+            final b = asStr(n['body']);
+            if (t.isNotEmpty && b.isNotEmpty) {
+              _aiDailyCopy = (t, b);
+              await sp.setString(_kCachedAiDaily, jsonEncode({'title': t, 'body': b}));
+            }
+          }
+        }
+        final mb = asMap(res['morning_brief']);
+        final mt = asStr(mb['title']);
+        final mbBody = asStr(mb['body']);
+        if (mt.isNotEmpty && mbBody.isNotEmpty) {
+          _aiMorningCopy = (mt, mbBody);
+          await sp.setString(_kCachedAiMorning, jsonEncode({'title': mt, 'body': mbBody}));
+        }
+        unawaited(rescheduleAll());
+      }
       notifyListeners();
 
-      if (!_initialized) return;
-      final nudges = asList(res['nudges']).map(asMap).toList();
-      var idx = 0;
+      if (!_initialized) return aiGenerated;
+
+      // Deliver at most 1 gentle AI notification immediately on check.
       for (final n in nudges) {
         final cat = asStr(n['category']);
         if (cat == 'ai_coach' && !prefs.aiCoachArtifacts) continue;
@@ -330,60 +344,77 @@ class NotificationService extends ChangeNotifier {
         if (cat == 'flashcards' && !prefs.flashcardReminders) continue;
         final title = asStr(n['title']);
         final body = asStr(n['body']);
-        if (title.isEmpty) continue;
+        if (title.isEmpty || body.isEmpty) continue;
         await _showImmediate(
-          id: _idCloudCoachBase + idx,
-          channelId: cat == 'streak' ? _kChannelStreak : _kChannelCoach,
-          channelName: cat == 'streak' ? 'Streak Guardian' : 'PaperPilot Cloud AI Coach',
+          id: _idCloudCoachBase,
+          channelId: _kChannelCoach,
+          channelName: 'PaperPilot AI Coach',
           title: title,
           body: body,
         );
-        idx++;
-        if (idx >= 2) break; // Never spam more than 2 cloud nudges per wake.
+        return aiGenerated;
       }
+      return aiGenerated;
     } catch (_) {
-      // Offline or server waking — silently skip; Cloud AI Coach only runs online.
+      // Offline or server unavailable — keep simple offline reminder scheduled.
+      return false;
     }
   }
 
-  Future<void> sendTestNotification({String kind = 'ai_coach'}) async {
+  /// Sends a live notification: requests freshly AI-written copy from Cloud if online,
+  /// or falls back honestly to a simple offline reminder. Returns true if AI-written.
+  Future<bool> sendLiveTestNotification(Api api) async {
     if (!_initialized) await init();
     await requestPermission();
-    if (kind == 'streak') {
-      final title = switch (prefs.streakIntensity) {
-        'gentle' => 'Gentle streak check-in',
-        'obsessive' => 'Don\'t break your streak right now!',
-        _ => 'Your IB streak is waiting!',
-      };
-      final body = switch (prefs.streakIntensity) {
-        'gentle' => 'A quick 5-question warm-up keeps today green.',
-        'obsessive' => 'You promised yourself a 7. Open PaperPilot and solve 3 questions before midnight!',
-        _ => 'Solve 3 more questions today to keep your flame burning.',
-      };
-      await _showImmediate(
-        id: 4901,
-        channelId: _kChannelStreak,
-        channelName: 'Streak Guardian',
-        title: title,
-        body: body,
-      );
-    } else {
-      final weakTopic = asStr(lastCloudCoachData?['weakest_topic']);
-      final title = weakTopic.isNotEmpty
-          ? 'Need to work harder: $weakTopic'
-          : 'Need to work harder: Practice artifact ready';
-      const fallbackBody = 'Have compiled a helpful practice artifact for your weakest syllabus area — check it out!';
-      final body = weakTopic.isNotEmpty
-          ? 'Cloud AI compiled a targeted practice artifact for $weakTopic — check it out!'
-          : fallbackBody;
-      await _showImmediate(
-        id: 4902,
-        channelId: _kChannelCoach,
-        channelName: 'PaperPilot Cloud AI Coach',
-        title: title,
-        body: body,
-      );
-    }
+
+    try {
+      final tzMin = DateTime.now().timeZoneOffset.inMinutes;
+      final res = asMap(await api.get('/api/notifications/coach', query: {
+        'tz_offset': '$tzMin',
+        'fresh': '1',
+      }));
+      lastCloudCoachData = res;
+      final aiGenerated = asBool(res['ai_generated']);
+      final nudges = asList(res['nudges']).map(asMap).toList();
+      if (nudges.isNotEmpty) {
+        final first = nudges.first;
+        final title = asStr(first['title']);
+        final body = asStr(first['body']);
+        if (title.isNotEmpty && body.isNotEmpty) {
+          await _showImmediate(
+            id: 4902,
+            channelId: _kChannelCoach,
+            channelName: 'PaperPilot AI Coach',
+            title: title,
+            body: body,
+          );
+          notifyListeners();
+          return aiGenerated;
+        }
+      }
+      final mb = asMap(res['morning_brief']);
+      if (asStr(mb['title']).isNotEmpty && asStr(mb['body']).isNotEmpty) {
+        await _showImmediate(
+          id: 4902,
+          channelId: _kChannelCoach,
+          channelName: 'PaperPilot AI Coach',
+          title: asStr(mb['title']),
+          body: asStr(mb['body']),
+        );
+        notifyListeners();
+        return aiGenerated;
+      }
+    } catch (_) {}
+
+    // Offline fallback: simple, honest reminder (no fake AI text).
+    await _showImmediate(
+      id: 4901,
+      channelId: _kChannelReminder,
+      channelName: 'Daily Study Reminder',
+      title: 'PaperPilot reminder',
+      body: 'Open PaperPilot when you\'re ready for a quick study session.',
+    );
+    return false;
   }
 
   Future<void> _showImmediate({
