@@ -15,8 +15,8 @@ import '../widgets/icons.dart';
 import '../widgets/math_text.dart';
 import '../widgets/net_image.dart';
 
-/// Flashcards: dedicated Paper 1 MCQ flip cards with 4-tile A/B/C/D answer matrix,
-/// plus Concept cards with embedded diagram support and SM-2 spaced repetition.
+/// Focused Flashcards: edge-to-edge smart-trimmed Paper 1 MCQ flip cards with 4-tile A/B/C/D matrix,
+/// plus Concept cards with embedded diagrams and FSRS spaced repetition.
 class FlashcardsScreen extends StatefulWidget {
   const FlashcardsScreen({super.key});
   @override
@@ -57,6 +57,17 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   bool dueOnly = true;
   bool generating = false;
   bool bookmarkedOnly = false;
+
+  int get _activeFilterCount {
+    if (deck == 'mcq') {
+      return (subject.isNotEmpty ? 1 : 0) +
+          (status.isNotEmpty ? 1 : 0) +
+          (level.isNotEmpty ? 1 : 0) +
+          (sort != 'year_desc' ? 1 : 0) +
+          (bookmarkedOnly ? 1 : 0);
+    }
+    return (subject.isNotEmpty ? 1 : 0) + (level.isNotEmpty ? 1 : 0) + (noteKey.isNotEmpty ? 1 : 0) + (!dueOnly ? 1 : 0);
+  }
 
   Future<void> _loadMcq({int? toPage}) async {
     final s = context.read<AppState>();
@@ -264,6 +275,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   }
 
   void _switchDeck(String d) {
+    if (deck == d) return;
     setState(() => deck = d);
     if (d == 'mcq') {
       _loadMcq(toPage: 1);
@@ -278,6 +290,96 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     return v.isEmpty ? '' : 'in $v';
   }
 
+  Future<void> _openFilterSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        Widget lbl(String t) => Padding(padding: const EdgeInsets.only(top: 16, bottom: 8), child: MonoLabel(t));
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.72,
+          maxChildSize: 0.92,
+          builder: (ctx, scroll) => ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 28), children: [
+            Row(children: [
+              Expanded(child: Text(deck == 'mcq' ? 'Paper 1 filters' : 'Concept filters', style: PPType.display(ctx, size: 22, weight: FontWeight.w600))),
+              PPButton('Reset', kind: BtnKind.ghost, onPressed: () => setSt(() {
+                subject = '';
+                status = '';
+                level = '';
+                sort = 'year_desc';
+                bookmarkedOnly = false;
+                noteKey = '';
+                dueOnly = true;
+              })),
+            ]),
+            lbl('Subject'),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              PPChip('My subjects', selected: subject.isEmpty, onTap: () => setSt(() => subject = '')),
+              for (final sj in subjects)
+                PPChip(shortSubject(sj), selected: subject == sj, onTap: () => setSt(() => subject = sj)),
+            ]),
+            lbl('Level'),
+            WideSegmented<String>(
+              options: const [('', 'Both'), ('HL', 'HL'), ('SL', 'SL')],
+              value: level,
+              onChanged: (v) => setSt(() => level = v),
+            ),
+            if (deck == 'mcq') ...[
+              lbl('Status'),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final st in const [('', 'All'), ('unseen', 'Unseen'), ('mistakes', 'Mistakes')])
+                  PPChip(st.$2, selected: status == st.$1, onTap: () => setSt(() => status = st.$1)),
+                PPChip('Saved', selected: bookmarkedOnly, onTap: () => setSt(() => bookmarkedOnly = !bookmarkedOnly)),
+              ]),
+              lbl('Order'),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final so in const [('year_desc', 'Newest'), ('year_asc', 'Oldest'), ('weakest', 'Weakest'), ('random', 'Random')])
+                  PPChip(so.$2, selected: sort == so.$1, onTap: () => setSt(() {
+                    sort = so.$1;
+                    if (sort == 'random') seed = math.Random().nextInt(1 << 30);
+                  })),
+              ]),
+            ] else ...[
+              const SizedBox(height: 12),
+              SwitchRow('Due today only', value: dueOnly, onChanged: (v) => setSt(() => dueOnly = v)),
+              if (deckSources.isNotEmpty) ...[
+                lbl('Revision note deck'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  PPChip('All decks', selected: noteKey.isEmpty, onTap: () => setSt(() => noteKey = '')),
+                  for (final ds in deckSources.take(20))
+                    PPChip(
+                      asStr(ds['title'], asStr(ds['topic'])),
+                      selected: noteKey == asStr(ds['note_key']),
+                      onTap: () => setSt(() => noteKey = asStr(ds['note_key'])),
+                    ),
+                ]),
+              ],
+              const SizedBox(height: 16),
+              PPButton(
+                generating ? 'Generating…' : 'Generate cards from notes',
+                icon: 'sparkle',
+                expand: true,
+                height: 46,
+                busy: generating,
+                onPressed: generating
+                    ? null
+                    : () {
+                        Navigator.pop(ctx);
+                        _generateConcepts();
+                      },
+              ),
+            ],
+            const SizedBox(height: 20),
+            PPButton('Apply', kind: BtnKind.primary, expand: true, height: 50, onPressed: () => Navigator.pop(ctx)),
+          ]),
+        );
+      }),
+    );
+    if (mounted) _reload();
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -287,104 +389,56 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadMcq());
     }
     final wide = MediaQuery.of(context).size.width >= 700;
-    final hp = wide ? 40.0 : 18.0;
+    final hp = wide ? 40.0 : 8.0;
     final count = deck == 'mcq'
         ? (card == null ? '' : '$page / $totalPages')
         : (concepts.isEmpty ? '' : (cDone ? 'Done' : '${cIndex + 1} / ${concepts.length}'));
+    final fCount = _activeFilterCount;
 
+    // Single compact, focused 1-row top bar so the question/card commands the entire screen.
     final top = Padding(
-      padding: EdgeInsets.fromLTRB(hp, 14, hp, 6),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(
-            child: WideSegmented<String>(
-              options: const [('mcq', 'Paper 1 MCQ'), ('concept', 'Concept cards')],
-              value: deck,
-              onChanged: _switchDeck,
-            ),
+      padding: EdgeInsets.fromLTRB(wide ? 40 : 12, 8, wide ? 40 : 12, 6),
+      child: Row(children: [
+        Segmented<String>(
+          dense: true,
+          options: const [('mcq', 'Paper 1'), ('concept', 'Concepts')],
+          value: deck,
+          onChanged: _switchDeck,
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: Text(
+            subject.isNotEmpty ? shortSubject(subject) : count,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.right,
+            style: PPType.mono(context, size: 11.5, color: c.muted),
           ),
-          const SizedBox(width: 12),
-          MonoLabel(count),
-        ]),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 36,
-          child: ListView(scrollDirection: Axis.horizontal, children: [
-            PPChip('My subjects', selected: subject.isEmpty, onTap: () {
-              setState(() => subject = '');
-              _reload();
-            }),
-            for (final sj in subjects) ...[
-              const SizedBox(width: 6),
-              PPChip(shortSubject(sj), selected: subject == sj, onTap: () {
-                setState(() => subject = sj);
-                _reload();
-              }),
-            ],
-            const SizedBox(width: 10),
-            if (deck == 'mcq') ...[
-              for (final st in const [('', 'All'), ('unseen', 'Unseen'), ('mistakes', 'Mistakes')]) ...[
-                PPChip(st.$2, selected: status == st.$1, onTap: () {
-                  setState(() => status = st.$1);
-                  _loadMcq(toPage: 1);
-                }),
-                const SizedBox(width: 6),
-              ],
-              for (final lv in const [('HL', 'HL'), ('SL', 'SL')]) ...[
-                PPChip(lv.$2, selected: level == lv.$1, onTap: () {
-                  setState(() => level = level == lv.$1 ? '' : lv.$1);
-                  _loadMcq(toPage: 1);
-                }),
-                const SizedBox(width: 6),
-              ],
-              PPChip('Saved', selected: bookmarkedOnly, onTap: () {
-                setState(() => bookmarkedOnly = !bookmarkedOnly);
-                _loadMcq(toPage: 1);
-              }),
-              const SizedBox(width: 6),
-              PPChip(sort == 'weakest' ? 'Weakest' : (sort == 'random' ? 'Random' : 'Newest'), selected: sort != 'year_desc', onTap: () {
-                setState(() {
-                  sort = sort == 'year_desc' ? 'weakest' : (sort == 'weakest' ? 'random' : 'year_desc');
-                  if (sort == 'random') seed = math.Random().nextInt(1 << 30);
-                });
-                _loadMcq(toPage: 1);
-              }),
-              const SizedBox(width: 4),
-              IconButton(
-                tooltip: 'Shuffle',
-                onPressed: () {
-                  setState(() {
-                    sort = 'random';
-                    seed = math.Random().nextInt(1 << 30);
-                  });
-                  _loadMcq(toPage: 1);
-                },
-                icon: PPIcon('shuffle', size: 18, color: c.ink),
-              ),
-            ] else ...[
-              PPChip('Due today', selected: dueOnly, onTap: () {
-                setState(() => dueOnly = !dueOnly);
-                _loadConcepts();
-              }),
-              const SizedBox(width: 6),
-              for (final lv in const [('HL', 'HL'), ('SL', 'SL')]) ...[
-                PPChip(lv.$2, selected: level == lv.$1, onTap: () {
-                  setState(() => level = level == lv.$1 ? '' : lv.$1);
-                  _loadConcepts();
-                }),
-                const SizedBox(width: 6),
-              ],
-              if (deckSources.isNotEmpty) ...[
-                PPChip(
-                  noteKey.isEmpty ? 'All decks' : '1 deck',
-                  selected: noteKey.isNotEmpty,
-                  onTap: () => _pickDeckSource(context),
-                ),
-                const SizedBox(width: 6),
-              ],
-              PPChip(generating ? 'Generating…' : 'Generate', icon: 'sparkle', onTap: generating ? null : _generateConcepts),
-            ],
-          ]),
+        ),
+        if (subject.isNotEmpty && count.isNotEmpty) ...[
+          const SizedBox(width: 6),
+          MonoLabel(count, size: 11),
+        ],
+        if (deck == 'mcq')
+          IconButton(
+            tooltip: 'Shuffle',
+            visualDensity: VisualDensity.compact,
+            onPressed: () {
+              setState(() {
+                sort = 'random';
+                seed = math.Random().nextInt(1 << 30);
+              });
+              _loadMcq(toPage: 1);
+            },
+            icon: PPIcon('shuffle', size: 18, color: c.ink),
+          ),
+        const SizedBox(width: 2),
+        PPIconButton(
+          'filter',
+          tooltip: 'Filters',
+          size: 38,
+          onPressed: _openFilterSheet,
+          badge: fCount > 0 ? CountBadge('$fCount') : null,
         ),
       ]),
     );
@@ -396,8 +450,21 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       body = MessageView(title: 'Couldn\'t load cards', body: error, actionLabel: 'Try again', onAction: _reload);
     } else if (deck == 'mcq') {
       body = card == null
-          ? const MessageView(title: 'No cards here', body: 'Try another subject or status.')
-          : _paper1Deck(context, c, hp, card!);
+          ? MessageView(
+              title: 'No cards match',
+              body: 'Try resetting your filters.',
+              actionLabel: fCount > 0 ? 'Reset filters' : null,
+              onAction: () {
+                setState(() {
+                  subject = '';
+                  status = '';
+                  level = '';
+                  bookmarkedOnly = false;
+                });
+                _loadMcq(toPage: 1);
+              },
+            )
+          : _paper1Deck(context, c, hp, wide, card!);
     } else if (cDone) {
       body = MessageView(
         title: 'Deck complete!',
@@ -432,7 +499,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           : Column(children: [
               Expanded(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(hp, 10, hp, 6),
+                  padding: EdgeInsets.fromLTRB(wide ? 40 : 12, 6, wide ? 40 : 12, 6),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 680),
@@ -450,10 +517,10 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                         ],
                       ]
                     : [
-                        PPIconButton('chev-left', tooltip: 'Previous card', size: 52, onPressed: cIndex > 0 ? () => setState(() => cIndex--) : null),
+                        PPIconButton('chev-left', tooltip: 'Previous card', size: 50, onPressed: cIndex > 0 ? () => setState(() => cIndex--) : null),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: PPButton('Show answer', kind: BtnKind.primary, expand: true, height: 52, onPressed: () => setState(() => flipped = true)),
+                          child: PPButton('Show answer', kind: BtnKind.primary, expand: true, height: 50, onPressed: () => setState(() => flipped = true)),
                         ),
                       ],
               ),
@@ -462,59 +529,14 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     return Column(children: [top, Expanded(child: body)]);
   }
 
-  void _pickDeckSource(BuildContext context) {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.55,
-        builder: (ctx, scroll) {
-          final c = PPColors.of(ctx);
-          return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 28), children: [
-            Text('Note decks', style: PPType.display(ctx, size: 22)),
-            const SizedBox(height: 10),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text('All decks', style: PPType.body(ctx, size: 15, weight: noteKey.isEmpty ? FontWeight.w600 : FontWeight.w400)),
-              trailing: noteKey.isEmpty ? PPIcon('check', size: 18, color: c.accent) : null,
-              onTap: () {
-                Navigator.pop(ctx);
-                setState(() => noteKey = '');
-                _loadConcepts();
-              },
-            ),
-            for (final ds in deckSources)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                title: Text(asStr(ds['title'], asStr(ds['topic'])), maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(ctx, size: 15)),
-                subtitle: Text(
-                  '${shortSubject(asStr(ds['subject_name']))} · ${asInt(ds['card_count'])} cards',
-                  style: PPType.body(ctx, size: 12, color: c.muted),
-                ),
-                trailing: noteKey == asStr(ds['note_key']) ? PPIcon('check', size: 18, color: c.accent) : null,
-                onTap: () {
-                  Navigator.pop(ctx);
-                  setState(() => noteKey = asStr(ds['note_key']));
-                  _loadConcepts();
-                },
-              ),
-          ]);
-        },
-      ),
-    );
-  }
-
-  /// Dedicated Paper 1 MCQ Flashcard with consistent front/back scale and 4-tile A/B/C/D answer matrix.
-  Widget _paper1Deck(BuildContext context, PPColors c, double hp, Question q) {
+  /// Edge-to-edge, smart-trimmed Paper 1 MCQ card built for fast mobile reading & solving.
+  Widget _paper1Deck(BuildContext context, PPColors c, double hp, bool wide, Question q) {
     final official = q.mcqAnswer;
     final hasOfficial = RegExp(r'^[ABCD]$').hasMatch(official);
     final isCorrect = hasOfficial && p1Pick == official;
     final isWrong = hasOfficial && p1Pick != null && p1Pick != official;
-    final metaLine = [q.sourceLine, q.level, if (q.topic.isNotEmpty) q.topic].where((x) => x.isNotEmpty).join(' · ');
+    final sourceShort = [q.sourceLine, q.level].where((x) => x.isNotEmpty).join(' · ');
 
-    // High-contrast verdict colors for both Light/Ivory and Midnight themes.
     final okBg = c.dark ? const Color(0xFF143322) : c.okSoft;
     final okFg = c.dark ? const Color(0xFFBBF7D0) : c.ok;
     final badBg = c.dark ? const Color(0xFF3B181A) : c.badSoft;
@@ -523,195 +545,236 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     Widget cardBody;
     if (!p1Flipped) {
       cardBody = Column(
-        key: const ValueKey('front'),
+        key: ValueKey('front_${q.id}'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(children: [
-            Expanded(child: MonoLabel(metaLine.isEmpty ? 'Paper 1 MCQ' : metaLine)),
-            if (q.marks > 0) MonoLabel('[${q.marks}m]', color: c.ink),
-          ]),
-          const SizedBox(height: 14),
-          if (q.text.isNotEmpty) MathText(q.text, style: PPType.serif(context, size: 18.5)),
-          for (final u in q.questionImages) ...[const SizedBox(height: 12), NetImage(u)],
-          const SizedBox(height: 18),
-          const MonoLabel('Choose your answer'),
-          const SizedBox(height: 10),
-          Row(children: [
-            for (final letter in const ['A', 'B', 'C', 'D']) ...[
+          // Clean 1-line meta header (never wraps into a noisy 3-line ALL-CAPS wall!)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
+            child: Row(children: [
               Expanded(
-                child: Material(
-                  color: p1Pick == letter ? c.primary : c.surface2,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(14),
-                    side: BorderSide(color: p1Pick == letter ? c.primary : c.line2, width: 1.4),
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: () => _pickP1(letter),
-                    child: SizedBox(
-                      height: 54,
-                      child: Center(
-                        child: Text(
-                          letter,
-                          style: PPType.display(
-                            context,
-                            size: 20,
-                            weight: FontWeight.w700,
-                            color: p1Pick == letter ? c.onPrimary : c.ink,
+                child: Text(
+                  sourceShort.isNotEmpty ? sourceShort : shortSubject(q.subject),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PPType.mono(context, size: 11, color: c.muted),
+                ),
+              ),
+              if (q.marks > 0) ...[
+                const SizedBox(width: 8),
+                MonoLabel('[${q.marks}m]', color: c.ink, size: 11),
+              ],
+            ]),
+          ),
+          if (q.topic.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+              child: Text(
+                q.topic,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.body(context, size: 12.5, color: c.muted, height: 1.2),
+              ),
+            ),
+          // Full-bleed smart-trimmed exam scan & crisp LaTeX stem
+          if (q.text.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 10),
+              child: MathText(q.text, style: PPType.serif(context, size: 18)),
+            ),
+          for (final u in q.questionImages)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: NetImage(u, bleed: true, smartTrim: true),
+            ),
+          // Tactile A / B / C / D answer pills directly under the question
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+            child: Row(children: [
+              for (final letter in const ['A', 'B', 'C', 'D']) ...[
+                Expanded(
+                  child: Material(
+                    color: p1Pick == letter ? c.primary : c.surface2,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: p1Pick == letter ? c.primary : c.line2, width: 1.4),
+                    ),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: () => _pickP1(letter),
+                      child: SizedBox(
+                        height: 52,
+                        child: Center(
+                          child: Text(
+                            letter,
+                            style: PPType.display(
+                              context,
+                              size: 20,
+                              weight: FontWeight.w700,
+                              color: p1Pick == letter ? c.onPrimary : c.ink,
+                            ),
                           ),
                         ),
                       ),
                     ),
                   ),
                 ),
-              ),
-              if (letter != 'D') const SizedBox(width: 8),
-            ],
-          ]),
-        ],
-      );
-    } else {
-      cardBody = Column(
-        key: const ValueKey('back'),
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Row(children: [
-            Expanded(child: MonoLabel('ANSWER KEY · $metaLine')),
-            if (q.marks > 0) MonoLabel('[${q.marks}m]', color: c.ink),
-          ]),
-          const SizedBox(height: 16),
-          // Verdict banner (zero duplicate single-letter "A" stubs!)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
-              color: isCorrect ? okBg : (isWrong ? badBg : c.surface2),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: isCorrect ? c.ok : (isWrong ? c.bad : c.line2), width: 1.4),
-            ),
-            child: Row(children: [
-              PPIcon(
-                isCorrect ? 'check' : (isWrong ? 'close' : 'eye'),
-                size: 20,
-                color: isCorrect ? okFg : (isWrong ? badFg : c.ink),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  isCorrect
-                      ? 'Correct — $official'
-                      : isWrong
-                          ? 'You picked $p1Pick · Official answer is $official'
-                          : (hasOfficial ? 'Official answer: $official' : 'Markscheme'),
-                  style: PPType.body(
-                    context,
-                    size: 15.5,
-                    weight: FontWeight.w700,
-                    color: isCorrect ? okFg : (isWrong ? badFg : c.ink),
-                  ),
-                ),
-              ),
-            ]),
-          ),
-          const SizedBox(height: 18),
-          // Scaled 4-tile A / B / C / D visual matrix
-          if (hasOfficial)
-            Row(children: [
-              for (final letter in const ['A', 'B', 'C', 'D']) ...[
-                Expanded(
-                  child: Builder(builder: (ctx) {
-                    final rightTile = letter == official;
-                    final wrongTile = p1Pick == letter && letter != official;
-                    final tileBg = rightTile ? okBg : (wrongTile ? badBg : c.surface2);
-                    final tileBorder = rightTile ? c.ok : (wrongTile ? c.bad : c.line);
-                    final tileFg = rightTile ? okFg : (wrongTile ? badFg : c.muted);
-                    return Container(
-                      height: 82,
-                      decoration: BoxDecoration(
-                        color: tileBg,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: tileBorder, width: rightTile || wrongTile ? 2 : 1),
-                      ),
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Text(
-                            letter,
-                            style: PPType.display(ctx, size: 28, weight: FontWeight.w700, color: tileFg),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            rightTile ? 'CORRECT' : (wrongTile ? 'YOURS' : ''),
-                            style: PPType.mono(ctx, size: 9.5, color: tileFg, weight: FontWeight.w700),
-                          ),
-                        ],
-                      ),
-                    );
-                  }),
-                ),
                 if (letter != 'D') const SizedBox(width: 8),
               ],
             ]),
-          if (q.answer.isNotEmpty) ...[
-            const SizedBox(height: 18),
-            const MonoLabel('Explanation'),
-            const SizedBox(height: 6),
-            MathText(q.answer, style: PPType.body(context, size: 15, color: c.ink2)),
-          ],
-          for (final u in q.markschemeImages) ...[const SizedBox(height: 12), NetImage(u)],
+          ),
         ],
+      );
+    } else {
+      cardBody = Padding(
+        key: ValueKey('back_${q.id}'),
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(children: [
+              Expanded(
+                child: Text(
+                  'ANSWER KEY · ${sourceShort.isNotEmpty ? sourceShort : shortSubject(q.subject)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PPType.mono(context, size: 11, color: c.muted),
+                ),
+              ),
+              if (q.marks > 0) MonoLabel('[${q.marks}m]', color: c.ink, size: 11),
+            ]),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+              decoration: BoxDecoration(
+                color: isCorrect ? okBg : (isWrong ? badBg : c.surface2),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: isCorrect ? c.ok : (isWrong ? c.bad : c.line2), width: 1.4),
+              ),
+              child: Row(children: [
+                PPIcon(
+                  isCorrect ? 'check' : (isWrong ? 'close' : 'eye'),
+                  size: 19,
+                  color: isCorrect ? okFg : (isWrong ? badFg : c.ink),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    isCorrect
+                        ? 'Correct — $official'
+                        : isWrong
+                            ? 'You picked $p1Pick · Official answer is $official'
+                            : (hasOfficial ? 'Official answer: $official' : 'Markscheme'),
+                    style: PPType.body(
+                      context,
+                      size: 15,
+                      weight: FontWeight.w700,
+                      color: isCorrect ? okFg : (isWrong ? badFg : c.ink),
+                    ),
+                  ),
+                ),
+              ]),
+            ),
+            const SizedBox(height: 14),
+            if (hasOfficial)
+              Row(children: [
+                for (final letter in const ['A', 'B', 'C', 'D']) ...[
+                  Expanded(
+                    child: Builder(builder: (ctx) {
+                      final rightTile = letter == official;
+                      final wrongTile = p1Pick == letter && letter != official;
+                      final tileBg = rightTile ? okBg : (wrongTile ? badBg : c.surface2);
+                      final tileBorder = rightTile ? c.ok : (wrongTile ? c.bad : c.line);
+                      final tileFg = rightTile ? okFg : (wrongTile ? badFg : c.muted);
+                      return Container(
+                        height: 78,
+                        decoration: BoxDecoration(
+                          color: tileBg,
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(color: tileBorder, width: rightTile || wrongTile ? 2 : 1),
+                        ),
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Text(letter, style: PPType.display(ctx, size: 26, weight: FontWeight.w700, color: tileFg)),
+                            const SizedBox(height: 2),
+                            Text(
+                              rightTile ? 'CORRECT' : (wrongTile ? 'YOURS' : ''),
+                              style: PPType.mono(ctx, size: 9, color: tileFg, weight: FontWeight.w700),
+                            ),
+                          ],
+                        ),
+                      );
+                    }),
+                  ),
+                  if (letter != 'D') const SizedBox(width: 8),
+                ],
+              ]),
+            if (q.answer.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              const MonoLabel('Explanation'),
+              const SizedBox(height: 6),
+              MathText(q.answer, style: PPType.body(context, size: 15, color: c.ink2)),
+            ],
+            for (final u in q.markschemeImages) ...[
+              const SizedBox(height: 10),
+              NetImage(u, bleed: true, smartTrim: true),
+            ],
+          ],
+        ),
       );
     }
 
     return Column(children: [
+      if (loading) LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent),
       Expanded(
-        child: LayoutBuilder(builder: (context, cons) {
-          return SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(hp, 10, hp, 16),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: 740, minHeight: math.max(360, cons.maxHeight - 28)),
-                child: Material(
-                  color: c.paper,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22), side: BorderSide(color: c.line)),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 20),
-                    child: AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 200),
-                      child: cardBody,
-                    ),
-                  ),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(hp, 4, hp, 12),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 740),
+              child: Material(
+                color: c.paper,
+                clipBehavior: Clip.antiAlias,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(wide ? 20 : 14),
+                  side: BorderSide(color: c.line),
+                ),
+                child: AnimatedSwitcher(
+                  duration: const Duration(milliseconds: 180),
+                  child: cardBody,
                 ),
               ),
             ),
-          );
-        }),
+          ),
+        ),
       ),
       ActionBar(border: true, children: [
         PPIconButton(
           'chev-left',
           tooltip: 'Previous card',
-          size: 52,
+          size: 48,
           onPressed: page > 1 ? () => _loadMcq(toPage: page - 1) : null,
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         Expanded(
           child: PPButton(
-            p1Flipped ? 'Show question' : 'Flip answer',
+            p1Flipped ? 'Question' : 'Flip answer',
             icon: 'refresh',
             kind: p1Flipped ? BtnKind.outline : BtnKind.primary,
             expand: true,
-            height: 52,
+            height: 48,
             onPressed: () => setState(() => p1Flipped = !p1Flipped),
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         Expanded(
           child: PPButton(
-            page < totalPages ? 'Next card' : 'Start over',
+            page < totalPages ? 'Next' : 'Restart',
             kind: p1Flipped ? BtnKind.primary : BtnKind.outline,
             trailingIcon: 'arrow-right',
             expand: true,
-            height: 52,
+            height: 48,
             onPressed: () => _loadMcq(toPage: page < totalPages ? page + 1 : 1),
           ),
         ),
@@ -729,7 +792,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         borderRadius: BorderRadius.circular(14),
         onTap: () => _rate(rating),
         child: SizedBox(
-          height: 58,
+          height: 56,
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Text(label, style: PPType.body(context, size: 14, weight: FontWeight.w600, color: col, height: 1.1)),
             if (sub.isNotEmpty) Text(sub, style: PPType.body(context, size: 11, color: c.muted, height: 1.3)),
@@ -748,15 +811,15 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         onTap: () => setState(() => flipped = !flipped),
         child: Container(
           width: double.infinity,
-          constraints: const BoxConstraints(minHeight: 340, maxHeight: 520),
-          padding: const EdgeInsets.fromLTRB(24, 24, 24, 20),
+          constraints: const BoxConstraints(minHeight: 300, maxHeight: 540),
+          padding: const EdgeInsets.fromLTRB(20, 20, 20, 18),
           decoration: BoxDecoration(
             color: c.paper,
-            borderRadius: BorderRadius.circular(24),
+            borderRadius: BorderRadius.circular(20),
             border: Border.all(color: c.line),
             boxShadow: [
-              BoxShadow(color: c.surface2, offset: const Offset(0, 10), spreadRadius: -4),
-              BoxShadow(color: c.line, offset: const Offset(0, 10), spreadRadius: -5),
+              BoxShadow(color: c.surface2, offset: const Offset(0, 8), spreadRadius: -4),
+              BoxShadow(color: c.line, offset: const Offset(0, 8), spreadRadius: -5),
             ],
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

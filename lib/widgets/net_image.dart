@@ -1,21 +1,98 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
+import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:image/image.dart' as img;
 
 import '../core/api.dart';
 import '../core/offline_store.dart';
 import '../theme/tokens.dart';
 
+/// Runs in a background isolate: trims wasted A4 whitespace margins from scanned IB exam PNG/JPGs
+/// so mobile screens display exam text ~1.5x-1.9x larger and edge-to-edge readable without zooming.
+Uint8List _smartTrimExamImage(Uint8List raw) {
+  try {
+    final decoded = img.decodeImage(raw);
+    if (decoded == null) return raw;
+    final w = decoded.width;
+    final h = decoded.height;
+    if (w < 140 || h < 48) return raw;
+
+    var minX = w;
+    var minY = h;
+    var maxX = -1;
+    var maxY = -1;
+
+    // 2px stride scan is ~4x faster and accurate within 2px for crisp exam scans.
+    const step = 2;
+    for (var y = 0; y < h; y += step) {
+      for (var x = 0; x < w; x += step) {
+        final p = decoded.getPixel(x, y);
+        if (p.a > 24 && (p.r < 240 || p.g < 240 || p.b < 240)) {
+          if (x < minX) minX = x;
+          if (x > maxX) maxX = x;
+          if (y < minY) minY = y;
+          if (y > maxY) maxY = y;
+        }
+      }
+    }
+
+    if (maxX <= minX || maxY <= minY) return raw;
+
+    const padX = 12;
+    const padY = 10;
+    var left = (minX - padX).clamp(0, w - 1);
+    var top = (minY - padY).clamp(0, h - 1);
+    var right = (maxX + padX + step).clamp(left + 1, w);
+    var bottom = (maxY + padY + step).clamp(top + 1, h);
+
+    // Guardrail: never over-zoom tiny narrow snippets beyond ~2.3x.
+    final minAllowedW = math.min(w, math.max(360, (w * 0.42).round()));
+    var cropW = right - left;
+    if (cropW < minAllowedW) {
+      final extra = minAllowedW - cropW;
+      // Keep left-aligned text anchored near the left edge so options don't float right.
+      final addLeft = math.min(left, (extra * 0.15).round());
+      left -= addLeft;
+      right = math.min(w, left + minAllowedW);
+      left = math.max(0, right - minAllowedW);
+      cropW = right - left;
+    }
+    final cropH = bottom - top;
+
+    // Skip re-encoding if margins were already tight.
+    if (cropW >= (w * 0.93) && cropH >= (h * 0.92)) return raw;
+
+    final cropped = img.copyCrop(decoded, x: left, y: top, width: cropW, height: cropH);
+    return Uint8List.fromList(img.encodePng(cropped, level: 3));
+  } catch (_) {
+    return raw;
+  }
+}
+
 /// Question / markscheme image from the server (PNG, JPG, SVG, or data: URI),
-/// cached on disk for offline speed, decoded with a safe `cacheWidth` cap,
-/// and rendered on a crisp white paper sheet.
+/// cached on disk for offline speed, automatically smart-trimmed of wasted A4 margins,
+/// and rendered crisp edge-to-edge on a clean white exam sheet.
 class NetImage extends StatefulWidget {
   final String url;
   final bool allowZoom;
-  const NetImage(this.url, {super.key, this.allowZoom = true});
+
+  /// Full-bleed mode removes inner box padding/border so scanned text uses the full phone width.
+  final bool bleed;
+
+  /// Automatically trims excessive white margins from scanned exam PNGs/JPGs.
+  final bool smartTrim;
+
+  const NetImage(
+    this.url, {
+    super.key,
+    this.allowZoom = true,
+    this.bleed = false,
+    this.smartTrim = true,
+  });
 
   @override
   State<NetImage> createState() => _NetImageState();
@@ -36,7 +113,7 @@ class _NetImageState extends State<NetImage> {
   @override
   void didUpdateWidget(covariant NetImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.url != widget.url) {
+    if (oldWidget.url != widget.url || oldWidget.smartTrim != widget.smartTrim) {
       _bytes = null;
       _svgText = null;
       _failed = false;
@@ -61,7 +138,10 @@ class _NetImageState extends State<NetImage> {
           final txt = meta.contains('base64') ? utf8.decode(base64Decode(data)) : Uri.decodeComponent(data);
           if (mounted) setState(() => _svgText = txt);
         } else {
-          final decoded = base64Decode(data);
+          var decoded = base64Decode(data);
+          if (widget.smartTrim) {
+            decoded = await compute(_smartTrimExamImage, decoded);
+          }
           if (mounted) setState(() => _bytes = decoded);
         }
       } catch (_) {
@@ -73,7 +153,21 @@ class _NetImageState extends State<NetImage> {
     setState(() => _loading = true);
     final store = OfflineStore.instance;
     final api = Api.instance;
+    final trimKey = '$url#trim_v1';
     try {
+      // Fast path: already trimmed & cached on disk!
+      if (widget.smartTrim) {
+        final trimmedCached = await store.readCachedImage(trimKey);
+        if (trimmedCached != null && trimmedCached.isNotEmpty) {
+          if (!mounted) return;
+          setState(() {
+            _bytes = trimmedCached;
+            _loading = false;
+          });
+          return;
+        }
+      }
+
       var raw = await store.readCachedImage(url);
       if (raw == null) {
         final isExternal = url.startsWith('http://') || url.startsWith('https://');
@@ -81,14 +175,25 @@ class _NetImageState extends State<NetImage> {
         unawaited(store.writeCachedImage(url, raw));
       }
       if (!mounted) return;
+
       final isSvg = lower.split('?').first.endsWith('.svg') ||
           (raw.length > 5 && utf8.decode(raw.take(64).toList(), allowMalformed: true).contains('<svg'));
-      setState(() {
-        if (isSvg) {
+      if (isSvg) {
+        setState(() {
           _svgText = utf8.decode(raw!, allowMalformed: true);
-        } else {
-          _bytes = raw;
-        }
+          _loading = false;
+        });
+        return;
+      }
+
+      Uint8List displayBytes = raw;
+      if (widget.smartTrim) {
+        displayBytes = await compute(_smartTrimExamImage, raw);
+        unawaited(store.writeCachedImage(trimKey, displayBytes));
+      }
+      if (!mounted) return;
+      setState(() {
+        _bytes = displayBytes;
         _loading = false;
       });
     } catch (_) {
@@ -114,11 +219,13 @@ class _NetImageState extends State<NetImage> {
     }
     if (_bytes != null) {
       final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
-      final cw = fullRes ? null : (MediaQuery.sizeOf(context).width * dpr).round().clamp(600, 1800);
+      final cw = fullRes ? null : (MediaQuery.sizeOf(context).width * dpr * 1.15).round().clamp(720, 2200);
       return Image.memory(
         _bytes!,
-        fit: BoxFit.contain,
+        width: fullRes ? null : double.infinity,
+        fit: fullRes ? BoxFit.contain : BoxFit.fitWidth,
         cacheWidth: cw,
+        filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
         errorBuilder: (_, __, ___) => Padding(
           padding: const EdgeInsets.all(16),
@@ -128,27 +235,34 @@ class _NetImageState extends State<NetImage> {
     }
     if (_loading) {
       return const SizedBox(
-        height: 120,
+        height: 110,
         child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
       );
     }
-    return const SizedBox(height: 80);
+    return const SizedBox(height: 70);
   }
 
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final media = _buildMedia(context);
-    final box = Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(10),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(color: c.line),
-      ),
-      child: media,
-    );
+    final box = widget.bleed
+        ? Container(
+            width: double.infinity,
+            color: Colors.white,
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            child: media,
+          )
+        : Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line),
+            ),
+            child: media,
+          );
     if (!widget.allowZoom || _failed || (_bytes == null && _svgText == null)) return box;
     return GestureDetector(
       onTap: () => showDialog(

@@ -19,10 +19,12 @@ class PracticeScreen extends StatelessWidget {
     final wide = MediaQuery.of(context).size.width >= 700;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
-        padding: EdgeInsets.fromLTRB(wide ? 40 : 20, wide ? 28 : 18, wide ? 40 : 20, 0),
+        padding: EdgeInsets.fromLTRB(wide ? 40 : 16, wide ? 24 : 4, wide ? 40 : 16, 0),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const PageTitle('Practice'),
-          const SizedBox(height: 8),
+          if (wide) ...[
+            const PageTitle('Practice'),
+            const SizedBox(height: 8),
+          ],
           UnderlineTabs(
             labels: const ['Questions', 'Flashcards', 'Packs'],
             index: nav.practiceTab,

@@ -489,7 +489,7 @@ class _QuestionCardState extends State<QuestionCard> {
     return Column(children: [
       Expanded(
         child: ListView(
-          padding: EdgeInsets.fromLTRB(wide ? 40 : 16, 14, wide ? 40 : 16, 24),
+          padding: EdgeInsets.fromLTRB(wide ? 40 : 6, 8, wide ? 40 : 6, 20),
           children: [
             Center(
               child: ConstrainedBox(
@@ -539,31 +539,49 @@ class _QuestionCardState extends State<QuestionCard> {
     final showMarking = !q.isMcq && (msOpen || q.status.isNotEmpty);
     final anyDrawing = spOpen || drawOnQuestion;
 
+    final wide = MediaQuery.of(context).size.width >= 700;
+    final hasOnlyImages = q.text.isEmpty && q.questionImages.isNotEmpty;
     final questionSheet = Container(
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+      padding: hasOnlyImages
+          ? const EdgeInsets.symmetric(vertical: 6)
+          : EdgeInsets.fromLTRB(wide ? 20 : 12, 14, wide ? 20 : 12, 14),
       decoration: BoxDecoration(
-        color: c.paper,
-        borderRadius: BorderRadius.circular(18),
+        color: hasOnlyImages ? Colors.white : c.paper,
+        borderRadius: BorderRadius.circular(wide ? 18 : 12),
         border: Border.all(color: drawOnQuestion ? c.accent : c.line, width: drawOnQuestion ? 1.6 : 1),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (q.text.isNotEmpty) MathText(q.text, style: serif),
         for (final u in q.questionImages) ...[
-          const SizedBox(height: 12),
-          NetImage(u, allowZoom: !drawOnQuestion),
+          if (q.text.isNotEmpty) const SizedBox(height: 8),
+          NetImage(u, allowZoom: !drawOnQuestion, bleed: true, smartTrim: true),
         ],
       ]),
     );
 
     return [
-      Row(children: [
-        Expanded(child: MonoLabel(metaParts.isEmpty ? q.topic : metaParts)),
-        if (q.marks > 0)
-          MonoLabel(
-            '[${q.marks} mark${q.marks == 1 ? '' : 's'}${q.marksVerified ? '' : '?'}]',
-            color: c.ink,
+      Padding(
+        padding: EdgeInsets.symmetric(horizontal: wide ? 0 : 6),
+        child: Row(children: [
+          Expanded(
+            child: Text(
+              metaParts.isEmpty ? q.topic : metaParts,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PPType.mono(context, size: 11, color: c.muted),
+            ),
           ),
-      ]),
+          if (q.marks > 0) ...[
+            const SizedBox(width: 8),
+            MonoLabel(
+              '[${q.marks}m${q.marksVerified ? '' : '?'}]',
+              color: c.ink,
+              size: 11,
+            ),
+          ],
+        ]),
+      ),
       if (!widget.paged) ...[
         const SizedBox(height: 4),
         Row(children: [
@@ -614,7 +632,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 child: PPButton('Try recover markscheme', icon: 'refresh', height: 40, busy: recoveringMs, onPressed: _recoverMarkscheme),
               ),
             ],
-            for (final u in q.markschemeImages) ...[const SizedBox(height: 10), NetImage(u)],
+            for (final u in q.markschemeImages) ...[const SizedBox(height: 8), NetImage(u, bleed: true, smartTrim: true)],
           ]),
         ),
       ],

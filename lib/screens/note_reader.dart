@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
@@ -19,8 +20,9 @@ import '../widgets/icons.dart';
 import '../widgets/ink.dart';
 import 'practice_session.dart';
 
-/// Reads one revision note. PDF notes can be drawn on (Annotate) with bounded LRU bitmap caching;
-/// both PDF and HTML notes support margin notes synced with PaperPilot web.
+/// Reads one revision note with edge-to-edge PDF rendering, native 2-finger pinch-to-zoom & pan
+/// (works seamlessly even while Annotating without breaking strokes), bounded LRU bitmap caching,
+/// and synced margin notes + vector annotations.
 class NoteReader extends StatefulWidget {
   final Note note;
   const NoteReader({super.key, required this.note});
@@ -40,6 +42,8 @@ class _PageInfo {
 
 class _NoteReaderState extends State<NoteReader> {
   static const int _kMaxCachedPages = 6;
+  static const double _kMinZoom = 1.0;
+  static const double _kMaxZoom = 3.5;
 
   late Note note = widget.note;
   late AppState _app;
@@ -47,11 +51,19 @@ class _NoteReaderState extends State<NoteReader> {
   bool loading = true;
   bool _disposed = false;
 
-  // comfort + zoom
+  // Comfort + smooth pinch zoom
   String comfort = 'paper'; // paper | ivory | night
   double zoom = 1.0;
+  Timer? _zoomRerenderTimer;
 
-  // PDF + bounded LRU cache + serialized render queue (no busy-wait spin loops)
+  // Multi-touch pinch-to-zoom & 2-finger pan state (never fights 1-finger/stylus drawing!)
+  final Map<int, Offset> _touchPoints = {};
+  double _pinchStartDist = 0;
+  double _pinchStartZoom = 1.0;
+  Offset _pinchLastMid = Offset.zero;
+  bool _pinching = false;
+
+  // PDF + bounded LRU cache + serialized render queue
   PdfDocument? _pdf;
   final List<_PageInfo> _pages = [];
   final List<int> _lruOrder = [];
@@ -69,9 +81,11 @@ class _NoteReaderState extends State<NoteReader> {
   // Margin notes
   List<Map<String, dynamic>> annotations = [];
 
-  // Reading position
+  // Reading position (vertical + horizontal scroll controllers)
   final ScrollController _scroll = ScrollController();
+  final ScrollController _hScroll = ScrollController();
   double _pageW = 0;
+  double _basePageW = 0;
   int currentPage = 1;
 
   @override
@@ -86,7 +100,7 @@ class _NoteReaderState extends State<NoteReader> {
     var y = _scroll.offset + 120;
     var page = 1;
     for (final p in _pages) {
-      final h = _pageW * p.height / p.width + 14;
+      final h = _pageW * p.height / p.width + 10;
       if (y < h) break;
       y -= h;
       page = p.number + 1;
@@ -103,13 +117,96 @@ class _NoteReaderState extends State<NoteReader> {
     final target = pageNum.clamp(1, _pages.length).toInt();
     var y = 0.0;
     for (final p in _pages.take(target - 1)) {
-      y += _pageW * p.height / p.width + 14;
+      y += _pageW * p.height / p.width + 10;
     }
     _scroll.animateTo(
       y.clamp(0.0, _scroll.position.maxScrollExtent).toDouble(),
       duration: const Duration(milliseconds: 260),
       curve: Curves.easeOutCubic,
     );
+  }
+
+  void _setZoom(double targetZoom, {Offset? focalViewport}) {
+    final next = targetZoom.clamp(_kMinZoom, _kMaxZoom).toDouble();
+    if ((next - zoom).abs() < 0.004) return;
+    final ratio = next / zoom;
+    final prevV = _scroll.hasClients ? _scroll.offset : 0.0;
+    final prevH = _hScroll.hasClients ? _hScroll.offset : 0.0;
+    final fx = focalViewport?.dx ?? (_basePageW * 0.5);
+    final fy = focalViewport?.dy ?? 200.0;
+
+    setState(() => zoom = next);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_disposed) return;
+      if (_scroll.hasClients) {
+        final nextV = ((prevV + fy) * ratio - fy).clamp(0.0, _scroll.position.maxScrollExtent);
+        _scroll.jumpTo(nextV);
+      }
+      if (_hScroll.hasClients) {
+        final nextH = next <= 1.01
+            ? 0.0
+            : ((prevH + fx) * ratio - fx).clamp(0.0, _hScroll.position.maxScrollExtent);
+        _hScroll.jumpTo(nextH);
+      }
+    });
+
+    _zoomRerenderTimer?.cancel();
+    _zoomRerenderTimer = Timer(const Duration(milliseconds: 240), () {
+      if (!mounted || _disposed) return;
+      // Refresh visible pages at crisp zoomed DPI after pinch settles.
+      for (final idx in [currentPage - 1, currentPage - 2, currentPage]) {
+        if (idx >= 0 && idx < _pages.length) {
+          _scheduleRender(_pages[idx], _basePageW * zoom);
+        }
+      }
+    });
+  }
+
+  void _handleMultiTouchDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch) return;
+    _touchPoints[e.pointer] = e.localPosition;
+    if (_touchPoints.length == 2) {
+      final pts = _touchPoints.values.toList();
+      _pinchStartDist = math.max(12.0, (pts[0] - pts[1]).distance);
+      _pinchStartZoom = zoom;
+      _pinchLastMid = (pts[0] + pts[1]) * 0.5;
+      _pinching = true;
+    }
+  }
+
+  void _handleMultiTouchMove(PointerMoveEvent e) {
+    if (e.kind != PointerDeviceKind.touch || !_touchPoints.containsKey(e.pointer)) return;
+    _touchPoints[e.pointer] = e.localPosition;
+    if (_pinching && _touchPoints.length >= 2) {
+      final pts = _touchPoints.values.toList();
+      final dist = math.max(12.0, (pts[0] - pts[1]).distance);
+      final mid = (pts[0] + pts[1]) * 0.5;
+      final deltaMid = mid - _pinchLastMid;
+      _pinchLastMid = mid;
+
+      // Apply smooth focal pinch zoom
+      final targetZoom = (_pinchStartZoom * (dist / _pinchStartDist)).clamp(_kMinZoom, _kMaxZoom).toDouble();
+      if ((targetZoom - zoom).abs() >= 0.015) {
+        _setZoom(targetZoom, focalViewport: mid);
+      }
+      // Apply smooth 2-finger pan (scrolls both X & Y cleanly even while Annotating!)
+      if (_scroll.hasClients && deltaMid.dy.abs() > 0.2) {
+        final nextY = (_scroll.offset - deltaMid.dy).clamp(0.0, _scroll.position.maxScrollExtent);
+        _scroll.jumpTo(nextY);
+      }
+      if (_hScroll.hasClients && deltaMid.dx.abs() > 0.2) {
+        final nextX = (_hScroll.offset - deltaMid.dx).clamp(0.0, _hScroll.position.maxScrollExtent);
+        _hScroll.jumpTo(nextX);
+      }
+    }
+  }
+
+  void _handleMultiTouchUp(PointerEvent e) {
+    _touchPoints.remove(e.pointer);
+    if (_touchPoints.length < 2) {
+      _pinching = false;
+    }
   }
 
   void _remember() {
@@ -133,7 +230,7 @@ class _NoteReaderState extends State<NoteReader> {
   @override
   void dispose() {
     _disposed = true;
-    // Snapshot dirty canvases BEFORE disposing InkDocs so background flushes stay safe.
+    _zoomRerenderTimer?.cancel();
     final pendingFlushes = <int, Map<String, dynamic>>{};
     for (final e in _saveTimers.entries) {
       e.value.cancel();
@@ -168,6 +265,7 @@ class _NoteReaderState extends State<NoteReader> {
     }
     tools.dispose();
     _scroll.dispose();
+    _hScroll.dispose();
     _pdf?.close();
     _pdf = null;
     super.dispose();
@@ -182,7 +280,6 @@ class _NoteReaderState extends State<NoteReader> {
     final api = _app.api;
     final contentKey = 'note_content:${note.id}';
 
-    // Seed from offline SWR cache first if available.
     final cachedContent = await _app.store.readJson(contentKey);
     if (cachedContent is Map) {
       final cm = asMap(cachedContent);
@@ -243,7 +340,7 @@ class _NoteReaderState extends State<NoteReader> {
         if (!_scroll.hasClients || _pageW <= 0) return;
         var y = 0.0;
         for (final p in _pages.take(currentPage - 1)) {
-          y += _pageW * p.height / p.width + 14;
+          y += _pageW * p.height / p.width + 10;
         }
         _scroll.jumpTo(y.clamp(0.0, _scroll.position.maxScrollExtent).toDouble());
       });
@@ -334,8 +431,8 @@ class _NoteReaderState extends State<NoteReader> {
       try {
         final page = await _pdf!.getPage(p.number);
         try {
-          final desiredPx = (targetWidth * dpr.clamp(1.25, 2.25)).clamp(500.0, 2200.0);
-          final scale = (desiredPx / p.width).clamp(1.0, 2.8).toDouble();
+          final desiredPx = (targetWidth * dpr.clamp(1.25, 2.25)).clamp(600.0, 2600.0);
+          final scale = (desiredPx / p.width).clamp(1.0, 3.2).toDouble();
           final img = await page.render(
             width: p.width * scale,
             height: p.height * scale,
@@ -363,7 +460,6 @@ class _NoteReaderState extends State<NoteReader> {
     _lruOrder.add(pageNum);
     while (_lruOrder.length > _kMaxCachedPages) {
       final evictNum = _lruOrder.removeAt(0);
-      // Never evict the page currently on screen.
       if ((evictNum - currentPage).abs() <= 1 && _lruOrder.isNotEmpty) {
         _lruOrder.add(evictNum);
         break;
@@ -734,13 +830,18 @@ class _NoteReaderState extends State<NoteReader> {
               ),
               const SizedBox(height: 18),
               Row(children: [
-                Expanded(child: Text('Zoom', style: PPType.body(ctx, size: 15))),
+                Expanded(child: Text('Zoom (or pinch with 2 fingers)', style: PPType.body(ctx, size: 14))),
                 Container(
                   decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(14)),
                   child: Row(children: [
                     IconButton(
                       tooltip: 'Smaller',
-                      onPressed: zoom > 1.0 ? () => both(() => zoom = (zoom - 0.25).clamp(1.0, 2.0).toDouble()) : null,
+                      onPressed: zoom > _kMinZoom
+                          ? () {
+                              _setZoom(zoom - 0.25);
+                              setSt(() {});
+                            }
+                          : null,
                       icon: PPIcon('zoom-out', size: 18, color: c.ink),
                     ),
                     SizedBox(
@@ -749,7 +850,12 @@ class _NoteReaderState extends State<NoteReader> {
                     ),
                     IconButton(
                       tooltip: 'Larger',
-                      onPressed: zoom < 2.0 ? () => both(() => zoom = (zoom + 0.25).clamp(1.0, 2.0).toDouble()) : null,
+                      onPressed: zoom < _kMaxZoom
+                          ? () {
+                              _setZoom(zoom + 0.25);
+                              setSt(() {});
+                            }
+                          : null,
                       icon: PPIcon('zoom-in', size: 18, color: c.ink),
                     ),
                   ]),
@@ -789,13 +895,18 @@ class _NoteReaderState extends State<NoteReader> {
 
     final bar = Container(
       decoration: BoxDecoration(color: c.bg, border: Border(bottom: BorderSide(color: c.line))),
-      padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
       child: Row(children: [
-        IconButton(tooltip: 'Back to notes', onPressed: () => Navigator.of(context).pop(), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+        IconButton(tooltip: 'Back to notes', onPressed: () => Navigator.of(context).pop(), icon: PPIcon('arrow-left', size: 21, color: c.ink)),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(note.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.25)),
-            MonoLabel(_pages.isNotEmpty ? 'Page $currentPage of ${_pages.length}' : shortSubject(note.subject), size: 10),
+            Text(note.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14.5, weight: FontWeight.w600, height: 1.2)),
+            MonoLabel(
+              _pages.isNotEmpty
+                  ? 'Page $currentPage / ${_pages.length}${zoom > 1.02 ? ' · ${(zoom * 100).round()}%' : ''}'
+                  : shortSubject(note.subject),
+              size: 10,
+            ),
           ]),
         ),
         if (note.keyTerms.isNotEmpty && _pages.isNotEmpty)
@@ -811,11 +922,11 @@ class _NoteReaderState extends State<NoteReader> {
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => _setAnnotating(!annotating),
-                child: SizedBox(width: 44, height: 44, child: Center(child: PPIcon('pen', size: 21, color: annotating ? c.onPrimary : c.ink))),
+                child: SizedBox(width: 42, height: 42, child: Center(child: PPIcon('pen', size: 20, color: annotating ? c.onPrimary : c.ink))),
               ),
             ),
           ),
-        IconButton(tooltip: 'Reading options', onPressed: _showOptions, icon: PPIcon('more', size: 22, color: c.ink, stroke: 2.6)),
+        IconButton(tooltip: 'Reading options', onPressed: _showOptions, icon: PPIcon('more', size: 21, color: c.ink, stroke: 2.6)),
       ]),
     );
 
@@ -826,71 +937,105 @@ class _NoteReaderState extends State<NoteReader> {
       content = MessageView(title: 'Couldn\'t open this note', body: error);
     } else if (_pages.isNotEmpty) {
       content = LayoutBuilder(builder: (context, cons) {
-        final avail = cons.maxWidth - (wide ? 64 : 24);
-        final pageW = (wide ? avail.clamp(320.0, 900.0).toDouble() : avail) * zoom;
+        final hPad = wide ? 24.0 : 4.0;
+        final avail = cons.maxWidth - hPad * 2;
+        _basePageW = wide ? avail.clamp(320.0, 940.0).toDouble() : avail;
+        final pageW = _basePageW * zoom;
         _pageW = pageW;
-        final list = ListView.builder(
-          controller: _scroll,
-          padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 14, wide ? 32 : 12, annotating ? 160 : 40),
-          itemCount: _pages.length,
-          itemBuilder: (context, i) {
-            final p = _pages[i];
-            if (p.image == null || (pageW - p.renderedWidth).abs() > 140) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted && !_disposed) _scheduleRender(p, pageW);
-              });
-            }
-            final h = pageW * p.height / p.width;
-            Widget img = p.image == null
-                ? Container(
-                    color: comfort == 'night' ? const Color(0xFF1C1C1A) : Colors.white,
-                    child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
-                  )
-                : Image.memory(p.image!, width: pageW, height: h, fit: BoxFit.fill, gaplessPlayback: true);
-            final f = _comfortFilter;
-            if (f != null && p.image != null) img = ColorFiltered(colorFilter: f, child: img);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: Center(
-                child: Container(
-                  width: pageW,
-                  height: h,
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), boxShadow: [
-                    BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1)),
-                  ]),
-                  child: InkLayer(
-                    doc: _docFor(p.number),
-                    tools: tools,
-                    nightInvert: comfort == 'night',
-                    child: img,
+
+        return AnimatedBuilder(
+          animation: tools,
+          builder: (context, _) {
+            // While drawing with finger (non-stylus-only), lock 1-finger ListView drag so strokes never fight scroll;
+            // 2-finger pinch & pan works seamlessly at all times via our Listener above!
+            final lockFingerScroll = annotating && !tools.stylusOnly;
+            final vPhysics = lockFingerScroll ? const NeverScrollableScrollPhysics() : const ClampingScrollPhysics();
+            final hPhysics = lockFingerScroll ? const NeverScrollableScrollPhysics() : const ClampingScrollPhysics();
+
+            final list = ListView.builder(
+              controller: _scroll,
+              physics: vPhysics,
+              padding: EdgeInsets.fromLTRB(hPad, 8, hPad, annotating ? 160 : 32),
+              itemCount: _pages.length,
+              itemBuilder: (context, i) {
+                final p = _pages[i];
+                if (p.image == null || (pageW - p.renderedWidth).abs() > 140) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && !_disposed) _scheduleRender(p, pageW);
+                  });
+                }
+                final h = pageW * p.height / p.width;
+                Widget img = p.image == null
+                    ? Container(
+                        color: comfort == 'night' ? const Color(0xFF1C1C1A) : Colors.white,
+                        child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                      )
+                    : Image.memory(p.image!, width: pageW, height: h, fit: BoxFit.fill, gaplessPlayback: true);
+                final f = _comfortFilter;
+                if (f != null && p.image != null) img = ColorFiltered(colorFilter: f, child: img);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Center(
+                    child: Container(
+                      width: pageW,
+                      height: h,
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(wide ? 6 : 3),
+                        boxShadow: [
+                          BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1)),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkLayer(
+                        doc: _docFor(p.number),
+                        tools: tools,
+                        nightInvert: comfort == 'night',
+                        child: img,
+                      ),
+                    ),
                   ),
+                );
+              },
+            );
+
+            final scrollable = SingleChildScrollView(
+              controller: _hScroll,
+              scrollDirection: Axis.horizontal,
+              physics: zoom > 1.01 ? hPhysics : const NeverScrollableScrollPhysics(),
+              child: SizedBox(
+                width: math.max(cons.maxWidth, pageW + hPad * 2),
+                height: cons.maxHeight,
+                child: list,
+              ),
+            );
+
+            return Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: _handleMultiTouchDown,
+              onPointerMove: _handleMultiTouchMove,
+              onPointerUp: _handleMultiTouchUp,
+              onPointerCancel: _handleMultiTouchUp,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onDoubleTapDown: annotating
+                    ? null
+                    : (d) => _setZoom(zoom > 1.25 ? 1.0 : 2.0, focalViewport: d.localPosition),
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context).copyWith(
+                    dragDevices: tools.stylusOnly && annotating
+                        ? {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad}
+                        : {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus},
+                  ),
+                  child: scrollable,
                 ),
               ),
             );
           },
         );
-        final scrollable = zoom > 1.0
-            ? SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: SizedBox(width: pageW + (wide ? 64 : 24), height: cons.maxHeight, child: list),
-              )
-            : list;
-        return AnimatedBuilder(
-          animation: tools,
-          builder: (context, child) => ScrollConfiguration(
-            behavior: ScrollConfiguration.of(context).copyWith(
-              dragDevices: tools.stylusOnly && annotating
-                  ? {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad}
-                  : {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus},
-            ),
-            child: child!,
-          ),
-          child: scrollable,
-        );
       });
     } else {
       content = ListView(
-        padding: EdgeInsets.fromLTRB(wide ? 40 : 12, 14, wide ? 40 : 12, 40),
+        padding: EdgeInsets.fromLTRB(wide ? 40 : 8, 10, wide ? 40 : 8, 36),
         children: [
           Center(
             child: ConstrainedBox(
@@ -898,8 +1043,8 @@ class _NoteReaderState extends State<NoteReader> {
               child: ColorFiltered(
                 colorFilter: _comfortFilter ?? const ColorFilter.mode(Colors.transparent, BlendMode.dst),
                 child: Container(
-                  padding: EdgeInsets.all(wide ? 40 : 22),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6), boxShadow: [
+                  padding: EdgeInsets.all(wide ? 36 : 16),
+                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), boxShadow: [
                     BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1)),
                   ]),
                   child: Theme(
@@ -927,18 +1072,39 @@ class _NoteReaderState extends State<NoteReader> {
                 PPButton(
                   annotations.isEmpty ? 'Add note' : '${annotations.length} note${annotations.length == 1 ? '' : 's'}',
                   icon: 'note',
-                  height: 52,
+                  height: 48,
                   onPressed: annotations.isEmpty ? _addMarginNote : _showMarginNotes,
                 ),
                 const SizedBox(width: 10),
-                Expanded(child: PPButton('Practise this topic', kind: BtnKind.primary, expand: true, height: 52, onPressed: _practise)),
+                Expanded(child: PPButton('Practise this topic', kind: BtnKind.primary, expand: true, height: 48, onPressed: _practise)),
               ]),
           ]),
+          // Subtle floating Zoom Reset pill when zoomed in
+          if (_pages.isNotEmpty && zoom > 1.03)
+            Positioned(
+              top: 58,
+              right: 12,
+              child: Material(
+                color: const Color(0xDD1D1C1A),
+                borderRadius: BorderRadius.circular(99),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(99),
+                  onTap: () => _setZoom(1.0),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Text(
+                      '${(zoom * 100).round()}% · Reset',
+                      style: PPType.mono(context, size: 11, color: const Color(0xFFF1EEE8), weight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (annotating)
             Positioned(
-              left: 12,
-              right: 12,
-              bottom: 16 + MediaQuery.of(context).padding.bottom,
+              left: 10,
+              right: 10,
+              bottom: 14 + MediaQuery.of(context).padding.bottom,
               child: Center(
                 child: InkToolbar(
                   tools: tools,
