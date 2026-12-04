@@ -417,7 +417,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                             Text('Enable notifications', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
                             Text(
-                              p.enabled ? 'AI-written when online · simple reminder offline' : 'All notifications muted',
+                              p.enabled ? 'AI-written online · personal reminders offline' : 'All notifications muted',
                               style: PPType.body(context, size: 12.5, color: c.muted),
                             ),
                           ]),
@@ -481,7 +481,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> {
                               ]),
                               const SizedBox(height: 4),
                               Text(
-                                'When connected to PaperPilot Cloud, AI writes fresh, personalized study notes and practice artifact nudges from your live progress — never repetitive canned messages. Offline falls back to a quiet reminder.',
+                                'When connected to PaperPilot Cloud, AI writes fresh, personalized study notes and practice artifact nudges from your live progress — never repetitive canned messages. Offline falls back to personal study reminders.',
                                 style: PPType.body(context, size: 12.5, color: c.muted, height: 1.4),
                               ),
                             ]),

@@ -219,5 +219,27 @@ void main() {
     expect(decoded.formattedTime, '21:05');
     expect(decoded.aiCoachArtifacts, isFalse);
     expect(decoded.examBriefing, isFalse);
+
+    // Offline reminder pool directly addresses student by name & avoids repeating back-to-back.
+    final (first, idx1) = NotificationService.pickOfflineReminder(
+      firstName: 'Mustafa',
+      weakTopic: 'Mechanics',
+      weakSubject: 'Physics',
+      mistakes: 4,
+      streak: 3,
+      seed: 0,
+    );
+    expect(first.$1.contains('Mustafa'), isTrue);
+    final (second, idx2) = NotificationService.pickOfflineReminder(
+      firstName: 'Mustafa',
+      weakTopic: 'Mechanics',
+      weakSubject: 'Physics',
+      mistakes: 4,
+      streak: 3,
+      lastIndex: idx1,
+      seed: 0,
+    );
+    expect(idx2, isNot(idx1));
+    expect(second.$1.contains('Mustafa'), isTrue);
   });
 }

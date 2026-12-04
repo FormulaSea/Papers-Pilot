@@ -9,6 +9,8 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'api.dart';
+import 'local_analytics.dart';
+import 'offline_store.dart';
 
 /// User-configurable notification toggles (always gentle; no aggressiveness tiers).
 class NotificationPrefs {
@@ -85,6 +87,7 @@ class NotificationService extends ChangeNotifier {
   static const _kLastCoachCheck = 'pp_last_coach_check_ms';
   static const _kCachedAiDaily = 'pp_ai_daily_copy_v1';
   static const _kCachedAiMorning = 'pp_ai_morning_copy_v1';
+  static const _kOfflineLastIdx = 'pp_offline_notif_idx_v1';
 
   static const _kChannelCoach = 'pp_cloud_ai_coach';
   static const _kChannelReminder = 'pp_gentle_reminder';
@@ -215,8 +218,198 @@ class NotificationService extends ChangeNotifier {
     return scheduled;
   }
 
+  /// Builds a rich, warm, Duolingo-style gentle offline reminder that directly calls the
+  /// student by first name and weaves in their real local vault topic/streak/mistakes.
+  /// Never repeats the same entry back-to-back.
+  static ((String, String), int) pickOfflineReminder({
+    required String firstName,
+    String weakTopic = '',
+    String weakSubject = '',
+    int mistakes = 0,
+    int dueCards = 0,
+    int streak = 0,
+    bool morning = false,
+    int lastIndex = -1,
+    int? seed,
+  }) {
+    final name = firstName.trim();
+    final hi = name.isNotEmpty ? 'Hey $name' : 'Hey there';
+    final call = name.isNotEmpty ? '$name, ' : '';
+    final callCap = name.isNotEmpty ? name : 'Quick check-in';
+    final topic = weakTopic.trim();
+    final subj = weakSubject.trim();
+
+    final pool = <(String, String)>[];
+    if (morning) {
+      if (topic.isNotEmpty) {
+        pool.add((
+          'Morning, ${name.isNotEmpty ? name : 'pilot'} — quick game plan',
+          'Today\'s easiest win: 10 calm minutes on $topic before the day gets noisy.',
+        ));
+        pool.add((
+          'Good morning${name.isNotEmpty ? ', $name' : ''}',
+          'A tiny warm-up on $topic sets the tone for the whole day.',
+        ));
+      }
+      if (subj.isNotEmpty) {
+        pool.add((
+          '$hi, coffee + one question?',
+          'Your offline vault has $subj ready whenever you get a quiet 5 minutes.',
+        ));
+      }
+      if (mistakes > 0) {
+        pool.add((
+          'Rise and shine${name.isNotEmpty ? ', $name' : ''}',
+          '$mistakes flagged mistake${mistakes == 1 ? '' : 's'} from your vault ${mistakes == 1 ? 'is' : 'are'} ready for a calm rematch today.',
+        ));
+      }
+      if (dueCards > 0) {
+        pool.add((
+          '$hi, today\'s gentle focus',
+          'Start light with $dueCards flashcard${dueCards == 1 ? '' : 's'} before class.',
+        ));
+      }
+      pool.add((
+        'Morning check-in${name.isNotEmpty ? ', $name' : ''}',
+        'Five focused minutes this morning beats cramming the night before mocks.',
+      ));
+      pool.add((
+        '$hi, fresh day ahead',
+        'Pick one small topic in your offline vault and knock out an early win.',
+      ));
+    } else {
+      if (topic.isNotEmpty) {
+        pool.add((
+          '$hi, your desk misses you',
+          '5 minutes on $topic beats pretending it isn\'t on the exam.',
+        ));
+        pool.add((
+          '${call}future exam-day you called',
+          'Said thanks in advance for reviewing $topic tonight.',
+        ));
+        pool.add((
+          '$hi, evening pit stop',
+          'A calm 5-minute check-in keeps $topic fresh without burning out.',
+        ));
+      }
+      if (subj.isNotEmpty) {
+        pool.add((
+          '${call}don\'t leave $subj hanging',
+          streak > 0
+              ? 'One short sprint keeps your $streak-day rhythm moving smoothly.'
+              : 'One short $subj sprint tonight is all it takes to build momentum.',
+        ));
+        pool.add((
+          'No pressure${name.isNotEmpty ? ', $name' : ''} — just a nudge',
+          'Open one $subj question. If you want to stop after one, fair deal.',
+        ));
+      }
+      if (mistakes > 0) {
+        pool.add((
+          'Psst${name.isNotEmpty ? ', $name' : ''}…',
+          '$mistakes mistake${mistakes == 1 ? '' : 's'} ${mistakes == 1 ? 'is' : 'are'} sitting in your vault waiting for a rematch.',
+        ));
+        pool.add((
+          '${call}one small win before bed?',
+          'Clear a single mistake from your vault and call it a solid day.',
+        ));
+      }
+      if (dueCards > 0) {
+        pool.add((
+          '$hi, quick brain stretch?',
+          '$dueCards flashcard${dueCards == 1 ? '' : 's'} ${dueCards == 1 ? 'is' : 'are'} ready for a 2-minute flip before you wind down.',
+        ));
+      }
+      if (streak > 0) {
+        pool.add((
+          '${call}your $streak-day streak is waving',
+          'Keep the momentum alive with a quick 5-minute past-paper drill tonight.',
+        ));
+      }
+      pool.add((
+        '$callCap, quick favor?',
+        'Knock out 3 quick questions before the day slips away — future you will love this.',
+      ));
+      pool.add((
+        '$hi, still got 4 minutes?',
+        'Just a few past-paper questions tonight — gentle pace, real progress.',
+      ));
+      pool.add((
+        '${call}tiny study check-in',
+        'Your offline vault is packed and ready. One question breaks the inertia.',
+      ));
+    }
+
+    final base = seed ?? DateTime.now().millisecondsSinceEpoch;
+    var idx = base.abs() % pool.length;
+    if (pool.length > 1 && idx == lastIndex) {
+      idx = (idx + 1) % pool.length;
+    }
+    return (pool[idx], idx);
+  }
+
+  Future<(String, String)> _nextLocalOfflineCopy({required bool morning}) async {
+    final sp = await SharedPreferences.getInstance();
+    var firstName = '';
+    try {
+      final rawU = sp.getString('pp_cached_user');
+      if (rawU != null && rawU.isNotEmpty) {
+        final u = asMap(jsonDecode(rawU));
+        final full = asStr(u['display_name'], asStr(u['username'])).trim();
+        if (full.isNotEmpty) firstName = full.split(RegExp(r'\s+')).first;
+      }
+    } catch (_) {}
+
+    var weakTopic = '';
+    var weakSubj = '';
+    var mistakes = 0;
+    var streak = 0;
+    var dueCards = 0;
+
+    try {
+      final store = OfflineStore.instance;
+      final vq = await store.readVaultQuestions();
+      final la = await store.readLocalAttempts();
+      if (vq.isNotEmpty) {
+        final an = LocalAnalytics.buildOfflineAnalytics(vq);
+        final recs = asList(an['recommendations']).map(asMap).toList();
+        if (recs.isNotEmpty) {
+          weakTopic = asStr(recs.first['topic']);
+          weakSubj = asStr(recs.first['subject_name']);
+        }
+        mistakes = asInt(asMap(an['kpis'])['mistakes']);
+        final cachedHome = await store.readJson('home');
+        final h = LocalAnalytics.buildOfflineHome(vq, la, cachedHome: cachedHome is Map ? asMap(cachedHome) : null);
+        streak = asInt(asMap(h['streak'])['current']);
+      } else {
+        final cachedHome = await store.readJson('home');
+        if (cachedHome is Map) {
+          streak = asInt(asMap(asMap(cachedHome)['streak'])['current']);
+        }
+      }
+      final due = await store.queryOfflineConcepts(dueOnly: true);
+      dueCards = due.length;
+    } catch (_) {}
+
+    final idxKey = '${_kOfflineLastIdx}_${morning ? 'm' : 'd'}';
+    final lastIdx = sp.getInt(idxKey) ?? -1;
+    final (pair, pickedIdx) = pickOfflineReminder(
+      firstName: firstName,
+      weakTopic: weakTopic,
+      weakSubject: weakSubj,
+      mistakes: mistakes,
+      dueCards: dueCards,
+      streak: streak,
+      morning: morning,
+      lastIndex: lastIdx,
+    );
+    await sp.setInt(idxKey, pickedIdx);
+    return pair;
+  }
+
   /// Schedules at most 1 gentle daily reminder (and 1 gentle morning briefing if enabled).
-  /// Uses the freshest AI-written copy from Cloud if online recently; otherwise a single simple reminder.
+  /// Uses the freshest AI-written copy from Cloud if online recently; otherwise picks
+  /// from the personal, direct-address offline reminder pool.
   Future<void> rescheduleAll() async {
     if (!_initialized) return;
     try {
@@ -250,11 +443,7 @@ class NotificationService extends ChangeNotifier {
 
     try {
       if (prefs.streakReminder) {
-        final daily = _aiDailyCopy ??
-            (
-              'PaperPilot reminder',
-              'Open PaperPilot when you\'re ready for a quick study session.',
-            );
+        final daily = _aiDailyCopy ?? await _nextLocalOfflineCopy(morning: false);
         await _plugin.zonedSchedule(
           _idDailyReminder,
           daily.$1,
@@ -268,11 +457,7 @@ class NotificationService extends ChangeNotifier {
       }
 
       if (prefs.examBriefing) {
-        final morning = _aiMorningCopy ??
-            (
-              'PaperPilot morning reminder',
-              'Check today\'s study plan whenever you have a few quiet minutes.',
-            );
+        final morning = _aiMorningCopy ?? await _nextLocalOfflineCopy(morning: true);
         await _plugin.zonedSchedule(
           _idMorningBrief,
           morning.$1,
@@ -406,13 +591,14 @@ class NotificationService extends ChangeNotifier {
       }
     } catch (_) {}
 
-    // Offline fallback: simple, honest reminder (no fake AI text).
+    // Offline fallback: pick a personal, direct-address gentle reminder from the local pool.
+    final offlinePair = await _nextLocalOfflineCopy(morning: false);
     await _showImmediate(
       id: 4901,
       channelId: _kChannelReminder,
       channelName: 'Daily Study Reminder',
-      title: 'PaperPilot reminder',
-      body: 'Open PaperPilot when you\'re ready for a quick study session.',
+      title: offlinePair.$1,
+      body: offlinePair.$2,
     );
     return false;
   }
