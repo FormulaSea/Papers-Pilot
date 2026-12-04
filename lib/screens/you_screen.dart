@@ -29,10 +29,23 @@ class _YouScreenState extends State<YouScreen> {
   Future<void> _load() async {
     final s = context.read<AppState>();
     final api = s.api;
+    if (data == null) {
+      final ca = await s.store.readJson('analytics_my');
+      final ch = await s.store.readJson('home');
+      final cp = await s.store.readJson('study_plan');
+      if (mounted && (ca is Map || ch is Map || cp is Map)) {
+        setState(() {
+          if (ca is Map) data = asMap(ca);
+          if (ch is Map) home = asMap(ch);
+          if (cp is Map) plan = asMap(cp);
+        });
+      }
+    }
     try {
       final q = <String, String>{};
       if ((s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
       final d = asMap(await api.get('/api/analytics', query: q));
+      s.store.writeJson('analytics_my', d);
       if (mounted) {
         setState(() {
           data = d;
@@ -40,15 +53,17 @@ class _YouScreenState extends State<YouScreen> {
         });
       }
     } on ApiException catch (e) {
-      if (mounted) setState(() => error = e.message);
+      if (mounted && data == null) setState(() => error = e.message);
     }
     try {
       final tz = DateTime.now().timeZoneOffset.inMinutes;
       final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
+      s.store.writeJson('home', h);
       if (mounted) setState(() => home = h);
     } catch (_) {}
     try {
       final p = asMap(await api.get('/api/study-plan'));
+      s.store.writeJson('study_plan', p);
       if (mounted) setState(() => plan = p);
     } catch (_) {}
   }
@@ -108,7 +123,12 @@ class _YouScreenState extends State<YouScreen> {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(u?.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
-            Text('@${u?.username ?? ''} · ${_syncText(s.sync)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
+            Text(
+              '@${u?.username ?? ''} · ${_syncText(s.sync)}${s.outboxCount > 0 ? ' (${s.outboxCount} queued)' : ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PPType.body(context, size: 13, color: c.muted, height: 1.3),
+            ),
           ]),
         ),
         PPIconButton('settings', tooltip: 'Settings', size: 46, onPressed: () => openSettings(context)),

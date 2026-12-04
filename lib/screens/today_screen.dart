@@ -43,21 +43,36 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   Future<void> _load() async {
-    final api = context.read<AppState>().api;
+    final app = context.read<AppState>();
+    final api = app.api;
     final prefs = await SharedPreferences.getInstance();
     dismissed = (prefs.getStringList('pp_dismissed_ann') ?? []).toSet();
+
+    // Seed from per-user offline SWR cache immediately for instant first paint.
+    if (home == null) {
+      final ch = await app.store.readJson('home');
+      final cp = await app.store.readJson('study_plan');
+      if (mounted && (ch is Map || cp is Map)) {
+        setState(() {
+          if (ch is Map) home = asMap(ch);
+          if (cp is Map) plan = asMap(cp);
+        });
+      }
+    }
+
     try {
       final tz = DateTime.now().timeZoneOffset.inMinutes;
       final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
+      app.store.writeJson('home', h);
       if (!mounted) return;
       setState(() {
         home = h;
         error = null;
       });
       final u = h['user'];
-      if (u != null) context.read<AppState>().setUser(User.fromJson(u));
+      if (u != null) app.setUser(User.fromJson(u));
     } on ApiException catch (e) {
-      if (mounted) setState(() => error = e.message);
+      if (mounted && home == null) setState(() => error = e.message);
     }
     // The rest is extra; each part fails quietly.
     _loadPlan(api);
@@ -65,6 +80,7 @@ class _TodayScreenState extends State<TodayScreen> {
     _loadDueCards(api);
     try {
       final a = asMap(await api.get('/api/analytics', query: {'my_subjects_only': 'true'}));
+      app.store.writeJson('analytics_my', a);
       final recs = asList(a['recommendations']).map(asMap).toList();
       final st = asMap(asMap(a['facets'])['statuses']);
       int? m;
@@ -85,7 +101,10 @@ class _TodayScreenState extends State<TodayScreen> {
   Future<void> _loadPlan(Api api) async {
     try {
       final p = asMap(await api.get('/api/study-plan'));
-      if (mounted) setState(() => plan = p);
+      if (mounted) {
+        context.read<AppState>().store.writeJson('study_plan', p);
+        setState(() => plan = p);
+      }
     } catch (_) {}
   }
 
@@ -202,7 +221,7 @@ class _TodayScreenState extends State<TodayScreen> {
       const SizedBox(height: 18),
       if (h == null && error == null) const LoadingView(),
       if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
-      if (h != null || error == null) _boardingPass(context, c, nav),
+      if (h != null) _boardingPass(context, c, nav),
       const SizedBox(height: 18),
       _quick(context, c, nav, s),
       const SizedBox(height: 22),

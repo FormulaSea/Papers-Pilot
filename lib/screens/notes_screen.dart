@@ -31,12 +31,30 @@ class _NotesScreenState extends State<NotesScreen> {
 
   Future<void> _load() async {
     final s = context.read<AppState>();
+    // Seed from per-user offline SWR cache immediately if empty.
+    if (notes.isEmpty) {
+      final cached = await s.store.readJson('notes_library');
+      if (cached is Map && mounted) {
+        final list = asList(asMap(cached)['notes']).map((e) => Note(asMap(e))).toList();
+        if (list.isNotEmpty) {
+          setState(() {
+            notes = list;
+            final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
+            final subs = _subjects();
+            if (subject.isEmpty || !subs.contains(subject)) {
+              subject = subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
+            }
+          });
+        }
+      }
+    }
     setState(() {
       loading = true;
       error = null;
     });
     try {
       final r = asMap(await s.api.get('/api/notes', query: {'source': 'library'}));
+      s.store.writeJson('notes_library', r);
       if (!mounted) return;
       setState(() {
         notes = asList(r['notes']).map((e) => Note(asMap(e))).toList();
@@ -51,7 +69,7 @@ class _NotesScreenState extends State<NotesScreen> {
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {
-          error = e.message;
+          if (notes.isEmpty) error = e.message;
           loading = false;
         });
       }
@@ -62,7 +80,7 @@ class _NotesScreenState extends State<NotesScreen> {
     try {
       final dir = await getApplicationDocumentsDirectory();
       final ids = <int>{};
-      for (final f in dir.listSync()) {
+      await for (final f in dir.list()) {
         final m = RegExp(r'pp_note_(\d+)\.pdf$').firstMatch(f.path);
         if (m != null) ids.add(int.parse(m.group(1)!));
       }
@@ -212,14 +230,14 @@ class _NotesScreenState extends State<NotesScreen> {
               height: 46,
               padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
               decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4), boxShadow: [
-                BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 2, offset: const Offset(0, 1)),
+                BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 2, offset: const Offset(0, 1)),
               ]),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Container(height: 3, width: 20, color: const Color(0xFFD4D0C7)),
                 const SizedBox(height: 3),
                 Container(height: 3, color: const Color(0xFFE7E4DD)),
                 const SizedBox(height: 3),
-                Container(height: 3, width: 16, color: c.accent.withOpacity(0.6)),
+                Container(height: 3, width: 16, color: c.accent.withValues(alpha: 0.6)),
               ]),
             ),
             const SizedBox(width: 12),

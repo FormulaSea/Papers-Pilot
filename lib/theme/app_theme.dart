@@ -1,37 +1,95 @@
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 
 import 'tokens.dart';
 
-/// Typography helpers. Inter for text, Inter Tight for headings,
-/// JetBrains Mono for codes, Source Serif 4 for question and note text.
+/// Typography helpers using locally bundled fonts (zero runtime network fetches).
+/// Inter for body, InterTight for headings, JetBrainsMono for codes,
+/// SourceSerif4 for question and note prose.
 class PPType {
-  static TextStyle display(BuildContext c, {double size = 32, FontWeight weight = FontWeight.w500, Color? color}) {
+  static TextStyle display(
+    BuildContext c, {
+    double size = 32,
+    FontWeight weight = FontWeight.w500,
+    Color? color,
+  }) {
     final cs = PPColors.of(c);
-    return GoogleFonts.getFont('Inter Tight',
-        fontSize: size, fontWeight: weight, letterSpacing: -0.02 * size, height: 1.12, color: color ?? cs.ink);
+    return TextStyle(
+      fontFamily: 'InterTight',
+      fontSize: size,
+      fontWeight: weight,
+      letterSpacing: -0.02 * size,
+      height: 1.12,
+      color: color ?? cs.ink,
+    );
   }
 
-  static TextStyle body(BuildContext c, {double size = 15, FontWeight weight = FontWeight.w400, Color? color, double height = 1.5}) {
+  static TextStyle body(
+    BuildContext c, {
+    double size = 15,
+    FontWeight weight = FontWeight.w400,
+    Color? color,
+    double height = 1.5,
+    FontStyle fontStyle = FontStyle.normal,
+  }) {
     final cs = PPColors.of(c);
-    return GoogleFonts.getFont('Inter', fontSize: size, fontWeight: weight, color: color ?? cs.ink, height: height);
+    return TextStyle(
+      fontFamily: 'Inter',
+      fontSize: size,
+      fontWeight: weight,
+      fontStyle: fontStyle,
+      color: color ?? cs.ink,
+      height: height,
+    );
   }
 
-  static TextStyle mono(BuildContext c, {double size = 12, Color? color, FontWeight weight = FontWeight.w500}) {
+  static TextStyle mono(
+    BuildContext c, {
+    double size = 12,
+    Color? color,
+    FontWeight weight = FontWeight.w500,
+  }) {
     final cs = PPColors.of(c);
-    return GoogleFonts.getFont('JetBrains Mono', fontSize: size, fontWeight: weight, color: color ?? cs.muted);
+    return TextStyle(
+      fontFamily: 'JetBrainsMono',
+      fontSize: size,
+      fontWeight: weight,
+      color: color ?? cs.muted,
+    );
   }
 
-  static TextStyle serif(BuildContext c, {double size = 18, Color? color, FontWeight weight = FontWeight.w400}) {
+  static TextStyle serif(
+    BuildContext c, {
+    double size = 18,
+    Color? color,
+    FontWeight weight = FontWeight.w400,
+    FontStyle fontStyle = FontStyle.normal,
+  }) {
     final cs = PPColors.of(c);
-    return GoogleFonts.getFont('Source Serif 4', fontSize: size, height: 1.6, fontWeight: weight, color: color ?? cs.ink);
+    return TextStyle(
+      fontFamily: 'SourceSerif4',
+      fontSize: size,
+      height: 1.6,
+      fontWeight: weight,
+      fontStyle: fontStyle,
+      color: color ?? cs.ink,
+    );
   }
 }
 
+final Map<String, ThemeData> _themeCache = {};
+
 ThemeData buildTheme(PPTheme theme, AccentOption accent) {
+  final key = '${theme.name}:${accent.id}';
+  final cached = _themeCache[key];
+  if (cached != null) return cached;
+
   final c = PPColors.build(theme, accent);
   final base = c.dark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
-  final text = GoogleFonts.interTextTheme(base.textTheme).apply(bodyColor: c.ink, displayColor: c.ink);
+  final text = base.textTheme.apply(
+    fontFamily: 'Inter',
+    bodyColor: c.ink,
+    displayColor: c.ink,
+  );
   final scheme = ColorScheme(
     brightness: c.dark ? Brightness.dark : Brightness.light,
     primary: c.primary,
@@ -43,7 +101,7 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
     surface: c.bg,
     onSurface: c.ink,
   );
-  return base.copyWith(
+  final built = base.copyWith(
     colorScheme: scheme,
     scaffoldBackgroundColor: c.bg,
     canvasColor: c.bg,
@@ -58,7 +116,7 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: c.ink,
-      contentTextStyle: TextStyle(color: c.bg),
+      contentTextStyle: TextStyle(fontFamily: 'Inter', color: c.bg),
       behavior: SnackBarBehavior.floating,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
     ),
@@ -73,6 +131,8 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
       trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? c.ink : c.line2),
     ),
   );
+  _themeCache[key] = built;
+  return built;
 }
 
 /// Standard text-field decoration (kept out of ThemeData for SDK compatibility).
@@ -89,8 +149,8 @@ InputDecoration ppInput(BuildContext context, {String? label, String? hint, Widg
     fillColor: c.paper,
     isDense: true,
     contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-    labelStyle: TextStyle(color: c.muted),
-    hintStyle: TextStyle(color: c.muted),
+    labelStyle: TextStyle(fontFamily: 'Inter', color: c.muted),
+    hintStyle: TextStyle(fontFamily: 'Inter', color: c.muted),
     border: b(c.line2),
     enabledBorder: b(c.line2),
     focusedBorder: b(c.ink, 1.4),

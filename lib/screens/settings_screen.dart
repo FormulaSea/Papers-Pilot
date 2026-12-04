@@ -145,7 +145,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         backgroundColor: PPColors.of(ctx).bg,
         surfaceTintColor: Colors.transparent,
         title: const Text('Log out?'),
-        content: const Text('Your progress is saved on the server. Notes saved offline stay on this phone.'),
+        content: const Text('Your synced progress stays on the server. Cached notes, pack items, and offline PDFs on this device will be cleared for privacy.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
@@ -220,6 +220,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     _appGroup(context, c),
                     const SizedBox(height: 28),
                     SettingsGroup(title: 'Account', rows: [
+                      if (s.outboxCount > 0)
+                        SettingsRow(
+                          'Sync offline changes',
+                          value: '${s.outboxCount} queued',
+                          onTap: () async {
+                            final synced = await s.drainOutbox();
+                            if (context.mounted) {
+                              toast(context, synced > 0 ? 'Synced $synced changes' : 'Still offline — kept safely queued');
+                            }
+                          },
+                        ),
                       SettingsRow('Change password', onTap: () => _changePassword(s)),
                       SettingsRow('Server', value: host, chevron: false),
                       SettingsRow('Log out', labelColor: c.bad, chevron: false, onTap: () => _logOut(s)),

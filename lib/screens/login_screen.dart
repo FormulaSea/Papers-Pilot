@@ -24,6 +24,16 @@ class _LoginScreenState extends State<LoginScreen> {
   bool busy = false;
   String? error;
 
+  @override
+  void dispose() {
+    _user.dispose();
+    _pass.dispose();
+    _pass2.dispose();
+    _name.dispose();
+    _invite.dispose();
+    super.dispose();
+  }
+
   Future<void> _submit() async {
     final s = context.read<AppState>();
     setState(() {
@@ -36,7 +46,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (username.isEmpty || password.isEmpty) throw ApiException(0, 'Enter your username and password.');
       if (mode == 'register') {
         if (_invite.text.trim().isEmpty) throw ApiException(0, 'Please enter your invite code.');
-        if (password.length < 6) throw ApiException(0, 'Use at least 6 characters for your password.');
+        if (password.length < 8) throw ApiException(0, 'Use at least 8 characters for your password.');
         if (password != _pass2.text) throw ApiException(0, 'Passwords do not match.');
         await s.signIn('register', {
           'invite_code': _invite.text.trim().toUpperCase(),
@@ -59,7 +69,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final s = context.watch<AppState>();
+    final serverWaking = context.select<AppState, bool>((s) => s.serverWaking);
     final reg = mode == 'register';
     return Scaffold(
       body: SafeArea(
@@ -101,7 +111,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _pass,
                     obscureText: true,
                     autofillHints: [reg ? AutofillHints.newPassword : AutofillHints.password],
-                    decoration: ppInput(context, label: 'Password', hint: reg ? 'At least 6 characters' : null),
+                    decoration: ppInput(context, label: 'Password', hint: reg ? 'At least 8 characters' : null),
                     onSubmitted: (_) => reg ? null : _submit(),
                   ),
                   if (reg) ...[
@@ -124,7 +134,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             mode = reg ? 'login' : 'register';
                             error = null;
                           })),
-                  if (busy && s.serverWaking) ...[
+                  if (busy && serverWaking) ...[
                     const SizedBox(height: 16),
                     Row(children: [
                       SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)),

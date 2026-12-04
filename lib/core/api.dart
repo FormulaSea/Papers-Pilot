@@ -7,13 +7,22 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
 
-/// Error from the server, with the `detail` message the site shows.
+/// Error from the server, with the `detail` message the site shows and any JSON body.
 class ApiException implements Exception {
   final int status;
   final String message;
   final bool offline;
   final int retryAfter;
-  ApiException(this.status, this.message, {this.offline = false, this.retryAfter = 0});
+  final Map<String, dynamic>? body;
+
+  ApiException(
+    this.status,
+    this.message, {
+    this.offline = false,
+    this.retryAfter = 0,
+    this.body,
+  });
+
   @override
   String toString() => message;
 }
@@ -30,6 +39,7 @@ class Api {
   final http.Client _client = http.Client();
   String baseUrl = '';
   final Map<String, String> _cookies = {};
+  Future<void> _cookieSaveChain = Future.value();
 
   /// Called when the server says the session is gone (401).
   void Function()? onUnauthorized;
@@ -44,7 +54,7 @@ class Api {
 
   /// Wakes the server early so the first real request is fast.
   Future<void> warmUp() async {
-    if (baseUrl.isEmpty) return;
+    if (baseUrl.isEmpty) baseUrl = kDefaultServer;
     try {
       await _client.get(uri('/api/auth/me'), headers: authHeaders).timeout(const Duration(seconds: 70));
     } catch (_) {}
@@ -52,10 +62,6 @@ class Api {
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
-    // The app always talks to the school server. Builds before 1.0.1 let students
-    // type an address, and a mistyped one (wrong host, a /login path, a #fragment)
-    // kept sending sign-in to a page that doesn't exist (HTTP 404). Drop it, and the
-    // cookies that came with it.
     final saved = p.getString(_kServer) ?? '';
     baseUrl = kDefaultServer;
     if (saved.isNotEmpty && _origin(saved) != _origin(kDefaultServer)) {
@@ -66,6 +72,7 @@ class Api {
     if (raw != null && raw.isNotEmpty) {
       try {
         final m = jsonDecode(raw) as Map<String, dynamic>;
+        _cookies.clear();
         m.forEach((k, v) => _cookies[k] = '$v');
       } catch (_) {}
     }
@@ -80,6 +87,7 @@ class Api {
 
   Future<void> clearSession() async {
     _cookies.clear();
+    await _cookieSaveChain;
     final p = await SharedPreferences.getInstance();
     await p.remove(_kCookies);
   }
@@ -92,11 +100,13 @@ class Api {
     if (!u.startsWith('http://') && !u.startsWith('https://')) u = 'https://$u';
     final p = Uri.tryParse(u);
     if (p == null || p.host.isEmpty) return u;
-    return p.hasPort && p.port != 443 && p.port != 80 ? '${p.scheme}://${p.host.toLowerCase()}:${p.port}' : '${p.scheme}://${p.host.toLowerCase()}';
+    return p.hasPort && p.port != 443 && p.port != 80
+        ? '${p.scheme}://${p.host.toLowerCase()}:${p.port}'
+        : '${p.scheme}://${p.host.toLowerCase()}';
   }
 
   Uri uri(String path, [Map<String, String>? query]) {
-    final u = Uri.parse('${_origin(baseUrl)}$path');
+    final u = Uri.parse('${_origin(baseUrl.isEmpty ? kDefaultServer : baseUrl)}$path');
     if (query == null || query.isEmpty) return u;
     final q = Map<String, String>.from(u.queryParameters)..addAll(query);
     return u.replace(queryParameters: q);
@@ -105,8 +115,9 @@ class Api {
   /// Absolute URL for an image or file path the server returns.
   String absolute(String url) {
     if (url.startsWith('http://') || url.startsWith('https://') || url.startsWith('data:')) return url;
-    if (url.startsWith('/')) return '${_origin(baseUrl)}$url';
-    return '${_origin(baseUrl)}/$url';
+    final origin = _origin(baseUrl.isEmpty ? kDefaultServer : baseUrl);
+    if (url.startsWith('/')) return '$origin$url';
+    return '$origin/$url';
   }
 
   Map<String, String> get authHeaders {
@@ -120,8 +131,6 @@ class Api {
   void _storeCookies(http.BaseResponse resp) {
     final raw = resp.headers['set-cookie'];
     if (raw == null || raw.isEmpty) return;
-    // Several Set-Cookie headers arrive joined by commas; dates also contain commas,
-    // so only split where a new "name=" starts.
     final parts = raw.split(RegExp(r',(?=\s*[^;,=\s]+=[^;,]*)'));
     var changed = false;
     for (final part in parts) {
@@ -140,20 +149,41 @@ class Api {
       }
     }
     if (changed) {
-      SharedPreferences.getInstance().then((p) => p.setString(_kCookies, jsonEncode(_cookies)));
+      final snapshot = jsonEncode(_cookies);
+      _cookieSaveChain = _cookieSaveChain.then((_) async {
+        try {
+          final p = await SharedPreferences.getInstance();
+          await p.setString(_kCookies, snapshot);
+        } catch (_) {}
+      });
     }
   }
 
-  Future<dynamic> get(String path, {Map<String, String>? query, Duration timeout = const Duration(seconds: 30)}) =>
+  Future<dynamic> get(String path, {Map<String, String>? query, Duration timeout = const Duration(seconds: 65)}) =>
       _send('GET', path, query: query, timeout: timeout);
 
-  Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body: body);
-  Future<dynamic> put(String path, [Object? body]) => _send('PUT', path, body: body);
-  Future<dynamic> patch(String path, [Object? body]) => _send('PATCH', path, body: body);
-  Future<dynamic> delete(String path, [Object? body]) => _send('DELETE', path, body: body);
+  Future<dynamic> post(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
+      _send('POST', path, body: body, timeout: timeout);
 
-  Future<dynamic> _send(String method, String path,
-      {Map<String, String>? query, Object? body, Duration timeout = const Duration(seconds: 75)}) async {
+  Future<dynamic> put(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
+      _send('PUT', path, body: body, timeout: timeout);
+
+  Future<dynamic> patch(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
+      _send('PATCH', path, body: body, timeout: timeout);
+
+  Future<dynamic> delete(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
+      _send('DELETE', path, body: body, timeout: timeout);
+
+  Future<dynamic> request(String method, String path, {Map<String, String>? query, Object? body}) =>
+      _send(method, path, query: query, body: body);
+
+  Future<dynamic> _send(
+    String method,
+    String path, {
+    Map<String, String>? query,
+    Object? body,
+    Duration timeout = const Duration(seconds: 75),
+  }) async {
     if (baseUrl.isEmpty) baseUrl = kDefaultServer;
     final req = http.Request(method, uri(path, query));
     req.headers.addAll(authHeaders);
@@ -170,17 +200,27 @@ class Api {
       if (_slowCount == 1) onSlow?.call(true);
     });
     try {
-      for (var i = 1; ; i++) {
+      for (var i = 1;; i++) {
         try {
           final streamed = await _client.send(_clone(req)).timeout(timeout);
-          resp = await http.Response.fromStream(streamed);
+          resp = await http.Response.fromStream(streamed).timeout(timeout);
+          // Respect transient 429/503 Retry-After on idempotent GETs (capped at 8s).
+          if (method == 'GET' && (resp.statusCode == 429 || resp.statusCode == 503) && i < attempts) {
+            final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? 1;
+            final waitMs = (retrySec.clamp(1, 8)) * 1000;
+            await Future.delayed(Duration(milliseconds: waitMs));
+            continue;
+          }
           break;
         } catch (e) {
           if (i >= attempts) {
-            throw ApiException(0, e is TimeoutException ? 'The server took too long — please retry' : 'No connection — check your internet',
-                offline: true);
+            throw ApiException(
+              0,
+              e is TimeoutException ? 'The server took too long — please retry' : 'No connection — check your internet',
+              offline: true,
+            );
           }
-          await Future.delayed(Duration(milliseconds: i == 1 ? 350 : 850));
+          await Future.delayed(Duration(milliseconds: i == 1 ? 350 : 900));
         }
       }
     } finally {
@@ -199,15 +239,16 @@ class Api {
       } catch (_) {}
     }
     if (resp.statusCode >= 200 && resp.statusCode < 300) return data ?? <String, dynamic>{};
-    final detail = (data is Map && data['detail'] != null) ? '${data['detail']}' : 'HTTP ${resp.statusCode}';
+    final bodyMap = data is Map ? Map<String, dynamic>.from(data) : null;
+    final detail = (bodyMap != null && bodyMap['detail'] != null) ? '${bodyMap['detail']}' : 'HTTP ${resp.statusCode}';
     if (resp.statusCode == 401) {
       onUnauthorized?.call();
     }
-    if (resp.statusCode == 503 && data is Map && data['maintenance'] == true) {
+    if (resp.statusCode == 503 && bodyMap != null && bodyMap['maintenance'] == true) {
       onMaintenance?.call(detail);
     }
     final retry = int.tryParse(resp.headers['retry-after'] ?? '') ?? 0;
-    throw ApiException(resp.statusCode, detail, retryAfter: retry);
+    throw ApiException(resp.statusCode, detail, retryAfter: retry, body: bodyMap);
   }
 
   http.Request _clone(http.Request r) {
@@ -217,15 +258,27 @@ class Api {
     return c;
   }
 
-  /// Downloads raw bytes (PDFs, images) with the session cookie.
+  /// Downloads raw bytes (PDFs, images) with optional session cookie.
   Future<Uint8List> bytes(String pathOrUrl, {bool withAuth = true}) async {
     final u = Uri.parse(absolute(pathOrUrl));
-    final resp = await _client.get(u, headers: withAuth ? authHeaders : null).timeout(const Duration(seconds: 90));
-    _storeCookies(resp);
-    if (resp.statusCode < 200 || resp.statusCode >= 300) {
-      throw ApiException(resp.statusCode, 'Download failed (HTTP ${resp.statusCode})');
+    for (var attempt = 1;; attempt++) {
+      try {
+        final resp = await _client.get(u, headers: withAuth ? authHeaders : null).timeout(const Duration(seconds: 90));
+        if (withAuth) _storeCookies(resp);
+        if ((resp.statusCode == 429 || resp.statusCode == 503) && attempt < 3) {
+          final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? 2;
+          await Future.delayed(Duration(seconds: retrySec.clamp(1, 6)));
+          continue;
+        }
+        if (resp.statusCode < 200 || resp.statusCode >= 300) {
+          throw ApiException(resp.statusCode, 'Download failed (HTTP ${resp.statusCode})');
+        }
+        return resp.bodyBytes;
+      } catch (e) {
+        if (e is ApiException || attempt >= 2) rethrow;
+        await Future.delayed(const Duration(milliseconds: 500));
+      }
     }
-    return resp.bodyBytes;
   }
 }
 

@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:ui';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -9,14 +12,26 @@ import 'screens/shell.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
 import 'theme/tokens.dart';
+import 'widgets/icons.dart';
 import 'widgets/update_ui.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Never let transient async network/image errors crash the UI isolate.
+  FlutterError.onError = (details) {
+    FlutterError.presentError(details);
+  };
+  PlatformDispatcher.instance.onError = (error, stack) {
+    debugPrint('PaperPilot uncaught async error: $error');
+    return true;
+  };
+
   final state = AppState();
+  // Local-only init (~10ms); zero blocking network calls before first frame.
   await state.init();
   final updater = Updater();
-  await updater.init();
+
   runApp(MultiProvider(
     providers: [
       ChangeNotifierProvider.value(value: state),
@@ -24,17 +39,25 @@ Future<void> main() async {
     ],
     child: const PaperPilotApp(),
   ));
-  // Look for a newer release once the app is up (and again when it comes back after a while).
-  updater.check();
-  WidgetsBinding.instance.addObserver(_ResumeCheck(updater));
+
+  // Defer temp APK cleanup and release check until after first frame paints.
+  unawaited(updater.init().then((_) => updater.check()));
+  WidgetsBinding.instance.addObserver(_ResumeCheck(updater, state));
 }
 
 class _ResumeCheck extends WidgetsBindingObserver {
   final Updater updater;
-  _ResumeCheck(this.updater);
+  final AppState state;
+  _ResumeCheck(this.updater, this.state);
+
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) updater.check();
+  void didChangeAppLifecycleState(AppLifecycleState appState) {
+    if (appState == AppLifecycleState.resumed) {
+      unawaited(updater.check());
+      if (state.auth == AuthStatus.signedIn && state.outboxCount > 0) {
+        unawaited(state.drainOutbox());
+      }
+    }
   }
 }
 
@@ -43,34 +66,60 @@ class PaperPilotApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final s = context.watch<AppState>();
-    final theme = buildTheme(s.theme, s.accent);
-    final c = theme.extension<PPColors>()!;
-    SystemChrome.setSystemUIOverlayStyle(SystemUiOverlayStyle(
-      statusBarColor: Colors.transparent,
-      statusBarIconBrightness: c.dark ? Brightness.light : Brightness.dark,
-      systemNavigationBarColor: c.bg,
-      systemNavigationBarIconBrightness: c.dark ? Brightness.light : Brightness.dark,
-    ));
-    Widget home;
-    switch (s.auth) {
-      case AuthStatus.unknown:
-        home = const Scaffold(body: SizedBox.shrink());
-        break;
-      case AuthStatus.signedOut:
-        home = const LoginScreen();
-        break;
-      case AuthStatus.signedIn:
-        home = const AppShell();
-        break;
-    }
-    return MaterialApp(
-      title: kAppName,
-      debugShowCheckedModeBanner: false,
-      theme: theme,
-      home: RequiredUpdateGate(
-        child: AnimatedSwitcher(duration: const Duration(milliseconds: 250), child: KeyedSubtree(key: ValueKey(s.auth), child: home)),
-      ),
+    // Only rebuild MaterialApp when theme, accent, or auth status actually changes.
+    return Selector<AppState, (PPTheme, String, AuthStatus)>(
+      selector: (_, s) => (s.theme, s.accent.id, s.auth),
+      builder: (context, tuple, _) {
+        final (ppTheme, accentId, auth) = tuple;
+        final theme = buildTheme(ppTheme, accentFor(ppTheme, accentId));
+        final c = theme.extension<PPColors>()!;
+        final overlay = SystemUiOverlayStyle(
+          statusBarColor: Colors.transparent,
+          statusBarIconBrightness: c.dark ? Brightness.light : Brightness.dark,
+          systemNavigationBarColor: c.bg,
+          systemNavigationBarIconBrightness: c.dark ? Brightness.light : Brightness.dark,
+        );
+
+        Widget home;
+        switch (auth) {
+          case AuthStatus.unknown:
+            home = Scaffold(
+              backgroundColor: c.bg,
+              body: Center(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    BrandMark(size: 52, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                    const SizedBox(height: 16),
+                    SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)),
+                  ],
+                ),
+              ),
+            );
+            break;
+          case AuthStatus.signedOut:
+            home = const LoginScreen();
+            break;
+          case AuthStatus.signedIn:
+            home = const AppShell();
+            break;
+        }
+
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: overlay,
+          child: MaterialApp(
+            title: kAppName,
+            debugShowCheckedModeBanner: false,
+            theme: theme,
+            home: RequiredUpdateGate(
+              child: AnimatedSwitcher(
+                duration: const Duration(milliseconds: 220),
+                child: KeyedSubtree(key: ValueKey(auth), child: home),
+              ),
+            ),
+          ),
+        );
+      },
     );
   }
 }

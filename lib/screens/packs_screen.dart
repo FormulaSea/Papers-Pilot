@@ -1,13 +1,13 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:open_filex/open_filex.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
 import '../core/models.dart';
+import '../core/offline_store.dart';
+import '../core/pack_pdf_engine.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
@@ -16,7 +16,7 @@ import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import 'practice_session.dart';
 
-/// Practice pack in three steps: choose questions → review → make the PDF.
+/// Practice pack in three steps: choose questions -> review -> build 100% on-device PDF.
 class PacksScreen extends StatefulWidget {
   const PacksScreen({super.key});
   @override
@@ -27,7 +27,7 @@ class _PacksScreenState extends State<PacksScreen> {
   int step = 1;
   int _seenVisit = -1;
 
-  // Step 1: auto-fill
+  // Step 1: Smart Auto-Fill + live preview
   String subject = '';
   List<String> subjects = [];
   List<String> topicOptions = [];
@@ -37,11 +37,17 @@ class _PacksScreenState extends State<PacksScreen> {
   String difficulty = '';
   String status = 'unseen';
   int count = 10;
+  bool fillAll = false;
+  bool excludeCurrent = false;
   bool randomize = true;
   bool moreFilters = false;
   bool filling = false;
 
-  // Step 3: PDF
+  int? previewTotal;
+  Map<String, int> previewTopicCounts = {};
+  Timer? _previewDebounce;
+
+  // Step 3: On-device PDF options (6 palettes)
   final _title = TextEditingController(text: 'Practice pack');
   final _subtitle = TextEditingController(text: 'Past-Paper Practice Pack');
   final _student = TextEditingController();
@@ -49,13 +55,16 @@ class _PacksScreenState extends State<PacksScreen> {
   String dotStyle = 'grid_5mm';
   bool workingSpace = true;
   bool links = true;
-  bool coverOptions = false;
+  bool coverOptions = true;
   bool building = false;
+  double buildProgress = 0;
+  String buildStage = '';
 
   List<Pack> saved = [];
 
   @override
   void dispose() {
+    _previewDebounce?.cancel();
     _title.dispose();
     _subtitle.dispose();
     _student.dispose();
@@ -64,6 +73,7 @@ class _PacksScreenState extends State<PacksScreen> {
 
   Future<void> _loadBasics() async {
     final s = context.read<AppState>();
+    unawaited(s.refreshLocalPdfs());
     try {
       final b = asMap(await s.api.get('/api/bootstrap'));
       if (!mounted) return;
@@ -72,8 +82,23 @@ class _PacksScreenState extends State<PacksScreen> {
         if (subjects.isEmpty) subjects = asList(b['subject_choices']).map((e) => '$e').toList();
         saved = asList(b['packs']).map((e) => Pack(asMap(e))).toList();
       });
+      _schedulePreview();
+      // Hydrate cached pack items so status/marks stay fresh.
+      if (s.packItems.isNotEmpty) {
+        unawaited(_hydratePackItems());
+      }
     } catch (_) {}
-    s.refreshPdfQueue();
+  }
+
+  Future<void> _hydratePackItems() async {
+    final s = context.read<AppState>();
+    final ids = s.packItems.map((q) => q.id).where((id) => id > 0).toList();
+    if (ids.isEmpty) return;
+    try {
+      final r = asMap(await s.api.post('/api/packs/hydrate-ids', {'question_ids': ids}));
+      final hydrated = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+      if (mounted && hydrated.isNotEmpty) s.setPack(hydrated);
+    } catch (_) {}
   }
 
   Future<void> _loadTopics() async {
@@ -81,11 +106,61 @@ class _PacksScreenState extends State<PacksScreen> {
     topicOptions = [];
     if (subject.isEmpty) {
       setState(() {});
+      _schedulePreview();
       return;
     }
     try {
       final r = asMap(await s.api.get('/api/topics', query: {'subject': subject}));
-      if (mounted) setState(() => topicOptions = asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList());
+      if (mounted) {
+        setState(() => topicOptions =
+            asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList());
+      }
+    } catch (_) {}
+    _schedulePreview();
+  }
+
+  Map<String, dynamic> _autofillBody(AppState s) {
+    final useMy = subject.isEmpty && (s.user?.subjects ?? []).isNotEmpty;
+    return {
+      'subject': useMy ? '' : subject,
+      'my_subjects_only': useMy,
+      'topic': topics.length == 1 ? topics.first : '',
+      'topics': topics.toList(),
+      'paper': paper,
+      'level': level,
+      'difficulty': difficulty,
+      'year_min': null,
+      'year_max': null,
+      'marks_min': null,
+      'marks_max': null,
+      'status': status,
+      'extension_filter': '',
+      'max_marks': 0,
+      'max_questions': fillAll ? 0 : count,
+      'fill_all': fillAll,
+      'exclude_ids': excludeCurrent ? s.packItems.map((q) => q.id).toList() : const [],
+      'randomize': randomize,
+    };
+  }
+
+  void _schedulePreview() {
+    _previewDebounce?.cancel();
+    _previewDebounce = Timer(const Duration(milliseconds: 260), _fetchPreview);
+  }
+
+  Future<void> _fetchPreview() async {
+    if (!mounted) return;
+    final s = context.read<AppState>();
+    try {
+      final r = asMap(await s.api.post('/api/packs/autofill-preview', _autofillBody(s)));
+      if (!mounted) return;
+      final tc = <String, int>{};
+      final rawTc = asMap(r['topic_counts']);
+      rawTc.forEach((k, v) => tc[k] = asInt(v));
+      setState(() {
+        previewTotal = asInt(r['matched_count'], asInt(r['total_matching']));
+        previewTopicCounts = tc;
+      });
     } catch (_) {}
   }
 
@@ -93,25 +168,7 @@ class _PacksScreenState extends State<PacksScreen> {
     final s = context.read<AppState>();
     setState(() => filling = true);
     try {
-      final useMy = subject.isEmpty && (s.user?.subjects ?? []).isNotEmpty;
-      final r = asMap(await s.api.post('/api/packs/autofill', {
-        'subject': useMy ? '' : subject,
-        'my_subjects_only': useMy,
-        'topic': topics.length == 1 ? topics.first : '',
-        'topics': topics.toList(),
-        'paper': paper,
-        'level': level,
-        'difficulty': difficulty,
-        'year_min': null,
-        'year_max': null,
-        'marks_min': null,
-        'marks_max': null,
-        'status': status,
-        'extension_filter': '',
-        'max_marks': 0,
-        'max_questions': count,
-        'randomize': randomize,
-      }));
+      final r = asMap(await s.api.post('/api/packs/autofill', _autofillBody(s)));
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       if (!mounted) return;
       if (qs.isEmpty) {
@@ -130,7 +187,9 @@ class _PacksScreenState extends State<PacksScreen> {
   Map<String, dynamic> _meta() => {
         'pack_title': _title.text.trim().isEmpty ? 'IB Practice Pack' : _title.text.trim(),
         'pack_subtitle': _subtitle.text.trim().isEmpty ? 'Past-Paper Practice Pack' : _subtitle.text.trim(),
-        'subject_header': subject.isNotEmpty ? subject : (context.read<AppState>().packItems.isNotEmpty ? context.read<AppState>().packItems.first.subject : 'IB Practice Pack'),
+        'subject_header': subject.isNotEmpty
+            ? subject
+            : (context.read<AppState>().packItems.isNotEmpty ? context.read<AppState>().packItems.first.subject : 'IB Practice Pack'),
         'student_name': _student.text.trim(),
         'theme': palette,
         'dot_style': dotStyle,
@@ -140,75 +199,73 @@ class _PacksScreenState extends State<PacksScreen> {
 
   Future<void> _buildPdf() async {
     final s = context.read<AppState>();
-    if (s.packItems.isEmpty) return;
-    setState(() => building = true);
+    if (s.packItems.isEmpty || building) return;
+    setState(() {
+      building = true;
+      buildProgress = 0.02;
+      buildStage = 'Starting on-device build…';
+    });
+    s.setPdfBuilding(true);
     try {
-      final job = asMap(await s.api.post('/api/export/pdf-job', {
-        'question_ids': s.packItems.map((q) => q.id).toList(),
-        'meta': _meta(),
-      }));
+      final savedPdf = await PackPdfEngine.buildAndSave(
+        api: s.api,
+        store: s.store,
+        questionIds: s.packItems.map((q) => q.id).toList(),
+        meta: _meta(),
+        onProgress: (p, st) {
+          if (!mounted) return;
+          setState(() {
+            buildProgress = p;
+            buildStage = st;
+          });
+        },
+      );
+      await s.refreshLocalPdfs();
       if (!mounted) return;
-      if (asStr(job['status']) == 'done' || asBool(job['cache_hit'])) {
-        toast(context, 'Ready instantly from your saved PDFs');
-        await _download(asStr(job['job_id']), asStr(job['filename'], 'Practice_Pack.pdf'));
-      } else {
-        toast(context, 'Building your PDF — you can keep studying. The Packs icon shows a badge when it\'s ready.');
-      }
-      await s.refreshPdfQueue();
-      _pollUntilReady(asStr(job['job_id']));
+      toast(context, 'Built "${savedPdf.title}" on-device');
+      await _openLocalPdf(savedPdf);
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
+    } catch (e) {
+      if (mounted) toast(context, 'PDF build failed: $e');
     } finally {
-      if (mounted) setState(() => building = false);
+      s.setPdfBuilding(false);
+      if (mounted) {
+        setState(() {
+          building = false;
+          buildStage = '';
+        });
+      }
     }
   }
 
-  void _pollUntilReady(String jobId) {
-    final s = context.read<AppState>();
-    var tries = 0;
-    Timer.periodic(const Duration(seconds: 4), (t) async {
-      tries++;
-      final d = await s.refreshPdfQueue();
-      final ready = asList(d['my_ready_pdfs']).map(asMap).any((r) => asStr(r['job_id']) == jobId);
-      if (ready || tries > 60 || !mounted) {
-        t.cancel();
-        if (ready && mounted) setState(() {});
-      }
-    });
-  }
-
-  Future<void> _download(String jobId, String filename) async {
-    final s = context.read<AppState>();
+  Future<void> _openLocalPdf(LocalPackPdf pdf) async {
     try {
-      final bytes = await s.api.bytes('/api/export/pdf-job/${Uri.encodeComponent(jobId)}/download');
-      final dir = await getApplicationDocumentsDirectory();
-      final safe = filename.replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-      final f = File('${dir.path}/$safe');
-      await f.writeAsBytes(bytes, flush: true);
-      await OpenFilex.open(f.path, type: 'application/pdf');
-    } on ApiException catch (e) {
-      if (mounted) toast(context, e.message);
+      final res = await OpenFilex.open(pdf.filePath, type: 'application/pdf');
+      if (res.type != ResultType.done && mounted) {
+        toast(context, 'Saved to device (${res.message})');
+      }
     } catch (e) {
       if (mounted) toast(context, 'Couldn\'t open the PDF: $e');
     }
   }
 
-  Future<void> _deletePdf(String jobId) async {
+  Future<void> _deleteLocalPdf(LocalPackPdf pdf) async {
     final s = context.read<AppState>();
-    try {
-      await s.api.delete('/api/export/pdf-job/${Uri.encodeComponent(jobId)}');
-      await s.refreshPdfQueue();
-      if (mounted) setState(() {});
-    } on ApiException catch (e) {
-      if (mounted) toast(context, e.message);
-    }
+    await s.store.deleteLocalPdf(pdf.id);
+    await s.refreshLocalPdfs();
+    if (mounted) setState(() {});
   }
 
   Future<void> _savePack() async {
     final s = context.read<AppState>();
     final name = _title.text.trim().isEmpty ? 'Practice pack' : _title.text.trim();
     try {
-      final r = asMap(await s.write(() => s.api.post('/api/packs/save', {'name': name, 'question_ids': s.packItems.map((q) => q.id).toList(), 'meta': _meta()})));
+      final r = asMap(await s.write(() => s.api.post('/api/packs/save', {
+            'name': name,
+            'question_ids': s.packItems.map((q) => q.id).toList(),
+            'meta': _meta(),
+          })));
       if (mounted) {
         setState(() => saved = asList(r['packs']).map((e) => Pack(asMap(e))).toList());
         toast(context, 'Saved "$name"');
@@ -225,9 +282,16 @@ class _PacksScreenState extends State<PacksScreen> {
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       final meta = asMap(r['meta'] ?? r['pack']);
       s.setPack(qs);
+      if (!mounted) return;
       setState(() {
         _title.text = asStr(meta['pack_title'], p.name);
         if (asStr(meta['pack_subtitle']).isNotEmpty) _subtitle.text = asStr(meta['pack_subtitle']);
+        _student.text = asStr(meta['student_name'], p.studentName);
+        palette = pdfPaletteById(asStr(meta['theme'], p.theme)).id;
+        final ds = asStr(meta['dot_style'], p.dotStyle);
+        if (ds.isNotEmpty) dotStyle = ds == 'lined' ? 'lined_7mm' : ds;
+        if (meta['include_working_space'] != null) workingSpace = asBool(meta['include_working_space']);
+        if (meta['link_continuation_pages'] != null) links = asBool(meta['link_continuation_pages']);
         step = 2;
       });
     } on ApiException catch (e) {
@@ -267,29 +331,29 @@ class _PacksScreenState extends State<PacksScreen> {
       final first = _seenVisit == -1;
       _seenVisit = nav.visit;
       final requested = nav.packStep;
-      nav.packStep = 0;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        nav.packStep = 0;
         if (first) _loadBasics();
-        if (mounted) setState(() => step = requested > 0 ? requested : step);
+        if (mounted && requested > 0) setState(() => step = requested);
       });
     }
     final wide = MediaQuery.of(context).size.width >= 700;
     final hp = wide ? 40.0 : 20.0;
-    final q = asMap(s.pdfQueue['queue']);
-    final myPos = asInt(q['my_position']);
 
     String ctaLabel;
     VoidCallback? cta;
     var busy = false;
     if (step == 1) {
-      ctaLabel = s.packItems.isEmpty ? 'Pack is empty' : 'Review ${s.packItems.length} question${s.packItems.length == 1 ? '' : 's'}';
+      ctaLabel = s.packItems.isEmpty
+          ? 'Pack is empty'
+          : 'Review ${s.packItems.length} question${s.packItems.length == 1 ? '' : 's'}';
       cta = s.packItems.isEmpty ? null : () => setState(() => step = 2);
     } else if (step == 2) {
       ctaLabel = 'Make the PDF';
       cta = s.packItems.isEmpty ? null : () => setState(() => step = 3);
     } else {
-      ctaLabel = myPos > 0 ? 'Building… ${asInt(q['my_pct'])}%' : 'Build PDF';
-      busy = building || myPos > 0;
+      ctaLabel = building ? 'Building… ${(buildProgress * 100).round()}%' : 'Build PDF on device';
+      busy = building;
       cta = s.packItems.isEmpty ? null : _buildPdf;
     }
 
@@ -318,7 +382,17 @@ class _PacksScreenState extends State<PacksScreen> {
           PPIconButton('chev-left', tooltip: 'Back a step', size: 52, onPressed: () => setState(() => step--)),
           const SizedBox(width: 10),
         ],
-        Expanded(child: PPButton(ctaLabel, kind: BtnKind.primary, trailingIcon: step < 3 ? 'arrow-right' : null, expand: true, height: 52, busy: busy, onPressed: cta)),
+        Expanded(
+          child: PPButton(
+            ctaLabel,
+            kind: BtnKind.primary,
+            trailingIcon: step < 3 ? 'arrow-right' : null,
+            expand: true,
+            height: 52,
+            busy: busy,
+            onPressed: cta,
+          ),
+        ),
       ]),
     ]);
   }
@@ -336,10 +410,21 @@ class _PacksScreenState extends State<PacksScreen> {
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Container(height: 4, decoration: BoxDecoration(color: i + 1 <= step ? c.ink : c.line, borderRadius: BorderRadius.circular(2))),
+                  Container(
+                    height: 4,
+                    decoration: BoxDecoration(color: i + 1 <= step ? c.ink : c.line, borderRadius: BorderRadius.circular(2)),
+                  ),
                   const SizedBox(height: 6),
-                  Text(i == 1 ? '2 · Review (${s.packItems.length})' : labels[i],
-                      style: PPType.body(context, size: 12, weight: step == i + 1 ? FontWeight.w600 : FontWeight.w400, color: i + 1 <= step ? c.ink : c.muted, height: 1.2)),
+                  Text(
+                    i == 1 ? '2 · Review (${s.packItems.length})' : labels[i],
+                    style: PPType.body(
+                      context,
+                      size: 12,
+                      weight: step == i + 1 ? FontWeight.w600 : FontWeight.w400,
+                      color: i + 1 <= step ? c.ink : c.muted,
+                      height: 1.2,
+                    ),
+                  ),
                 ]),
               ),
             ),
@@ -355,15 +440,26 @@ class _PacksScreenState extends State<PacksScreen> {
   List<Widget> _step1(BuildContext context, PPColors c, AppState s) {
     final mine = (s.user?.subjects ?? []).map((e) => e.subject).toList();
     final subjOptions = {...mine, ...subjects}.toList();
-    final ready = asList(s.pdfQueue['my_ready_pdfs']).map(asMap).toList();
+    final ready = s.localPdfs;
     return [
       PPCard(
         radius: 20,
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Text('Quick fill', style: PPType.display(context, size: 18, weight: FontWeight.w600)),
+          Row(children: [
+            Expanded(child: Text('Smart Auto-Fill', style: PPType.display(context, size: 18, weight: FontWeight.w600))),
+            if (previewTotal != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(99)),
+                child: Text(
+                  '$previewTotal match${previewTotal == 1 ? '' : 'es'}',
+                  style: PPType.mono(context, size: 11, color: c.accent, weight: FontWeight.w600),
+                ),
+              ),
+          ]),
           const SizedBox(height: 4),
-          Text('Adds questions you haven\'t mastered yet.', style: PPType.body(context, size: 14, color: c.muted)),
+          Text('Picks questions matching your syllabus focus.', style: PPType.body(context, size: 14, color: c.muted)),
           _label(context, 'Subject'),
           Wrap(spacing: 8, runSpacing: 8, children: [
             PPChip('My subjects', selected: subject.isEmpty, onTap: () {
@@ -386,55 +482,116 @@ class _PacksScreenState extends State<PacksScreen> {
             _label(context, 'Topics'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final t in topicOptions)
-                PPChip(t, selected: topics.contains(t), onTap: () => setState(() => topics.contains(t) ? topics.remove(t) : topics.add(t))),
+                PPChip(
+                  previewTopicCounts.containsKey(t) ? '$t (${previewTopicCounts[t]})' : t,
+                  selected: topics.contains(t),
+                  onTap: () {
+                    setState(() => topics.contains(t) ? topics.remove(t) : topics.add(t));
+                    _schedulePreview();
+                  },
+                ),
             ]),
           ],
           const SizedBox(height: 10),
           Align(
             alignment: Alignment.centerLeft,
-            child: PPButton(moreFilters ? 'Fewer options' : 'More options',
-                kind: BtnKind.ghost, trailingIcon: moreFilters ? 'chev-down' : 'chev-right', onPressed: () => setState(() => moreFilters = !moreFilters)),
+            child: PPButton(
+              moreFilters ? 'Fewer options' : 'More options',
+              kind: BtnKind.ghost,
+              trailingIcon: moreFilters ? 'chev-down' : 'chev-right',
+              onPressed: () => setState(() => moreFilters = !moreFilters),
+            ),
           ),
           if (moreFilters) ...[
             _label(context, 'Level'),
-            WideSegmented<String>(options: const [('', 'HL + SL'), ('HL', 'HL'), ('SL', 'SL')], value: level, onChanged: (v) => setState(() => level = v)),
+            WideSegmented<String>(
+              options: const [('', 'HL + SL'), ('HL', 'HL'), ('SL', 'SL')],
+              value: level,
+              onChanged: (v) {
+                setState(() => level = v);
+                _schedulePreview();
+              },
+            ),
             _label(context, 'Paper'),
             WideSegmented<String>(
-                options: const [('', 'Any'), ('Paper 1', 'P1'), ('Paper 2', 'P2'), ('Paper 3', 'P3')], value: paper, onChanged: (v) => setState(() => paper = v)),
+              options: const [('', 'Any'), ('Paper 1', 'P1'), ('Paper 2', 'P2'), ('Paper 3', 'P3')],
+              value: paper,
+              onChanged: (v) {
+                setState(() => paper = v);
+                _schedulePreview();
+              },
+            ),
             _label(context, 'Difficulty'),
             WideSegmented<String>(
-                options: const [('', 'Any'), ('easy', 'Easy'), ('medium', 'Med'), ('hard', 'Hard')], value: difficulty, onChanged: (v) => setState(() => difficulty = v)),
+              options: const [('', 'Any'), ('easy', 'Easy'), ('medium', 'Med'), ('hard', 'Hard')],
+              value: difficulty,
+              onChanged: (v) {
+                setState(() => difficulty = v);
+                _schedulePreview();
+              },
+            ),
             _label(context, 'Study status'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final st in const [('', 'Any'), ('unseen', 'Unseen first'), ('mistakes', 'My mistakes'), ('correct', 'Mastered')])
-                PPChip(st.$2, selected: status == st.$1, onTap: () => setState(() => status = st.$1)),
+                PPChip(st.$2, selected: status == st.$1, onTap: () {
+                  setState(() => status = st.$1);
+                  _schedulePreview();
+                }),
             ]),
+            const SizedBox(height: 8),
+            SwitchRow('All available matching', value: fillAll, onChanged: (v) => setState(() => fillAll = v)),
+            if (s.packItems.isNotEmpty)
+              SwitchRow('Exclude questions already in pack', value: excludeCurrent, onChanged: (v) {
+                setState(() => excludeCurrent = v);
+                _schedulePreview();
+              }),
           ],
           const SizedBox(height: 14),
           Row(children: [
-            Container(
-              height: 48,
-              decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(14)),
-              child: Row(children: [
-                IconButton(tooltip: 'Fewer questions', onPressed: count > 1 ? () => setState(() => count--) : null, icon: Text('−', style: PPType.body(context, size: 20))),
-                SizedBox(width: 28, child: Text('$count', textAlign: TextAlign.center, style: PPType.body(context, size: 15, weight: FontWeight.w600))),
-                IconButton(tooltip: 'More questions', onPressed: count < 40 ? () => setState(() => count++) : null, icon: Text('+', style: PPType.body(context, size: 20))),
-              ]),
+            if (!fillAll) ...[
+              Container(
+                height: 48,
+                decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(14)),
+                child: Row(children: [
+                  IconButton(
+                    tooltip: 'Fewer questions',
+                    onPressed: count > 1 ? () => setState(() => count--) : null,
+                    icon: Text('−', style: PPType.body(context, size: 20)),
+                  ),
+                  SizedBox(
+                    width: 28,
+                    child: Text('$count', textAlign: TextAlign.center, style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+                  ),
+                  IconButton(
+                    tooltip: 'More questions',
+                    onPressed: count < 40 ? () => setState(() => count++) : null,
+                    icon: Text('+', style: PPType.body(context, size: 20)),
+                  ),
+                ]),
+              ),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              child: PPButton(
+                fillAll ? 'Fill with all matching' : 'Fill with $count',
+                expand: true,
+                height: 48,
+                busy: filling,
+                onPressed: _fill,
+              ),
             ),
-            const SizedBox(width: 10),
-            Expanded(child: PPButton('Fill with $count', expand: true, height: 48, busy: filling, onPressed: _fill)),
           ]),
         ]),
       ),
       const SizedBox(height: 22),
-      const MonoLabel('Your PDFs'),
+      const MonoLabel('Your PDFs on this device'),
       const SizedBox(height: 4),
       if (ready.isEmpty)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Text('Nothing ready yet. PDFs are kept for 24 hours.', style: PPType.body(context, size: 14, color: c.muted)),
+          child: Text('No PDFs built yet. Packs build instantly right on your device.', style: PPType.body(context, size: 14, color: c.muted)),
         ),
-      for (final r in ready) _pdfRow(context, c, r),
+      for (final pdf in ready) _pdfRow(context, c, pdf),
       if (saved.isNotEmpty) ...[
         const SizedBox(height: 22),
         const MonoLabel('Saved packs'),
@@ -464,7 +621,8 @@ class _PacksScreenState extends State<PacksScreen> {
     ];
   }
 
-  Widget _pdfRow(BuildContext context, PPColors c, Map<String, dynamic> r) {
+  Widget _pdfRow(BuildContext context, PPColors c, LocalPackPdf pdf) {
+    final pal = pdfPaletteById(pdf.palette);
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
@@ -472,20 +630,35 @@ class _PacksScreenState extends State<PacksScreen> {
         Container(
           width: 40,
           height: 40,
-          decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(10)),
+          decoration: BoxDecoration(
+            color: pal.swatch,
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: c.line2),
+          ),
           alignment: Alignment.center,
-          child: Text('PDF', style: PPType.body(context, size: 10, weight: FontWeight.w700, color: c.accent, height: 1)),
+          child: Text(
+            'PDF',
+            style: PPType.body(
+              context,
+              size: 10,
+              weight: FontWeight.w700,
+              color: pal.isDark ? Colors.white : c.accent,
+              height: 1,
+            ),
+          ),
         ),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(asStr(r['pack_title'], asStr(r['filename'])), style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
-            Text('Ready · ${asInt(r['question_count'])} questions · ${(asInt(r['size_bytes']) / 1048576).toStringAsFixed(1)} MB',
-                style: PPType.body(context, size: 13, color: c.accent, height: 1.3)),
+            Text(pdf.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
+            Text(
+              '${pal.label} · ${pdf.questionCount} q · ${(pdf.sizeBytes / 1048576).toStringAsFixed(1)} MB',
+              style: PPType.body(context, size: 13, color: c.accent, height: 1.3),
+            ),
           ]),
         ),
-        PPIconButton('download', tooltip: 'Open PDF', onPressed: () => _download(asStr(r['job_id']), asStr(r['filename'], 'Practice_Pack.pdf'))),
-        IconButton(tooltip: 'Delete PDF', onPressed: () => _deletePdf(asStr(r['job_id'])), icon: PPIcon('trash', size: 17, color: c.muted)),
+        PPIconButton('download', tooltip: 'Open PDF', onPressed: () => _openLocalPdf(pdf)),
+        IconButton(tooltip: 'Delete PDF', onPressed: () => _deleteLocalPdf(pdf), icon: PPIcon('trash', size: 17, color: c.muted)),
       ]),
     );
   }
@@ -499,18 +672,20 @@ class _PacksScreenState extends State<PacksScreen> {
         if (items.isNotEmpty) PPButton('Clear', kind: BtnKind.ghost, color: c.bad, onPressed: () => s.setPack([])),
       ]),
       const SizedBox(height: 2),
-      Text(items.isEmpty ? 'Your pack is empty. Fill it in step 1, or tap + on any question.' : 'Drag to reorder · practise them here or make a PDF',
-          style: PPType.body(context, size: 13, color: c.muted)),
+      Text(
+        items.isEmpty ? 'Your pack is empty. Fill it in step 1, or tap + on any question.' : 'Drag to reorder · practise them here or make a PDF',
+        style: PPType.body(context, size: 13, color: c.muted),
+      ),
       const SizedBox(height: 12),
       if (items.isNotEmpty)
         ReorderableListView(
           shrinkWrap: true,
           physics: const NeverScrollableScrollPhysics(),
           buildDefaultDragHandles: false,
-          onReorder: (a, b) {
+          onReorderItem: (oldIndex, newIndex) {
             final list = List<Question>.from(items);
-            final q = list.removeAt(a);
-            list.insert(b > a ? b - 1 : b, q);
+            final q = list.removeAt(oldIndex);
+            list.insert(newIndex, q);
             s.setPack(list);
           },
           children: [
@@ -529,11 +704,19 @@ class _PacksScreenState extends State<PacksScreen> {
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         MonoLabel(items[i].sourceLine, size: 10),
-                        Text(items[i].shortTitle.isNotEmpty ? items[i].shortTitle : items[i].topic,
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, height: 1.3)),
+                        Text(
+                          items[i].shortTitle.isNotEmpty ? items[i].shortTitle : items[i].topic,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PPType.body(context, size: 14, height: 1.3),
+                        ),
                       ]),
                     ),
-                    IconButton(tooltip: 'Remove from pack', onPressed: () => s.removeFromPack(items[i].id), icon: PPIcon('close', size: 17, color: c.muted)),
+                    IconButton(
+                      tooltip: 'Remove from pack',
+                      onPressed: () => s.removeFromPack(items[i].id),
+                      icon: PPIcon('close', size: 17, color: c.muted),
+                    ),
                   ]),
                 ),
               ),
@@ -541,43 +724,82 @@ class _PacksScreenState extends State<PacksScreen> {
         ),
       if (items.isNotEmpty) ...[
         const SizedBox(height: 8),
-        PPButton('Practise these in the app',
-            icon: 'bank',
-            expand: true,
-            height: 48,
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute(
-                builder: (_) => PracticeSession(title: _title.text.trim().isEmpty ? 'Practice pack' : _title.text.trim(), questions: List.of(items))))),
+        PPButton(
+          'Practise these in the app',
+          icon: 'bank',
+          expand: true,
+          height: 48,
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute(
+            builder: (_) => PracticeSession(
+              title: _title.text.trim().isEmpty ? 'Practice pack' : _title.text.trim(),
+              questions: List.of(items),
+            ),
+          )),
+        ),
       ],
     ];
   }
 
   List<Widget> _step3(BuildContext context, PPColors c, AppState s) {
-    final q = asMap(s.pdfQueue['queue']);
-    final myPos = asInt(q['my_position']);
-    final night = palette == 'midnight';
-    final cream = palette == 'warm_ivory';
-    final coverBg = night ? const Color(0xFF141414) : (cream ? const Color(0xFFF6EEDC) : Colors.white);
-    final coverFg = night ? const Color(0xFFFAF9F7) : const Color(0xFF141414);
+    final pal = pdfPaletteById(palette);
+    final coverBg = Color.fromARGB(
+      255,
+      (pal.coverBg.red * 255).round(),
+      (pal.coverBg.green * 255).round(),
+      (pal.coverBg.blue * 255).round(),
+    );
+    final coverAccent = Color.fromARGB(
+      255,
+      (pal.coverAccent.red * 255).round(),
+      (pal.coverAccent.green * 255).round(),
+      (pal.coverAccent.blue * 255).round(),
+    );
+
     return [
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Container(
           width: 118,
-          height: 160,
+          height: 162,
           padding: const EdgeInsets.fromLTRB(12, 14, 12, 12),
           decoration: BoxDecoration(
             color: coverBg,
-            borderRadius: BorderRadius.circular(6),
+            borderRadius: BorderRadius.circular(8),
             border: Border.all(color: c.line),
             boxShadow: [BoxShadow(color: c.line, offset: const Offset(4, 4))],
           ),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            BrandMark(size: 24, tile: Colors.transparent, plane: coverFg, fold: c.accent),
+            Row(children: [
+              Container(width: 24, height: 3, color: coverAccent),
+              const Spacer(),
+              Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: pal.swatch,
+                  shape: BoxShape.circle,
+                  border: Border.all(color: Colors.white54, width: 1),
+                ),
+              ),
+            ]),
             Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(_title.text.isEmpty ? 'Practice pack' : _title.text,
-                  maxLines: 3, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: coverFg, height: 1.2)),
+              Text(
+                _title.text.isEmpty ? 'Practice pack' : _title.text,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontFamily: 'InterTight', fontSize: 13, fontWeight: FontWeight.w700, color: Colors.white, height: 1.2),
+              ),
               const SizedBox(height: 4),
-              Text('${s.packItems.length} questions${_student.text.trim().isNotEmpty ? ' · ${_student.text.trim()}' : ''}',
-                  style: const TextStyle(fontSize: 9, color: Color(0xFFA19C92))),
+              Text(
+                '${s.packItems.length} q · ${pal.label}',
+                style: TextStyle(fontFamily: 'JetBrainsMono', fontSize: 9, color: coverAccent),
+              ),
+              if (_student.text.trim().isNotEmpty)
+                Text(
+                  _student.text.trim(),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontFamily: 'Inter', fontSize: 9, color: Color(0xFFB5B9C4)),
+                ),
             ]),
           ]),
         ),
@@ -586,8 +808,12 @@ class _PacksScreenState extends State<PacksScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             TextField(controller: _title, decoration: ppInput(context, label: 'Title'), onChanged: (_) => setState(() {})),
             const SizedBox(height: 10),
-            PPButton('Customize cover',
-                trailingIcon: coverOptions ? 'chev-down' : 'chev-right', expand: true, onPressed: () => setState(() => coverOptions = !coverOptions)),
+            PPButton(
+              'Customize cover & paper',
+              trailingIcon: coverOptions ? 'chev-down' : 'chev-right',
+              expand: true,
+              onPressed: () => setState(() => coverOptions = !coverOptions),
+            ),
           ]),
         ),
       ]),
@@ -599,12 +825,57 @@ class _PacksScreenState extends State<PacksScreen> {
             TextField(controller: _subtitle, decoration: ppInput(context, label: 'Subtitle')),
             const SizedBox(height: 10),
             TextField(controller: _student, decoration: ppInput(context, label: 'Student name (optional)'), onChanged: (_) => setState(() {})),
-            _label(context, 'Paper colour'),
-            WideSegmented<String>(
-                options: const [('classic', 'White'), ('warm_ivory', 'Cream'), ('midnight', 'Night')], value: palette, onChanged: (v) => setState(() => palette = v)),
+            _label(context, 'PDF Paper Palette'),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final p in kPdfPalettes)
+                  Semantics(
+                    button: true,
+                    selected: palette == p.id,
+                    child: Material(
+                      color: palette == p.id ? c.primary : Colors.transparent,
+                      shape: StadiumBorder(side: BorderSide(color: palette == p.id ? c.primary : c.line2)),
+                      child: InkWell(
+                        customBorder: const StadiumBorder(),
+                        onTap: () => setState(() => palette = p.id),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Container(
+                              width: 15,
+                              height: 15,
+                              decoration: BoxDecoration(
+                                color: p.swatch,
+                                shape: BoxShape.circle,
+                                border: Border.all(
+                                  color: palette == p.id ? c.onPrimary.withValues(alpha: 0.7) : c.line2,
+                                  width: 1.2,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 7),
+                            Text(
+                              p.label,
+                              style: PPType.body(
+                                context,
+                                size: 13,
+                                weight: palette == p.id ? FontWeight.w600 : FontWeight.w500,
+                                color: palette == p.id ? c.onPrimary : c.ink,
+                                height: 1.1,
+                              ),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
             _label(context, 'Working space'),
             WideSegmented<String>(
-              options: const [('grid_5mm', 'Dotted'), ('squared_5mm', 'Squared'), ('lined', 'Lined'), ('blank', 'Blank')],
+              options: const [('grid_5mm', 'Dotted'), ('squared_5mm', 'Squared'), ('lined_7mm', 'Lined'), ('blank', 'Blank')],
               value: dotStyle,
               onChanged: (v) => setState(() => dotStyle = v),
             ),
@@ -615,12 +886,16 @@ class _PacksScreenState extends State<PacksScreen> {
         ),
       ],
       const SizedBox(height: 14),
+      if (building) ...[
+        AccentBar(buildProgress),
+        const SizedBox(height: 6),
+        Text(buildStage, style: PPType.body(context, size: 13, color: c.accent)),
+        const SizedBox(height: 12),
+      ],
       PPButton('Save pack for later', expand: true, height: 48, onPressed: s.packItems.isEmpty ? null : _savePack),
       const SizedBox(height: 10),
       Text(
-        myPos > 0
-            ? '${asStr(q['my_state']) == 'building' ? 'Building' : 'Queued'} · ${asInt(q['my_pct'])}% ${asStr(q['my_stage'])}'
-            : 'Builds in the background — you can keep studying. Practice shows a dot when it\'s ready.',
+        'PDFs assemble right on your device in seconds — zero server queue wait and saved offline under Your PDFs.',
         style: PPType.body(context, size: 13, color: c.muted),
       ),
     ];

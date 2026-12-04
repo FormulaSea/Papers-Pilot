@@ -197,7 +197,7 @@ class Segmented<T> extends StatelessWidget {
                     color: o.$1 == value ? c.paper : Colors.transparent,
                     borderRadius: BorderRadius.circular(8),
                     boxShadow: o.$1 == value
-                        ? [BoxShadow(color: Colors.black.withOpacity(0.08), blurRadius: 2, offset: const Offset(0, 1))]
+                        ? [BoxShadow(color: Colors.black.withValues(alpha: 0.08), blurRadius: 2, offset: const Offset(0, 1))]
                         : null,
                   ),
                   child: Text(o.$2,

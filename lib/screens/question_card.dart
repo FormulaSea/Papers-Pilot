@@ -14,9 +14,8 @@ import '../widgets/ink.dart';
 import '../widgets/math_text.dart';
 import '../widgets/net_image.dart';
 
-final String _passSeed = DateTime.now().millisecondsSinceEpoch.toRadixString(36);
-
-/// One question: paper sheet, answer options, markscheme, scratchpad, notes and self-marking.
+/// One question: paper sheet (with optional direct drawing overlay), answer options,
+/// markscheme, expandable scratchpad, notes, 409 sync conflict handling, and self-marking.
 class QuestionCard extends StatefulWidget {
   final Question q;
   final VoidCallback? onChanged;
@@ -25,7 +24,14 @@ class QuestionCard extends StatefulWidget {
   final bool paged;
   final VoidCallback? onNext;
   final String nextLabel;
-  const QuestionCard({super.key, required this.q, this.onChanged, this.paged = false, this.onNext, this.nextLabel = 'Next question'});
+  const QuestionCard({
+    super.key,
+    required this.q,
+    this.onChanged,
+    this.paged = false,
+    this.onNext,
+    this.nextLabel = 'Next question',
+  });
 
   @override
   State<QuestionCard> createState() => _QuestionCardState();
@@ -34,17 +40,26 @@ class QuestionCard extends StatefulWidget {
 class _QuestionCardState extends State<QuestionCard> {
   bool msOpen = false;
   bool spOpen = false;
+  bool drawOnQuestion = false;
+  bool spExpanded = false;
   bool notesOpen = false;
+  bool recoveringMs = false;
   String? pick;
   bool busy = false;
   bool _markedHere = false;
+  bool _disposed = false;
   final DateTime _shownAt = DateTime.now();
+  late final String _instancePassId = 'app-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${widget.q.id}';
+
   InkDoc? _sp;
   final InkTools _spTools = InkTools()..tool = InkTool.pen;
   Timer? _spTimer;
   String _spLabel = '';
+  bool _conflictOpen = false;
+
   late final TextEditingController _notes = TextEditingController(text: widget.q.userNotes);
   Timer? _notesTimer;
+  bool _notesDirty = false;
 
   Question get q => widget.q;
   late AppState _app;
@@ -58,11 +73,40 @@ class _QuestionCardState extends State<QuestionCard> {
 
   @override
   void dispose() {
+    _disposed = true;
     if (_spTimer?.isActive ?? false) {
       _spTimer!.cancel();
-      _saveSp();
+      final doc = _sp;
+      if (doc != null && doc.dirty) {
+        final body = doc.payload()..['clear_all'] = doc.objects.isEmpty;
+        unawaited(
+          s.api.put('/api/bank/question/${q.id}/scratchpad', body).catchError((_) async {
+            await s.queueOfflineWrite(
+              method: 'PUT',
+              path: '/api/bank/question/${q.id}/scratchpad',
+              body: body,
+              dedupeKey: 'sp:${q.id}',
+            );
+            return null;
+          }),
+        );
+      }
     }
-    _notesTimer?.cancel();
+    if ((_notesTimer?.isActive ?? false) || _notesDirty) {
+      _notesTimer?.cancel();
+      final notePayload = {'is_bookmarked': q.bookmarked, 'user_notes': q.userNotes};
+      unawaited(
+        s.api.post('/api/bank/question/${q.id}/user-state', notePayload).catchError((_) async {
+          await s.queueOfflineWrite(
+            method: 'POST',
+            path: '/api/bank/question/${q.id}/user-state',
+            body: notePayload,
+            dedupeKey: 'qstate:${q.id}',
+          );
+          return null;
+        }),
+      );
+    }
     _notes.dispose();
     _sp?.dispose();
     _spTools.dispose();
@@ -70,20 +114,37 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 
   int get _duration => DateTime.now().difference(_shownAt).inSeconds.clamp(1, 7200).toInt();
-  String get _passId => 'app-$_passSeed-${q.id}';
 
-  Future<void> _attempt(Map<String, dynamic> body, {String? newStatus}) async {
+  Future<bool> _attempt(Map<String, dynamic> body, {String? newStatus}) async {
     final prev = q.status;
     if (newStatus != null) setState(() => q.status = newStatus);
     try {
       final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body)));
       if (r['question'] != null) q.raw.addAll(asMap(r['question']));
       widget.onChanged?.call();
+      if (mounted) setState(() {});
+      return true;
     } on ApiException catch (e) {
-      setState(() => q.status = prev);
-      if (mounted) toast(context, e.offline ? 'Offline — mark not saved. Try again when connected.' : e.message);
+      if (e.offline) {
+        await s.queueOfflineWrite(
+          method: 'POST',
+          path: '/api/bank/question/${q.id}/attempt',
+          body: body,
+          dedupeKey: 'attempt:${q.id}:$_instancePassId',
+        );
+        widget.onChanged?.call();
+        if (mounted) {
+          setState(() {});
+          toast(context, 'Saved offline — will sync automatically');
+        }
+        return true;
+      }
+      if (mounted) {
+        setState(() => q.status = prev);
+        toast(context, e.message);
+      }
+      return false;
     }
-    if (mounted) setState(() {});
   }
 
   Future<void> _pickMcq(String letter) async {
@@ -96,21 +157,28 @@ class _QuestionCardState extends State<QuestionCard> {
       return;
     }
     final ok = letter == official;
-    busy = true;
-    _markedHere = true;
-    await _attempt({
-      'status': ok ? 'correct' : 'wrong',
-      'marks_earned': ok ? q.marks : 0,
-      'duration_sec': _duration,
-      'notes': 'MCQ:$letter',
-      'pass_id': _passId,
-    }, newStatus: ok ? 'correct' : 'wrong');
-    busy = false;
+    setState(() => busy = true);
+    try {
+      final saved = await _attempt({
+        'status': ok ? 'correct' : 'wrong',
+        'marks_earned': ok ? q.marks : 0,
+        'duration_sec': _duration,
+        'notes': 'MCQ:$letter',
+        'pass_id': _instancePassId,
+      }, newStatus: ok ? 'correct' : 'wrong');
+      if (saved && mounted) setState(() => _markedHere = true);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
   }
 
   Future<void> _mark(String status) async {
     if (q.status == status) {
-      // tap again = undo
+      // Tap again = undo (unless mistake history is server-locked for non-admins).
+      if (q.wrongCount > 0 && !(s.user?.isAdmin ?? false)) {
+        if (mounted) toast(context, 'Mistake history is kept for revision tracking — mark a new attempt instead.');
+        return;
+      }
       final prev = q.status;
       setState(() {
         q.status = '';
@@ -119,23 +187,26 @@ class _QuestionCardState extends State<QuestionCard> {
       try {
         final r = asMap(await s.write(() => s.api.delete('/api/bank/question/${q.id}/attempt')));
         if (r['question'] != null) q.raw.addAll(asMap(r['question']));
+        if (mounted) setState(() {});
       } on ApiException catch (e) {
-        setState(() => q.status = prev);
-        if (mounted) toast(context, e.message);
+        if (mounted) {
+          setState(() => q.status = prev);
+          toast(context, e.message);
+        }
       }
       return;
     }
-    _markedHere = true;
     final earned = status == 'correct' ? q.marks : status == 'partial' ? (q.marks / 2).ceil() : 0;
     final tag = q.errorTags.isNotEmpty ? q.errorTags.first : '';
-    await _attempt({
+    final saved = await _attempt({
       'status': status,
       'error_tag': status == 'correct' ? '' : tag,
       'marks_earned': earned,
       'duration_sec': _duration,
-      'pass_id': _passId,
+      'pass_id': _instancePassId,
       'update_latest': q.status == 'wrong' || q.status == 'partial',
     }, newStatus: status);
+    if (saved && mounted) setState(() => _markedHere = true);
   }
 
   Future<void> _setTag(String tag) async {
@@ -146,53 +217,198 @@ class _QuestionCardState extends State<QuestionCard> {
       'error_tag': next.isEmpty ? '' : tag,
       'marks_earned': q.status == 'partial' ? (q.marks / 2).ceil() : 0,
       'duration_sec': 0,
-      'pass_id': _passId,
+      'pass_id': _instancePassId,
       'update_latest': true,
     });
   }
 
   Future<void> _saveState() async {
+    _notesDirty = false;
+    final payload = {'is_bookmarked': q.bookmarked, 'user_notes': q.userNotes};
     try {
-      await s.write(() => s.api.post('/api/bank/question/${q.id}/user-state', {'is_bookmarked': q.bookmarked, 'user_notes': q.userNotes}));
+      await s.write(() => s.api.post('/api/bank/question/${q.id}/user-state', payload));
     } on ApiException catch (e) {
-      if (mounted) toast(context, e.message);
+      if (e.offline) {
+        await s.queueOfflineWrite(
+          method: 'POST',
+          path: '/api/bank/question/${q.id}/user-state',
+          body: payload,
+          dedupeKey: 'qstate:${q.id}',
+        );
+      } else if (mounted) {
+        toast(context, e.message);
+      }
     }
   }
 
-  Future<void> _openScratchpad() async {
-    setState(() => spOpen = !spOpen);
-    if (!spOpen || _sp != null) return;
+  Future<void> _recoverMarkscheme() async {
+    if (recoveringMs) return;
+    setState(() => recoveringMs = true);
+    try {
+      final r = asMap(await s.api.post('/api/bank/question/${q.id}/recover-markscheme'));
+      if (r['question'] != null) {
+        q.raw.addAll(asMap(r['question']));
+      } else {
+        if (r['answer_text'] != null) q.raw['answer_text'] = r['answer_text'];
+        if (r['markscheme_urls'] != null) q.raw['markscheme_urls'] = r['markscheme_urls'];
+        if (r['mcq_answer'] != null) q.raw['mcq_answer'] = r['mcq_answer'];
+      }
+      if (mounted) toast(context, 'Checked server for markscheme');
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.message);
+    } finally {
+      if (mounted) setState(() => recoveringMs = false);
+    }
+  }
+
+  Future<void> _ensureScratchpadLoaded() async {
+    if (_sp != null) return;
     final doc = InkDoc();
     _sp = doc;
     doc.addListener(_onSpChange);
+    final cacheKey = 'sp:${q.id}';
     try {
       final r = asMap(await s.api.get('/api/bank/question/${q.id}/scratchpad'));
-      doc.objects = asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
-      doc.baseUpdatedAt = asStr(r['updated_at']);
-      doc.dirty = false;
+      if (_disposed) return;
+      doc.replaceFromCloud(
+        asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
+        asStr(r['updated_at']),
+      );
+      unawaited(s.store.writeJson(cacheKey, r));
       if (mounted) setState(() {});
-    } catch (_) {}
+    } catch (_) {
+      final cached = await s.store.readJson(cacheKey);
+      if (cached is Map && !_disposed) {
+        final cm = asMap(cached);
+        doc.replaceFromCloud(
+          asList(cm['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
+          asStr(cm['updated_at']),
+        );
+        if (mounted) setState(() {});
+      }
+    }
+  }
+
+  Future<void> _toggleDrawing() async {
+    final next = !spOpen && !drawOnQuestion;
+    setState(() {
+      spOpen = next;
+      if (!next) {
+        drawOnQuestion = false;
+      } else if (_spTools.tool == InkTool.read) {
+        _spTools.setTool(InkTool.pen);
+      }
+    });
+    if (next) await _ensureScratchpadLoaded();
   }
 
   void _onSpChange() {
-    if (!(_sp?.dirty ?? false)) return;
+    if (_disposed || !(_sp?.dirty ?? false)) return;
     _spTimer?.cancel();
-    setState(() => _spLabel = 'Saving…');
-    _spTimer = Timer(const Duration(milliseconds: 1500), _saveSp);
+    if (mounted && _spLabel != 'Saving…') setState(() => _spLabel = 'Saving…');
+    _spTimer = Timer(const Duration(milliseconds: 1400), _saveSp);
   }
 
-  Future<void> _saveSp() async {
+  Future<void> _saveSp({bool forceOverwrite = false}) async {
     final doc = _sp;
-    if (doc == null) return;
-    final body = doc.payload()..['clear_all'] = doc.objects.isEmpty;
+    if (doc == null || _disposed) return;
+    final body = doc.payload()
+      ..['clear_all'] = doc.objects.isEmpty
+      ..['force_overwrite'] = forceOverwrite;
     try {
       final r = asMap(await s.api.put('/api/bank/question/${q.id}/scratchpad', body));
+      if (_disposed) return;
       doc.baseUpdatedAt = asStr(r['updated_at'], doc.baseUpdatedAt);
       doc.deletedIds.clear();
       doc.dirty = false;
+      unawaited(s.store.writeJson('sp:${q.id}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
       if (mounted) setState(() => _spLabel = 'Saved');
     } on ApiException catch (e) {
-      if (mounted) setState(() => _spLabel = e.offline ? 'Offline — not saved' : 'Not saved');
+      if (_disposed) return;
+      if (e.status == 409 && e.body != null && asBool(e.body!['conflict'])) {
+        await _handleConflict(e.body!);
+      } else if (e.offline) {
+        await s.queueOfflineWrite(
+          method: 'PUT',
+          path: '/api/bank/question/${q.id}/scratchpad',
+          body: body,
+          dedupeKey: 'sp:${q.id}',
+        );
+        if (mounted) setState(() => _spLabel = 'Saved offline');
+      } else if (mounted) {
+        setState(() => _spLabel = 'Not saved');
+      }
+    }
+  }
+
+  Future<void> _handleConflict(Map<String, dynamic> conflictBody) async {
+    if (_conflictOpen || !mounted || _sp == null) return;
+    _conflictOpen = true;
+    final cloud = asMap(conflictBody['cloud']);
+    final cloudObjs = asList(cloud['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
+    final cloudUpdated = asStr(cloud['updated_at']);
+    final mergedCount = asInt(conflictBody['merged_count']);
+
+    try {
+      final choice = await showModalBottomSheet<String>(
+        context: context,
+        showDragHandle: true,
+        builder: (ctx) {
+          final c = PPColors.of(ctx);
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Text('Scratchpad changed on another device', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+                const SizedBox(height: 6),
+                Text(
+                  'Cloud has ${cloudObjs.length} strokes and this device has ${_sp!.objects.length}. Choose how to sync:',
+                  style: PPType.body(ctx, size: 14, color: c.muted),
+                ),
+                const SizedBox(height: 16),
+                PPButton(
+                  'Merge both${mergedCount > 0 ? ' ($mergedCount strokes)' : ''}',
+                  kind: BtnKind.primary,
+                  expand: true,
+                  height: 48,
+                  onPressed: () => Navigator.pop(ctx, 'merge'),
+                ),
+                const SizedBox(height: 8),
+                PPButton('Keep cloud version', expand: true, height: 46, onPressed: () => Navigator.pop(ctx, 'cloud')),
+                const SizedBox(height: 8),
+                PPButton('Keep my device version', kind: BtnKind.outline, expand: true, height: 46, onPressed: () => Navigator.pop(ctx, 'local')),
+              ]),
+            ),
+          );
+        },
+      );
+      if (!mounted || _sp == null || choice == null) return;
+      if (choice == 'cloud') {
+        _sp!.replaceFromCloud(cloudObjs, cloudUpdated);
+        setState(() => _spLabel = 'Synced cloud');
+      } else if (choice == 'local') {
+        _sp!.baseUpdatedAt = cloudUpdated;
+        await _saveSp(forceOverwrite: true);
+      } else if (choice == 'merge') {
+        final byId = <String, Map<String, dynamic>>{};
+        for (final o in cloudObjs) {
+          byId['${o['id']}'] = o;
+        }
+        for (final o in _sp!.objects) {
+          byId['${o['id']}'] = o;
+        }
+        for (final del in _sp!.deletedIds) {
+          byId.remove(del);
+        }
+        _sp!.objects = byId.values.toList();
+        _sp!.baseUpdatedAt = cloudUpdated;
+        _sp!.dirty = true;
+        _sp!.version++;
+        setState(() {});
+        await _saveSp(forceOverwrite: true);
+      }
+    } finally {
+      _conflictOpen = false;
     }
   }
 
@@ -225,6 +441,13 @@ class _QuestionCardState extends State<QuestionCard> {
               setState(() => q.bookmarked = !q.bookmarked);
               _saveState();
             }),
+            row('pen', drawOnQuestion ? 'Stop drawing on question' : 'Draw directly on question', '', () async {
+              setState(() {
+                drawOnQuestion = !drawOnQuestion;
+                if (drawOnQuestion && _spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
+              });
+              if (drawOnQuestion) await _ensureScratchpadLoaded();
+            }),
             row('note', q.userNotes.isNotEmpty ? 'Edit your note' : 'Add a note', '', () => setState(() => notesOpen = true)),
             const SizedBox(height: 10),
           ]),
@@ -238,17 +461,25 @@ class _QuestionCardState extends State<QuestionCard> {
     final c = PPColors.of(context);
     final app = context.watch<AppState>();
     final content = _content(context, c, app);
+    final anyDrawing = spOpen || drawOnQuestion;
+
     if (!widget.paged) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ...content,
         const SizedBox(height: 12),
         Row(children: [
           Expanded(
-            child: PPButton(msOpen ? 'Hide markscheme' : 'Markscheme',
-                icon: 'eye', kind: msOpen ? BtnKind.outline : BtnKind.primary, expand: true, height: 46, onPressed: () => setState(() => msOpen = !msOpen)),
+            child: PPButton(
+              msOpen ? 'Hide markscheme' : 'Markscheme',
+              icon: 'eye',
+              kind: msOpen ? BtnKind.outline : BtnKind.primary,
+              expand: true,
+              height: 46,
+              onPressed: () => setState(() => msOpen = !msOpen),
+            ),
           ),
           const SizedBox(width: 8),
-          PPIconButton('pen', tooltip: 'Scratchpad', size: 46, active: spOpen, onPressed: _openScratchpad),
+          PPIconButton('pen', tooltip: 'Draw & Scratchpad', size: 46, active: anyDrawing, onPressed: _toggleDrawing),
           const SizedBox(width: 8),
           PPIconButton('more', tooltip: 'More', size: 46, onPressed: () => _openMore(app)),
         ]),
@@ -281,15 +512,17 @@ class _QuestionCardState extends State<QuestionCard> {
                 Expanded(
                   child: _markedHere && widget.onNext != null
                       ? PPButton(widget.nextLabel, kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 52, onPressed: widget.onNext)
-                      : PPButton(msOpen ? 'Hide markscheme' : 'Markscheme',
+                      : PPButton(
+                          msOpen ? 'Hide markscheme' : 'Markscheme',
                           icon: 'eye',
                           kind: msOpen ? BtnKind.outline : BtnKind.primary,
                           expand: true,
                           height: 52,
-                          onPressed: () => setState(() => msOpen = !msOpen)),
+                          onPressed: () => setState(() => msOpen = !msOpen),
+                        ),
                 ),
                 const SizedBox(width: 10),
-                PPIconButton('pen', tooltip: 'Scratchpad', size: 52, active: spOpen, onPressed: _openScratchpad),
+                PPIconButton('pen', tooltip: 'Draw & Scratchpad', size: 52, active: anyDrawing, onPressed: _toggleDrawing),
                 const SizedBox(width: 10),
                 PPIconButton('more', tooltip: 'More actions', size: 52, onPressed: () => _openMore(app)),
               ]),
@@ -304,28 +537,60 @@ class _QuestionCardState extends State<QuestionCard> {
     final serif = PPType.serif(context, size: 18);
     final metaParts = [q.sourceLine, q.level].where((x) => x.isNotEmpty).join(' · ');
     final showMarking = !q.isMcq && (msOpen || q.status.isNotEmpty);
+    final anyDrawing = spOpen || drawOnQuestion;
+
+    final questionSheet = Container(
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
+      decoration: BoxDecoration(
+        color: c.paper,
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: drawOnQuestion ? c.accent : c.line, width: drawOnQuestion ? 1.6 : 1),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        if (q.text.isNotEmpty) MathText(q.text, style: serif),
+        for (final u in q.questionImages) ...[
+          const SizedBox(height: 12),
+          NetImage(u, allowZoom: !drawOnQuestion),
+        ],
+      ]),
+    );
+
     return [
       Row(children: [
         Expanded(child: MonoLabel(metaParts.isEmpty ? q.topic : metaParts)),
-        if (q.marks > 0) MonoLabel('[${q.marks} mark${q.marks == 1 ? '' : 's'}]', color: c.ink),
+        if (q.marks > 0)
+          MonoLabel(
+            '[${q.marks} mark${q.marks == 1 ? '' : 's'}${q.marksVerified ? '' : '?'}]',
+            color: c.ink,
+          ),
       ]),
       if (!widget.paged) ...[
         const SizedBox(height: 4),
         Row(children: [
           Expanded(child: Text(q.topic, style: PPType.body(context, size: 13, color: c.muted, height: 1.3))),
-          if (q.status.isNotEmpty) Text(_statusLabel(q.status), style: PPType.body(context, size: 13, weight: FontWeight.w600, color: _statusColor(c, q.status), height: 1.3)),
+          if (q.status.isNotEmpty)
+            Text(_statusLabel(q.status), style: PPType.body(context, size: 13, weight: FontWeight.w600, color: _statusColor(c, q.status), height: 1.3)),
         ]),
       ],
       const SizedBox(height: 12),
-      // The paper sheet
-      Container(
-        padding: const EdgeInsets.fromLTRB(20, 22, 20, 22),
-        decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(18), border: Border.all(color: c.line)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (q.text.isNotEmpty) MathText(q.text, style: serif),
-          for (final u in q.questionImages) ...[const SizedBox(height: 12), NetImage(u)],
-        ]),
-      ),
+      // Question paper sheet with direct drawing overlay (`surface: 'q'`) when active or when q-strokes exist.
+      if (_sp != null && (drawOnQuestion || _sp!.objects.any((o) => o['surface'] == 'q')))
+        ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: InkLayer(
+            doc: _sp!,
+            tools: drawOnQuestion ? _spTools : (InkTools()..tool = InkTool.read),
+            surface: 'q',
+            textScaleBase: 760,
+            child: questionSheet,
+          ),
+        )
+      else
+        questionSheet,
+      if (anyDrawing) ...[
+        const SizedBox(height: 12),
+        _drawingPanel(context, c),
+      ],
       if (q.isMcq) ...[
         const SizedBox(height: 12),
         _mcqOptions(context, c),
@@ -338,10 +603,17 @@ class _QuestionCardState extends State<QuestionCard> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const MonoLabel('Markscheme'),
             const SizedBox(height: 8),
-            if (q.isMcq && q.mcqAnswer.isNotEmpty) Text('Answer: ${q.mcqAnswer}', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+            if (q.isMcq && q.mcqAnswer.isNotEmpty)
+              Text('Official answer: ${q.mcqAnswer}', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
             if (q.answer.isNotEmpty) MathText(q.answer, style: PPType.body(context, size: 15, color: c.ink2)),
-            if (q.answer.isEmpty && q.markschemeImages.isEmpty && !(q.isMcq && q.mcqAnswer.isNotEmpty))
-              Text('No markscheme stored for this question.', style: PPType.body(context, size: 14, color: c.muted)),
+            if (q.answer.isEmpty && q.markschemeImages.isEmpty && !(q.isMcq && q.mcqAnswer.isNotEmpty)) ...[
+              Text('No markscheme stored for this question yet.', style: PPType.body(context, size: 14, color: c.muted)),
+              const SizedBox(height: 10),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: PPButton('Try recover markscheme', icon: 'refresh', height: 40, busy: recoveringMs, onPressed: _recoverMarkscheme),
+              ),
+            ],
             for (final u in q.markschemeImages) ...[const SizedBox(height: 10), NetImage(u)],
           ]),
         ),
@@ -375,16 +647,78 @@ class _QuestionCardState extends State<QuestionCard> {
           decoration: ppInput(context, label: 'Your note', hint: 'A trick, a mistake to avoid…'),
           onChanged: (v) {
             q.userNotes = v;
+            _notesDirty = true;
             _notesTimer?.cancel();
             _notesTimer = Timer(const Duration(milliseconds: 900), _saveState);
           },
         ),
       ],
-      if (spOpen) ...[
-        const SizedBox(height: 14),
-        _scratchpad(context, c),
-      ],
     ];
+  }
+
+  Widget _drawingPanel(BuildContext context, PPColors c) {
+    final doc = _sp;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      // Surface switcher: Draw on question vs Scratchpad + Expand toggle
+      Row(children: [
+        Expanded(
+          child: WideSegmented<bool>(
+            options: const [(false, 'Scratchpad'), (true, 'On question')],
+            value: drawOnQuestion,
+            onChanged: (onQ) async {
+              setState(() {
+                drawOnQuestion = onQ;
+                if (!onQ) spOpen = true;
+                if (_spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
+              });
+              await _ensureScratchpadLoaded();
+            },
+          ),
+        ),
+        if (!drawOnQuestion) ...[
+          const SizedBox(width: 8),
+          PPIconButton(
+            spExpanded ? 'collapse' : 'expand',
+            tooltip: spExpanded ? 'Compact scratchpad' : 'Expand scratchpad',
+            size: 44,
+            onPressed: () => setState(() => spExpanded = !spExpanded),
+          ),
+        ],
+      ]),
+      const SizedBox(height: 8),
+      InkToolbar(
+        tools: _spTools,
+        doc: doc,
+        saveLabel: _spLabel.isEmpty ? null : _spLabel,
+        onClear: doc == null ? null : () => doc.clearSurface(drawOnQuestion ? 'q' : 'sp'),
+        onDone: () => setState(() {
+          spOpen = false;
+          drawOnQuestion = false;
+        }),
+      ),
+      if (!drawOnQuestion && spOpen) ...[
+        const SizedBox(height: 8),
+        Container(
+          height: spExpanded ? 520 : 300,
+          decoration: BoxDecoration(
+            color: c.paper,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: c.line2),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: doc == null
+              ? const LoadingView()
+              : InkLayer(
+                  doc: doc,
+                  tools: _spTools,
+                  surface: 'sp',
+                  nightInvert: c.dark,
+                  textScaleBase: 700,
+                  child: CustomPaint(painter: _DotGrid(c.line2), size: Size.infinite),
+                ),
+        ),
+      ],
+    ]);
   }
 
   String _statusLabel(String st) {
@@ -416,10 +750,12 @@ class _QuestionCardState extends State<QuestionCard> {
           child: SizedBox(
             height: 48,
             child: Center(
-              child: Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: PPType.body(context, size: 14, weight: FontWeight.w600, color: on ? (c.dark ? c.bg : Colors.white) : col, height: 1.1)),
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.body(context, size: 14, weight: FontWeight.w600, color: on ? (c.dark ? c.bg : Colors.white) : col, height: 1.1),
+              ),
             ),
           ),
         ),
@@ -439,8 +775,15 @@ class _QuestionCardState extends State<QuestionCard> {
             final isRight = (answered || msOpen) && l == official;
             final isWrong = answered && isPick && l != official;
             final border = isRight ? c.ok : isWrong ? c.bad : isPick ? c.ink : c.line;
-            final bg = isRight ? c.okSoft : isWrong ? c.badSoft : c.paper;
+            final bg = isRight
+                ? (c.dark ? const Color(0xFF143322) : c.okSoft)
+                : isWrong
+                    ? (c.dark ? const Color(0xFF3B181A) : c.badSoft)
+                    : c.paper;
             final dotBg = isRight ? c.ok : isWrong ? c.bad : c.surface2;
+            final labelColor = isRight
+                ? (c.dark ? const Color(0xFFBBF7D0) : c.ok)
+                : (c.dark ? const Color(0xFFFECACA) : c.bad);
             return Semantics(
               button: true,
               selected: isPick,
@@ -460,15 +803,26 @@ class _QuestionCardState extends State<QuestionCard> {
                         height: 30,
                         decoration: BoxDecoration(color: dotBg, shape: BoxShape.circle),
                         alignment: Alignment.center,
-                        child: Text(l, style: PPType.body(context, size: 14, weight: FontWeight.w600, color: isRight || isWrong ? Colors.white : c.ink, height: 1)),
+                        child: Text(
+                          l,
+                          style: PPType.body(
+                            context,
+                            size: 14,
+                            weight: FontWeight.w700,
+                            color: isRight || isWrong ? (c.dark ? const Color(0xFF111110) : Colors.white) : c.ink,
+                            height: 1,
+                          ),
+                        ),
                       ),
                       const SizedBox(width: 12),
                       Expanded(
-                        child: Text(isRight ? 'Correct answer' : (isWrong ? 'Your answer' : ''),
-                            style: PPType.body(context, size: 14, color: isRight ? c.ok : c.bad)),
+                        child: Text(
+                          isRight ? 'Correct answer' : (isWrong ? 'Your answer' : ''),
+                          style: PPType.body(context, size: 14, weight: FontWeight.w600, color: labelColor),
+                        ),
                       ),
-                      if (isRight) PPIcon('check', size: 18, color: c.ok),
-                      if (isWrong) PPIcon('close', size: 18, color: c.bad),
+                      if (isRight) PPIcon('check', size: 18, color: labelColor),
+                      if (isWrong) PPIcon('close', size: 18, color: labelColor),
                     ]),
                   ),
                 ),
@@ -477,78 +831,6 @@ class _QuestionCardState extends State<QuestionCard> {
           }),
         ),
     ]);
-  }
-
-  Widget _scratchpad(BuildContext context, PPColors c) {
-    final doc = _sp;
-    return Container(
-      decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(12), border: Border.all(color: c.line2)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(8, 6, 8, 0),
-          child: AnimatedBuilder(
-            animation: _spTools,
-            builder: (context, _) => SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                for (final t in const [InkTool.pen, InkTool.highlighter, InkTool.text, InkTool.arrow, InkTool.rect, InkTool.eraser])
-                  IconButton(
-                    tooltip: kToolLabels[t],
-                    onPressed: () => _spTools.setTool(t),
-                    style: IconButton.styleFrom(backgroundColor: _spTools.tool == t ? c.primary : Colors.transparent),
-                    icon: PPIcon(kToolIcons[t]!, size: 18, color: _spTools.tool == t ? c.onPrimary : c.ink),
-                  ),
-                for (final col in kInkColors.take(4))
-                  GestureDetector(
-                    onTap: () => _spTools.setColor(col),
-                    child: Container(
-                      width: 22,
-                      height: 22,
-                      margin: const EdgeInsets.symmetric(horizontal: 4),
-                      decoration: BoxDecoration(
-                        color: col,
-                        shape: BoxShape.circle,
-                        border: Border.all(color: _spTools.color == col ? c.ink : c.line2, width: _spTools.color == col ? 2.5 : 1),
-                      ),
-                    ),
-                  ),
-                IconButton(tooltip: 'Undo', onPressed: doc?.undo, icon: PPIcon('undo', size: 18, color: c.ink)),
-                IconButton(
-                  tooltip: 'Clear',
-                  onPressed: doc == null
-                      ? null
-                      : () {
-                          doc.checkpoint();
-                          for (final o in doc.objects) {
-                            doc.deletedIds.add('${o['id']}');
-                          }
-                          doc.objects = [];
-                          doc.changed();
-                        },
-                  icon: PPIcon('trash', size: 18, color: c.ink),
-                ),
-                const SizedBox(width: 8),
-                Text(_spLabel, style: PPType.body(context, size: 12, color: c.muted)),
-              ]),
-            ),
-          ),
-        ),
-        SizedBox(
-          height: 300,
-          child: ClipRRect(
-            borderRadius: const BorderRadius.vertical(bottom: Radius.circular(12)),
-            child: doc == null
-                ? const LoadingView()
-                : InkLayer(
-                    doc: doc,
-                    tools: _spTools,
-                    textScaleBase: 700,
-                    child: CustomPaint(painter: _DotGrid(c.line2), size: Size.infinite),
-                  ),
-          ),
-        ),
-      ]),
-    );
   }
 }
 

@@ -95,14 +95,35 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   Future<void> _load() async {
     final s = context.read<AppState>();
+    final hasMine = (s.user?.subjects ?? []).isNotEmpty;
+    final query = f.query(1, pageSize, hasMine);
+    final cacheKey = 'bank:${query.entries.map((e) => '${e.key}=${e.value}').join('&')}';
+
+    // Seed from user-scoped SWR cache when empty so Question Bank works offline.
+    if (questions.isEmpty) {
+      final cached = await s.store.readJson(cacheKey);
+      if (cached is Map && mounted) {
+        final r = asMap(cached);
+        final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+        if (qs.isNotEmpty) {
+          setState(() {
+            questions = qs;
+            total = asInt(r['total_matching'], asInt(r['total'], qs.length));
+            totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
+            if (r['facets'] != null) facets = asMap(r['facets']);
+          });
+        }
+      }
+    }
+
     setState(() {
       loading = true;
       error = null;
       page = 1;
     });
     try {
-      final hasMine = (s.user?.subjects ?? []).isNotEmpty;
-      final r = asMap(await s.api.get('/api/bank', query: f.query(1, pageSize, hasMine)));
+      final r = asMap(await s.api.get('/api/bank', query: query));
+      unawaited(s.store.writeJson(cacheKey, r));
       if (!mounted) return;
       setState(() {
         questions = asList(r['questions']).map((e) => Question(asMap(e))).toList();
@@ -115,7 +136,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     } on ApiException catch (e) {
       if (mounted) {
         setState(() {
-          error = e.message;
+          if (questions.isEmpty) error = e.message;
           loading = false;
         });
       }
@@ -572,7 +593,17 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 ),
                 label('Sort'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final so in const [('year_desc', 'Newest paper'), ('year_asc', 'Oldest paper'), ('weakest', 'Weakest first'), ('marks_desc', 'Most marks'), ('newest', 'Recently added')])
+                  for (final so in const [
+                    ('year_desc', 'Newest paper'),
+                    ('year_asc', 'Oldest paper'),
+                    ('difficulty_desc', 'Hardest → Easiest'),
+                    ('difficulty_asc', 'Easiest → Hardest'),
+                    ('weakest', 'Weakest first'),
+                    ('marks_desc', 'Most marks'),
+                    ('marks_asc', 'Fewest marks'),
+                    ('topic', 'Topic'),
+                    ('newest', 'Recently added'),
+                  ])
                     PPChip(so.$2, selected: f.sort == so.$1, onTap: () => setSt(() => f.sort = so.$1)),
                 ]),
               ]),

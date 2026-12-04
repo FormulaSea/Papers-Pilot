@@ -50,6 +50,15 @@ const Map<String, String> kIconPaths = {
   'zoom-in': '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M8 11h6M11 8v6"/>',
   'zoom-out': '<circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4M8 11h6"/>',
   'palm': '<path d="M7 11V6a1.5 1.5 0 0 1 3 0v5M10 10V4.5a1.5 1.5 0 0 1 3 0V10M13 10V5.5a1.5 1.5 0 0 1 3 0V12M16 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-7 7h-1a6 6 0 0 1-5-2.7L3.5 14a1.6 1.6 0 0 1 2.6-1.8L7 13.5"/>',
+  'select': '<path d="M5 3l14 7-6.5 2L10 18.5z"/>',
+  'line': '<path d="M5 19L19 5"/>',
+  'expand': '<path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/>',
+  'collapse': '<path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/>',
+  'layers': '<path d="M12 3l9 4.5-9 4.5-9-4.5zM3 12l9 4.5 9-4.5M3 16.5L12 21l9-4.5"/>',
+  'sparkle': '<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/>',
+  'sliders': '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/>',
+  'wifi-off': '<path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.6a10 10 0 0 1 5.2-2.4M14.2 10.2A10 10 0 0 1 19 12.6M12 20h.01"/>',
+  'toc': '<path d="M4 6h16M8 12h12M8 18h12M4 12h.01M4 18h.01"/>',
   // subjects
   'subj-math': '<path d="M4 3v17h17"/><path d="M7 16c2-7 4.5-8 6.5-4s4 4 6.5-5"/>',
   'subj-physics': '<circle cx="12" cy="12" r="1.6"/><ellipse cx="12" cy="12" rx="9.5" ry="3.8"/><ellipse cx="12" cy="12" rx="9.5" ry="3.8" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9.5" ry="3.8" transform="rotate(120 12 12)"/>',
@@ -93,7 +102,7 @@ String subjectIconKey(String name) {
   return 'subj-tok';
 }
 
-String _hex(Color c) => '#${(c.value & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+String _hex(Color c) => '#${(c.toARGB32() & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
 
 /// A line icon drawn in [color] (defaults to the surrounding text colour).
 class PPIcon extends StatelessWidget {
@@ -108,7 +117,7 @@ class PPIcon extends StatelessWidget {
     final col = color ?? DefaultTextStyle.of(context).style.color ?? IconTheme.of(context).color ?? Colors.black;
     final body = kIconPaths[name] ?? kIconPaths['subj-tok']!;
     final svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${_hex(col)}" '
-        'stroke-opacity="${col.opacity.toStringAsFixed(3)}" stroke-width="$stroke" stroke-linecap="round" stroke-linejoin="round">$body</svg>';
+        'stroke-opacity="${col.a.toStringAsFixed(3)}" stroke-width="$stroke" stroke-linecap="round" stroke-linejoin="round">$body</svg>';
     return SizedBox(width: size, height: size, child: SvgPicture.string(svg, width: size, height: size));
   }
 }

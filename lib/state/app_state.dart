@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
 import '../core/models.dart';
+import '../core/offline_store.dart';
 import '../theme/tokens.dart';
 
 enum AuthStatus { unknown, signedOut, signedIn }
@@ -13,10 +14,13 @@ enum AuthStatus { unknown, signedOut, signedIn }
 enum SyncState { synced, syncing, offline, retry }
 
 /// App-wide state: who is signed in, look-and-feel choices, the practice pack
-/// being built, and small status signals (sync, PDF queue).
+/// being built, local on-device PDFs, and offline write outbox status.
 class AppState extends ChangeNotifier {
   final Api api = Api.instance;
+  final OfflineStore store = OfflineStore.instance;
   SharedPreferences? _prefs;
+
+  static const _kCachedUser = 'pp_cached_user';
 
   AuthStatus auth = AuthStatus.unknown;
   User? user;
@@ -33,12 +37,16 @@ class AppState extends ChangeNotifier {
 
   SyncState sync = SyncState.synced;
   int _inFlight = 0;
+  int outboxCount = 0;
+  bool _drainingOutbox = false;
 
-  int readyPdfs = 0;
+  /// Locally generated on-device practice pack PDFs.
+  List<LocalPackPdf> localPdfs = const [];
   bool pdfBuilding = false;
-  Timer? _pdfTimer;
+  int get readyPdfs => localPdfs.length;
 
   String maintenance = '';
+  bool maintenanceDismissed = false;
 
   /// True while a request is slow because the server is waking up.
   bool serverWaking = false;
@@ -46,15 +54,18 @@ class AppState extends ChangeNotifier {
   /// The note the student read last: {id, title, subject, page, pages}.
   Map<String, dynamic> lastNote = {};
 
+  /// Fast local-only initialization (never blocks `runApp()` on network I/O).
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     await api.load();
+
     theme = ppThemeFromName(_prefs!.getString('ib_studio_theme'));
     for (final t in PPTheme.values) {
       final v = _prefs!.getString('pp_accent_${t.name}');
       if (v != null) _accentIds[t] = v;
     }
     bankView = _prefs!.getString('pp_bank_view') == 'feed' ? 'feed' : 'list';
+
     final pk = _prefs!.getString('pp_pack_items');
     if (pk != null) {
       try {
@@ -67,7 +78,9 @@ class AppState extends ChangeNotifier {
         lastNote = asMap(jsonDecode(ln));
       } catch (_) {}
     }
+
     api.onSlow = (slow) {
+      if (serverWaking == slow) return;
       serverWaking = slow;
       notifyListeners();
     };
@@ -75,39 +88,92 @@ class AppState extends ChangeNotifier {
       if (auth == AuthStatus.signedIn) {
         auth = AuthStatus.signedOut;
         user = null;
+        store.setUserScope(null);
         notifyListeners();
       }
     };
     api.onMaintenance = (reason) {
-      maintenance = reason;
-      notifyListeners();
+      if (maintenance != reason) {
+        maintenance = reason;
+        maintenanceDismissed = false;
+        notifyListeners();
+      }
     };
+
     if (!api.hasSession) {
       auth = AuthStatus.signedOut;
-      // Start waking the free server while the student types.
-      api.warmUp();
+      store.setUserScope(null);
+      unawaited(api.warmUp());
     } else {
-      await refreshMe();
+      // Restore cached user immediately so first frame renders instantly without ANR/hang.
+      final rawUser = _prefs!.getString(_kCachedUser);
+      if (rawUser != null && rawUser.isNotEmpty) {
+        try {
+          user = User.fromJson(jsonDecode(rawUser));
+          store.setUserScope(user?.id);
+          _applyUiPrefsFromUser(user);
+        } catch (_) {}
+      }
+      auth = AuthStatus.signedIn;
+      unawaited(_postBootSync());
     }
     notifyListeners();
+  }
+
+  Future<void> _postBootSync() async {
+    await refreshLocalPdfs();
+    await _refreshOutboxCount();
+    await refreshMe();
+    if (auth == AuthStatus.signedIn) {
+      unawaited(drainOutbox());
+    }
   }
 
   // ---------- Look and feel ----------
   AccentOption get accent => accentFor(theme, _accentIds[theme]);
 
+  void _applyUiPrefsFromUser(User? u) {
+    if (u == null || u.uiPrefs.isEmpty) return;
+    final serverTheme = asStr(u.uiPrefs['theme']);
+    if (serverTheme.isNotEmpty) {
+      theme = ppThemeFromName(serverTheme);
+      _prefs?.setString('ib_studio_theme', theme.name);
+    }
+    final serverAccent = asStr(u.uiPrefs['accent']);
+    if (serverAccent.isNotEmpty) {
+      _accentIds[theme] = serverAccent;
+      _prefs?.setString('pp_accent_${theme.name}', serverAccent);
+    }
+  }
+
   void setTheme(PPTheme t) {
+    if (theme == t) return;
     theme = t;
     _prefs?.setString('ib_studio_theme', t.name);
     notifyListeners();
+    _syncUiPrefs();
   }
 
   void setAccent(String id) {
+    if (_accentIds[theme] == id) return;
     _accentIds[theme] = id;
     _prefs?.setString('pp_accent_${theme.name}', id);
     notifyListeners();
+    _syncUiPrefs();
+  }
+
+  void _syncUiPrefs() {
+    if (auth != AuthStatus.signedIn) return;
+    final payload = {'theme': theme.name, 'accent': accent.id};
+    if (user != null) {
+      user = user!.copyWith(uiPrefs: {...user!.uiPrefs, ...payload});
+      _cacheUser(user);
+    }
+    unawaited(api.patch('/api/auth/profile', {'ui_prefs': payload}).catchError((_) => null));
   }
 
   void setBankView(String v) {
+    if (bankView == v) return;
     bankView = v;
     _prefs?.setString('pp_bank_view', v);
     notifyListeners();
@@ -127,18 +193,10 @@ class AppState extends ChangeNotifier {
     _localAvatar = id ?? '';
     await _prefs?.setString(_avatarKey, id ?? '');
     if (user != null) {
-      user = User(
-        id: user!.id,
-        username: user!.username,
-        displayName: user!.displayName,
-        role: user!.role,
-        isRootOwner: user!.isRootOwner,
-        avatar: id,
-        subjects: user!.subjects,
-      );
+      user = user!.copyWith(avatar: id, clearAvatar: id == null);
+      _cacheUser(user);
     }
     notifyListeners();
-    // Also saved to the account so it follows the student (ignored if the server doesn't store it yet).
     try {
       await api.patch('/api/auth/profile', {'avatar': id});
     } catch (_) {}
@@ -150,20 +208,48 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  void dismissMaintenance() {
+    if (!maintenanceDismissed) {
+      maintenanceDismissed = true;
+      notifyListeners();
+    }
+  }
+
+  void _cacheUser(User? u) {
+    if (u == null) {
+      _prefs?.remove(_kCachedUser);
+    } else {
+      _prefs?.setString(_kCachedUser, jsonEncode(u.toJson()));
+    }
+  }
+
   // ---------- Auth ----------
   Future<void> refreshMe() async {
     try {
       final d = asMap(await api.get('/api/auth/me'));
       if (asBool(d['authenticated']) && d['user'] != null) {
-        user = User.fromJson(d['user']);
+        final nextUser = User.fromJson(d['user']);
+        // If a different user somehow replaced the cookie, isolate immediately.
+        if (user != null && user!.id != 0 && user!.id != nextUser.id) {
+          await store.purgeAllUserData();
+        }
+        user = nextUser;
+        store.setUserScope(nextUser.id);
+        _cacheUser(nextUser);
+        _applyUiPrefsFromUser(nextUser);
         auth = AuthStatus.signedIn;
         _localAvatar = null;
-        _startPdfPolling();
+        if (sync == SyncState.offline) sync = SyncState.synced;
+        unawaited(refreshLocalPdfs());
+        unawaited(drainOutbox());
       } else {
         auth = AuthStatus.signedOut;
+        user = null;
+        store.setUserScope(null);
+        _cacheUser(null);
       }
     } on ApiException catch (e) {
-      // Offline but we have a session: let the student in; screens show cached errors.
+      // Offline but we have a session: let the student study cached data.
       auth = e.offline ? AuthStatus.signedIn : AuthStatus.signedOut;
       if (e.offline) sync = SyncState.offline;
     }
@@ -177,10 +263,11 @@ class AppState extends ChangeNotifier {
       r = await api.post(path, body);
     } on ApiException catch (e) {
       if (e.status == 404) {
-        // The server answered, but not with PaperPilot's sign-in.
         final host = Uri.tryParse(api.baseUrl)?.host ?? api.baseUrl;
-        throw ApiException(404,
-            'Couldn\'t find PaperPilot\'s sign-in at $host (404). Update the app to the newest version, or tell your teacher this message.');
+        throw ApiException(
+          404,
+          'Couldn\'t find PaperPilot\'s sign-in at $host (404). Update the app to the newest version, or tell your teacher this message.',
+        );
       }
       rethrow;
     }
@@ -190,17 +277,39 @@ class AppState extends ChangeNotifier {
       await refreshMe();
       return;
     }
+    store.setUserScope(user!.id);
+    _cacheUser(user);
+    _applyUiPrefsFromUser(user);
     auth = AuthStatus.signedIn;
-    _startPdfPolling();
+    sync = SyncState.synced;
+    maintenance = '';
+    unawaited(refreshLocalPdfs());
+    unawaited(_refreshOutboxCount());
     notifyListeners();
   }
 
+  /// Strict cross-user privacy wipe on logout (matching PaperPilot web).
   Future<void> signOut() async {
     try {
       await api.post('/api/auth/logout');
     } catch (_) {}
     await api.clearSession();
-    _pdfTimer?.cancel();
+    await store.purgeAllUserData();
+
+    final p = _prefs ?? await SharedPreferences.getInstance();
+    await p.remove(_kCachedUser);
+    await p.remove('pp_pack_items');
+    await p.remove('pp_last_note');
+    await p.remove('pp_dismissed_ann');
+
+    packItems.clear();
+    lastNote = {};
+    localPdfs = const [];
+    outboxCount = 0;
+    pdfBuilding = false;
+    _localAvatar = null;
+    maintenance = '';
+    sync = SyncState.synced;
     user = null;
     auth = AuthStatus.signedOut;
     notifyListeners();
@@ -208,26 +317,104 @@ class AppState extends ChangeNotifier {
 
   void setUser(User u) {
     user = u;
+    store.setUserScope(u.id);
+    _cacheUser(u);
     notifyListeners();
   }
 
-  // ---------- Writes with a sync signal ----------
+  // ---------- Writes with sync signal + offline outbox ----------
   Future<T> write<T>(Future<T> Function() fn) async {
     _inFlight++;
-    sync = SyncState.syncing;
-    notifyListeners();
+    if (sync != SyncState.syncing) {
+      sync = SyncState.syncing;
+      notifyListeners();
+    }
     try {
       final r = await fn();
-      _inFlight--;
-      sync = _inFlight > 0 ? SyncState.syncing : SyncState.synced;
-      notifyListeners();
+      _inFlight = (_inFlight - 1).clamp(0, 999);
+      final next = _inFlight > 0 ? SyncState.syncing : SyncState.synced;
+      if (sync != next) {
+        sync = next;
+        notifyListeners();
+      }
       return r;
     } on ApiException catch (e) {
-      _inFlight--;
+      _inFlight = (_inFlight - 1).clamp(0, 999);
       sync = e.offline ? SyncState.offline : SyncState.retry;
       notifyListeners();
       rethrow;
     }
+  }
+
+  /// Enqueues an offline mutation so marks/notes/reviews survive Airplane mode.
+  Future<void> queueOfflineWrite({
+    required String method,
+    required String path,
+    Map<String, dynamic>? body,
+    String? dedupeKey,
+  }) async {
+    outboxCount = await store.enqueueWrite(
+      method: method,
+      path: path,
+      body: body,
+      dedupeKey: dedupeKey,
+    );
+    sync = SyncState.offline;
+    notifyListeners();
+  }
+
+  Future<void> _refreshOutboxCount() async {
+    final entries = await store.readOutbox();
+    if (outboxCount != entries.length) {
+      outboxCount = entries.length;
+      notifyListeners();
+    }
+  }
+
+  /// Drains queued offline mutations in FIFO order when connectivity is back.
+  Future<int> drainOutbox() async {
+    if (_drainingOutbox || auth != AuthStatus.signedIn) return 0;
+    final entries = await store.readOutbox();
+    if (entries.isEmpty) {
+      if (outboxCount != 0) {
+        outboxCount = 0;
+        notifyListeners();
+      }
+      return 0;
+    }
+    _drainingOutbox = true;
+    var synced = 0;
+    final remaining = <OutboxEntry>[];
+    var hitOffline = false;
+    try {
+      for (final e in entries) {
+        if (hitOffline) {
+          remaining.add(e);
+          continue;
+        }
+        try {
+          await api.request(e.method, e.path, body: e.body);
+          synced++;
+        } on ApiException catch (err) {
+          if (err.offline || err.status == 429 || err.status >= 500) {
+            hitOffline = true;
+            remaining.add(e);
+          }
+          // 4xx (except 429) are terminal conflicts/validation errors -> drop so queue doesn't wedge.
+        }
+      }
+      await store.replaceOutbox(remaining);
+      outboxCount = remaining.length;
+      if (remaining.isEmpty && sync != SyncState.synced) {
+        sync = SyncState.synced;
+      } else if (hitOffline) {
+        sync = SyncState.offline;
+      }
+      notifyListeners();
+    } finally {
+      _drainingOutbox = false;
+    }
+    return synced;
   }
 
   // ---------- Pack ----------
@@ -262,37 +449,19 @@ class AppState extends ChangeNotifier {
     _prefs?.setString('pp_pack_items', jsonEncode(packItems.map((q) => q.raw).toList()));
   }
 
-  // ---------- PDF queue ----------
-  void _startPdfPolling() {
-    _pdfTimer?.cancel();
-    refreshPdfQueue();
-    _pdfTimer = Timer.periodic(const Duration(seconds: 20), (_) => refreshPdfQueue());
-  }
-
-  /// Latest PDF queue payload (`queue`, `my_ready_pdfs`, `storage`).
-  Map<String, dynamic> pdfQueue = {};
-
-  Future<Map<String, dynamic>> refreshPdfQueue() async {
-    try {
-      final d = asMap(await api.get('/api/export/pdf-queue'));
-      pdfQueue = d;
-      final q = asMap(d['queue']);
-      final ready = asList(d['my_ready_pdfs']);
-      final building = asInt(q['my_position']) > 0;
-      if (ready.length != readyPdfs || building != pdfBuilding) {
-        readyPdfs = ready.length;
-        pdfBuilding = building;
-      }
+  // ---------- Local On-Device Pack PDFs ----------
+  Future<void> refreshLocalPdfs() async {
+    final list = await store.listLocalPdfs();
+    if (list.length != localPdfs.length ||
+        (list.isNotEmpty && localPdfs.isNotEmpty && list.first.id != localPdfs.first.id)) {
+      localPdfs = list;
       notifyListeners();
-      return d;
-    } catch (_) {
-      return pdfQueue;
     }
   }
 
-  @override
-  void dispose() {
-    _pdfTimer?.cancel();
-    super.dispose();
+  void setPdfBuilding(bool v) {
+    if (pdfBuilding == v) return;
+    pdfBuilding = v;
+    notifyListeners();
   }
 }

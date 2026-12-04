@@ -12,7 +12,7 @@ import 'question_card.dart';
 class QuestionPager extends StatefulWidget {
   final List<Question> questions;
   final int initialIndex;
-  final int total;
+  final int? total;
   final String title;
 
   /// Loads the next batch when the student reaches the end of [questions].
@@ -20,16 +20,16 @@ class QuestionPager extends StatefulWidget {
   final VoidCallback? onClose;
   final VoidCallback? onFinished;
 
-  QuestionPager({
+  const QuestionPager({
     super.key,
     required this.questions,
     this.initialIndex = 0,
-    int? total,
+    this.total,
     this.title = '',
     this.loadMore,
     this.onClose,
     this.onFinished,
-  }) : total = total ?? questions.length;
+  });
 
   @override
   State<QuestionPager> createState() => QuestionPagerState();
@@ -40,7 +40,10 @@ class QuestionPagerState extends State<QuestionPager> {
   late int index = widget.initialIndex.clamp(0, _qs.isEmpty ? 0 : _qs.length - 1).toInt();
   bool _loading = false;
 
-  int get _total => widget.total < _qs.length ? _qs.length : widget.total;
+  int get _total {
+    final t = widget.total ?? _qs.length;
+    return t < _qs.length ? _qs.length : t;
+  }
 
   Future<void> go(int delta) async {
     final i = index + delta;
