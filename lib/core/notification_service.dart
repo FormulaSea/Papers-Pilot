@@ -124,7 +124,12 @@ class NotificationService extends ChangeNotifier {
         _configureLocalTimezone(DateTime.now().timeZoneOffset.inMinutes);
 
         const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-        const initSettings = InitializationSettings(android: androidInit);
+        const darwinInit = DarwinInitializationSettings(
+          requestAlertPermission: false,
+          requestBadgePermission: false,
+          requestSoundPermission: false,
+        );
+        const initSettings = InitializationSettings(android: androidInit, iOS: darwinInit);
         await _plugin.initialize(initSettings);
 
         final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
@@ -168,13 +173,23 @@ class NotificationService extends ChangeNotifier {
   }
 
   Future<bool> requestPermission() async {
-    if (kIsWeb || !Platform.isAndroid) return true;
+    if (kIsWeb) return true;
     try {
-      final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
-      final ok = await androidImpl?.requestNotificationsPermission();
-      permissionGranted = ok ?? true;
-      notifyListeners();
-      return permissionGranted;
+      if (Platform.isAndroid) {
+        final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+        final ok = await androidImpl?.requestNotificationsPermission();
+        permissionGranted = ok ?? true;
+        notifyListeners();
+        return permissionGranted;
+      }
+      if (Platform.isIOS) {
+        final iosImpl = _plugin.resolvePlatformSpecificImplementation<IOSFlutterLocalNotificationsPlugin>();
+        final ok = await iosImpl?.requestPermissions(alert: true, badge: true, sound: true);
+        permissionGranted = ok ?? true;
+        notifyListeners();
+        return permissionGranted;
+      }
+      return true;
     } catch (_) {
       return false;
     }

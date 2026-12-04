@@ -386,6 +386,17 @@ class _NoteReaderState extends State<NoteReader> {
 
   InkDoc? get _activeToolbarDoc => _lastDoc ?? (_pages.isNotEmpty ? _docFor(currentPage) : null);
 
+  Future<void> _persistLocalCanvasSnapshot() async {
+    try {
+      final cacheKey = 'note_canvas:${note.id}';
+      final pagesMap = <String, dynamic>{};
+      _docs.forEach((p, doc) {
+        pagesMap['$p'] = {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt};
+      });
+      await _app.store.writeJson(cacheKey, {'pages': pagesMap});
+    } catch (_) {}
+  }
+
   Future<void> _savePage(int page) async {
     _saveTimers.remove(page);
     if (_disposed) return;
@@ -393,11 +404,20 @@ class _NoteReaderState extends State<NoteReader> {
     if (d == null || !d.dirty) return;
     d.dirty = false;
     final payload = d.payload();
+    unawaited(_persistLocalCanvasSnapshot());
     try {
       final r = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', payload));
       if (_disposed) return;
-      d.baseUpdatedAt = asStr(r['updated_at'], d.baseUpdatedAt);
-      d.deletedIds.clear();
+      if (asBool(r['merged']) && r['objects'] is List) {
+        d.replaceFromCloud(
+          asList(r['objects']).map((e) => asMap(e)).toList(),
+          asStr(r['updated_at'], d.baseUpdatedAt),
+        );
+        unawaited(_persistLocalCanvasSnapshot());
+      } else {
+        d.baseUpdatedAt = asStr(r['updated_at'], d.baseUpdatedAt);
+        d.deletedIds.clear();
+      }
       if (mounted) setState(() => _saveLabel = 'Saved');
     } on ApiException catch (e) {
       if (_disposed) return;
@@ -409,6 +429,35 @@ class _NoteReaderState extends State<NoteReader> {
           dedupeKey: 'note_canvas:${note.id}:$page',
         );
         if (mounted) setState(() => _saveLabel = 'Saved offline');
+      } else if (e.status == 409) {
+        // Multi-device conflict: seamlessly union cloud + local strokes by ID (minus local deletes).
+        final body = e.body ?? const <String, dynamic>{};
+        final cloudObjs = asList(body['cloud_objects'] ?? body['objects']).map(asMap).toList();
+        final cloudUpdated = asStr(body['cloud_updated_at'], asStr(body['updated_at']));
+        final mergedById = <String, Map<String, dynamic>>{};
+        for (final co in cloudObjs) {
+          final id = asStr(co['id']);
+          if (id.isNotEmpty && !d.deletedIds.contains(id)) mergedById[id] = co;
+        }
+        for (final lo in d.objects) {
+          final id = asStr(lo['id']);
+          if (id.isNotEmpty) mergedById[id] = lo;
+        }
+        final merged = mergedById.values.toList();
+        d.replaceFromCloud(merged, cloudUpdated);
+        unawaited(_persistLocalCanvasSnapshot());
+        try {
+          final retry = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', {
+            'objects': merged,
+            'base_updated_at': cloudUpdated,
+            'force_overwrite': true,
+          }));
+          d.baseUpdatedAt = asStr(retry['updated_at'], cloudUpdated);
+          if (mounted) setState(() => _saveLabel = 'Merged & saved');
+        } catch (_) {
+          d.dirty = true;
+          if (mounted) setState(() => _saveLabel = 'Not saved');
+        }
       } else {
         d.dirty = true;
         if (mounted) setState(() => _saveLabel = 'Not saved');

@@ -91,6 +91,7 @@ class OutboxEntry {
 class OfflineVaultMeta {
   final DateTime? downloadedAt;
   final List<String> subjects;
+  final List<String> pinnedSubjects;
   final int questionCount;
   final int noteCount;
   final int pdfCount;
@@ -101,6 +102,7 @@ class OfflineVaultMeta {
   const OfflineVaultMeta({
     this.downloadedAt,
     this.subjects = const [],
+    this.pinnedSubjects = const [],
     this.questionCount = 0,
     this.noteCount = 0,
     this.pdfCount = 0,
@@ -114,6 +116,8 @@ class OfflineVaultMeta {
   factory OfflineVaultMeta.fromJson(Map<String, dynamic> m) => OfflineVaultMeta(
         downloadedAt: DateTime.tryParse('${m['downloaded_at'] ?? ''}'),
         subjects: (m['subjects'] is List) ? (m['subjects'] as List).map((e) => '$e').where((e) => e.isNotEmpty).toList() : const [],
+        pinnedSubjects:
+            (m['pinned_subjects'] is List) ? (m['pinned_subjects'] as List).map((e) => '$e').where((e) => e.isNotEmpty).toList() : const [],
         questionCount: (m['question_count'] as num?)?.toInt() ?? 0,
         noteCount: (m['note_count'] as num?)?.toInt() ?? 0,
         pdfCount: (m['pdf_count'] as num?)?.toInt() ?? 0,
@@ -125,6 +129,7 @@ class OfflineVaultMeta {
   Map<String, dynamic> toJson() => {
         'downloaded_at': downloadedAt?.toIso8601String(),
         'subjects': subjects,
+        'pinned_subjects': pinnedSubjects,
         'question_count': questionCount,
         'note_count': noteCount,
         'pdf_count': pdfCount,
@@ -181,6 +186,26 @@ class OfflineStore {
 
   static String _hashKey(String raw) => sha256.convert(utf8.encode(raw)).toString().substring(0, 32);
 
+  /// Crash-safe POSIX atomic file write (write temp + flush + atomic rename).
+  /// Prevents 0-byte or half-written JSON/outbox/vault files if the OS kills the app or battery dies.
+  static Future<void> _atomicWriteBytes(File target, Uint8List bytes) async {
+    final parent = target.parent;
+    if (!await parent.exists()) await parent.create(recursive: true);
+    final tmp = File('${target.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(target.path);
+    } catch (_) {
+      try {
+        if (await tmp.exists()) await tmp.delete();
+      } catch (_) {}
+      rethrow;
+    }
+  }
+
+  static Future<void> _atomicWriteString(File target, String content) =>
+      _atomicWriteBytes(target, Uint8List.fromList(utf8.encode(content)));
+
   // ---------- Per-user JSON SWR Cache ----------
   Future<File> _jsonFile(String key) async {
     final dir = Directory('${(await _support()).path}/pp_cache/$_scope');
@@ -207,7 +232,7 @@ class OfflineStore {
     _memJson[key] = value;
     try {
       final f = await _jsonFile(key);
-      await f.writeAsString(jsonEncode(value));
+      await _atomicWriteString(f, jsonEncode(value));
     } catch (_) {}
   }
 
@@ -235,7 +260,7 @@ class OfflineStore {
     if (_scope == 'anon') return;
     try {
       final f = await _outboxFile();
-      await f.writeAsString(jsonEncode(entries.map((e) => e.toJson()).toList()));
+      await _atomicWriteString(f, jsonEncode(entries.map((e) => e.toJson()).toList()));
     } catch (_) {}
   }
 
@@ -306,7 +331,7 @@ class OfflineStore {
     final safeName = title.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_').replaceAll(RegExp(r'_+'), '_');
     final trimmed = safeName.isEmpty ? 'PaperPilot_Pack' : (safeName.length > 48 ? safeName.substring(0, 48) : safeName);
     final file = File('${dir.path}/${trimmed}_$id.pdf');
-    await file.writeAsBytes(bytes, flush: true);
+    await _atomicWriteBytes(file, bytes);
 
     final entry = LocalPackPdf(
       id: id,
@@ -329,7 +354,7 @@ class OfflineStore {
       } catch (_) {}
     }
     final idx = await _packsIndexFile();
-    await idx.writeAsString(jsonEncode(list.map((e) => e.toJson()).toList()));
+    await _atomicWriteString(idx, jsonEncode(list.map((e) => e.toJson()).toList()));
     return entry;
   }
 
@@ -343,7 +368,7 @@ class OfflineStore {
         if (await f.exists()) await f.delete();
       } catch (_) {}
       final idx = await _packsIndexFile();
-      await idx.writeAsString(jsonEncode(list.map((e) => e.toJson()).toList()));
+      await _atomicWriteString(idx, jsonEncode(list.map((e) => e.toJson()).toList()));
     }
   }
 
@@ -380,7 +405,7 @@ class OfflineStore {
     _memVaultMeta = meta;
     try {
       final f = File('${(await _vaultDir()).path}/meta.json');
-      await f.writeAsString(jsonEncode(meta.toJson()));
+      await _atomicWriteString(f, jsonEncode(meta.toJson()));
     } catch (_) {}
   }
 
@@ -404,7 +429,7 @@ class OfflineStore {
     _memVaultQuestions = items.map((e) => Map<String, dynamic>.from(e)).toList();
     try {
       final f = File('${(await _vaultDir()).path}/questions.json');
-      await f.writeAsString(jsonEncode(_memVaultQuestions));
+      await _atomicWriteString(f, jsonEncode(_memVaultQuestions));
     } catch (_) {}
   }
 
@@ -442,7 +467,7 @@ class OfflineStore {
     _memVaultConcepts = cards.map((e) => Map<String, dynamic>.from(e)).toList();
     try {
       final f = File('${(await _vaultDir()).path}/concepts.json');
-      await f.writeAsString(jsonEncode(_memVaultConcepts));
+      await _atomicWriteString(f, jsonEncode(_memVaultConcepts));
     } catch (_) {}
   }
 
@@ -497,7 +522,7 @@ class OfflineStore {
     _memVaultNotes = notes.map((e) => Map<String, dynamic>.from(e)).toList();
     try {
       final f = File('${(await _vaultDir()).path}/notes_index.json');
-      await f.writeAsString(jsonEncode(_memVaultNotes));
+      await _atomicWriteString(f, jsonEncode(_memVaultNotes));
     } catch (_) {}
   }
 
@@ -542,7 +567,7 @@ class OfflineStore {
     _memLocalAttempts = list;
     try {
       final f = File('${(await _vaultDir()).path}/attempts_log.json');
-      await f.writeAsString(jsonEncode(list));
+      await _atomicWriteString(f, jsonEncode(list));
     } catch (_) {}
   }
 
@@ -771,7 +796,7 @@ class OfflineStore {
     if (_scope == 'anon' || bytes.isEmpty || bytes.length > 10 * 1024 * 1024) return;
     try {
       final f = File('${(await _vaultMediaDir()).path}/${_hashKey(url)}.bin');
-      await f.writeAsBytes(bytes, flush: false);
+      await _atomicWriteBytes(f, bytes);
     } catch (_) {}
   }
 

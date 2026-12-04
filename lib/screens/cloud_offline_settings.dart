@@ -185,28 +185,96 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                         ],
 
                         const SizedBox(height: 14),
+                        Row(children: [
+                          Icon(Icons.verified_user_outlined, size: 15, color: c.ok),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              'Atomic crash-safe writes · 100% untouched lossless originals',
+                              style: PPType.body(context, size: 11.5, color: c.muted),
+                            ),
+                          ),
+                        ]),
+
+                        if (s.user != null && s.user!.subjects.isNotEmpty) ...[
+                          const SizedBox(height: 14),
+                          Divider(height: 1, color: c.line),
+                          const SizedBox(height: 12),
+                          const MonoLabel('Pin Individual Subjects (Lossless + PDFs)'),
+                          const SizedBox(height: 8),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final sp in s.user!.subjects)
+                                Builder(builder: (ctx) {
+                                  final pinned = meta.pinnedSubjects.contains(sp.subject);
+                                  final busySubj = vault.running && vault.activeSubjectPin == sp.subject;
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(10),
+                                    onTap: vault.running
+                                        ? null
+                                        : () async {
+                                            final ok = await vault.pinSubjectOffline(
+                                              user: s.user,
+                                              subjectName: sp.subject,
+                                              includeNotePdfs: _includeNotePdfs,
+                                            );
+                                            if (context.mounted && ok) {
+                                              toast(context, '${sp.subject} pinned offline (100% lossless)');
+                                            }
+                                          },
+                                    child: Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                                      decoration: BoxDecoration(
+                                        color: pinned ? c.okSoft : c.surface2,
+                                        borderRadius: BorderRadius.circular(10),
+                                        border: Border.all(color: pinned ? c.ok.withValues(alpha: 0.4) : c.line),
+                                      ),
+                                      child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                        Icon(
+                                          busySubj
+                                              ? Icons.downloading_rounded
+                                              : (pinned ? Icons.check_circle_rounded : Icons.download_for_offline_outlined),
+                                          size: 15,
+                                          color: pinned ? c.ok : c.ink2,
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Text(
+                                          '${shortSubject(sp.subject)} ${sp.level}',
+                                          style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: pinned ? c.ok : c.ink),
+                                        ),
+                                      ]),
+                                    ),
+                                  );
+                                }),
+                            ],
+                          ),
+                        ],
+
+                        const SizedBox(height: 14),
                         Divider(height: 1, color: c.line),
                         const SizedBox(height: 10),
                         _toggleLine(
                           context,
                           c,
                           'Download exam diagrams & markschemes',
-                          'Required for offline question images and offline PDF generation',
+                          '100% original lossless scans for crisp viewing & offline PDF builds',
                           _includeImages,
                           vault.running ? null : (v) => setState(() => _includeImages = v),
                         ),
                         _toggleLine(
                           context,
                           c,
-                          'Download revision note PDFs',
-                          'Allows offline reading, zooming & stylus drawing on every note',
+                          'Download full revision note PDFs',
+                          'Original PDFs for GoodNotes page-anchored ink (HTML notes always included)',
                           _includeNotePdfs,
                           vault.running ? null : (v) => setState(() => _includeNotePdfs = v),
                         ),
                         _toggleLine(
                           context,
                           c,
-                          'Include all IB subjects (larger download)',
+                          'Include all IB subjects (Wi-Fi recommended)',
                           'Off = only your configured IB subjects (${s.user?.subjects.length ?? 0})',
                           _includeAllSubjects,
                           vault.running ? null : (v) => setState(() => _includeAllSubjects = v),
@@ -238,13 +306,27 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                         ],
 
                         const SizedBox(height: 14),
+                        if (!vault.running) ...[
+                          PPButton(
+                            'Fast Core Sync (~15–25 MB · HTML + Priority Scans)',
+                            kind: BtnKind.primary,
+                            expand: true,
+                            onPressed: () async {
+                              final ok = await vault.downloadCoreVault(user: s.user);
+                              if (context.mounted && ok) {
+                                toast(context, 'Fast Core Vault ready (${_fmtBytes(vault.storageBytes)})!');
+                              }
+                            },
+                          ),
+                          const SizedBox(height: 8),
+                        ],
                         Row(children: [
                           Expanded(
                             child: PPButton(
                               vault.running
                                   ? 'Cancel download'
-                                  : (meta.hasData ? 'Update offline vault' : 'Download full offline vault'),
-                              kind: vault.running ? BtnKind.ghost : BtnKind.primary,
+                                  : (meta.complete ? 'Update full Wi-Fi vault' : 'Download full Wi-Fi vault'),
+                              kind: vault.running ? BtnKind.ghost : BtnKind.outline,
                               onPressed: () async {
                                 if (vault.running) {
                                   vault.cancel();
@@ -257,7 +339,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                   includeNotePdfs: _includeNotePdfs,
                                 );
                                 if (context.mounted && ok) {
-                                  toast(context, 'Full offline vault downloaded (${_fmtBytes(vault.storageBytes)})!');
+                                  toast(context, 'Full lossless vault ready (${_fmtBytes(vault.storageBytes)})!');
                                 }
                               },
                             ),

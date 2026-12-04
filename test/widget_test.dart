@@ -341,4 +341,63 @@ void main() {
     expect(find.text('D'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  test('GoodNotes engine: highlighter auto-straighten, hold-to-snap shapes & duplicateSelected', () {
+    // 1. Nearly horizontal highlighter swipe flattens cleanly to a straight 2-point line
+    final hl = smoothHighlighterPoints([
+      [0.10, 0.40],
+      [0.25, 0.405],
+      [0.45, 0.398],
+      [0.65, 0.402],
+      [0.80, 0.401],
+    ]);
+    expect(hl.length, 2);
+    expect(hl[0][1], hl[1][1]);
+
+    // 2. Straight freehand pen stroke snaps to crisp `line`
+    final snappedLine = trySnapFreehandShape({
+      'id': 's1',
+      'type': 'pen',
+      'color': '#2563eb',
+      'width': 0.0042,
+      'points': [
+        [0.10, 0.20, 0.8],
+        [0.20, 0.201, 0.85],
+        [0.30, 0.199, 0.9],
+        [0.40, 0.202, 0.85],
+        [0.50, 0.20, 0.8],
+        [0.60, 0.201, 0.8],
+      ],
+    });
+    expect(snappedLine, isNotNull);
+    expect(snappedLine!['type'], 'line');
+
+    // 3. Closed circle-like stroke snaps to `ellipse`
+    final circlePts = <List<double>>[];
+    for (var i = 0; i <= 16; i++) {
+      final ang = i * (2 * 3.14159265 / 16);
+      circlePts.add([0.5 + 0.15 * (ang == 0 ? 1.0 : (i == 4 ? 0.0 : (i == 8 ? -1.0 : (i == 12 ? 0.0 : (i < 4 ? 0.7 : (i < 8 ? -0.7 : (i < 12 ? -0.7 : 0.7))))))),
+          0.5 + 0.15 * (i == 0 || i == 8 || i == 16 ? 0.0 : (i == 4 ? 1.0 : (i == 12 ? -1.0 : (i < 8 ? 0.7 : -0.7))))]);
+    }
+    final snappedCircle = trySnapFreehandShape({
+      'id': 's2',
+      'type': 'pen',
+      'color': '#2563eb',
+      'width': 0.0042,
+      'points': circlePts,
+    });
+    expect(snappedCircle, isNotNull);
+    expect(snappedCircle!['type'], 'ellipse');
+
+    // 4. duplicateSelected clones & offsets cleanly
+    final doc = InkDoc(objects: [
+      {'id': 't1', 'type': 'text', 'x': 0.2, 'y': 0.3, 'text': 'Force = ma', 'font': 'serif', 'bold': true},
+    ]);
+    doc.select('t1');
+    doc.duplicateSelected();
+    expect(doc.objects.length, 2);
+    expect(doc.selectedId, isNot('t1'));
+    expect(doc.selectedObject!['text'], 'Force = ma');
+    expect((doc.selectedObject!['x'] as double), greaterThan(0.2));
+  });
 }
