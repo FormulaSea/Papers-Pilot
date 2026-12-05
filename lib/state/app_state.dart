@@ -454,8 +454,20 @@ class AppState extends ChangeNotifier {
           if (err.offline || err.status == 429 || err.status >= 500) {
             hitOffline = true;
             remaining.add(e);
+          } else if (err.status == 409 && e.method.toUpperCase() == 'PUT' && e.body is Map) {
+            // Non-destructive auto-merge for concurrent offline canvas/scratchpad edits instead of silently dropping!
+            try {
+              final mergedBody = Map<String, dynamic>.from(e.body as Map)..['force_resolution'] = 'merge';
+              await api.request(e.method, e.path, body: mergedBody);
+              synced++;
+            } on ApiException catch (mergeErr) {
+              if (mergeErr.offline || mergeErr.status == 429 || mergeErr.status >= 500) {
+                hitOffline = true;
+                remaining.add(e);
+              }
+            }
           }
-          // 4xx (except 429) are terminal conflicts/validation errors -> drop so queue doesn't wedge.
+          // Other 4xx validation errors -> drop so queue doesn't wedge forever.
         }
       }
       await store.replaceOutbox(remaining);

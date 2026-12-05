@@ -413,7 +413,7 @@ class PackPdfEngine {
           for (var qi = 0; qi < questions.length; qi++)
             _tocRow(
               p: normalizedPalette,
-              qNum: asInt(questions[qi]['q_num'], qi + 1),
+              qNum: qi + 1,
               title: asStr(questions[qi]['title']),
               meta: asStr(questions[qi]['toc_meta'], '${asStr(questions[qi]['topic'])} · ${asInt(questions[qi]['marks'])}m'),
               includeLinks: includeLinks,
@@ -422,10 +422,10 @@ class PackPdfEngine {
       ),
     );
 
-    // 3. Questions Section (each question starts cleanly with optional working space)
+    // 3. Questions Section (each question starts cleanly with optional working space; strict sequential 1..N)
     for (var qi = 0; qi < questions.length; qi++) {
       final q = questions[qi];
-      final qNum = asInt(q['q_num'], qi + 1);
+      final qNum = qi + 1;
       final qUrls = asList(q['question_urls']).map((e) => '$e').where((e) => e.isNotEmpty).toList();
       final qText = asStr(q['question_text']).isNotEmpty ? asStr(q['question_text']) : asStr(q['reconstructed_text']);
 
@@ -497,10 +497,46 @@ class PackPdfEngine {
       );
     }
 
-    // 4. Markschemes Section
+    // 3b. Dedicated Answer Key Divider Page (clean separation between Questions and Markschemes)
+    doc.addPage(
+      pw.Page(
+        pageTheme: _pageTheme(normalizedPalette, baseTheme),
+        build: (ctx) => pw.Center(
+          child: pw.Column(
+            mainAxisSize: pw.MainAxisSize.min,
+            children: [
+              pw.Container(
+                padding: const pw.EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                decoration: pw.BoxDecoration(
+                  color: normalizedPalette.msBanner,
+                  borderRadius: pw.BorderRadius.circular(20),
+                ),
+                child: pw.Text(
+                  'ANSWER KEY & MARKSCHEMES',
+                  style: pw.TextStyle(font: _fontBold, fontSize: 10.5, color: PdfColors.white, letterSpacing: 1.2),
+                ),
+              ),
+              pw.SizedBox(height: 16),
+              pw.Text(
+                title,
+                textAlign: pw.TextAlign.center,
+                style: pw.TextStyle(font: _fontBold, fontSize: 22, color: normalizedPalette.ink),
+              ),
+              pw.SizedBox(height: 8),
+              pw.Text(
+                '${questions.length} official markschemes · ordered Q1 to Q${questions.length}',
+                style: pw.TextStyle(font: _fontMono, fontSize: 10, color: normalizedPalette.muted),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    // 4. Markschemes Section (strict sequential 1..N matching Questions section)
     for (var qi = 0; qi < questions.length; qi++) {
       final q = questions[qi];
-      final qNum = asInt(q['q_num'], qi + 1);
+      final qNum = qi + 1;
       final mUrls = asList(q['markscheme_urls']).map((e) => '$e').where((e) => e.isNotEmpty).toList();
       final mcqAns = asStr(q['mcq_answer']).trim().toUpperCase();
       final ansText = asStr(q['answer_text']);

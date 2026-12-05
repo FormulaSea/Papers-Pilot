@@ -365,8 +365,23 @@ class _NoteReaderState extends State<NoteReader> {
     final pages = asMap(r['pages']);
     final stamps = asMap(r['page_updated_at']);
     for (final p in _pages) {
-      final objs = asList(pages['${p.number}']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
-      _docFor(p.number, objs, asStr(stamps['${p.number}']));
+      final rawPage = pages['${p.number}'];
+      List<Map<String, dynamic>> objs;
+      String stamp = asStr(stamps['${p.number}']);
+      if (rawPage is Map) {
+        final pm = asMap(rawPage);
+        objs = asList(pm['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
+        if (stamp.isEmpty) stamp = asStr(pm['updated_at']);
+      } else {
+        objs = asList(rawPage).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
+      }
+      final existing = _docs[p.number];
+      if (existing != null && (existing.dirty || existing.version > 0)) {
+        // Never clobber local edits made while canvas was still loading.
+        if (existing.baseUpdatedAt.isEmpty && stamp.isNotEmpty) existing.baseUpdatedAt = stamp;
+        continue;
+      }
+      _docFor(p.number, objs, stamp);
     }
   }
 
@@ -403,23 +418,38 @@ class _NoteReaderState extends State<NoteReader> {
     if (_disposed) return;
     final d = _docs[page];
     if (d == null || !d.dirty) return;
-    d.dirty = false;
+    final sentVersion = d.version;
+    final sentDeletedIds = Set<String>.from(d.deletedIds);
     final payload = d.payload();
     unawaited(_persistLocalCanvasSnapshot());
     try {
       final r = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', payload));
       if (_disposed) return;
-      if (asBool(r['merged']) && r['objects'] is List) {
-        d.replaceFromCloud(
-          asList(r['objects']).map((e) => asMap(e)).toList(),
-          asStr(r['updated_at'], d.baseUpdatedAt),
-        );
+      final serverUpd = asStr(r['updated_at'], d.baseUpdatedAt);
+      d.baseUpdatedAt = serverUpd;
+      if (d.version == sentVersion) {
+        // Safe: no new local edits happened while PUT was in flight.
+        if (asBool(r['merged']) && r['objects'] is List) {
+          d.replaceFromCloud(
+            asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
+            serverUpd,
+          );
+        } else {
+          d.dirty = false;
+          d.deletedIds.clear();
+        }
         unawaited(_persistLocalCanvasSnapshot());
+        if (mounted) setState(() => _saveLabel = asBool(r['merged']) ? 'Merged & saved' : 'Saved');
       } else {
-        d.baseUpdatedAt = asStr(r['updated_at'], d.baseUpdatedAt);
-        d.deletedIds.clear();
+        // CRITICAL: User resized/edited another object while PUT was in flight!
+        // Never overwrite d.objects with pre-edit server snapshot — keep d.dirty = true and flush next!
+        d.deletedIds.removeAll(sentDeletedIds);
+        d.dirty = true;
+        unawaited(_persistLocalCanvasSnapshot());
+        if (!_saveTimers.containsKey(page)) {
+          _saveTimers[page] = Timer(const Duration(milliseconds: 500), () => _savePage(page));
+        }
       }
-      if (mounted) setState(() => _saveLabel = 'Saved');
     } on ApiException catch (e) {
       if (_disposed) return;
       if (e.offline) {
@@ -431,30 +461,45 @@ class _NoteReaderState extends State<NoteReader> {
         );
         if (mounted) setState(() => _saveLabel = 'Saved offline');
       } else if (e.status == 409) {
-        // Multi-device conflict: seamlessly union cloud + local strokes by ID (minus local deletes).
+        // Multi-device conflict: read nested body['cloud']['objects'] (plus legacy fallback) and union-merge.
         final body = e.body ?? const <String, dynamic>{};
-        final cloudObjs = asList(body['cloud_objects'] ?? body['objects']).map(asMap).toList();
-        final cloudUpdated = asStr(body['cloud_updated_at'], asStr(body['updated_at']));
+        final cloudMap = asMap(body['cloud']);
+        final cloudObjs = asList(cloudMap['objects'] ?? body['cloud_objects'] ?? body['objects']).map(asMap).toList();
+        final cloudUpdated = asStr(cloudMap['updated_at'], asStr(body['cloud_updated_at'], asStr(body['updated_at'])));
         final mergedById = <String, Map<String, dynamic>>{};
         for (final co in cloudObjs) {
           final id = asStr(co['id']);
-          if (id.isNotEmpty && !d.deletedIds.contains(id)) mergedById[id] = co;
+          if (id.isNotEmpty && !d.deletedIds.contains(id)) mergedById[id] = Map<String, dynamic>.from(co);
         }
         for (final lo in d.objects) {
           final id = asStr(lo['id']);
-          if (id.isNotEmpty) mergedById[id] = lo;
+          if (id.isNotEmpty) mergedById[id] = Map<String, dynamic>.from(lo);
         }
         final merged = mergedById.values.toList();
-        d.replaceFromCloud(merged, cloudUpdated);
+        final mergeSentVersion = d.version;
+        if (d.version == sentVersion) {
+          d.replaceFromCloud(merged, cloudUpdated);
+        } else {
+          d.baseUpdatedAt = cloudUpdated;
+        }
         unawaited(_persistLocalCanvasSnapshot());
         try {
           final retry = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', {
             'objects': merged,
             'base_updated_at': cloudUpdated,
-            'force_overwrite': true,
+            'deleted_ids': d.deletedIds.toList(),
+            'force_resolution': 'merge',
           }));
+          if (_disposed) return;
           d.baseUpdatedAt = asStr(retry['updated_at'], cloudUpdated);
-          if (mounted) setState(() => _saveLabel = 'Merged & saved');
+          if (d.version == mergeSentVersion) {
+            d.dirty = false;
+            d.deletedIds.clear();
+            if (mounted) setState(() => _saveLabel = 'Merged & saved');
+          } else {
+            d.dirty = true;
+            _saveTimers[page] = Timer(const Duration(milliseconds: 500), () => _savePage(page));
+          }
         } catch (_) {
           d.dirty = true;
           if (mounted) setState(() => _saveLabel = 'Not saved');
@@ -470,7 +515,8 @@ class _NoteReaderState extends State<NoteReader> {
   }
 
   void _scheduleRender(_PageInfo p, double targetWidth) {
-    final needsRender = p.image == null || (targetWidth - p.renderedWidth).abs() > 140;
+    final widthDiff = (targetWidth - p.renderedWidth).abs();
+    final needsRender = p.image == null || widthDiff > 48 || (p.renderedWidth > 0 && widthDiff / p.renderedWidth > 0.12);
     if (!needsRender || p.rendering || _pdf == null || _disposed) return;
     p.rendering = true;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
@@ -846,10 +892,11 @@ class _NoteReaderState extends State<NoteReader> {
   ColorFilter? get _comfortFilter {
     switch (comfort) {
       case 'night':
+        // Maps #FFFFFF -> #1F1F1E (lifted cleanly above #111110 scaffold so left text edges never crush)
         return const ColorFilter.matrix(<double>[
-          -0.9, 0, 0, 0, 240, //
-          0, -0.9, 0, 0, 236,
-          0, 0, -0.9, 0, 230,
+          -0.88, 0, 0, 0, 255, //
+          0, -0.88, 0, 0, 255,
+          0, 0, -0.88, 0, 254,
           0, 0, 0, 1, 0,
         ]);
       case 'ivory':
@@ -990,7 +1037,7 @@ class _NoteReaderState extends State<NoteReader> {
       content = MessageView(title: 'Couldn\'t open this note', body: error);
     } else if (_pages.isNotEmpty) {
       content = LayoutBuilder(builder: (context, cons) {
-        final hPad = wide ? 24.0 : 4.0;
+        final hPad = wide ? 24.0 : 8.0;
         final avail = cons.maxWidth - hPad * 2;
         _viewportW = cons.maxWidth;
         final isLandscapeTablet = wide && cons.maxWidth > cons.maxHeight;
@@ -1015,15 +1062,19 @@ class _NoteReaderState extends State<NoteReader> {
               itemCount: _pages.length,
               itemBuilder: (context, i) {
                 final p = _pages[i];
-                if (p.image == null || (pageW - p.renderedWidth).abs() > 140) {
+                final widthDiff = (pageW - p.renderedWidth).abs();
+                if (p.image == null || widthDiff > 48 || (p.renderedWidth > 0 && widthDiff / p.renderedWidth > 0.12)) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (mounted && !_disposed) _scheduleRender(p, pageW);
                   });
                 }
                 final h = pageW * p.height / p.width;
+                final sheetColor = comfort == 'night'
+                    ? const Color(0xFF1F1F1E)
+                    : (comfort == 'ivory' ? const Color(0xFFF6EBD3) : Colors.white);
                 Widget img = p.image == null
                     ? Container(
-                        color: comfort == 'night' ? const Color(0xFF1C1C1A) : Colors.white,
+                        color: sheetColor,
                         child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
                       )
                     : Image.memory(p.image!, width: pageW, height: h, fit: BoxFit.fill, gaplessPlayback: true);
@@ -1036,7 +1087,11 @@ class _NoteReaderState extends State<NoteReader> {
                       width: pageW,
                       height: h,
                       decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(wide ? 6 : 3),
+                        color: sheetColor,
+                        borderRadius: BorderRadius.circular(wide ? 6 : 4),
+                        border: comfort == 'night'
+                            ? Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.75)
+                            : null,
                         boxShadow: [
                           BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1)),
                         ],
@@ -1090,23 +1145,29 @@ class _NoteReaderState extends State<NoteReader> {
         );
       });
     } else {
+      final htmlNight = comfort == 'night';
+      final htmlIvory = comfort == 'ivory';
+      final htmlTheme = htmlNight ? PPTheme.midnight : PPTheme.light;
+      final htmlBg = htmlNight ? const Color(0xFF1F1F1E) : (htmlIvory ? const Color(0xFFF6EBD3) : Colors.white);
       content = ListView(
-        padding: EdgeInsets.fromLTRB(wide ? 40 : 8, 10, wide ? 40 : 8, 36),
+        padding: EdgeInsets.fromLTRB(wide ? 40 : 10, 10, wide ? 40 : 10, 36),
         children: [
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
-              child: ColorFiltered(
-                colorFilter: _comfortFilter ?? const ColorFilter.mode(Colors.transparent, BlendMode.dst),
-                child: Container(
-                  padding: EdgeInsets.all(wide ? 36 : 16),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(8), boxShadow: [
+              child: Container(
+                padding: EdgeInsets.all(wide ? 36 : 18),
+                decoration: BoxDecoration(
+                  color: htmlBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: htmlNight ? Border.all(color: Colors.white.withValues(alpha: 0.08)) : null,
+                  boxShadow: [
                     BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1)),
-                  ]),
-                  child: Theme(
-                    data: Theme.of(context).copyWith(extensions: [PPColors.build(PPTheme.light, accentFor(PPTheme.light, 'clay'))]),
-                    child: Builder(builder: (ctx) => HtmlNoteView(note.html, scale: zoom)),
-                  ),
+                  ],
+                ),
+                child: Theme(
+                  data: Theme.of(context).copyWith(extensions: [PPColors.build(htmlTheme, accentFor(htmlTheme, 'clay'))]),
+                  child: Builder(builder: (ctx) => HtmlNoteView(note.html, scale: zoom)),
                 ),
               ),
             ),

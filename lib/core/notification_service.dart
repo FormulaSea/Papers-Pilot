@@ -88,6 +88,8 @@ class NotificationService extends ChangeNotifier {
   static const _kLastCoachCheck = 'pp_last_coach_check_ms';
   static const _kCachedAiDaily = 'pp_ai_daily_copy_v1';
   static const _kCachedAiMorning = 'pp_ai_morning_copy_v1';
+  static const _kCachedAiDailySlots = 'pp_ai_daily_slots_v1';
+  static const _kCachedAiMorningSlots = 'pp_ai_morning_slots_v1';
   static const _kOfflineLastIdx = 'pp_offline_notif_idx_v1';
 
   static const _kChannelCoach = 'pp_cloud_ai_coach';
@@ -102,6 +104,8 @@ class NotificationService extends ChangeNotifier {
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   static const MethodChannel _powerChannel = MethodChannel('org.paperpilot/device_power');
   bool _initialized = false;
+  bool _rescheduling = false;
+  bool _rescheduleAgain = false;
   bool permissionGranted = true;
   bool exactAlarmsGranted = true;
   bool batteryUnrestricted = true;
@@ -112,6 +116,8 @@ class NotificationService extends ChangeNotifier {
 
   (String, String)? _aiDailyCopy;
   (String, String)? _aiMorningCopy;
+  List<(String, String)> _aiDailySlots = [];
+  List<(String, String)> _aiMorningSlots = [];
 
   Future<void> init() async {
     if (_initialized) return;
@@ -124,6 +130,8 @@ class NotificationService extends ChangeNotifier {
     }
     _aiDailyCopy = _decodePair(sp.getString(_kCachedAiDaily));
     _aiMorningCopy = _decodePair(sp.getString(_kCachedAiMorning));
+    _aiDailySlots = _decodePairList(sp.getString(_kCachedAiDailySlots));
+    _aiMorningSlots = _decodePairList(sp.getString(_kCachedAiMorningSlots));
 
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {
@@ -253,11 +261,53 @@ class NotificationService extends ChangeNotifier {
     return null;
   }
 
+  static List<(String, String)> _decodePairList(String? raw) {
+    if (raw == null || raw.isEmpty) return [];
+    try {
+      final list = jsonDecode(raw);
+      if (list is List) {
+        final out = <(String, String)>[];
+        for (final item in list) {
+          if (item is Map) {
+            final t = '${item['title'] ?? ''}'.trim();
+            final b = '${item['body'] ?? ''}'.trim();
+            if (t.isNotEmpty && b.isNotEmpty) out.add((t, b));
+          }
+        }
+        return out;
+      }
+    } catch (_) {}
+    return [];
+  }
+
   void _configureLocalTimezone(int offsetMinutes) {
     try {
       final targetMs = offsetMinutes * 60 * 1000;
       final nowMs = DateTime.now().millisecondsSinceEpoch;
-      // Match a real IANA timezone whose ACTUAL current offset (DST-aware) equals device offset.
+      // Prefer canonical non-DST / high-population IANA zones first so offsets like UTC+3 (Türkiye)
+      // never pick an unrelated zone with different DST rules.
+      const preferredByOffset = <int, List<String>>{
+        0: ['UTC', 'Europe/London'],
+        60: ['Europe/Berlin', 'Europe/Paris'],
+        120: ['Europe/Athens', 'Africa/Cairo'],
+        180: ['Europe/Istanbul', 'Asia/Riyadh'],
+        240: ['Asia/Dubai'],
+        330: ['Asia/Kolkata'],
+        480: ['Asia/Singapore', 'Asia/Hong_Kong'],
+        540: ['Asia/Tokyo'],
+        -300: ['America/New_York'],
+        -240: ['America/New_York'],
+        -480: ['America/Los_Angeles'],
+        -420: ['America/Los_Angeles'],
+      };
+      for (final name in (preferredByOffset[offsetMinutes] ?? const <String>[])) {
+        final loc = tz.timeZoneDatabase.locations[name];
+        if (loc != null && loc.timeZone(nowMs).offset == targetMs) {
+          tz.setLocalLocation(loc);
+          return;
+        }
+      }
+      // Fallback: match any real IANA timezone whose actual current offset equals device offset.
       for (final loc in tz.timeZoneDatabase.locations.values) {
         if (loc.timeZone(nowMs).offset == targetMs) {
           tz.setLocalLocation(loc);
@@ -309,15 +359,23 @@ class NotificationService extends ChangeNotifier {
   Future<void> cancelAll() async {
     _aiDailyCopy = null;
     _aiMorningCopy = null;
+    _aiDailySlots = [];
+    _aiMorningSlots = [];
+    scheduledCount = 0;
     try {
       final sp = await SharedPreferences.getInstance();
       await sp.remove(_kCachedAiDaily);
       await sp.remove(_kCachedAiMorning);
+      await sp.remove(_kCachedAiDailySlots);
+      await sp.remove(_kCachedAiMorningSlots);
+      await sp.remove(_kLastCoachCheck);
     } catch (_) {}
-    if (!_initialized) return;
-    try {
-      await _plugin.cancelAll();
-    } catch (_) {}
+    if (_initialized) {
+      try {
+        await _plugin.cancelAll();
+      } catch (_) {}
+    }
+    notifyListeners();
   }
 
   tz.TZDateTime _nextInstanceOf(int hour, int minute) {
@@ -491,10 +549,26 @@ class NotificationService extends ChangeNotifier {
   }
 
   /// Schedules a 7-day rolling sequence of autonomous gentle reminders (max 1 daily + 1 morning/day).
-  /// Day 1 uses the freshest Cloud AI-written copy when online; upcoming days automatically rotate
-  /// through personal direct-address reminders from the local Offline Vault so they never repeat.
+  /// When online, all available days use fresh Cloud AI-written copy from `_aiDailySlots`/`_aiMorningSlots`;
+  /// when offline, upcoming days rotate cleanly through personal direct-address reminders from the local Vault.
   Future<void> rescheduleAll() async {
     if (!_initialized) return;
+    if (_rescheduling) {
+      _rescheduleAgain = true;
+      return;
+    }
+    _rescheduling = true;
+    try {
+      do {
+        _rescheduleAgain = false;
+        await _rescheduleAllLocked();
+      } while (_rescheduleAgain);
+    } finally {
+      _rescheduling = false;
+    }
+  }
+
+  Future<void> _rescheduleAllLocked() async {
     try {
       for (var d = 1; d <= _kHorizonDays; d++) {
         await _plugin.cancel(_idDailyBase + d);
@@ -518,7 +592,9 @@ class NotificationService extends ChangeNotifier {
         for (var d = 0; d < _kHorizonDays; d++) {
           final when = firstDaily.add(Duration(days: d));
           (String, String) copy;
-          if (d == 0 && _aiDailyCopy != null) {
+          if (_aiDailySlots.isNotEmpty && d < _aiDailySlots.length) {
+            copy = _aiDailySlots[d];
+          } else if (d == 0 && _aiDailyCopy != null) {
             copy = _aiDailyCopy!;
           } else {
             final (picked, idx) = pickOfflineReminder(
@@ -560,7 +636,9 @@ class NotificationService extends ChangeNotifier {
         for (var d = 0; d < _kHorizonDays; d++) {
           final when = firstMorning.add(Duration(days: d));
           (String, String) copy;
-          if (d == 0 && _aiMorningCopy != null) {
+          if (_aiMorningSlots.isNotEmpty && d < _aiMorningSlots.length) {
+            copy = _aiMorningSlots[d];
+          } else if (d == 0 && _aiMorningCopy != null) {
             copy = _aiMorningCopy!;
           } else {
             final (picked, idx) = pickOfflineReminder(
@@ -653,10 +731,11 @@ class NotificationService extends ChangeNotifier {
     );
   }
 
-  /// Cloud-only AI notification sync: fetches freshly LLM-written notifications from
-  /// `GET /api/notifications/coach` when online, updates scheduled gentle copy, and surfaces
-  /// at most one live AI coach nudge per wake (throttled to 6h unless `force: true`).
+  /// Cloud-only AI notification sync: fetches freshly LLM-written, time-aware notifications from
+  /// `GET /api/notifications/coach` when online and updates the rolling scheduled notification slots.
+  /// Never double-fires non-AI fallback nudges alongside scheduled alarms.
   Future<bool> checkCloudCoachNudges(Api api, {bool force = false, bool fresh = false}) async {
+    if (!_initialized) await init();
     if (!prefs.enabled || !api.hasSession) return false;
     final sp = await SharedPreferences.getInstance();
     final nowMs = DateTime.now().millisecondsSinceEpoch;
@@ -666,19 +745,33 @@ class NotificationService extends ChangeNotifier {
     }
 
     try {
-      final tzMin = DateTime.now().timeZoneOffset.inMinutes;
+      final now = DateTime.now();
+      final tzMin = now.timeZoneOffset.inMinutes;
       final res = asMap(await api.get('/api/notifications/coach', query: {
         'tz_offset': '$tzMin',
+        'reminder_hour': '${prefs.reminderHour}',
+        'reminder_minute': '${prefs.reminderMinute}',
+        'morning_hour': '8',
         if (fresh) 'fresh': '1',
       }));
       lastCloudCoachData = res;
-      await sp.setInt(_kLastCoachCheck, nowMs);
-
       final aiGenerated = asBool(res['ai_generated']);
+      // Only throttle for 6h when AI actually succeeded (if backend AI was temporarily unreachable,
+      // retry on next session instead of locking out AI sync for 6h!).
+      if (aiGenerated) {
+        await sp.setInt(_kLastCoachCheck, nowMs);
+      }
+
       final nudges = asList(res['nudges']).map(asMap).toList();
 
-      // Persist fresh AI-written copy for tomorrow's gentle scheduled reminders.
+      // Persist fresh AI-written multi-day schedule so ALL upcoming scheduled alarms use live AI copy!
       if (aiGenerated) {
+        final nextDailySlots = <(String, String)>[];
+        for (final item in asList(res['daily_schedule']).map(asMap)) {
+          final t = asStr(item['title']);
+          final b = asStr(item['body']);
+          if (t.isNotEmpty && b.isNotEmpty) nextDailySlots.add((t, b));
+        }
         for (final n in nudges) {
           if (asStr(n['category']) == 'streak') {
             final t = asStr(n['title']);
@@ -686,8 +779,28 @@ class NotificationService extends ChangeNotifier {
             if (t.isNotEmpty && b.isNotEmpty) {
               _aiDailyCopy = (t, b);
               await sp.setString(_kCachedAiDaily, jsonEncode({'title': t, 'body': b}));
+              if (nextDailySlots.isEmpty) nextDailySlots.add((t, b));
             }
           }
+        }
+        if (nextDailySlots.isNotEmpty) {
+          _aiDailySlots = nextDailySlots;
+          _aiDailyCopy = nextDailySlots.first;
+          await sp.setString(
+            _kCachedAiDailySlots,
+            jsonEncode(nextDailySlots.map((p) => {'title': p.$1, 'body': p.$2}).toList()),
+          );
+          await sp.setString(
+            _kCachedAiDaily,
+            jsonEncode({'title': nextDailySlots.first.$1, 'body': nextDailySlots.first.$2}),
+          );
+        }
+
+        final nextMorningSlots = <(String, String)>[];
+        for (final item in asList(res['morning_schedule']).map(asMap)) {
+          final t = asStr(item['title']);
+          final b = asStr(item['body']);
+          if (t.isNotEmpty && b.isNotEmpty) nextMorningSlots.add((t, b));
         }
         final mb = asMap(res['morning_brief']);
         final mt = asStr(mb['title']);
@@ -695,16 +808,39 @@ class NotificationService extends ChangeNotifier {
         if (mt.isNotEmpty && mbBody.isNotEmpty) {
           _aiMorningCopy = (mt, mbBody);
           await sp.setString(_kCachedAiMorning, jsonEncode({'title': mt, 'body': mbBody}));
+          if (nextMorningSlots.isEmpty) nextMorningSlots.add((mt, mbBody));
+        }
+        if (nextMorningSlots.isNotEmpty) {
+          _aiMorningSlots = nextMorningSlots;
+          _aiMorningCopy = nextMorningSlots.first;
+          await sp.setString(
+            _kCachedAiMorningSlots,
+            jsonEncode(nextMorningSlots.map((p) => {'title': p.$1, 'body': p.$2}).toList()),
+          );
+          await sp.setString(
+            _kCachedAiMorning,
+            jsonEncode({'title': nextMorningSlots.first.$1, 'body': nextMorningSlots.first.$2}),
+          );
         }
         unawaited(rescheduleAll());
       }
       notifyListeners();
 
-      if (!_initialized) return aiGenerated;
+      // CRITICAL: Never pop an immediate fallback notification when AI was unavailable (prevents
+      // duplicate simultaneous notifications stacking with scheduled reminders!).
+      if (!_initialized || !aiGenerated) return aiGenerated;
 
-      // Deliver at most 1 gentle AI notification immediately on check.
+      // Avoid colliding with a scheduled reminder firing within ±15 minutes of right now.
+      final nowMins = now.hour * 60 + now.minute;
+      final remMins = prefs.reminderHour * 60 + prefs.reminderMinute;
+      final mornMins = 8 * 60 + 15;
+      final nearScheduled = (nowMins - remMins).abs() <= 15 || (nowMins - mornMins).abs() <= 15;
+      if (!force && nearScheduled) return aiGenerated;
+
+      // Only deliver an immediate live banner for an explicit force check or genuine AI coach/flashcard nudge.
       for (final n in nudges) {
         final cat = asStr(n['category']);
+        if (!force && cat == 'streak') continue; // Streak copy already lives in the scheduled daily slot!
         if (cat == 'ai_coach' && !prefs.aiCoachArtifacts) continue;
         if (cat == 'streak' && !prefs.streakReminder) continue;
         if (cat == 'flashcards' && !prefs.flashcardReminders) continue;
@@ -737,6 +873,9 @@ class NotificationService extends ChangeNotifier {
       final tzMin = DateTime.now().timeZoneOffset.inMinutes;
       final res = asMap(await api.get('/api/notifications/coach', query: {
         'tz_offset': '$tzMin',
+        'reminder_hour': '${prefs.reminderHour}',
+        'reminder_minute': '${prefs.reminderMinute}',
+        'morning_hour': '8',
         'fresh': '1',
       }));
       lastCloudCoachData = res;
@@ -748,7 +887,7 @@ class NotificationService extends ChangeNotifier {
         final body = asStr(first['body']);
         if (title.isNotEmpty && body.isNotEmpty) {
           await _showImmediate(
-            id: 4902,
+            id: 4901,
             channelId: _kChannelCoach,
             channelName: 'PaperPilot AI Coach',
             title: title,
@@ -761,7 +900,7 @@ class NotificationService extends ChangeNotifier {
       final mb = asMap(res['morning_brief']);
       if (asStr(mb['title']).isNotEmpty && asStr(mb['body']).isNotEmpty) {
         await _showImmediate(
-          id: 4902,
+          id: 4901,
           channelId: _kChannelCoach,
           channelName: 'PaperPilot AI Coach',
           title: asStr(mb['title']),
@@ -790,7 +929,9 @@ class NotificationService extends ChangeNotifier {
     if (!_initialized) await init();
     await requestPermission();
     await refreshDevicePowerState();
-    final copy = await _nextLocalOfflineCopy(morning: false);
+    final copy = _aiDailySlots.isNotEmpty
+        ? _aiDailySlots.first
+        : (_aiDailyCopy ?? await _nextLocalOfflineCopy(morning: false));
     final when = tz.TZDateTime.now(tz.local).add(Duration(seconds: delaySeconds));
     final body = '${copy.$2} (Background alarm verified!)';
     final mode = await _zonedScheduleReliable(

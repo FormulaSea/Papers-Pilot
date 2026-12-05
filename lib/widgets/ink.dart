@@ -471,9 +471,9 @@ String _newId() =>
 double _numD(dynamic v, [double d = 0]) => v is num ? v.toDouble() : (double.tryParse('$v') ?? d);
 
 TextStyle _inkTextStyle(Map<String, dynamic> o, Color color, double opacity, double fontSize) {
-  final fontKey = '${o['font'] ?? 'sans'}'.toLowerCase();
-  final bold = o['bold'] == true;
-  final italic = o['italic'] == true || fontKey == 'hand';
+  final fontKey = '${o['font'] ?? o['fontFamily'] ?? 'sans'}'.toLowerCase();
+  final bold = o['bold'] == true || '${o['fontWeight'] ?? ''}'.toLowerCase() == 'bold';
+  final italic = o['italic'] == true || '${o['fontStyle'] ?? ''}'.toLowerCase() == 'italic' || fontKey == 'hand';
   final family = switch (fontKey) {
     'serif' => 'Newsreader',
     'hand' => 'Newsreader',
@@ -585,8 +585,11 @@ Future<void> editInkTextObject(BuildContext context, InkDoc doc, Map<String, dyn
       doc.checkpoint();
       obj['text'] = nextText;
       obj['font'] = font;
+      obj['fontFamily'] = font;
       obj['bold'] = bold;
+      obj['fontWeight'] = bold ? 'bold' : 'normal';
       obj['italic'] = italic;
+      obj['fontStyle'] = italic ? 'italic' : 'normal';
       doc.changed();
     }
   }
@@ -763,8 +766,11 @@ class _InkLayerState extends State<InkLayer> {
       'text': text,
       'fontSize': 16,
       'font': font,
+      'fontFamily': font,
       'bold': bold,
+      'fontWeight': bold ? 'bold' : 'normal',
       'italic': italic,
+      'fontStyle': italic ? 'italic' : 'normal',
       'opacity': 1.0,
     };
     if (widget.surface != null) obj['surface'] = widget.surface;
@@ -910,6 +916,10 @@ class _InkLayerState extends State<InkLayer> {
     _snapTimer?.cancel();
     if (_pointer == null) return;
     final started = _strokeStartedAt;
+    final hadDrag = _dragMode != null && _dragTarget != null;
+    if (_dragTarget != null) {
+      _dragTarget!.remove('_baseFs');
+    }
     _pointer = null;
     _active = null;
     _dragMode = null;
@@ -920,6 +930,9 @@ class _InkLayerState extends State<InkLayer> {
     // Retroactively undo any stroke started within the last 280ms so two-finger scroll/zoom leaves 0 stray ink.
     if (started != null && DateTime.now().difference(started).inMilliseconds < 280) {
       widget.doc.revertLastCheckpoint();
+    } else if (hadDrag) {
+      // Preserve intentional resize/move edits that already progressed >280ms before a second finger touched.
+      widget.doc.changed();
     }
     _strokeStartedAt = null;
   }
@@ -1627,20 +1640,27 @@ class InkToolbar extends StatelessWidget {
                       miniAction('Edit', () => editInkTextObject(context, doc!, selected)),
                       miniAction('B', () {
                         doc!.checkpoint();
-                        selected['bold'] = selected['bold'] != true;
+                        final nextBold = !(selected['bold'] == true || selected['fontWeight'] == 'bold');
+                        selected['bold'] = nextBold;
+                        selected['fontWeight'] = nextBold ? 'bold' : 'normal';
                         doc!.changed();
-                      }, active: selected['bold'] == true, weight: FontWeight.w800),
+                      }, active: selected['bold'] == true || selected['fontWeight'] == 'bold', weight: FontWeight.w800),
                       miniAction('I', () {
                         doc!.checkpoint();
-                        selected['italic'] = selected['italic'] != true;
+                        final nextItalic = !(selected['italic'] == true || selected['fontStyle'] == 'italic');
+                        selected['italic'] = nextItalic;
+                        selected['fontStyle'] = nextItalic ? 'italic' : 'normal';
                         doc!.changed();
-                      }, active: selected['italic'] == true, style: FontStyle.italic),
+                      }, active: selected['italic'] == true || selected['fontStyle'] == 'italic', style: FontStyle.italic),
                       miniAction(
-                        kInkTextFonts.firstWhere((e) => e.$1 == '${selected['font'] ?? 'sans'}', orElse: () => kInkTextFonts.first).$2,
+                        kInkTextFonts.firstWhere((e) => e.$1 == '${selected['font'] ?? selected['fontFamily'] ?? 'sans'}', orElse: () => kInkTextFonts.first).$2,
                         () {
                           doc!.checkpoint();
-                          final curIdx = kInkTextFonts.indexWhere((e) => e.$1 == '${selected['font'] ?? 'sans'}');
-                          selected['font'] = kInkTextFonts[(curIdx + 1) % kInkTextFonts.length].$1;
+                          final curKey = '${selected['font'] ?? selected['fontFamily'] ?? 'sans'}';
+                          final curIdx = kInkTextFonts.indexWhere((e) => e.$1 == curKey);
+                          final nextKey = kInkTextFonts[(curIdx + 1) % kInkTextFonts.length].$1;
+                          selected['font'] = nextKey;
+                          selected['fontFamily'] = nextKey;
                           doc!.changed();
                         },
                       ),

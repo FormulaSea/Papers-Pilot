@@ -102,6 +102,48 @@ class _HtmlNoteViewState extends State<HtmlNoteView> {
         }
         out.add(const SizedBox(height: 6));
         return;
+      case 'aside':
+        out.add(Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: c.surface2,
+            borderRadius: BorderRadius.circular(8),
+            border: Border(left: BorderSide(color: c.accent, width: 3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final ch in n.nodes) ...(() {
+                final sub = <Widget>[];
+                _block(context, ch, sub, depth + 1);
+                return sub;
+              })(),
+            ],
+          ),
+        ));
+        return;
+      case 'figure':
+        for (final ch in n.nodes) {
+          _block(context, ch, out, depth);
+        }
+        return;
+      case 'img':
+        final src = (n.attributes['src'] ?? '').trim();
+        if (src.isNotEmpty) {
+          out.add(Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Image.network(
+                src,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
+          ));
+        }
+        return;
       case 'blockquote':
         out.add(Container(
           margin: const EdgeInsets.only(bottom: 12),

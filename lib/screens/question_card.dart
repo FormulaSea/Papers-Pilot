@@ -385,15 +385,26 @@ class _QuestionCardState extends State<QuestionCard> {
     try {
       final r = asMap(await s.api.get('/api/bank/question/${q.id}/scratchpad'));
       if (_disposed) return;
-      doc.replaceFromCloud(
-        asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
-        asStr(r['updated_at']),
-      );
+      final cloudObjs = asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
+      final cloudUpd = asStr(r['updated_at']);
+      if (doc.dirty || doc.version > 0) {
+        // User already started drawing while GET was in flight: preserve local edits & union cloud-only IDs!
+        final localIds = doc.objects.map((o) => asStr(o['id'])).toSet();
+        for (final co in cloudObjs) {
+          final id = asStr(co['id']);
+          if (id.isNotEmpty && !localIds.contains(id) && !doc.deletedIds.contains(id)) {
+            doc.objects.add(co);
+          }
+        }
+        if (doc.baseUpdatedAt.isEmpty) doc.baseUpdatedAt = cloudUpd;
+      } else {
+        doc.replaceFromCloud(cloudObjs, cloudUpd);
+      }
       unawaited(s.store.writeJson(cacheKey, r));
       if (mounted) setState(() {});
     } catch (_) {
       final cached = await s.store.readJson(cacheKey);
-      if (cached is Map && !_disposed) {
+      if (cached is Map && !_disposed && !doc.dirty && doc.version == 0) {
         final cm = asMap(cached);
         doc.replaceFromCloud(
           asList(cm['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
@@ -443,17 +454,39 @@ class _QuestionCardState extends State<QuestionCard> {
   Future<void> _saveSp({bool forceOverwrite = false}) async {
     final doc = _sp;
     if (doc == null || _disposed) return;
+    final sentVersion = doc.version;
+    final sentDeletedIds = Set<String>.from(doc.deletedIds);
     final body = doc.payload()
-      ..['clear_all'] = doc.objects.isEmpty
-      ..['force_overwrite'] = forceOverwrite;
+      ..['clear_all'] = doc.objects.isEmpty;
+    if (forceOverwrite) {
+      body['force_resolution'] = 'local';
+      body['force_overwrite'] = true;
+    }
     try {
       final r = asMap(await s.api.put('/api/bank/question/${q.id}/scratchpad', body));
       if (_disposed) return;
-      doc.baseUpdatedAt = asStr(r['updated_at'], doc.baseUpdatedAt);
-      doc.deletedIds.clear();
-      doc.dirty = false;
-      unawaited(s.store.writeJson('sp:${q.id}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
-      if (mounted) setState(() => _spLabel = 'Saved');
+      final serverUpd = asStr(r['updated_at'], doc.baseUpdatedAt);
+      doc.baseUpdatedAt = serverUpd;
+      if (doc.version == sentVersion) {
+        if (asBool(r['merged']) && r['objects'] is List) {
+          doc.replaceFromCloud(
+            asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
+            serverUpd,
+          );
+        } else {
+          doc.deletedIds.clear();
+          doc.dirty = false;
+        }
+        unawaited(s.store.writeJson('sp:${q.id}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
+        if (mounted) setState(() => _spLabel = asBool(r['merged']) ? 'Merged & saved' : 'Saved');
+      } else {
+        // Newer local edit arrived while PUT was in flight: keep dirty and flush next!
+        doc.deletedIds.removeAll(sentDeletedIds);
+        doc.dirty = true;
+        unawaited(s.store.writeJson('sp:${q.id}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
+        _spTimer?.cancel();
+        _spTimer = Timer(const Duration(milliseconds: 500), _saveSp);
+      }
     } on ApiException catch (e) {
       if (_disposed) return;
       if (e.status == 409 && e.body != null && asBool(e.body!['conflict'])) {
