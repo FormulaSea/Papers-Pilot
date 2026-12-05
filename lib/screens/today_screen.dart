@@ -41,11 +41,11 @@ class TodayScreen extends StatefulWidget {
   }
 
   static String moodLabelForHour(int hour, bool offline) {
-    if (offline) return 'Offline Vault';
-    if (hour < 5) return 'Night Owl Flight · Cloud';
-    if (hour < 12) return 'Morning Flight · Cloud';
-    if (hour < 18) return 'Afternoon Focus · Cloud';
-    return 'Evening Study · Cloud';
+    if (offline) return 'Offline';
+    if (hour < 5) return 'Late night · Online';
+    if (hour < 12) return 'Morning · Online';
+    if (hour < 18) return 'Afternoon · Online';
+    return 'Evening · Online';
   }
 
   @override
@@ -302,7 +302,7 @@ class _TodayScreenState extends State<TodayScreen> {
               const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Offline Mode · Deterministic report active. Reconnect to PaperPilot Cloud for 24/7 sync, AI artifacts & coach alerts.',
+                  'Offline mode — using local stats. Connect to sync.',
                   style: PPType.body(context, size: 12, color: c.ink2, height: 1.35),
                 ),
               ),
@@ -469,7 +469,7 @@ class _TodayScreenState extends State<TodayScreen> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Plan your day', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
-              Text(asBool(plan!['enabled']) ? 'Set your exam dates to get today\'s stops.' : 'Turn on a study plan to see today\'s flight path.',
+              Text(asBool(plan!['enabled']) ? 'Set your exam dates to get today\'s topics.' : 'Turn on a study plan to see today\'s topics.',
                   style: PPType.body(context, size: 13, color: c.muted, height: 1.35)),
             ]),
           ),
@@ -485,7 +485,7 @@ class _TodayScreenState extends State<TodayScreen> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: MonoLabel('Today\'s flight · $done of ${blocks.length}')),
+          Expanded(child: MonoLabel('Today\'s plan · $done of ${blocks.length}')),
           if (countdown != null) MonoLabel(countdown),
         ]),
         const SizedBox(height: 6),

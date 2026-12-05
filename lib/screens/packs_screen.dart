@@ -487,7 +487,7 @@ class _PacksScreenState extends State<PacksScreen> {
         padding: const EdgeInsets.all(18),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [
-            Expanded(child: Text('Smart Auto-Fill', style: PPType.display(context, size: 18, weight: FontWeight.w600))),
+            Expanded(child: Text('Auto-Fill', style: PPType.display(context, size: 18, weight: FontWeight.w600))),
             if (previewTotal != null)
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
@@ -499,7 +499,7 @@ class _PacksScreenState extends State<PacksScreen> {
               ),
           ]),
           const SizedBox(height: 4),
-          Text('Picks questions matching your syllabus focus.', style: PPType.body(context, size: 14, color: c.muted)),
+          Text('Pick questions by subject, topic, or status.', style: PPType.body(context, size: 14, color: c.muted)),
           _label(context, 'Subject'),
           Wrap(spacing: 8, runSpacing: 8, children: [
             PPChip('My subjects', selected: subject.isEmpty, onTap: () {
@@ -629,7 +629,7 @@ class _PacksScreenState extends State<PacksScreen> {
       if (ready.isEmpty)
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
-          child: Text('No PDFs built yet. Packs build instantly right on your device.', style: PPType.body(context, size: 14, color: c.muted)),
+          child: Text('No PDFs yet.', style: PPType.body(context, size: 14, color: c.muted)),
         ),
       for (final pdf in ready) _pdfRow(context, c, pdf),
       if (saved.isNotEmpty) ...[
@@ -935,7 +935,7 @@ class _PacksScreenState extends State<PacksScreen> {
       PPButton('Save pack for later', expand: true, height: 40, onPressed: s.packItems.isEmpty ? null : _savePack),
       const SizedBox(height: 10),
       Text(
-        'PDFs assemble right on your device in seconds — zero server queue wait and saved offline under Your PDFs.',
+        'PDFs build on your device and save to Your PDFs.',
         style: PPType.body(context, size: 13, color: c.muted),
       ),
     ];

@@ -850,7 +850,7 @@ class NotificationService extends ChangeNotifier {
         await _showImmediate(
           id: _idCloudCoachBase,
           channelId: _kChannelCoach,
-          channelName: 'PaperPilot AI Coach',
+          channelName: 'Study Coach',
           title: title,
           body: body,
         );
@@ -889,7 +889,7 @@ class NotificationService extends ChangeNotifier {
           await _showImmediate(
             id: 4901,
             channelId: _kChannelCoach,
-            channelName: 'PaperPilot AI Coach',
+            channelName: 'Study Coach',
             title: title,
             body: body,
           );
@@ -902,7 +902,7 @@ class NotificationService extends ChangeNotifier {
         await _showImmediate(
           id: 4901,
           channelId: _kChannelCoach,
-          channelName: 'PaperPilot AI Coach',
+          channelName: 'Study Coach',
           title: asStr(mb['title']),
           body: asStr(mb['body']),
         );
@@ -933,7 +933,7 @@ class NotificationService extends ChangeNotifier {
         ? _aiDailySlots.first
         : (_aiDailyCopy ?? await _nextLocalOfflineCopy(morning: false));
     final when = tz.TZDateTime.now(tz.local).add(Duration(seconds: delaySeconds));
-    final body = '${copy.$2} (Background alarm verified!)';
+    final body = '${copy.$2} (Test alert)';
     final mode = await _zonedScheduleReliable(
       id: 4902,
       title: copy.$1,

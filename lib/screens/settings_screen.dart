@@ -206,10 +206,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
           padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Zero-Knowledge Vault & Recovery Kit', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+              Text('Recovery key', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
               const SizedBox(height: 6),
               Text(
-                'Encrypts personal containers with AES-256-GCM using a key only you hold — even the server root owner cannot read your vault or reset your password without your 256-bit Recovery Kit.',
+                'Encrypts your notes so only you can read them or reset your password with your recovery key.',
                 style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
               ),
               const SizedBox(height: 14),
@@ -222,27 +222,27 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     border: Border.all(color: c.ok.withValues(alpha: 0.4)),
                   ),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('SAVE THIS RECOVERY KIT OFFLINE (SHOWN ONCE)', style: PPType.mono(ctx, size: 10.5, color: c.ok)),
+                    Text('SAVE THIS KEY OFFLINE (SHOWN ONCE)', style: PPType.mono(ctx, size: 10.5, color: c.ok)),
                     const SizedBox(height: 8),
                     SelectableText(generatedKey!, style: PPType.mono(ctx, size: 13, color: c.ink)),
                   ]),
                 ),
                 const SizedBox(height: 12),
                 PPButton(
-                  'Copy Recovery Kit',
+                  'Copy key',
                   kind: BtnKind.primary,
                   expand: true,
                   height: 40,
                   onPressed: () async {
                     await Clipboard.setData(ClipboardData(text: generatedKey!));
-                    if (ctx.mounted) toast(ctx, 'Recovery Kit copied — store it somewhere safe offline!');
+                    if (ctx.mounted) toast(ctx, 'Key copied — save it somewhere safe.');
                   },
                 ),
               ] else ...[
                 TextField(
                   controller: pwCtl,
                   obscureText: true,
-                  decoration: ppInput(ctx, label: 'Confirm current password'),
+                  decoration: ppInput(ctx, label: 'Current password'),
                 ),
                 if (err != null) ...[
                   const SizedBox(height: 8),
@@ -250,7 +250,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
                 const SizedBox(height: 14),
                 PPButton(
-                  'Activate E2EE Vault & Generate Recovery Kit',
+                  'Create recovery key',
                   kind: BtnKind.primary,
                   expand: true,
                   height: 40,
@@ -296,7 +296,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         backgroundColor: PPColors.of(ctx).bg,
         surfaceTintColor: Colors.transparent,
         title: const Text('Log out?'),
-        content: const Text('Your synced progress stays on the server. Cached notes, pack items, and offline PDFs on this device will be cleared for privacy.'),
+        content: const Text('Synced progress stays in the cloud. Local downloads on this device will be cleared.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
@@ -383,15 +383,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             : (vm.hasData ? '${vm.questionCount} Qs · ${vm.noteCount} notes' : 'Cloud only');
                         final notifVal = !np.enabled
                             ? 'Muted'
-                            : (np.aiCoachArtifacts ? 'AI Coach · ${np.formattedTime}' : 'On · ${np.formattedTime}');
-                        return SettingsGroup(title: 'Cloud, Offline & Alerts', rows: [
+                            : (np.aiCoachArtifacts ? 'Smart · ${np.formattedTime}' : 'On · ${np.formattedTime}');
+                        return SettingsGroup(title: 'Sync & Alerts', rows: [
                           SettingsRow(
-                            'Cloud & Offline Vault',
+                            'Offline downloads',
                             value: vaultVal,
                             onTap: () => openOfflineVaultSettings(context),
                           ),
                           SettingsRow(
-                            'Notifications & AI Coach',
+                            'Notifications',
                             value: notifVal,
                             onTap: () => openNotificationsSettings(context),
                           ),
@@ -414,8 +414,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           },
                         ),
                       SettingsRow(
-                        'Zero-Knowledge Vault & Recovery Kit',
-                        value: ZkVaultSession.instance.isUnlocked ? 'E2EE Active' : 'Set up',
+                        'Recovery key',
+                        value: ZkVaultSession.instance.isUnlocked ? 'Active' : 'Set up',
                         onTap: () => _openZkVaultSheet(s),
                       ),
                       SettingsRow('Change password', onTap: () => _changePassword(s)),

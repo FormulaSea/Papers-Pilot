@@ -234,7 +234,7 @@ void main() {
 
       await tester.pumpWidget(_wrap(const NotificationsSettingsPage()));
       await tester.pump(const Duration(milliseconds: 60));
-      expect(find.text('Notifications & Coach'), findsOneWidget);
+      expect(find.text('Notifications'), findsOneWidget);
       expect(find.text('Enable notifications'), findsOneWidget);
       expect(find.text('Send live notification'), findsOneWidget);
       expect(find.text('Test background alert (15s)'), findsOneWidget);
@@ -247,8 +247,8 @@ void main() {
       expect(TodayScreen.greetingForHour(5, 'Mustafa'), 'Good morning, Mustafa');
       expect(TodayScreen.greetingForHour(13, 'Mustafa'), 'Good afternoon, Mustafa');
       expect(TodayScreen.greetingForHour(21, 'Mustafa'), 'Good evening, Mustafa');
-      expect(TodayScreen.moodLabelForHour(0, false), 'Night Owl Flight · Cloud');
-      expect(TodayScreen.moodLabelForHour(0, true), 'Offline Vault');
+      expect(TodayScreen.moodLabelForHour(0, false), 'Late night · Online');
+      expect(TodayScreen.moodLabelForHour(0, true), 'Offline');
     });
 
     testWidgets('Already answered QuestionCard allows Try again & re-answering cleanly', (tester) async {

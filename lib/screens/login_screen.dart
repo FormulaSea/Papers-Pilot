@@ -84,10 +84,10 @@ class _LoginScreenState extends State<LoginScreen> {
           padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
           child: SingleChildScrollView(
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Zero-Knowledge Password Reset', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+              Text('Reset password', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
               const SizedBox(height: 6),
               Text(
-                'No email, phone, or administrator override needed. Enter your 256-bit Recovery Kit to cryptographically prove ownership and preserve your encrypted notes.',
+                'Enter your recovery key to set a new password and keep your saved notes.',
                 style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
               ),
               const SizedBox(height: 14),
@@ -96,13 +96,13 @@ class _LoginScreenState extends State<LoginScreen> {
               TextField(
                 controller: rkCtl,
                 maxLines: 2,
-                decoration: ppInput(ctx, label: '256-bit Recovery Kit', hint: 'XXXX-XXXX-XXXX-…'),
+                decoration: ppInput(ctx, label: 'Recovery key', hint: 'XXXX-XXXX-XXXX-…'),
               ),
               const SizedBox(height: 10),
               TextField(
                 controller: pwCtl,
                 obscureText: true,
-                decoration: ppInput(ctx, label: 'New password', hint: '15+ characters recommended'),
+                decoration: ppInput(ctx, label: 'New password', hint: '8+ characters'),
               ),
               if (err != null) ...[
                 const SizedBox(height: 10),
@@ -110,7 +110,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ],
               const SizedBox(height: 16),
               PPButton(
-                'Verify Kit & Reset Password',
+                'Reset password',
                 kind: BtnKind.primary,
                 expand: true,
                 height: 40,
@@ -131,7 +131,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     if (mounted) {
                       _user.text = uCtl.text.trim();
                       _pass.text = pwCtl.text;
-                      toast(context, 'Password reset verified! All old sessions revoked — tap Sign in.');
+                      toast(context, 'Password updated. Tap Sign in.');
                     }
                   } on ApiException catch (e) {
                     setSt(() => err = e.message);
@@ -224,7 +224,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   if (!reg) ...[
                     const SizedBox(height: 4),
                     PPButton(
-                      'Forgot password? Reset with Recovery Kit',
+                      'Forgot password?',
                       kind: BtnKind.ghost,
                       expand: true,
                       height: 36,

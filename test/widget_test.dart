@@ -299,7 +299,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Cloud & Offline Vault'), findsOneWidget);
+    expect(find.text('Cloud & Offline'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     await tester.pumpWidget(
@@ -312,7 +312,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Notifications & Coach'), findsOneWidget);
+    expect(find.text('Notifications'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // 4) QuestionCard MCQ renders 2x2 grid cleanly on 800x1280 portrait tablet

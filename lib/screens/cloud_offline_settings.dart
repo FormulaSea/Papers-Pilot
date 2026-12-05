@@ -68,7 +68,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                       IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
                       Expanded(
                         child: Text(
-                          'Cloud & Offline Vault',
+                          'Cloud & Offline',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: PPType.display(context, size: 20, weight: FontWeight.w600),
@@ -100,7 +100,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              online ? 'PaperPilot Cloud · Active' : 'Offline Mode · Reconnect for Cloud',
+                              online ? 'Online · Synced' : 'Offline',
                               style: PPType.body(context, size: 15, weight: FontWeight.w700, color: c.ink),
                             ),
                           ),
@@ -112,15 +112,15 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                         ]),
                         const SizedBox(height: 8),
                         Text(
-                          'Staying connected to PaperPilot Cloud is always safer and smarter: your attempts, ink notes, and streaks back up 24/7 across web & mobile, plus Cloud unlocks AI study planning, custom practice artifacts, deeper analytics, and live coaching alerts.',
+                          'Stay online to back up your notes and progress across devices, and get personalized study plans and reminders.',
                           style: PPType.body(context, size: 13, color: c.ink2, height: 1.4),
                         ),
                         const SizedBox(height: 12),
                         Wrap(spacing: 8, runSpacing: 6, children: [
-                          _badge(context, c, Icons.sync_rounded, '24/7 Web Sync'),
-                          _badge(context, c, Icons.auto_awesome_rounded, 'AI Artifacts'),
-                          _badge(context, c, Icons.notifications_active_rounded, 'Coach Alerts'),
-                          _badge(context, c, Icons.shield_outlined, 'Zero Data Loss'),
+                          _badge(context, c, Icons.sync_rounded, 'Cross-device sync'),
+                          _badge(context, c, Icons.auto_awesome_rounded, 'Study plans'),
+                          _badge(context, c, Icons.notifications_active_rounded, 'Reminders'),
+                          _badge(context, c, Icons.shield_outlined, 'Auto backup'),
                         ]),
                         if (s.outboxCount > 0) ...[
                           const SizedBox(height: 12),
@@ -150,7 +150,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                     const SizedBox(height: 22),
 
                     // 2. Full Offline Study Vault Section
-                    const MonoLabel('Full Offline Study Vault'),
+                    const MonoLabel('Offline Downloads'),
                     const SizedBox(height: 8),
                     Container(
                       padding: const EdgeInsets.all(16),
@@ -164,14 +164,14 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                               Text(
-                                meta.hasData ? 'Offline Vault Ready' : 'Not downloaded yet',
+                                meta.hasData ? 'Downloaded' : 'Not downloaded yet',
                                 style: PPType.body(context, size: 16, weight: FontWeight.w600),
                               ),
                               const SizedBox(height: 2),
                               Text(
                                 meta.downloadedAt != null
                                     ? 'Last updated ${dmy(meta.downloadedAt!.toIso8601String())} · ${_fmtBytes(vault.storageBytes)} on device'
-                                    : 'Download once to solve past papers, read/annotate notes & get deterministic reports with zero internet.',
+                                    : 'Download papers and notes to study offline.',
                                 style: PPType.body(context, size: 12.5, color: c.muted, height: 1.35),
                               ),
                             ]),
@@ -197,7 +197,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                           const SizedBox(width: 6),
                           Expanded(
                             child: Text(
-                              'Atomic crash-safe writes · 100% untouched lossless originals',
+                              'Full-quality originals saved safely on device',
                               style: PPType.body(context, size: 11.5, color: c.muted),
                             ),
                           ),
@@ -207,7 +207,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                           const SizedBox(height: 14),
                           Divider(height: 1, color: c.line),
                           const SizedBox(height: 12),
-                          const MonoLabel('Pin Individual Subjects (Lossless + PDFs)'),
+                          const MonoLabel('Download by Subject'),
                           const SizedBox(height: 8),
                           Wrap(
                             spacing: 8,
@@ -270,7 +270,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                           context,
                           c,
                           'Download exam diagrams & markschemes',
-                          '100% original lossless scans for crisp viewing & offline PDF builds',
+                          'High-res question and markscheme images',
                           _includeImages,
                           vault.running ? null : (v) => setState(() => _includeImages = v),
                         ),
@@ -278,7 +278,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                           context,
                           c,
                           'Download full revision note PDFs',
-                          'Original PDFs for GoodNotes page-anchored ink (HTML notes always included)',
+                          'Full note PDFs for annotation (text notes always included)',
                           _includeNotePdfs,
                           vault.running ? null : (v) => setState(() => _includeNotePdfs = v),
                         ),
@@ -319,7 +319,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                         const SizedBox(height: 14),
                         if (!vault.running) ...[
                           PPButton(
-                            'Fast Core Sync (~15–25 MB · HTML + Priority Scans)',
+                            'Quick download (~15–25 MB)',
                             kind: BtnKind.primary,
                             expand: true,
                             onPressed: () async {
@@ -336,7 +336,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                             child: PPButton(
                               vault.running
                                   ? 'Cancel download'
-                                  : (meta.complete ? 'Update full Wi-Fi vault' : 'Download full Wi-Fi vault'),
+                                  : (meta.complete ? 'Update full download' : 'Download everything (Wi-Fi)'),
                               kind: vault.running ? BtnKind.ghost : BtnKind.outline,
                               onPressed: () async {
                                 if (vault.running) {
@@ -396,7 +396,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(
-                            'Offline Deterministic Report: Without internet, PaperPilot uses a deterministic statistical algorithm (no AI) to compute topic mastery, mistake priority, streaks, and Flight Path stops locally. Reconnect to Cloud anytime for AI study artifacts & multi-device backup.',
+                            'Offline stats: Mastery, streaks, and today\'s topics still update on your device without internet. Connect anytime to sync.',
                             style: PPType.body(context, size: 12.5, color: c.ink2, height: 1.4),
                           ),
                         ),
@@ -525,7 +525,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                       IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
                       Expanded(
                         child: Text(
-                          'Notifications & Coach',
+                          'Notifications',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: PPType.display(context, size: 20, weight: FontWeight.w600),
@@ -560,8 +560,8 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                             Text(
                               p.enabled
                                   ? (ns.scheduledCount > 0
-                                      ? '${ns.scheduledCount} autonomous alerts scheduled · AI online'
-                                      : 'AI-written online · personal reminders offline')
+                                      ? '${ns.scheduledCount} reminders scheduled'
+                                      : 'Smart reminders online · basic offline')
                                   : 'All notifications muted',
                               style: PPType.body(context, size: 12.5, color: c.muted),
                             ),
@@ -656,7 +656,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                       child: IgnorePointer(
                         ignoring: !p.enabled,
                         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                          const MonoLabel('Cloud AI Coach (Internet Only)'),
+                          const MonoLabel('Smart Reminders (Online)'),
                           const SizedBox(height: 8),
                           Container(
                             padding: const EdgeInsets.all(14),
@@ -670,7 +670,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                                 Expanded(
                                   child: Row(children: [
                                     Flexible(
-                                      child: Text('AI-Written Coach & Artifacts', style: PPType.body(context, size: 14.5, weight: FontWeight.w600)),
+                                      child: Text('Personalized reminders', style: PPType.body(context, size: 14.5, weight: FontWeight.w600)),
                                     ),
                                     const SizedBox(width: 6),
                                     Container(
@@ -687,7 +687,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                               ]),
                               const SizedBox(height: 4),
                               Text(
-                                'When connected to PaperPilot Cloud, AI writes fresh, personalized study notes and practice artifact nudges from your live progress — never repetitive canned messages. Offline falls back to personal study reminders.',
+                                'Uses your recent mistakes and due cards to write tailored reminders when online.',
                                 style: PPType.body(context, size: 12.5, color: c.muted, height: 1.4),
                               ),
                             ]),
@@ -739,7 +739,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                                 Expanded(
                                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                     Text('Flashcards due for review', style: PPType.body(context, size: 14, weight: FontWeight.w500)),
-                                    Text('Nudge when spaced-repetition concept cards are ready', style: PPType.body(context, size: 12, color: c.muted)),
+                                    Text('Remind when flashcards are due', style: PPType.body(context, size: 12, color: c.muted)),
                                   ]),
                                 ),
                                 Switch(
