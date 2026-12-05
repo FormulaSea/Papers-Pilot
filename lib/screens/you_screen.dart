@@ -2,12 +2,17 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/local_analytics.dart';
+import '../core/notification_service.dart';
+import '../core/offline_pack_sync.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import 'cloud_offline_settings.dart';
 import 'settings_screen.dart';
 
 /// You: profile, streak, headline numbers, exam countdown, topics to work on and activity.
@@ -29,10 +34,23 @@ class _YouScreenState extends State<YouScreen> {
   Future<void> _load() async {
     final s = context.read<AppState>();
     final api = s.api;
+    if (data == null) {
+      final ca = await s.store.readJson('analytics_my');
+      final ch = await s.store.readJson('home');
+      final cp = await s.store.readJson('study_plan');
+      if (mounted && (ca is Map || ch is Map || cp is Map)) {
+        setState(() {
+          if (ca is Map) data = asMap(ca);
+          if (ch is Map) home = asMap(ch);
+          if (cp is Map) plan = asMap(cp);
+        });
+      }
+    }
     try {
       final q = <String, String>{};
       if ((s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
       final d = asMap(await api.get('/api/analytics', query: q));
+      s.store.writeJson('analytics_my', d);
       if (mounted) {
         setState(() {
           data = d;
@@ -40,15 +58,35 @@ class _YouScreenState extends State<YouScreen> {
         });
       }
     } on ApiException catch (e) {
-      if (mounted) setState(() => error = e.message);
+      if (e.offline) {
+        final vq = await s.store.readVaultQuestions();
+        final la = await s.store.readLocalAttempts();
+        if (vq.isNotEmpty) {
+          final offAn = LocalAnalytics.buildOfflineAnalytics(vq, cachedAnalytics: data);
+          final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: s.user, cachedHome: home);
+          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
+          if (mounted) {
+            setState(() {
+              data = offAn;
+              home = offHome;
+              plan = offPlan;
+              error = null;
+            });
+          }
+          return;
+        }
+      }
+      if (mounted && data == null) setState(() => error = e.message);
     }
     try {
       final tz = DateTime.now().timeZoneOffset.inMinutes;
       final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
+      s.store.writeJson('home', h);
       if (mounted) setState(() => home = h);
     } catch (_) {}
     try {
       final p = asMap(await api.get('/api/study-plan'));
+      s.store.writeJson('study_plan', p);
       if (mounted) setState(() => plan = p);
     } catch (_) {}
   }
@@ -87,6 +125,7 @@ class _YouScreenState extends State<YouScreen> {
     final mastery = asDoubleOrNull(f['overall_mastery_pct']) ?? asDoubleOrNull(k['mastery_pct']);
     final recs = asList(d['recommendations']).map(asMap).toList();
     final topics = asList(d['analytics']).isNotEmpty ? asList(d['analytics']).map(asMap).toList() : asList(d['topics']).map(asMap).toList();
+    final sessions = asList(d['sessions']).map(asMap).toList();
     final streak = asMap(home?['streak']);
 
     Widget stat(String label, String value, {Color? color}) => Expanded(
@@ -108,16 +147,161 @@ class _YouScreenState extends State<YouScreen> {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(u?.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
-            Text('@${u?.username ?? ''} · ${_syncText(s.sync)}', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
+            Text(
+              '@${u?.username ?? ''} · ${_syncText(s.sync)}${s.outboxCount > 0 ? ' (${s.outboxCount} queued)' : ''}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PPType.body(context, size: 13, color: c.muted, height: 1.3),
+            ),
           ]),
         ),
-        PPIconButton('settings', tooltip: 'Settings', size: 46, onPressed: () => openSettings(context)),
+        PPIconButton('settings', tooltip: 'Settings', size: 40, onPressed: () => openSettings(context)),
       ]),
-      const SizedBox(height: 22),
+      const SizedBox(height: 14),
+      ListenableBuilder(
+        listenable: Listenable.merge([OfflineVaultSync.instance, NotificationService.instance]),
+        builder: (context, _) {
+          final vm = OfflineVaultSync.instance.meta;
+          final np = NotificationService.instance.prefs;
+          return Row(children: [
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => openOfflineVaultSettings(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: c.paper,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Row(children: [
+                    Icon(s.sync == SyncState.offline ? Icons.cloud_off_rounded : Icons.cloud_done_rounded, size: 17, color: c.accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('Cloud & Offline', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text(
+                          vm.hasData ? '${vm.questionCount} Qs offline' : 'Download vault',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PPType.body(context, size: 11, color: c.muted),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: InkWell(
+                borderRadius: BorderRadius.circular(12),
+                onTap: () => openNotificationsSettings(context),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: c.paper,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.line),
+                  ),
+                  child: Row(children: [
+                    Icon(np.enabled ? Icons.notifications_active_rounded : Icons.notifications_off_outlined, size: 17, color: np.enabled ? c.accent : c.muted),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('AI Coach Alerts', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text(
+                          np.enabled ? (np.aiCoachArtifacts ? 'AI Coach · ${np.formattedTime}' : 'On · ${np.formattedTime}') : 'Muted',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PPType.body(context, size: 11, color: c.muted),
+                        ),
+                      ]),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ]);
+        },
+      ),
+      if (asBool(d['is_offline_deterministic'])) ...[
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            color: c.accentSoft,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: c.accent.withValues(alpha: 0.3)),
+          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              Icon(Icons.analytics_outlined, size: 16, color: c.accent),
+              const SizedBox(width: 6),
+              Text('Deterministic Offline Report (No AI)', style: PPType.body(context, size: 13, weight: FontWeight.w700)),
+            ]),
+            const SizedBox(height: 4),
+            Text(
+              asStr(asMap(d['deterministic_summary'])['headline'],
+                  'Computed locally from your Offline Vault. Reconnect to PaperPilot Cloud for 24/7 sync, AI practice artifacts, and live notifications.'),
+              style: PPType.body(context, size: 12.5, color: c.ink2, height: 1.35),
+            ),
+          ]),
+        ),
+      ],
+      const SizedBox(height: 18),
       if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 14)],
       if (data == null && error == null) const LoadingView(),
       if (error != null && data == null) MessageView(title: 'Couldn\'t load your progress', body: error, actionLabel: 'Try again', onAction: _load),
-      if (data != null) ...[
+      if (data != null && MediaQuery.sizeOf(context).width >= 960)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            flex: 10,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                stat('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
+                const SizedBox(width: 10),
+                stat('Answered', '$tried'),
+                const SizedBox(width: 10),
+                stat('To redo', '$mistakes', color: mistakes > 0 ? c.bad : null),
+              ]),
+              const SizedBox(height: 14),
+              _countdown(context, c),
+              const SizedBox(height: 22),
+              _activity(context, c),
+              if (sessions.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                const SectionHead('Recent sessions'),
+                const SizedBox(height: 8),
+                for (final se in sessions.take(5)) _sessionRow(context, c, se),
+              ],
+            ]),
+          ),
+          const SizedBox(width: 24),
+          Expanded(
+            flex: 10,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SectionHead('Work on next',
+                  action: recs.length > 3 ? (showAll ? 'Show fewer' : 'All topics') : null, onAction: () => setState(() => showAll = !showAll)),
+              const SizedBox(height: 10),
+              if (recs.isEmpty)
+                Text(tried > 0 ? 'Nothing flagged — nice.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
+              for (final r in (showAll ? recs : recs.take(3))) ...[_topicCard(context, c, nav, r), const SizedBox(height: 10)],
+              PPButton('Mistake drill · $mistakes',
+                  icon: 'refresh',
+                  expand: true,
+                  height: 40,
+                  onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
+              if (topics.isNotEmpty) ...[
+                const SizedBox(height: 22),
+                SectionHead('Topic breakdown', action: showBreakdown ? 'Hide' : 'Show', onAction: () => setState(() => showBreakdown = !showBreakdown)),
+                if (showBreakdown) _breakdown(context, c, topics),
+              ],
+            ]),
+          ),
+        ])
+      else if (data != null) ...[
         Row(children: [
           stat('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
           const SizedBox(width: 10),
@@ -137,10 +321,16 @@ class _YouScreenState extends State<YouScreen> {
         PPButton('Mistake drill · $mistakes',
             icon: 'refresh',
             expand: true,
-            height: 50,
+            height: 40,
             onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
         const SizedBox(height: 26),
         _activity(context, c),
+        if (sessions.isNotEmpty) ...[
+          const SizedBox(height: 26),
+          const SectionHead('Recent sessions'),
+          const SizedBox(height: 8),
+          for (final se in sessions.take(5)) _sessionRow(context, c, se),
+        ],
         if (topics.isNotEmpty) ...[
           const SizedBox(height: 26),
           SectionHead('Topic breakdown', action: showBreakdown ? 'Hide' : 'Show', onAction: () => setState(() => showBreakdown = !showBreakdown)),
@@ -148,12 +338,15 @@ class _YouScreenState extends State<YouScreen> {
         ],
       ],
     ];
-    final wide = MediaQuery.of(context).size.width >= 700;
-    return PageBody(
-      maxWidth: 640,
-      onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 40 : 20, wide ? 32 : 18, wide ? 40 : 20, 32),
-      children: children,
+    final screenW = MediaQuery.of(context).size.width;
+    final wide = screenW >= 700;
+    return AtmosphericBackdrop(
+      child: PageBody(
+        maxWidth: screenW >= 960 ? 960 : 680,
+        onRefresh: _load,
+        padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
+        children: children,
+      ),
     );
   }
 
@@ -321,40 +514,67 @@ class _YouScreenState extends State<YouScreen> {
       LayoutBuilder(builder: (context, cons) {
         const gap = 4.0;
         final cell = ((cons.maxWidth - gap * 11) / 12).clamp(8.0, 26.0).toDouble();
-        return Row(children: [
-          for (var w = 0; w < 12; w++) ...[
-            Column(children: [
-              for (var dd = 0; dd < 7; dd++)
-                Builder(builder: (context) {
-                  final day = start.add(Duration(days: w * 7 + dd));
-                  final key = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
-                  final future = day.isAfter(today);
-                  final n = byDate[key] ?? 0;
-                  return Tooltip(
-                    message: '${dmy(key)}: $n questions',
-                    child: Container(
-                      width: cell,
-                      height: cell,
-                      margin: EdgeInsets.only(bottom: dd == 6 ? 0 : gap),
-                      decoration: BoxDecoration(color: future ? Colors.transparent : shade(level(n)), borderRadius: BorderRadius.circular(4)),
-                    ),
-                  );
-                }),
+        final gridW = cell * 12 + gap * 11;
+        return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            for (var w = 0; w < 12; w++) ...[
+              Column(children: [
+                for (var dd = 0; dd < 7; dd++)
+                  Builder(builder: (context) {
+                    final day = start.add(Duration(days: w * 7 + dd));
+                    final key = '${day.year.toString().padLeft(4, '0')}-${day.month.toString().padLeft(2, '0')}-${day.day.toString().padLeft(2, '0')}';
+                    final future = day.isAfter(today);
+                    final n = byDate[key] ?? 0;
+                    return Tooltip(
+                      message: '${dmy(key)}: $n questions',
+                      child: Container(
+                        width: cell,
+                        height: cell,
+                        margin: EdgeInsets.only(bottom: dd == 6 ? 0 : gap),
+                        decoration: BoxDecoration(color: future ? Colors.transparent : shade(level(n)), borderRadius: BorderRadius.circular(4)),
+                      ),
+                    );
+                  }),
+              ]),
+              if (w < 11) const SizedBox(width: gap),
+            ],
+          ]),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: gridW,
+            child: Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+              Text('Less', style: PPType.body(context, size: 11, color: c.muted)),
+              const SizedBox(width: 4),
+              for (var l = 0; l < 5; l++)
+                Container(width: 11, height: 11, margin: const EdgeInsets.symmetric(horizontal: 2), decoration: BoxDecoration(color: shade(l), borderRadius: BorderRadius.circular(3))),
+              const SizedBox(width: 4),
+              Text('More', style: PPType.body(context, size: 11, color: c.muted)),
             ]),
-            if (w < 11) const SizedBox(width: gap),
-          ],
+          ),
         ]);
       }),
-      const SizedBox(height: 8),
-      Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-        Text('Less', style: PPType.body(context, size: 11, color: c.muted)),
-        const SizedBox(width: 4),
-        for (var l = 0; l < 5; l++)
-          Container(width: 11, height: 11, margin: const EdgeInsets.symmetric(horizontal: 2), decoration: BoxDecoration(color: shade(l), borderRadius: BorderRadius.circular(3))),
-        const SizedBox(width: 4),
-        Text('More', style: PPType.body(context, size: 11, color: c.muted)),
-      ]),
     ]);
+  }
+
+  Widget _sessionRow(BuildContext context, PPColors c, Map<String, dynamic> se) {
+    final durMin = (asInt(se['duration_sec']) / 60).round().clamp(1, 999);
+    final qCnt = asInt(se['question_count']);
+    final okCnt = asInt(se['correct_count']);
+    final dt = asStr(se['started_at'], asStr(se['created_at']));
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+      child: Row(children: [
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(asStr(se['title'], shortSubject(asStr(se['subject_name'], 'Practice'))),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w500, height: 1.3)),
+            Text('${dt.length >= 10 ? dmy(dt) : ''} · $durMin min', style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
+          ]),
+        ),
+        if (qCnt > 0) MonoLabel('$okCnt/$qCnt', color: c.ink),
+      ]),
+    );
   }
 
   Widget _breakdown(BuildContext context, PPColors c, List<Map<String, dynamic>> topics) {

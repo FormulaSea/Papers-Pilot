@@ -1,16 +1,25 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:open_filex/open_filex.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 
 import '../config.dart';
 import '../core/api.dart';
+import '../core/notification_service.dart';
+import '../core/offline_pack_sync.dart';
 import '../core/updater.dart';
 import '../core/models.dart';
+import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/update_ui.dart';
+import 'cloud_offline_settings.dart';
 import 'today_screen.dart';
 
 Future<void> openSettings(BuildContext context) =>
@@ -32,7 +41,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _loadPlan());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _loadPlan();
+      OfflineVaultSync.instance.refreshStats();
+    });
   }
 
   Future<void> _loadPlan() async {
@@ -95,14 +107,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           backgroundColor: c.bg,
           surfaceTintColor: Colors.transparent,
           title: Text('Change password', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
-          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            TextField(controller: cur, obscureText: true, decoration: ppInput(ctx, label: 'Current password')),
-            const SizedBox(height: 10),
-            TextField(controller: nw, obscureText: true, decoration: ppInput(ctx, label: 'New password', hint: 'At least 8 characters')),
-            const SizedBox(height: 10),
-            TextField(controller: conf, obscureText: true, decoration: ppInput(ctx, label: 'Confirm new password')),
-            if (err != null) ...[const SizedBox(height: 8), Text(err!, style: PPType.body(ctx, size: 13, color: c.bad))],
-          ]),
+          content: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextField(controller: cur, obscureText: true, decoration: ppInput(ctx, label: 'Current password')),
+              const SizedBox(height: 10),
+              TextField(controller: nw, obscureText: true, decoration: ppInput(ctx, label: 'New password', hint: 'At least 8 characters')),
+              const SizedBox(height: 10),
+              TextField(controller: conf, obscureText: true, decoration: ppInput(ctx, label: 'Confirm new password')),
+              if (err != null) ...[const SizedBox(height: 8), Text(err!, style: PPType.body(ctx, size: 13, color: c.bad))],
+            ]),
+          ),
           actions: [
             PPButton('Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx)),
             PPButton('Change', kind: BtnKind.primary, busy: busy, onPressed: () async {
@@ -138,6 +152,143 @@ class _SettingsScreenState extends State<SettingsScreen> {
     conf.dispose();
   }
 
+  Future<void> _exportBackup(AppState s) async {
+    try {
+      final bytes = await s.api.bytes('/api/account/export-data', withAuth: true);
+      final dir = await getApplicationDocumentsDirectory();
+      final stamp = DateTime.now().toIso8601String().substring(0, 10);
+      final file = File('${dir.path}/PaperPilot_Backup_$stamp.ppenc');
+      await file.writeAsBytes(bytes, flush: true);
+      if (mounted) toast(context, 'Encrypted backup saved (${(bytes.length / 1024).toStringAsFixed(1)} KB)');
+      await OpenFilex.open(file.path);
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.message);
+    } catch (e) {
+      if (mounted) toast(context, 'Backup export failed: $e');
+    }
+  }
+
+  Future<void> _resetStats(AppState s) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: PPColors.of(ctx).bg,
+        surfaceTintColor: Colors.transparent,
+        title: const Text('Reset study stats?'),
+        content: const Text('This clears your attempt history and mastery counters. Your notes, bookmarks, and saved packs remain.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Reset stats')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await s.write(() => s.api.post('/api/account/reset-stats', {'confirm': true}));
+      if (mounted) toast(context, 'Study stats reset');
+    } on ApiException catch (e) {
+      if (mounted) toast(context, e.message);
+    }
+  }
+
+  Future<void> _openZkVaultSheet(AppState s) async {
+    final pwCtl = TextEditingController();
+    String? generatedKey;
+    String? err;
+    var busy = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Recovery key', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(
+                'Encrypts your notes so only you can read them or reset your password with your recovery key.',
+                style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
+              ),
+              const SizedBox(height: 14),
+              if (generatedKey != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: c.okSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.ok.withValues(alpha: 0.4)),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('SAVE THIS KEY OFFLINE (SHOWN ONCE)', style: PPType.mono(ctx, size: 10.5, color: c.ok)),
+                    const SizedBox(height: 8),
+                    SelectableText(generatedKey!, style: PPType.mono(ctx, size: 13, color: c.ink)),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                PPButton(
+                  'Copy key',
+                  kind: BtnKind.primary,
+                  expand: true,
+                  height: 40,
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: generatedKey!));
+                    if (ctx.mounted) toast(ctx, 'Key copied — save it somewhere safe.');
+                  },
+                ),
+              ] else ...[
+                TextField(
+                  controller: pwCtl,
+                  obscureText: true,
+                  decoration: ppInput(ctx, label: 'Current password'),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(err!, style: PPType.body(ctx, size: 13, color: c.bad)),
+                ],
+                const SizedBox(height: 14),
+                PPButton(
+                  'Create recovery key',
+                  kind: BtnKind.primary,
+                  expand: true,
+                  height: 40,
+                  busy: busy,
+                  onPressed: () async {
+                    if (pwCtl.text.length < 8) {
+                      setSt(() => err = 'Enter your current password (at least 8 characters).');
+                      return;
+                    }
+                    setSt(() {
+                      busy = true;
+                      err = null;
+                    });
+                    try {
+                      final out = await ZkVaultSession.instance.enrollNewVault(
+                        api: s.api,
+                        username: s.user?.username ?? '',
+                        currentPassword: pwCtl.text,
+                      );
+                      setSt(() => generatedKey = out.recoveryKey);
+                    } on ApiException catch (e) {
+                      setSt(() => err = e.message);
+                    } catch (e) {
+                      setSt(() => err = '$e');
+                    } finally {
+                      setSt(() => busy = false);
+                    }
+                  },
+                ),
+              ],
+            ]),
+          ),
+        );
+      }),
+    );
+    pwCtl.dispose();
+  }
+
   Future<void> _logOut(AppState s) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -145,7 +296,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         backgroundColor: PPColors.of(ctx).bg,
         surfaceTintColor: Colors.transparent,
         title: const Text('Log out?'),
-        content: const Text('Your progress is saved on the server. Notes saved offline stay on this phone.'),
+        content: const Text('Synced progress stays in the cloud. Local downloads on this device will be cleared.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
@@ -185,12 +336,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Scaffold(
       body: SafeArea(
         child: Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
-            child: Row(children: [
-              IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-              Text('Settings', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
-            ]),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 600),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
+                child: Row(children: [
+                  IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+                  Text('Settings', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                ]),
+              ),
+            ),
           ),
           Expanded(
             child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 40), children: [
@@ -217,10 +373,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       SettingsRow('Exam dates', value: _firstExam(), onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
                     ]),
                     const SizedBox(height: 28),
+                    ListenableBuilder(
+                      listenable: Listenable.merge([OfflineVaultSync.instance, NotificationService.instance]),
+                      builder: (context, _) {
+                        final vm = OfflineVaultSync.instance.meta;
+                        final np = NotificationService.instance.prefs;
+                        final vaultVal = OfflineVaultSync.instance.running
+                            ? '${(OfflineVaultSync.instance.progress * 100).round()}% downloading'
+                            : (vm.hasData ? '${vm.questionCount} Qs · ${vm.noteCount} notes' : 'Cloud only');
+                        final notifVal = !np.enabled
+                            ? 'Muted'
+                            : (np.aiCoachArtifacts ? 'Smart · ${np.formattedTime}' : 'On · ${np.formattedTime}');
+                        return SettingsGroup(title: 'Sync & Alerts', rows: [
+                          SettingsRow(
+                            'Offline downloads',
+                            value: vaultVal,
+                            onTap: () => openOfflineVaultSettings(context),
+                          ),
+                          SettingsRow(
+                            'Notifications',
+                            value: notifVal,
+                            onTap: () => openNotificationsSettings(context),
+                          ),
+                        ]);
+                      },
+                    ),
+                    const SizedBox(height: 28),
                     _appGroup(context, c),
                     const SizedBox(height: 28),
                     SettingsGroup(title: 'Account', rows: [
+                      if (s.outboxCount > 0)
+                        SettingsRow(
+                          'Sync offline changes',
+                          value: '${s.outboxCount} queued',
+                          onTap: () async {
+                            final synced = await s.drainOutbox();
+                            if (context.mounted) {
+                              toast(context, synced > 0 ? 'Synced $synced changes' : 'Still offline — kept safely queued');
+                            }
+                          },
+                        ),
+                      SettingsRow(
+                        'Recovery key',
+                        value: ZkVaultSession.instance.isUnlocked ? 'Active' : 'Set up',
+                        onTap: () => _openZkVaultSheet(s),
+                      ),
                       SettingsRow('Change password', onTap: () => _changePassword(s)),
+                      SettingsRow('Export encrypted backup', value: '.ppenc', onTap: () => _exportBackup(s)),
+                      SettingsRow('Reset study stats', labelColor: c.warn, onTap: () => _resetStats(s)),
                       SettingsRow('Server', value: host, chevron: false),
                       SettingsRow('Log out', labelColor: c.bad, chevron: false, onTap: () => _logOut(s)),
                     ]),
@@ -467,6 +667,16 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
             value: mode == 'meb_ib' ? 'meb_ib' : 'ib',
             onChanged: (v) => _save({'enabled': true, 'curriculum_mode': v, 'reset_dates_to_season': v == 'ib'}),
           ),
+          if (mode == 'meb_ib') ...[
+            const SizedBox(height: 22),
+            const MonoLabel('Grade level'),
+            const SizedBox(height: 8),
+            WideSegmented<int>(
+              options: const [(9, '9th'), (10, '10th'), (11, '11th'), (12, '12th')],
+              value: asInt(p['meb_grade'], 11).clamp(9, 12),
+              onChanged: (g) => _save({'enabled': true, 'curriculum_mode': 'meb_ib', 'meb_grade': g}),
+            ),
+          ],
           if (mode != 'meb_ib' && seasons.isNotEmpty) ...[
             const SizedBox(height: 22),
             const MonoLabel('Exam session'),

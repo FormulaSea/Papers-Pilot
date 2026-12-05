@@ -2,7 +2,9 @@
 <!-- Launch screen: cream page with the PaperPilot icon in the middle. -->
 <layer-list xmlns:android="http://schemas.android.com/apk/res/android">
     <item android:drawable="@color/pp_launch_background"/>
-    <item>
-        <bitmap android:gravity="center" android:src="@mipmap/ic_launcher"/>
-    </item>
+    <item
+        android:width="92dp"
+        android:height="92dp"
+        android:gravity="center"
+        android:drawable="@mipmap/ic_launcher"/>
 </layer-list>

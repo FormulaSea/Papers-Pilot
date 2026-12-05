@@ -5,14 +5,17 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/local_analytics.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/update_ui.dart';
+import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
 import 'practice_session.dart';
 import 'settings_screen.dart';
@@ -21,6 +24,30 @@ import 'settings_screen.dart';
 /// boarding pass, quick starts and your subjects.
 class TodayScreen extends StatefulWidget {
   const TodayScreen({super.key});
+
+  static String greetingForHour(int hour, String name) {
+    final String part;
+    if (hour < 5) {
+      part = 'Late night';
+    } else if (hour < 12) {
+      part = 'Good morning';
+    } else if (hour < 18) {
+      part = 'Good afternoon';
+    } else {
+      part = 'Good evening';
+    }
+    final first = name.trim().split(' ').first;
+    return first.isEmpty ? part : '$part, $first';
+  }
+
+  static String moodLabelForHour(int hour, bool offline) {
+    if (offline) return 'Offline';
+    if (hour < 5) return 'Late night · Online';
+    if (hour < 12) return 'Morning · Online';
+    if (hour < 18) return 'Afternoon · Online';
+    return 'Evening · Online';
+  }
+
   @override
   State<TodayScreen> createState() => _TodayScreenState();
 }
@@ -43,21 +70,58 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   Future<void> _load() async {
-    final api = context.read<AppState>().api;
+    final app = context.read<AppState>();
+    final api = app.api;
     final prefs = await SharedPreferences.getInstance();
     dismissed = (prefs.getStringList('pp_dismissed_ann') ?? []).toSet();
+
+    // Seed from per-user offline SWR cache immediately for instant first paint.
+    if (home == null) {
+      final ch = await app.store.readJson('home');
+      final cp = await app.store.readJson('study_plan');
+      if (mounted && (ch is Map || cp is Map)) {
+        setState(() {
+          if (ch is Map) home = asMap(ch);
+          if (cp is Map) plan = asMap(cp);
+        });
+      }
+    }
+
     try {
       final tz = DateTime.now().timeZoneOffset.inMinutes;
       final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
+      app.store.writeJson('home', h);
       if (!mounted) return;
       setState(() {
         home = h;
         error = null;
       });
       final u = h['user'];
-      if (u != null) context.read<AppState>().setUser(User.fromJson(u));
+      if (u != null) app.setUser(User.fromJson(u));
     } on ApiException catch (e) {
-      if (mounted) setState(() => error = e.message);
+      if (e.offline) {
+        final vq = await app.store.readVaultQuestions();
+        final la = await app.store.readLocalAttempts();
+        if (vq.isNotEmpty) {
+          final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: app.user, cachedHome: home);
+          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
+          final offAn = LocalAnalytics.buildOfflineAnalytics(vq);
+          final offDue = await app.store.queryOfflineConcepts(dueOnly: true);
+          final recs = asList(offAn['recommendations']).map(asMap).toList();
+          if (mounted) {
+            setState(() {
+              home = offHome;
+              plan = offPlan;
+              rec = recs.isNotEmpty ? recs.first : null;
+              mistakes = asInt(asMap(offAn['kpis'])['mistakes']);
+              dueCards = offDue.length;
+              error = null;
+            });
+          }
+          return;
+        }
+      }
+      if (mounted && home == null) setState(() => error = e.message);
     }
     // The rest is extra; each part fails quietly.
     _loadPlan(api);
@@ -65,6 +129,7 @@ class _TodayScreenState extends State<TodayScreen> {
     _loadDueCards(api);
     try {
       final a = asMap(await api.get('/api/analytics', query: {'my_subjects_only': 'true'}));
+      app.store.writeJson('analytics_my', a);
       final recs = asList(a['recommendations']).map(asMap).toList();
       final st = asMap(asMap(a['facets'])['statuses']);
       int? m;
@@ -85,7 +150,10 @@ class _TodayScreenState extends State<TodayScreen> {
   Future<void> _loadPlan(Api api) async {
     try {
       final p = asMap(await api.get('/api/study-plan'));
-      if (mounted) setState(() => plan = p);
+      if (mounted) {
+        context.read<AppState>().store.writeJson('study_plan', p);
+        setState(() => plan = p);
+      }
     } catch (_) {}
   }
 
@@ -123,16 +191,33 @@ class _TodayScreenState extends State<TodayScreen> {
       ));
       _load();
     } on ApiException catch (e) {
+      if (e.offline) {
+        final local = await s.store.queryOfflineBank(
+          status: kind == 'mistakes' ? 'mistakes' : 'unseen',
+          sort: kind == 'mistakes' ? 'weakest' : 'random',
+          page: 1,
+          pageSize: 10,
+        );
+        final qs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        if (!mounted) return;
+        if (qs.isEmpty) {
+          toast(context, 'No matching questions in Offline Vault — download your vault in Settings.');
+          return;
+        }
+        await Navigator.of(context).push(MaterialPageRoute(
+          builder: (_) => PracticeSession(
+            title: kind == 'mistakes' ? 'Mistake drill (Offline)' : 'Unseen drill (Offline)',
+            questions: qs,
+          ),
+        ));
+        _load();
+        return;
+      }
       if (mounted) toast(context, e.message);
     }
   }
 
-  String _greeting(String name) {
-    final h = DateTime.now().hour;
-    final part = h < 12 ? 'Good morning' : (h < 18 ? 'Good afternoon' : 'Good evening');
-    final first = name.split(' ').first;
-    return first.isEmpty ? part : '$part, $first';
-  }
+  String _greeting(String name) => TodayScreen.greetingForHour(DateTime.now().hour, name);
 
   String _dateLine() {
     const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -181,53 +266,128 @@ class _TodayScreenState extends State<TodayScreen> {
     final cards = asList(h?['subject_cards']).map(asMap).toList();
     final ann = announcements.where((a) => !dismissed.contains(asStr(a['id']))).toList();
 
+    final hour = DateTime.now().hour;
+    final moodLabel = TodayScreen.moodLabelForHour(hour, s.sync == SyncState.offline);
+    final moodDot = s.sync == SyncState.offline ? c.warn : c.ok;
+
     final children = <Widget>[
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            MonoLabel(_dateLine()),
-            const SizedBox(height: 6),
+            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              MonoLabel(_dateLine()),
+              FlightMoodPill(label: moodLabel, dotColor: moodDot),
+            ]),
+            const SizedBox(height: 8),
             Text(_greeting(s.user?.name ?? ''), style: PPType.display(context, size: 28, weight: FontWeight.w600)),
           ]),
         ),
         if (streak.isNotEmpty) _streakChip(context, c, nav, streak),
       ]),
       const UpdateCard(),
+      if (asBool(h?['is_offline_deterministic']) || s.sync == SyncState.offline) ...[
+        const SizedBox(height: 12),
+        InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: () => openOfflineVaultSettings(context),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: c.surface2,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: c.line),
+            ),
+            child: Row(children: [
+              Icon(Icons.offline_bolt_rounded, size: 18, color: c.accent),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Offline mode — using local stats. Connect to sync.',
+                  style: PPType.body(context, size: 12, color: c.ink2, height: 1.35),
+                ),
+              ),
+              Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
+            ]),
+          ),
+        ),
+      ],
       if (ann.isNotEmpty) ...[
         const SizedBox(height: 18),
         _announcement(context, c, ann.first),
       ],
       const SizedBox(height: 18),
-      _flight(context, c, nav),
-      const SizedBox(height: 18),
-      if (h == null && error == null) const LoadingView(),
-      if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
-      if (h != null || error == null) _boardingPass(context, c, nav),
-      const SizedBox(height: 18),
-      _quick(context, c, nav, s),
-      const SizedBox(height: 22),
-      SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
-      const SizedBox(height: 10),
-      if (h != null && cards.isEmpty)
-        Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
-      if (cards.isNotEmpty)
-        SizedBox(
-          height: 128,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            clipBehavior: Clip.none,
-            itemCount: cards.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 10),
-            itemBuilder: (context, i) => _subjectTile(context, c, nav, cards[i]),
+      if (MediaQuery.sizeOf(context).width >= 960)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            flex: 11,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _flight(context, c, nav),
+              const SizedBox(height: 18),
+              if (h == null && error == null) const LoadingView(),
+              if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
+              if (h != null) _boardingPass(context, c, nav),
+            ]),
           ),
-        ),
+          const SizedBox(width: 22),
+          Expanded(
+            flex: 9,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              _quick(context, c, nav, s),
+              const SizedBox(height: 22),
+              SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
+              const SizedBox(height: 10),
+              if (h != null && cards.isEmpty)
+                Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
+              if (cards.isNotEmpty)
+                Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [for (final card in cards) _subjectTile(context, c, nav, card)],
+                ),
+            ]),
+          ),
+        ])
+      else ...[
+        _flight(context, c, nav),
+        const SizedBox(height: 18),
+        if (h == null && error == null) const LoadingView(),
+        if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
+        if (h != null) _boardingPass(context, c, nav),
+        const SizedBox(height: 18),
+        _quick(context, c, nav, s),
+        const SizedBox(height: 22),
+        SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
+        const SizedBox(height: 10),
+        if (h != null && cards.isEmpty)
+          Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
+        if (cards.isNotEmpty)
+          (MediaQuery.sizeOf(context).width >= 700
+              ? Wrap(
+                  spacing: 10,
+                  runSpacing: 10,
+                  children: [for (final card in cards) _subjectTile(context, c, nav, card)],
+                )
+              : SizedBox(
+                  height: 128,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    clipBehavior: Clip.none,
+                    itemCount: cards.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 10),
+                    itemBuilder: (context, i) => _subjectTile(context, c, nav, cards[i]),
+                  ),
+                )),
+      ],
     ];
-    final wide = MediaQuery.of(context).size.width >= 700;
-    return PageBody(
-      maxWidth: 640,
-      onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 40 : 20, wide ? 32 : 18, wide ? 40 : 20, 32),
-      children: children,
+    final screenW = MediaQuery.of(context).size.width;
+    final wide = screenW >= 700;
+    return AtmosphericBackdrop(
+      child: PageBody(
+        maxWidth: screenW >= 960 ? 960 : 680,
+        onRefresh: _load,
+        padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
+        children: children,
+      ),
     );
   }
 
@@ -309,7 +469,7 @@ class _TodayScreenState extends State<TodayScreen> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text('Plan your day', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
-              Text(asBool(plan!['enabled']) ? 'Set your exam dates to get today\'s stops.' : 'Turn on a study plan to see today\'s flight path.',
+              Text(asBool(plan!['enabled']) ? 'Set your exam dates to get today\'s topics.' : 'Turn on a study plan to see today\'s topics.',
                   style: PPType.body(context, size: 13, color: c.muted, height: 1.35)),
             ]),
           ),
@@ -325,25 +485,23 @@ class _TodayScreenState extends State<TodayScreen> {
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: MonoLabel('Today\'s flight · $done of ${blocks.length}')),
+          Expanded(child: MonoLabel('Today\'s plan · $done of ${blocks.length}')),
           if (countdown != null) MonoLabel(countdown),
         ]),
         const SizedBox(height: 6),
         Semantics(
           label: 'Today\'s plan: $done of ${blocks.length} done',
           child: SizedBox(
-            height: 76,
-            child: CustomPaint(
-              painter: FlightPathPainter(
-                stops: blocks.length,
-                done: [for (final b in blocks) blockDone(b)],
-                accent: c.accent,
-                ink: c.ink,
-                line: c.line2,
-                paper: c.paper,
-                onAccent: c.onAccent,
-              ),
-              size: Size.infinite,
+            height: 80,
+            child: _AnimatedFlightPath(
+              stops: blocks.length,
+              done: [for (final b in blocks) blockDone(b)],
+              todayQuestions: asInt(asMap(home?['streak'])['today_distinct_questions']),
+              accent: c.accent,
+              ink: c.ink,
+              line: c.line2,
+              paper: c.paper,
+              onAccent: c.onAccent,
             ),
           ),
         ),
@@ -477,19 +635,19 @@ class _TodayScreenState extends State<TodayScreen> {
               reason.isNotEmpty && reason != '—' ? reason : (hasTopic ? 'Your weakest topic right now.' : 'Finishing 3 or more keeps your streak alive.'),
               style: PPType.body(context, size: 13, color: c.ink2, height: 1.45),
             ),
-            const SizedBox(height: 12),
+            const SizedBox(height: 10),
             Row(children: [
               Expanded(
-                child: PPButton('Start practice',
+                child: PPButton('Start Practice',
                     kind: BtnKind.primary,
                     trailingIcon: 'arrow-right',
                     expand: true,
-                    height: 50,
+                    height: 38,
                     onPressed: () => hasTopic ? nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest')) : _startPack('unseen')),
               ),
               if (hasTopic) ...[
-                const SizedBox(width: 10),
-                PPIconButton('notes', tooltip: 'Read the note first', size: 50, onPressed: () => nav.openNote(subject: subject, topic: topic)),
+                const SizedBox(width: 8),
+                PPIconButton('notes', tooltip: 'Read the note first', size: 38, onPressed: () => nav.openNote(subject: subject, topic: topic)),
               ],
             ]),
           ]),
@@ -569,10 +727,115 @@ class _TodayScreenState extends State<TodayScreen> {
 }
 
 /// Today's plan as a dotted flight path: done stops filled, the plane heading to the next one.
+class _AnimatedFlightPath extends StatefulWidget {
+  final int stops;
+  final List<bool> done;
+  final int todayQuestions;
+  final Color accent, ink, line, paper, onAccent;
+  const _AnimatedFlightPath({
+    required this.stops,
+    required this.done,
+    required this.todayQuestions,
+    required this.accent,
+    required this.ink,
+    required this.line,
+    required this.paper,
+    required this.onAccent,
+  });
+
+  @override
+  State<_AnimatedFlightPath> createState() => _AnimatedFlightPathState();
+}
+
+class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerProviderStateMixin {
+  late final AnimationController _ambient = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 3600),
+  )..repeat();
+
+  late final AnimationController _flight = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1050),
+  );
+  late Animation<double> _progressAnim;
+  double _currentFrac = 0.0;
+
+  double _targetFraction(int stops, List<bool> done, int todayQ) {
+    final n = math.max(stops, 1);
+    final doneCount = done.where((x) => x).length;
+    if (doneCount >= n) return 1.0;
+    if (n == 1) {
+      return (0.28 + (todayQ.clamp(0, 5) / 5.0) * 0.52).clamp(0.28, 0.86);
+    }
+    final seg = 1.0 / (n - 1);
+    final lastDone = done.lastIndexWhere((x) => x);
+    // Active intra-leg nudge based on today's live answered questions so the plane visibly advances!
+    final legBoost = (todayQ.clamp(0, 5) / 5.0) * 0.28;
+    if (lastDone < 0) {
+      return (seg * (0.26 + legBoost)).clamp(0.06, seg * 0.85);
+    }
+    return (seg * lastDone + seg * (0.45 + legBoost)).clamp(0.0, 0.96);
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    final target = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
+    _progressAnim = Tween<double>(begin: 0.0, end: target).animate(
+      CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
+    )..addListener(() => _currentFrac = _progressAnim.value);
+    _flight.forward(from: 0.0);
+  }
+
+  @override
+  void didUpdateWidget(covariant _AnimatedFlightPath oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final next = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
+    if ((next - _progressAnim.value).abs() > 0.005 || oldWidget.stops != widget.stops) {
+      _progressAnim = Tween<double>(begin: _currentFrac, end: next).animate(
+        CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
+      )..addListener(() => _currentFrac = _progressAnim.value);
+      _flight.forward(from: 0.0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _ambient.dispose();
+    _flight.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return RepaintBoundary(
+      child: AnimatedBuilder(
+        animation: Listenable.merge([_ambient, _flight]),
+        builder: (_, __) => CustomPaint(
+          painter: FlightPathPainter(
+            stops: widget.stops,
+            done: widget.done,
+            accent: widget.accent,
+            ink: widget.ink,
+            line: widget.line,
+            paper: widget.paper,
+            onAccent: widget.onAccent,
+            progressFraction: _progressAnim.value,
+            phase: _ambient.value,
+          ),
+          size: Size.infinite,
+        ),
+      ),
+    );
+  }
+}
+
 class FlightPathPainter extends CustomPainter {
   final int stops;
   final List<bool> done;
   final Color accent, ink, line, paper, onAccent;
+  final double? progressFraction;
+  final double phase;
   FlightPathPainter({
     required this.stops,
     required this.done,
@@ -581,14 +844,22 @@ class FlightPathPainter extends CustomPainter {
     required this.line,
     required this.paper,
     required this.onAccent,
+    this.progressFraction,
+    this.phase = 0.0,
   });
 
   List<Offset> _points(Size size) {
-    const pad = 12.0;
+    const pad = 14.0;
     final n = math.max(stops, 1);
+    if (n == 1) {
+      return [
+        Offset(pad, size.height * 0.72),
+        Offset(size.width - pad, size.height * 0.30),
+      ];
+    }
     final pts = <Offset>[];
     for (var i = 0; i < n; i++) {
-      final t = n == 1 ? 0.5 : i / (n - 1);
+      final t = i / (n - 1);
       final x = pad + t * (size.width - 2 * pad);
       // Climbs from bottom-left to top-right with a gentle wave.
       final y = size.height * 0.74 - t * size.height * 0.48 + math.sin(t * math.pi * 2) * size.height * 0.1;
@@ -619,46 +890,65 @@ class FlightPathPainter extends CustomPainter {
     final metric = path.computeMetrics().first;
     final total = metric.length;
 
-    // Dotted full route.
+    // Animated flowing dotted route (glides gently forward along the flight path).
+    final dashPeriod = 9.0;
+    final dashShift = (phase * dashPeriod * 2) % dashPeriod;
     final dotPaint = Paint()
       ..color = line
       ..strokeWidth = 2
       ..strokeCap = StrokeCap.round
       ..style = PaintingStyle.stroke;
-    for (double d = 0; d < total; d += 8) {
-      canvas.drawPath(metric.extractPath(d, math.min(d + 2, total)), dotPaint);
+    for (double d = dashShift; d < total; d += dashPeriod) {
+      canvas.drawPath(metric.extractPath(d, math.min(d + 2.4, total)), dotPaint);
     }
 
-    // Progress: up to the plane, which sits between the last done stop and the next.
+    // Smooth animated plane position along the path.
     final doneCount = done.where((x) => x).length;
-    final segLen = total / (pts.length - 1);
     double planeAt;
-    if (doneCount >= pts.length) {
+    if (progressFraction != null) {
+      planeAt = total * progressFraction!.clamp(0.0, 1.0);
+    } else if (doneCount >= math.max(stops, 1)) {
       planeAt = total;
     } else {
+      final segLen = total / (pts.length - 1);
       final lastDone = done.lastIndexWhere((x) => x);
       planeAt = lastDone < 0 ? segLen * 0.35 : segLen * lastDone + segLen * 0.6;
     }
-    planeAt = planeAt.clamp(0, total).toDouble();
+    // Gentle forward-glide breathing when actively en-route.
+    if (doneCount < math.max(stops, 1) && total > 0) {
+      planeAt = (planeAt + math.sin(phase * math.pi * 2) * 3.0).clamp(0.0, total);
+    }
+
+    // Soft glowing contrail under completed route.
+    final activePath = metric.extractPath(0, planeAt);
     canvas.drawPath(
-      metric.extractPath(0, planeAt),
+      activePath,
+      Paint()
+        ..color = accent.withValues(alpha: 0.22)
+        ..strokeWidth = 6.5
+        ..strokeCap = StrokeCap.round
+        ..style = PaintingStyle.stroke,
+    );
+    canvas.drawPath(
+      activePath,
       Paint()
         ..color = accent
-        ..strokeWidth = 2.5
+        ..strokeWidth = 2.6
         ..strokeCap = StrokeCap.round
         ..style = PaintingStyle.stroke,
     );
 
-    // Stops.
+    // Stops (with expanding radar pulse on active "next up" beacon).
+    final stopPts = stops == 1 ? [pts.last] : pts;
     final nextIdx = done.indexWhere((x) => !x);
-    for (var i = 0; i < pts.length; i++) {
+    for (var i = 0; i < stopPts.length; i++) {
       final isDone = i < done.length && done[i];
       if (isDone) {
-        canvas.drawCircle(pts[i], 9, Paint()..color = accent);
+        canvas.drawCircle(stopPts[i], 9, Paint()..color = accent);
         final tick = Path()
-          ..moveTo(pts[i].dx - 4, pts[i].dy + 0.5)
-          ..lineTo(pts[i].dx - 1, pts[i].dy + 3.5)
-          ..lineTo(pts[i].dx + 4, pts[i].dy - 2.5);
+          ..moveTo(stopPts[i].dx - 4, stopPts[i].dy + 0.5)
+          ..lineTo(stopPts[i].dx - 1, stopPts[i].dy + 3.5)
+          ..lineTo(stopPts[i].dx + 4, stopPts[i].dy - 2.5);
         canvas.drawPath(
             tick,
             Paint()
@@ -668,9 +958,22 @@ class FlightPathPainter extends CustomPainter {
               ..strokeCap = StrokeCap.round
               ..strokeJoin = StrokeJoin.round);
       } else {
-        canvas.drawCircle(pts[i], 8, Paint()..color = paper);
+        if (i == nextIdx) {
+          final pulse = (phase * 1.4) % 1.0;
+          final pulseR = 8.0 + pulse * 10.0;
+          final pulseAlpha = (1.0 - pulse) * 0.38;
+          canvas.drawCircle(
+            stopPts[i],
+            pulseR,
+            Paint()
+              ..color = accent.withValues(alpha: pulseAlpha)
+              ..style = PaintingStyle.stroke
+              ..strokeWidth = 1.8,
+          );
+        }
+        canvas.drawCircle(stopPts[i], 8, Paint()..color = paper);
         canvas.drawCircle(
-            pts[i],
+            stopPts[i],
             8,
             Paint()
               ..color = i == nextIdx ? accent : line
@@ -679,15 +982,18 @@ class FlightPathPainter extends CustomPainter {
       }
     }
 
-    // The paper plane, nose along the path.
-    if (doneCount < pts.length) {
+    // The paper plane, gliding smoothly with nose aligned to tangent + soft halo.
+    if (doneCount < math.max(stops, 1)) {
       final tan = metric.getTangentForOffset(planeAt);
       if (tan != null) {
+        final bob = math.sin(phase * math.pi * 4) * 1.4;
         canvas.save();
-        canvas.translate(tan.position.dx, tan.position.dy);
+        canvas.translate(tan.position.dx, tan.position.dy + bob);
+        // Subtle luminous halo under plane
+        canvas.drawCircle(Offset.zero, 11, Paint()..color = accent.withValues(alpha: 0.14));
         // The mark's nose points up-right (about -43°); turn it to follow the path.
         canvas.rotate(-tan.angle + 0.75);
-        canvas.scale(0.4);
+        canvas.scale(0.42);
         canvas.translate(-32, -32);
         canvas.drawPath(Path()
           ..moveTo(5, 29)
@@ -706,7 +1012,13 @@ class FlightPathPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant FlightPathPainter old) =>
-      old.stops != stops || old.done.toString() != done.toString() || old.accent != accent || old.ink != ink || old.paper != paper;
+      old.stops != stops ||
+      old.done.toString() != done.toString() ||
+      old.progressFraction != progressFraction ||
+      old.phase != phase ||
+      old.accent != accent ||
+      old.ink != ink ||
+      old.paper != paper;
 }
 
 class _PlaneMark extends CustomPainter {

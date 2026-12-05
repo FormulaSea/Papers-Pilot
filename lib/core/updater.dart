@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../config.dart';
+import 'api.dart';
 
 /// A release described by latest.json (written by the Release workflow).
 class UpdateInfo {
@@ -59,7 +60,8 @@ class Updater extends ChangeNotifier {
   String get feedUrl {
     if (kUpdateFeedUrl.isNotEmpty) return kUpdateFeedUrl;
     if (kReleaseRepo.isNotEmpty) return 'https://github.com/$kReleaseRepo/releases/latest/download/latest.json';
-    return '';
+    final base = Api.instance.baseUrl.isNotEmpty ? Api.instance.baseUrl : kDefaultServer;
+    return base.isNotEmpty ? '$base/api/app/version' : '';
   }
 
   bool get canCheck => feedUrl.isNotEmpty && !kIsWeb && Platform.isAndroid;
@@ -76,11 +78,15 @@ class Updater extends ChangeNotifier {
   Future<void> init() async {
     final p = await SharedPreferences.getInstance();
     _dismissedBuild = p.getInt(_kDismissed) ?? 0;
-    // Remove an APK left over from a finished update.
+    // Remove any APK left over from a finished update asynchronously.
     try {
       final dir = await getTemporaryDirectory();
-      for (final f in dir.listSync()) {
-        if (f is File && f.path.endsWith('.apk')) f.deleteSync();
+      await for (final f in dir.list()) {
+        if (f is File && f.path.endsWith('.apk')) {
+          try {
+            await f.delete();
+          } catch (_) {}
+        }
       }
     } catch (_) {}
   }

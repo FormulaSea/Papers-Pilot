@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 
@@ -24,6 +26,16 @@ class _LoginScreenState extends State<LoginScreen> {
   bool busy = false;
   String? error;
 
+  @override
+  void dispose() {
+    _user.dispose();
+    _pass.dispose();
+    _pass2.dispose();
+    _name.dispose();
+    _invite.dispose();
+    super.dispose();
+  }
+
   Future<void> _submit() async {
     final s = context.read<AppState>();
     setState(() {
@@ -36,7 +48,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (username.isEmpty || password.isEmpty) throw ApiException(0, 'Enter your username and password.');
       if (mode == 'register') {
         if (_invite.text.trim().isEmpty) throw ApiException(0, 'Please enter your invite code.');
-        if (password.length < 6) throw ApiException(0, 'Use at least 6 characters for your password.');
+        if (password.length < 8) throw ApiException(0, 'Use at least 8 characters for your password.');
         if (password != _pass2.text) throw ApiException(0, 'Passwords do not match.');
         await s.signIn('register', {
           'invite_code': _invite.text.trim().toUpperCase(),
@@ -56,14 +68,99 @@ class _LoginScreenState extends State<LoginScreen> {
     }
   }
 
+  Future<void> _openRecoverySheet() async {
+    final uCtl = TextEditingController(text: _user.text.trim());
+    final rkCtl = TextEditingController();
+    final pwCtl = TextEditingController();
+    String? err;
+    var saving = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Reset password', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(
+                'Enter your recovery key to set a new password and keep your saved notes.',
+                style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
+              ),
+              const SizedBox(height: 14),
+              TextField(controller: uCtl, decoration: ppInput(ctx, label: 'Username')),
+              const SizedBox(height: 10),
+              TextField(
+                controller: rkCtl,
+                maxLines: 2,
+                decoration: ppInput(ctx, label: 'Recovery key', hint: 'XXXX-XXXX-XXXX-…'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: pwCtl,
+                obscureText: true,
+                decoration: ppInput(ctx, label: 'New password', hint: '8+ characters'),
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 10),
+                Text(err!, style: PPType.body(ctx, size: 13, color: c.bad)),
+              ],
+              const SizedBox(height: 16),
+              PPButton(
+                'Reset password',
+                kind: BtnKind.primary,
+                expand: true,
+                height: 40,
+                busy: saving,
+                onPressed: () async {
+                  setSt(() {
+                    saving = true;
+                    err = null;
+                  });
+                  try {
+                    await ZkVaultSession.instance.resetPasswordWithRecoveryKey(
+                      api: context.read<AppState>().api,
+                      username: uCtl.text.trim(),
+                      recoveryKey: rkCtl.text.trim(),
+                      newPassword: pwCtl.text,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (mounted) {
+                      _user.text = uCtl.text.trim();
+                      _pass.text = pwCtl.text;
+                      toast(context, 'Password updated. Tap Sign in.');
+                    }
+                  } on ApiException catch (e) {
+                    setSt(() => err = e.message);
+                  } catch (e) {
+                    setSt(() => err = '$e');
+                  } finally {
+                    setSt(() => saving = false);
+                  }
+                },
+              ),
+            ]),
+          ),
+        );
+      }),
+    );
+    uCtl.dispose();
+    rkCtl.dispose();
+    pwCtl.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final s = context.watch<AppState>();
+    final serverWaking = context.select<AppState, bool>((s) => s.serverWaking);
     final reg = mode == 'register';
     return Scaffold(
-      body: SafeArea(
-        child: Center(
+      body: AtmosphericBackdrop(
+        child: SafeArea(
+          child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
@@ -101,7 +198,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     controller: _pass,
                     obscureText: true,
                     autofillHints: [reg ? AutofillHints.newPassword : AutofillHints.password],
-                    decoration: ppInput(context, label: 'Password', hint: reg ? 'At least 6 characters' : null),
+                    decoration: ppInput(context, label: 'Password', hint: reg ? 'At least 8 characters' : null),
                     onSubmitted: (_) => reg ? null : _submit(),
                   ),
                   if (reg) ...[
@@ -117,14 +214,24 @@ class _LoginScreenState extends State<LoginScreen> {
                     ),
                   ],
                   const SizedBox(height: 20),
-                  PPButton(reg ? 'Create account' : 'Sign in', kind: BtnKind.primary, expand: true, height: 50, busy: busy, onPressed: _submit),
+                  PPButton(reg ? 'Create account' : 'Sign in', kind: BtnKind.primary, expand: true, height: 42, busy: busy, onPressed: _submit),
                   const SizedBox(height: 10),
                   PPButton(reg ? 'I already have an account' : 'I have an invite code',
                       kind: BtnKind.ghost, expand: true, onPressed: () => setState(() {
                             mode = reg ? 'login' : 'register';
                             error = null;
                           })),
-                  if (busy && s.serverWaking) ...[
+                  if (!reg) ...[
+                    const SizedBox(height: 4),
+                    PPButton(
+                      'Forgot password?',
+                      kind: BtnKind.ghost,
+                      expand: true,
+                      height: 36,
+                      onPressed: _openRecoverySheet,
+                    ),
+                  ],
+                  if (busy && serverWaking) ...[
                     const SizedBox(height: 16),
                     Row(children: [
                       SizedBox(width: 14, height: 14, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)),
@@ -140,6 +247,7 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
+      ),
       ),
     );
   }
