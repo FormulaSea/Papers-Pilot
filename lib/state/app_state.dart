@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../core/notification_service.dart';
 import '../core/offline_pack_sync.dart';
 import '../core/offline_store.dart';
+import '../core/zk_crypto.dart';
 import '../theme/tokens.dart';
 
 enum AuthStatus { unknown, signedOut, signedIn }
@@ -327,6 +328,14 @@ class AppState extends ChangeNotifier {
     unawaited(_refreshOutboxCount());
     unawaited(OfflineVaultSync.instance.refreshStats());
     unawaited(NotificationService.instance.checkCloudCoachNudges(api));
+    final pw = '${body['password'] ?? ''}';
+    if (pw.isNotEmpty) {
+      unawaited(
+        ZkVaultSession.instance
+            .unlockWithPassword(api: api, username: user!.username, password: pw)
+            .catchError((_) => false),
+      );
+    }
     if (packItems.isEmpty) unawaited(_pullServerPackDraft());
     notifyListeners();
   }
@@ -336,6 +345,7 @@ class AppState extends ChangeNotifier {
     try {
       await api.post('/api/auth/logout');
     } catch (_) {}
+    ZkVaultSession.instance.lock();
     await api.clearSession();
     await store.purgeAllUserData();
     await NotificationService.instance.cancelAll();

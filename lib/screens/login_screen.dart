@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -65,6 +66,90 @@ class _LoginScreenState extends State<LoginScreen> {
     } finally {
       if (mounted) setState(() => busy = false);
     }
+  }
+
+  Future<void> _openRecoverySheet() async {
+    final uCtl = TextEditingController(text: _user.text.trim());
+    final rkCtl = TextEditingController();
+    final pwCtl = TextEditingController();
+    String? err;
+    var saving = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Zero-Knowledge Password Reset', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(
+                'No email, phone, or administrator override needed. Enter your 256-bit Recovery Kit to cryptographically prove ownership and preserve your encrypted notes.',
+                style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
+              ),
+              const SizedBox(height: 14),
+              TextField(controller: uCtl, decoration: ppInput(ctx, label: 'Username')),
+              const SizedBox(height: 10),
+              TextField(
+                controller: rkCtl,
+                maxLines: 2,
+                decoration: ppInput(ctx, label: '256-bit Recovery Kit', hint: 'XXXX-XXXX-XXXX-…'),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: pwCtl,
+                obscureText: true,
+                decoration: ppInput(ctx, label: 'New password', hint: '15+ characters recommended'),
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 10),
+                Text(err!, style: PPType.body(ctx, size: 13, color: c.bad)),
+              ],
+              const SizedBox(height: 16),
+              PPButton(
+                'Verify Kit & Reset Password',
+                kind: BtnKind.primary,
+                expand: true,
+                height: 40,
+                busy: saving,
+                onPressed: () async {
+                  setSt(() {
+                    saving = true;
+                    err = null;
+                  });
+                  try {
+                    await ZkVaultSession.instance.resetPasswordWithRecoveryKey(
+                      api: context.read<AppState>().api,
+                      username: uCtl.text.trim(),
+                      recoveryKey: rkCtl.text.trim(),
+                      newPassword: pwCtl.text,
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    if (mounted) {
+                      _user.text = uCtl.text.trim();
+                      _pass.text = pwCtl.text;
+                      toast(context, 'Password reset verified! All old sessions revoked — tap Sign in.');
+                    }
+                  } on ApiException catch (e) {
+                    setSt(() => err = e.message);
+                  } catch (e) {
+                    setSt(() => err = '$e');
+                  } finally {
+                    setSt(() => saving = false);
+                  }
+                },
+              ),
+            ]),
+          ),
+        );
+      }),
+    );
+    uCtl.dispose();
+    rkCtl.dispose();
+    pwCtl.dispose();
   }
 
   @override
@@ -136,6 +221,16 @@ class _LoginScreenState extends State<LoginScreen> {
                             mode = reg ? 'login' : 'register';
                             error = null;
                           })),
+                  if (!reg) ...[
+                    const SizedBox(height: 4),
+                    PPButton(
+                      'Forgot password? Reset with Recovery Kit',
+                      kind: BtnKind.ghost,
+                      expand: true,
+                      height: 36,
+                      onPressed: _openRecoverySheet,
+                    ),
+                  ],
                   if (busy && serverWaking) ...[
                     const SizedBox(height: 16),
                     Row(children: [

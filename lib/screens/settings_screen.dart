@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +12,7 @@ import '../core/notification_service.dart';
 import '../core/offline_pack_sync.dart';
 import '../core/updater.dart';
 import '../core/models.dart';
+import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -189,6 +191,104 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
+  Future<void> _openZkVaultSheet(AppState s) async {
+    final pwCtl = TextEditingController();
+    String? generatedKey;
+    String? err;
+    var busy = false;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        return Padding(
+          padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('Zero-Knowledge Vault & Recovery Kit', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+              const SizedBox(height: 6),
+              Text(
+                'Encrypts personal containers with AES-256-GCM using a key only you hold — even the server root owner cannot read your vault or reset your password without your 256-bit Recovery Kit.',
+                style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
+              ),
+              const SizedBox(height: 14),
+              if (generatedKey != null) ...[
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: c.okSoft,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: c.ok.withValues(alpha: 0.4)),
+                  ),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text('SAVE THIS RECOVERY KIT OFFLINE (SHOWN ONCE)', style: PPType.mono(ctx, size: 10.5, color: c.ok)),
+                    const SizedBox(height: 8),
+                    SelectableText(generatedKey!, style: PPType.mono(ctx, size: 13, color: c.ink)),
+                  ]),
+                ),
+                const SizedBox(height: 12),
+                PPButton(
+                  'Copy Recovery Kit',
+                  kind: BtnKind.primary,
+                  expand: true,
+                  height: 40,
+                  onPressed: () async {
+                    await Clipboard.setData(ClipboardData(text: generatedKey!));
+                    if (ctx.mounted) toast(ctx, 'Recovery Kit copied — store it somewhere safe offline!');
+                  },
+                ),
+              ] else ...[
+                TextField(
+                  controller: pwCtl,
+                  obscureText: true,
+                  decoration: ppInput(ctx, label: 'Confirm current password'),
+                ),
+                if (err != null) ...[
+                  const SizedBox(height: 8),
+                  Text(err!, style: PPType.body(ctx, size: 13, color: c.bad)),
+                ],
+                const SizedBox(height: 14),
+                PPButton(
+                  'Activate E2EE Vault & Generate Recovery Kit',
+                  kind: BtnKind.primary,
+                  expand: true,
+                  height: 40,
+                  busy: busy,
+                  onPressed: () async {
+                    if (pwCtl.text.length < 8) {
+                      setSt(() => err = 'Enter your current password (at least 8 characters).');
+                      return;
+                    }
+                    setSt(() {
+                      busy = true;
+                      err = null;
+                    });
+                    try {
+                      final out = await ZkVaultSession.instance.enrollNewVault(
+                        api: s.api,
+                        username: s.user?.username ?? '',
+                        currentPassword: pwCtl.text,
+                      );
+                      setSt(() => generatedKey = out.recoveryKey);
+                    } on ApiException catch (e) {
+                      setSt(() => err = e.message);
+                    } catch (e) {
+                      setSt(() => err = '$e');
+                    } finally {
+                      setSt(() => busy = false);
+                    }
+                  },
+                ),
+              ],
+            ]),
+          ),
+        );
+      }),
+    );
+    pwCtl.dispose();
+  }
+
   Future<void> _logOut(AppState s) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -313,6 +413,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             }
                           },
                         ),
+                      SettingsRow(
+                        'Zero-Knowledge Vault & Recovery Kit',
+                        value: ZkVaultSession.instance.isUnlocked ? 'E2EE Active' : 'Set up',
+                        onTap: () => _openZkVaultSheet(s),
+                      ),
                       SettingsRow('Change password', onTap: () => _changePassword(s)),
                       SettingsRow('Export encrypted backup', value: '.ppenc', onTap: () => _exportBackup(s)),
                       SettingsRow('Reset study stats', labelColor: c.warn, onTap: () => _resetStats(s)),
