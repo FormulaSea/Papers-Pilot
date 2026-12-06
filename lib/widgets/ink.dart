@@ -694,6 +694,16 @@ class _InkLayerState extends State<InkLayer> {
     return true;
   }
 
+  final GlobalKey _paintKey = GlobalKey();
+
+  (Offset, Size) _resolvePaintPoint(PointerEvent e, Size fallback) {
+    final ro = _paintKey.currentContext?.findRenderObject();
+    if (ro is RenderBox && ro.hasSize && ro.size.width > 1 && ro.size.height > 1) {
+      return (ro.globalToLocal(e.position), ro.size);
+    }
+    return (e.localPosition, fallback);
+  }
+
   Offset _norm(Offset local, Size size) => Offset(
         (local.dx / math.max(1.0, size.width)).clamp(0.0, 1.0).toDouble(),
         (local.dy / math.max(1.0, size.height)).clamp(0.0, 1.0).toDouble(),
@@ -947,6 +957,7 @@ class _InkLayerState extends State<InkLayer> {
           final vis = _visibleObjects;
           final painter = RepaintBoundary(
             child: CustomPaint(
+              key: _paintKey,
               size: size,
               foregroundPainter: _InkPainter(
                 vis,
@@ -977,14 +988,15 @@ class _InkLayerState extends State<InkLayer> {
               }
 
               widget.tools.closeSubpanel();
-              final n = _norm(e.localPosition, size);
+              final (localPt, liveSize) = _resolvePaintPoint(e, size);
+              final n = _norm(localPt, liveSize);
               final tool = widget.tools.tool;
 
               if (tool == InkTool.select) {
                 // Check all 4 corner resize handles of currently selected object.
                 final sel = widget.doc.selectedObject;
                 if (sel != null && _belongsToSurface(sel)) {
-                  final b = _objectBounds(sel, size.width, size.height, widget.textScaleBase);
+                  final b = _objectBounds(sel, liveSize.width, liveSize.height, widget.textScaleBase);
                   final corners = <(String, Offset)>[
                     ('br', b.bottomRight),
                     ('tr', b.topRight),
@@ -992,16 +1004,16 @@ class _InkLayerState extends State<InkLayer> {
                     ('tl', b.topLeft),
                   ];
                   for (final entry in corners) {
-                    if ((e.localPosition - entry.$2).distance <= 22) {
+                    if ((localPt - entry.$2).distance <= 22) {
                       _pointer = e.pointer;
                       _dragMode = entry.$1;
                       _dragTarget = sel;
                       _lastNorm = n;
                       _startBoundsNorm = Rect.fromLTRB(
-                        b.left / size.width,
-                        b.top / size.height,
-                        b.right / size.width,
-                        b.bottom / size.height,
+                        b.left / liveSize.width,
+                        b.top / liveSize.height,
+                        b.right / liveSize.width,
+                        b.bottom / liveSize.height,
                       );
                       widget.doc.checkpoint();
                       if (sel['type'] == 'text') {
@@ -1019,7 +1031,7 @@ class _InkLayerState extends State<InkLayer> {
                     }
                   }
                 }
-                final hit = _hitTopObject(e.localPosition, size);
+                final hit = _hitTopObject(localPt, liveSize);
                 if (hit == null) {
                   widget.doc.select(null);
                   return;
@@ -1063,7 +1075,7 @@ class _InkLayerState extends State<InkLayer> {
               widget.doc.checkpoint();
 
               if (tool == InkTool.eraser) {
-                _erased = _eraseAt(n, size);
+                _erased = _eraseAt(n, liveSize);
                 _active = {'type': '__eraser__'};
                 if (_erased) widget.doc.liveTick();
                 return;
@@ -1123,7 +1135,8 @@ class _InkLayerState extends State<InkLayer> {
                 return;
               }
               if (e.pointer != _pointer) return;
-              final n = _norm(e.localPosition, size);
+              final (localPt, liveSize) = _resolvePaintPoint(e, size);
+              final n = _norm(localPt, liveSize);
 
               if (_dragMode != null && _dragTarget != null) {
                 if (_dragMode == 'move' && _lastNorm != null) {
@@ -1140,7 +1153,7 @@ class _InkLayerState extends State<InkLayer> {
               final a = _active;
               if (a == null) return;
               if (a['type'] == '__eraser__') {
-                if (_eraseAt(n, size)) {
+                if (_eraseAt(n, liveSize)) {
                   _erased = true;
                   widget.doc.liveTick();
                 }

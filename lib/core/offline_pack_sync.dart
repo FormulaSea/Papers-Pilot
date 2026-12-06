@@ -52,13 +52,13 @@ class OfflineVaultSync extends ChangeNotifier {
     await refreshStats();
   }
 
-  /// Tier 1: Fast lightweight Core Vault (~15-25 MB) — all question metadata, concept cards,
-  /// crisp HTML revision notes, and priority mistake/weakest exam scans.
+  /// Quick download for the student's configured subjects: questions, priority diagrams,
+  /// flashcards, and full revision note PDFs so every note opens offline without error.
   Future<bool> downloadCoreVault({required User? user}) => downloadFullVault(
         user: user,
         includeAllSubjects: false,
         includeImages: true,
-        includeNotePdfs: false,
+        includeNotePdfs: true,
         maxImagesLimit: 180,
       );
 
@@ -183,21 +183,27 @@ class OfflineVaultSync extends ChangeNotifier {
       final prevMeta = await store.readVaultMeta();
       final nextPinned = {...prevMeta.pinnedSubjects, subjectName}.toList()..sort();
       final nextSubjects = {...prevMeta.subjects, subjectName}.toList()..sort();
+      var totalPdfsOnDisk = pdfCountAdded;
+      try {
+        final pdfRe = RegExp(r'pp_note_\d+\.pdf$');
+        totalPdfsOnDisk = docs.listSync().whereType<File>().where((f) => pdfRe.hasMatch(f.path)).length;
+      } catch (_) {}
       meta = OfflineVaultMeta(
         downloadedAt: DateTime.now(),
         subjects: nextSubjects,
         pinnedSubjects: nextPinned,
         questionCount: mergedQuestions.length,
         noteCount: rawNotes.length,
-        pdfCount: prevMeta.pdfCount > pdfCountAdded ? prevMeta.pdfCount : pdfCountAdded,
+        pdfCount: totalPdfsOnDisk > pdfCountAdded ? totalPdfsOnDisk : pdfCountAdded,
         conceptCount: prevMeta.conceptCount,
         mediaCount: prevMeta.mediaCount + savedMedia,
         complete: prevMeta.complete,
+        downloadTier: prevMeta.complete ? 'full' : 'quick',
       );
       await store.writeVaultMeta(meta);
       storageBytes = await store.computeVaultStorageBytes();
       progress = 1.0;
-      stage = '$subjectName pinned offline (lossless)';
+      stage = '$subjectName saved offline';
       running = false;
       activeSubjectPin = null;
       notifyListeners();
@@ -439,11 +445,18 @@ class OfflineVaultSync extends ChangeNotifier {
             : allQuestions.map((m) => '${m['subject_name'] ?? ''}'.trim()).where((s) => s.isNotEmpty).toSet(),
       )..sort();
       final prevMeta = await store.readVaultMeta();
+      final isFull = includeNotePdfs && maxImagesLimit == null;
       final pinned = List<String>.from(
-        (includeNotePdfs && maxImagesLimit == null)
+        includeNotePdfs
             ? {...prevMeta.pinnedSubjects, ...finalSubjects}
             : prevMeta.pinnedSubjects,
       )..sort();
+      var totalPdfsOnDisk = downloadedPdfs;
+      try {
+        final docs = await getApplicationDocumentsDirectory();
+        final pdfRe = RegExp(r'pp_note_\d+\.pdf$');
+        totalPdfsOnDisk = docs.listSync().whereType<File>().where((f) => pdfRe.hasMatch(f.path)).length;
+      } catch (_) {}
 
       meta = OfflineVaultMeta(
         downloadedAt: DateTime.now(),
@@ -451,15 +464,16 @@ class OfflineVaultSync extends ChangeNotifier {
         pinnedSubjects: pinned,
         questionCount: allQuestions.length,
         noteCount: allNotes.length,
-        pdfCount: downloadedPdfs,
+        pdfCount: totalPdfsOnDisk > downloadedPdfs ? totalPdfsOnDisk : downloadedPdfs,
         conceptCount: allConcepts.length,
         mediaCount: savedMedia,
-        complete: includeNotePdfs && maxImagesLimit == null,
+        complete: isFull,
+        downloadTier: isFull ? 'full' : 'quick',
       );
       await store.writeVaultMeta(meta);
       storageBytes = await store.computeVaultStorageBytes();
       progress = 1.0;
-      stage = maxImagesLimit != null ? 'Core offline vault ready (lossless)' : 'Full offline vault ready';
+      stage = 'Download complete';
       running = false;
       notifyListeners();
       return true;

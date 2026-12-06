@@ -176,11 +176,8 @@ class _LoginScreenState extends State<LoginScreen> {
                     ])),
                   ]),
                   const SizedBox(height: 36),
-                  Text(reg ? 'Create your account' : 'Welcome back', style: PPType.display(context, size: 34)),
-                  const SizedBox(height: 6),
-                  Text(reg ? 'You need an invite code from your school.' : 'Sign in to keep studying.',
-                      style: PPType.body(context, color: c.muted)),
-                  const SizedBox(height: 28),
+                  Text(reg ? 'Create account' : 'Sign in', style: PPType.display(context, size: 32)),
+                  const SizedBox(height: 24),
                   if (reg) ...[
                     TextField(controller: _invite, textCapitalization: TextCapitalization.characters, decoration: ppInput(context, label: 'Invite code')),
                     const SizedBox(height: 12),

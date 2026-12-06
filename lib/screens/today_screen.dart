@@ -14,6 +14,7 @@ import '../theme/tokens.dart';
 import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/tearable_boarding_pass.dart';
 import '../widgets/update_ui.dart';
 import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
@@ -62,6 +63,13 @@ class _TodayScreenState extends State<TodayScreen> {
   Set<String> dismissed = {};
   String? error;
   int _seenVisit = -1;
+  int _lastNavIndex = 0;
+  int _ticketGen = 0;
+
+  Future<void> _refreshToday() async {
+    if (mounted) setState(() => _ticketGen++);
+    await _load();
+  }
 
   @override
   void initState() {
@@ -201,7 +209,7 @@ class _TodayScreenState extends State<TodayScreen> {
         final qs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
         if (!mounted) return;
         if (qs.isEmpty) {
-          toast(context, 'No matching questions in Offline Vault — download your vault in Settings.');
+          toast(context, 'No downloaded questions match — open Offline downloads in Settings.');
           return;
         }
         await Navigator.of(context).push(MaterialPageRoute(
@@ -210,7 +218,7 @@ class _TodayScreenState extends State<TodayScreen> {
             questions: qs,
           ),
         ));
-        _load();
+        _refreshToday();
         return;
       }
       if (mounted) toast(context, e.message);
@@ -256,19 +264,27 @@ class _TodayScreenState extends State<TodayScreen> {
     final c = PPColors.of(context);
     final s = context.watch<AppState>();
     final nav = context.watch<NavController>();
+    // Regenerate any partially/fully torn boarding pass whenever the student leaves or returns to Today.
+    if (nav.index != _lastNavIndex) {
+      final wasToday = _lastNavIndex == 0;
+      _lastNavIndex = nav.index;
+      if (wasToday || nav.index == 0) {
+        _ticketGen++;
+      }
+    }
     if (nav.index == 0 && nav.visit != _seenVisit) {
       final first = _seenVisit == -1;
       _seenVisit = nav.visit;
-      if (!first) WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+      if (!first) WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToday());
     }
     final h = home;
     final streak = asMap(h?['streak']);
     final cards = asList(h?['subject_cards']).map(asMap).toList();
     final ann = announcements.where((a) => !dismissed.contains(asStr(a['id']))).toList();
 
-    final hour = DateTime.now().hour;
-    final moodLabel = TodayScreen.moodLabelForHour(hour, s.sync == SyncState.offline);
-    final moodDot = s.sync == SyncState.offline ? c.warn : c.ok;
+    final isOffline = s.sync == SyncState.offline || asBool(h?['is_offline_deterministic']);
+    final moodLabel = isOffline ? 'Offline' : 'Online';
+    final moodDot = isOffline ? c.warn : c.ok;
 
     final children = <Widget>[
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -276,7 +292,10 @@ class _TodayScreenState extends State<TodayScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
               MonoLabel(_dateLine()),
-              FlightMoodPill(label: moodLabel, dotColor: moodDot),
+              GestureDetector(
+                onTap: isOffline ? () => openOfflineVaultSettings(context) : null,
+                child: FlightMoodPill(label: moodLabel, dotColor: moodDot),
+              ),
             ]),
             const SizedBox(height: 8),
             Text(_greeting(s.user?.name ?? ''), style: PPType.display(context, size: 28, weight: FontWeight.w600)),
@@ -285,32 +304,6 @@ class _TodayScreenState extends State<TodayScreen> {
         if (streak.isNotEmpty) _streakChip(context, c, nav, streak),
       ]),
       const UpdateCard(),
-      if (asBool(h?['is_offline_deterministic']) || s.sync == SyncState.offline) ...[
-        const SizedBox(height: 12),
-        InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => openOfflineVaultSettings(context),
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            decoration: BoxDecoration(
-              color: c.surface2,
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(color: c.line),
-            ),
-            child: Row(children: [
-              Icon(Icons.offline_bolt_rounded, size: 18, color: c.accent),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'Offline mode — using local stats. Connect to sync.',
-                  style: PPType.body(context, size: 12, color: c.ink2, height: 1.35),
-                ),
-              ),
-              Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
-            ]),
-          ),
-        ),
-      ],
       if (ann.isNotEmpty) ...[
         const SizedBox(height: 18),
         _announcement(context, c, ann.first),
@@ -384,7 +377,7 @@ class _TodayScreenState extends State<TodayScreen> {
     return AtmosphericBackdrop(
       child: PageBody(
         maxWidth: screenW >= 960 ? 960 : 680,
-        onRefresh: _load,
+        onRefresh: _refreshToday,
         padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
         children: children,
       ),
@@ -576,91 +569,79 @@ class _TodayScreenState extends State<TodayScreen> {
           ]),
         );
 
-    return Container(
-      decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(20), border: Border.all(color: c.line)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              Expanded(child: MonoLabel('Next up', color: c.accent)),
-              if (level.isNotEmpty) MonoLabel(level),
-            ]),
-            const SizedBox(height: 12),
-            Row(children: [
-              Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(14)),
-                alignment: Alignment.center,
-                child: hasTopic ? SubjectIcon(subject, size: 26, color: c.ink) : PPIcon('shuffle', size: 24, color: c.ink),
-              ),
-              const SizedBox(width: 14),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(hasTopic ? topic : 'Unseen questions', maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 25, weight: FontWeight.w600)),
-                  const SizedBox(height: 3),
-                  Text(hasTopic ? shortSubject(subject) : 'A fresh mix from your subjects', style: PPType.body(context, size: 14, color: c.muted, height: 1.2)),
-                ]),
-              ),
-            ]),
-            if (hasTopic) ...[
-              const SizedBox(height: 14),
-              Row(children: [
-                col('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
-                col('Tried', attempted > 0 ? '$attempted' : '—'),
-                col('Time', '~${minutes > 0 ? minutes : 20} min'),
+    void launchPractice() {
+      if (hasTopic) {
+        nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest'));
+      } else {
+        _startPack('unseen');
+      }
+    }
+
+    return TearableBoardingPass(
+      resetGeneration: _ticketGen,
+      onTearComplete: launchPractice,
+      topContent: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: MonoLabel('Next up', color: c.accent)),
+            if (level.isNotEmpty) MonoLabel(level),
+          ]),
+          const SizedBox(height: 12),
+          Row(children: [
+            Container(
+              width: 48,
+              height: 48,
+              decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(14)),
+              alignment: Alignment.center,
+              child: hasTopic ? SubjectIcon(subject, size: 26, color: c.ink) : PPIcon('shuffle', size: 24, color: c.ink),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(hasTopic ? topic : 'Unseen questions', maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
+                const SizedBox(height: 3),
+                Text(hasTopic ? shortSubject(subject) : 'Fresh mix from your subjects', style: PPType.body(context, size: 14, color: c.muted, height: 1.2)),
               ]),
+            ),
+          ]),
+          if (hasTopic) ...[
+            const SizedBox(height: 14),
+            Row(children: [
+              col('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
+              col('Tried', attempted > 0 ? '$attempted' : '—'),
+              col('Time', '~${minutes > 0 ? minutes : 20} min'),
+            ]),
+          ],
+        ]),
+      ),
+      stubContent: Padding(
+        padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (reason.isNotEmpty && reason != '—') ...[
+            Text(reason, style: PPType.body(context, size: 13, color: c.ink2, height: 1.4)),
+            const SizedBox(height: 10),
+          ],
+          Row(children: [
+            Expanded(
+              child: PPButton(
+                'Start Practice',
+                kind: BtnKind.primary,
+                trailingIcon: 'arrow-right',
+                expand: true,
+                height: 38,
+                onPressed: launchPractice,
+              ),
+            ),
+            if (hasTopic) ...[
+              const SizedBox(width: 8),
+              PPIconButton('notes', tooltip: 'Open note', size: 38, onPressed: () => nav.openNote(subject: subject, topic: topic)),
             ],
           ]),
-        ),
-        // Perforation with notches, like a ticket stub.
-        SizedBox(
-          height: 22,
-          child: Stack(clipBehavior: Clip.none, children: [
-            Positioned(
-              left: 18,
-              right: 18,
-              top: 10,
-              child: CustomPaint(painter: _Dashes(c.line2), size: const Size(double.infinity, 2)),
-            ),
-            Positioned(left: -11, top: 0, child: _notch(c)),
-            Positioned(right: -11, top: 0, child: _notch(c)),
-          ]),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 8, 20, 18),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(
-              reason.isNotEmpty && reason != '—' ? reason : (hasTopic ? 'Your weakest topic right now.' : 'Finishing 3 or more keeps your streak alive.'),
-              style: PPType.body(context, size: 13, color: c.ink2, height: 1.45),
-            ),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(
-                child: PPButton('Start Practice',
-                    kind: BtnKind.primary,
-                    trailingIcon: 'arrow-right',
-                    expand: true,
-                    height: 38,
-                    onPressed: () => hasTopic ? nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest')) : _startPack('unseen')),
-              ),
-              if (hasTopic) ...[
-                const SizedBox(width: 8),
-                PPIconButton('notes', tooltip: 'Read the note first', size: 38, onPressed: () => nav.openNote(subject: subject, topic: topic)),
-              ],
-            ]),
-          ]),
-        ),
-      ]),
+        ]),
+      ),
     );
   }
-
-  Widget _notch(PPColors c) => Container(
-        width: 22,
-        height: 22,
-        decoration: BoxDecoration(color: c.bg, shape: BoxShape.circle, border: Border.all(color: c.line)),
-      );
 
   // ---------- Quick starts ----------
   Widget _quick(BuildContext context, PPColors c, NavController nav, AppState s) {
@@ -1041,23 +1022,6 @@ class _PlaneMark extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _PlaneMark old) => old.ink != ink || old.accent != accent;
-}
-
-class _Dashes extends CustomPainter {
-  final Color color;
-  _Dashes(this.color);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final p = Paint()
-      ..color = color
-      ..strokeWidth = 1.5;
-    for (double x = 0; x < size.width; x += 9) {
-      canvas.drawLine(Offset(x, 0), Offset(math.min(x + 5, size.width), 0), p);
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _Dashes old) => old.color != color;
 }
 
 /// Edit "My IB subjects" with SL/HL per subject (PATCH /api/auth/subjects).

@@ -200,11 +200,11 @@ class _PacksScreenState extends State<PacksScreen> {
         }
         if (mounted) {
           if (picked.isEmpty) {
-            toast(context, 'No offline vault questions match — download your offline vault in Settings.');
+            toast(context, 'No downloaded questions match — download subjects in Settings.');
           } else {
             s.setPack(picked);
             setState(() => step = 2);
-            toast(context, 'Filled ${picked.length} questions from Offline Vault');
+            toast(context, 'Added ${picked.length} offline questions');
           }
         }
       } else if (mounted) {
@@ -498,8 +498,6 @@ class _PacksScreenState extends State<PacksScreen> {
                 ),
               ),
           ]),
-          const SizedBox(height: 4),
-          Text('Pick questions by subject, topic, or status.', style: PPType.body(context, size: 14, color: c.muted)),
           _label(context, 'Subject'),
           Wrap(spacing: 8, runSpacing: 8, children: [
             PPChip('My subjects', selected: subject.isEmpty, onTap: () {
@@ -711,11 +709,10 @@ class _PacksScreenState extends State<PacksScreen> {
         Expanded(child: Text('${items.length} questions · $marks marks', style: PPType.display(context, size: 18, weight: FontWeight.w600))),
         if (items.isNotEmpty) PPButton('Clear', kind: BtnKind.ghost, color: c.bad, onPressed: () => s.setPack([])),
       ]),
-      const SizedBox(height: 2),
-      Text(
-        items.isEmpty ? 'Your pack is empty. Fill it in step 1, or tap + on any question.' : 'Drag to reorder · practise them here or make a PDF',
-        style: PPType.body(context, size: 13, color: c.muted),
-      ),
+      if (items.isEmpty) ...[
+        const SizedBox(height: 2),
+        Text('Fill in step 1 or tap + on any question.', style: PPType.body(context, size: 13, color: c.muted)),
+      ],
       const SizedBox(height: 12),
       if (items.isNotEmpty)
         ReorderableListView(
@@ -913,15 +910,15 @@ class _PacksScreenState extends State<PacksScreen> {
                   ),
               ],
             ),
-            _label(context, 'Working space'),
+            _label(context, 'Paper grid'),
             WideSegmented<String>(
               options: const [('grid_5mm', 'Dotted'), ('squared_5mm', 'Squared'), ('lined_7mm', 'Lined'), ('blank', 'Blank')],
               value: dotStyle,
               onChanged: (v) => setState(() => dotStyle = v),
             ),
             const SizedBox(height: 10),
-            SwitchRow('Tablet working space', value: workingSpace, onChanged: (v) => setState(() => workingSpace = v)),
-            SwitchRow('Jump links to markschemes', value: links, onChanged: (v) => setState(() => links = v)),
+            SwitchRow('Extra working space', value: workingSpace, onChanged: (v) => setState(() => workingSpace = v)),
+            SwitchRow('Markscheme links', value: links, onChanged: (v) => setState(() => links = v)),
           ]),
         ),
       ],
@@ -932,12 +929,7 @@ class _PacksScreenState extends State<PacksScreen> {
         Text(buildStage, style: PPType.body(context, size: 13, color: c.accent)),
         const SizedBox(height: 12),
       ],
-      PPButton('Save pack for later', expand: true, height: 40, onPressed: s.packItems.isEmpty ? null : _savePack),
-      const SizedBox(height: 10),
-      Text(
-        'PDFs build on your device and save to Your PDFs.',
-        style: PPType.body(context, size: 13, color: c.muted),
-      ),
+      PPButton('Save pack', expand: true, height: 40, onPressed: s.packItems.isEmpty ? null : _savePack),
     ];
   }
 }

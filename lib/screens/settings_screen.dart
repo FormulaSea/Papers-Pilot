@@ -366,11 +366,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     SettingsGroup(title: 'Appearance', rows: const [], above: _appearance(context, c, s)),
                     const SizedBox(height: 28),
                     SettingsGroup(title: 'Study', rows: [
-                      SettingsRow('My subjects',
-                          value: subjects.isEmpty ? 'None yet' : '${subjects.length} subject${subjects.length == 1 ? '' : 's'}',
+                      SettingsRow('Subjects',
+                          value: subjects.isEmpty ? 'None' : '${subjects.length}',
                           onTap: () => showSubjectsEditor(context)),
-                      SettingsRow('Study plan', value: _planLine(), onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
-                      SettingsRow('Exam dates', value: _firstExam(), onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
+                      SettingsRow('Study plan & exams',
+                          value: [
+                            if (_planLine() != 'Off') _planLine(),
+                            if (_firstExam() != 'Set dates') _firstExam(),
+                          ].isEmpty
+                              ? 'Set up'
+                              : [
+                                  if (_planLine() != 'Off') _planLine(),
+                                  if (_firstExam() != 'Set dates') _firstExam(),
+                                ].join(' · '),
+                          onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
                     ]),
                     const SizedBox(height: 28),
                     ListenableBuilder(
@@ -379,12 +388,10 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         final vm = OfflineVaultSync.instance.meta;
                         final np = NotificationService.instance.prefs;
                         final vaultVal = OfflineVaultSync.instance.running
-                            ? '${(OfflineVaultSync.instance.progress * 100).round()}% downloading'
-                            : (vm.hasData ? '${vm.questionCount} Qs · ${vm.noteCount} notes' : 'Cloud only');
-                        final notifVal = !np.enabled
-                            ? 'Muted'
-                            : (np.aiCoachArtifacts ? 'Smart · ${np.formattedTime}' : 'On · ${np.formattedTime}');
-                        return SettingsGroup(title: 'Sync & Alerts', rows: [
+                            ? '${(OfflineVaultSync.instance.progress * 100).round()}%'
+                            : (vm.hasData ? '${vm.questionCount} Qs · ${vm.pdfCount} PDFs' : 'Not downloaded');
+                        final notifVal = !np.enabled ? 'Off' : np.formattedTime;
+                        return SettingsGroup(title: 'Offline & Alerts', rows: [
                           SettingsRow(
                             'Offline downloads',
                             value: vaultVal,
@@ -713,7 +720,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           ],
           if (cal.isNotEmpty) ...[
             const SizedBox(height: 22),
-            SettingsGroup(title: 'Exam dates (dd/mm/yyyy)', rows: [
+            SettingsGroup(title: 'Exam dates', rows: [
               for (final e in cal)
                 SettingsRow(shortSubject(asStr(e['subject'])),
                     value: asStr(e['exam_date']).isEmpty ? 'Set date' : dmy(asStr(e['exam_date'])),

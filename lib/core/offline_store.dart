@@ -87,7 +87,7 @@ class OutboxEntry {
       };
 }
 
-/// Metadata describing the user's downloaded Full Offline Study Vault.
+/// Metadata describing the user's downloaded offline content.
 class OfflineVaultMeta {
   final DateTime? downloadedAt;
   final List<String> subjects;
@@ -98,6 +98,7 @@ class OfflineVaultMeta {
   final int conceptCount;
   final int mediaCount;
   final bool complete;
+  final String downloadTier; // '', 'quick', 'full'
 
   const OfflineVaultMeta({
     this.downloadedAt,
@@ -109,22 +110,36 @@ class OfflineVaultMeta {
     this.conceptCount = 0,
     this.mediaCount = 0,
     this.complete = false,
+    this.downloadTier = '',
   });
 
-  bool get hasData => questionCount > 0 || noteCount > 0 || conceptCount > 0;
+  bool get hasData => questionCount > 0 || noteCount > 0 || conceptCount > 0 || pdfCount > 0;
+  bool get hasQuickOrFull => downloadTier == 'quick' || downloadTier == 'full' || complete || hasData;
 
-  factory OfflineVaultMeta.fromJson(Map<String, dynamic> m) => OfflineVaultMeta(
-        downloadedAt: DateTime.tryParse('${m['downloaded_at'] ?? ''}'),
-        subjects: (m['subjects'] is List) ? (m['subjects'] as List).map((e) => '$e').where((e) => e.isNotEmpty).toList() : const [],
-        pinnedSubjects:
-            (m['pinned_subjects'] is List) ? (m['pinned_subjects'] as List).map((e) => '$e').where((e) => e.isNotEmpty).toList() : const [],
-        questionCount: (m['question_count'] as num?)?.toInt() ?? 0,
-        noteCount: (m['note_count'] as num?)?.toInt() ?? 0,
-        pdfCount: (m['pdf_count'] as num?)?.toInt() ?? 0,
-        conceptCount: (m['concept_count'] as num?)?.toInt() ?? 0,
-        mediaCount: (m['media_count'] as num?)?.toInt() ?? 0,
-        complete: m['complete'] == true,
-      );
+  factory OfflineVaultMeta.fromJson(Map<String, dynamic> m) {
+    final comp = m['complete'] == true;
+    final qCnt = (m['question_count'] as num?)?.toInt() ?? 0;
+    final nCnt = (m['note_count'] as num?)?.toInt() ?? 0;
+    final pCnt = (m['pdf_count'] as num?)?.toInt() ?? 0;
+    final cCnt = (m['concept_count'] as num?)?.toInt() ?? 0;
+    final rawTier = '${m['download_tier'] ?? ''}'.trim().toLowerCase();
+    final tier = rawTier.isNotEmpty
+        ? rawTier
+        : (comp ? 'full' : ((qCnt > 0 || nCnt > 0 || pCnt > 0 || cCnt > 0) ? 'quick' : ''));
+    return OfflineVaultMeta(
+      downloadedAt: DateTime.tryParse('${m['downloaded_at'] ?? ''}'),
+      subjects: (m['subjects'] is List) ? (m['subjects'] as List).map((e) => '$e').where((e) => e.isNotEmpty).toList() : const [],
+      pinnedSubjects:
+          (m['pinned_subjects'] is List) ? (m['pinned_subjects'] as List).map((e) => '$e').where((e) => e.isNotEmpty).toList() : const [],
+      questionCount: qCnt,
+      noteCount: nCnt,
+      pdfCount: pCnt,
+      conceptCount: cCnt,
+      mediaCount: (m['media_count'] as num?)?.toInt() ?? 0,
+      complete: comp,
+      downloadTier: tier,
+    );
+  }
 
   Map<String, dynamic> toJson() => {
         'downloaded_at': downloadedAt?.toIso8601String(),
@@ -136,6 +151,7 @@ class OfflineVaultMeta {
         'concept_count': conceptCount,
         'media_count': mediaCount,
         'complete': complete,
+        'download_tier': downloadTier,
       };
 }
 

@@ -180,9 +180,9 @@ class _YouScreenState extends State<YouScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('Cloud & Offline', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text('Offline downloads', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
                         Text(
-                          vm.hasData ? '${vm.questionCount} Qs offline' : 'Download vault',
+                          vm.hasData ? '${vm.questionCount} Qs · ${vm.pdfCount} PDFs' : 'Not downloaded',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: PPType.body(context, size: 11, color: c.muted),
@@ -210,9 +210,9 @@ class _YouScreenState extends State<YouScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('AI Coach Alerts', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text('Notifications', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
                         Text(
-                          np.enabled ? (np.aiCoachArtifacts ? 'AI Coach · ${np.formattedTime}' : 'On · ${np.formattedTime}') : 'Muted',
+                          np.enabled ? 'Daily · ${np.formattedTime}' : 'Off',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: PPType.body(context, size: 11, color: c.muted),
@@ -229,23 +229,20 @@ class _YouScreenState extends State<YouScreen> {
       if (asBool(d['is_offline_deterministic'])) ...[
         const SizedBox(height: 12),
         Container(
-          padding: const EdgeInsets.all(12),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
           decoration: BoxDecoration(
-            color: c.accentSoft,
+            color: c.surface2,
             borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: c.accent.withValues(alpha: 0.3)),
+            border: Border.all(color: c.line),
           ),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Icon(Icons.analytics_outlined, size: 16, color: c.accent),
-              const SizedBox(width: 6),
-              Text('Deterministic Offline Report (No AI)', style: PPType.body(context, size: 13, weight: FontWeight.w700)),
-            ]),
-            const SizedBox(height: 4),
-            Text(
-              asStr(asMap(d['deterministic_summary'])['headline'],
-                  'Computed locally from your Offline Vault. Reconnect to PaperPilot Cloud for 24/7 sync, AI practice artifacts, and live notifications.'),
-              style: PPType.body(context, size: 12.5, color: c.ink2, height: 1.35),
+          child: Row(children: [
+            Icon(Icons.cloud_off_rounded, size: 15, color: c.muted),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                asStr(asMap(d['deterministic_summary'])['headline'], 'Offline mode · showing saved local stats.'),
+                style: PPType.body(context, size: 12.5, color: c.ink2, height: 1.3),
+              ),
             ),
           ]),
         ),

@@ -177,7 +177,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               servingOfflineVault = true;
               error = null;
             } else if (questions.isEmpty) {
-              error = '${e.message}. Download your Full Offline Vault in Settings to browse all past papers offline.';
+              error = '${e.message}. Use Offline downloads in Settings to browse offline.';
             }
             loading = false;
           });
@@ -314,7 +314,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         reload();
       }));
     }
-    if (f.bookmarked) {
+    if (f.bookmarked && f.status != 'bookmarked') {
       out.add(('Saved', () {
         f.bookmarked = false;
         reload();
