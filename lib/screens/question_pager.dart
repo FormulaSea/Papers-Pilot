@@ -1,6 +1,11 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../core/models.dart';
+import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
@@ -12,7 +17,7 @@ import 'question_card.dart';
 class QuestionPager extends StatefulWidget {
   final List<Question> questions;
   final int initialIndex;
-  final int total;
+  final int? total;
   final String title;
 
   /// Loads the next batch when the student reaches the end of [questions].
@@ -20,16 +25,16 @@ class QuestionPager extends StatefulWidget {
   final VoidCallback? onClose;
   final VoidCallback? onFinished;
 
-  QuestionPager({
+  const QuestionPager({
     super.key,
     required this.questions,
     this.initialIndex = 0,
-    int? total,
+    this.total,
     this.title = '',
     this.loadMore,
     this.onClose,
     this.onFinished,
-  }) : total = total ?? questions.length;
+  });
 
   @override
   State<QuestionPager> createState() => QuestionPagerState();
@@ -40,7 +45,83 @@ class QuestionPagerState extends State<QuestionPager> {
   late int index = widget.initialIndex.clamp(0, _qs.isEmpty ? 0 : _qs.length - 1).toInt();
   bool _loading = false;
 
-  int get _total => widget.total < _qs.length ? _qs.length : widget.total;
+  // Compact optional session timer (off -> stopwatch -> countdown at 1.2 min/mark).
+  int _timerMode = 0; // 0 hidden/tap-to-start, 1 stopwatch, 2 countdown
+  int _elapsedSec = 0;
+  Timer? _ticker;
+  bool _sessionLogged = false;
+  late final DateTime _startedAt = DateTime.now();
+
+  int get _budgetSec {
+    final marks = _qs.fold<int>(0, (sum, q) => sum + math.max(1, q.marks));
+    return math.max(300, (marks * 72).round());
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      _elapsedSec++;
+      if (_timerMode != 0) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _ticker?.cancel();
+    _logSessionIfMeaningful();
+    super.dispose();
+  }
+
+  void _logSessionIfMeaningful() {
+    if (_sessionLogged || _elapsedSec < 15 || _qs.isEmpty) return;
+    _sessionLogged = true;
+    final attempted = _qs.where((q) => q.status.isNotEmpty).toList();
+    if (attempted.isEmpty) return;
+    final correct = attempted.where((q) => q.status == 'correct').length;
+    final marksPoss = attempted.fold<int>(0, (a, q) => a + math.max(1, q.marks));
+    final marksEarn = attempted.fold<int>(
+      0,
+      (a, q) => a + (q.status == 'correct' ? math.max(1, q.marks) : (q.status == 'partial' ? (math.max(1, q.marks) / 2).ceil() : 0)),
+    );
+    final payload = {
+      'title': widget.title.isNotEmpty ? widget.title : _qs.first.subject,
+      'subject_name': _qs.first.subject,
+      'mode': _timerMode == 2 ? 'timed' : 'practice',
+      'duration_sec': _elapsedSec,
+      'target_sec': _timerMode == 2 ? _budgetSec : 0,
+      'question_count': attempted.length,
+      'correct_count': correct,
+      'marks_earned': marksEarn,
+      'marks_possible': marksPoss,
+      'started_at': _startedAt.toUtc().toIso8601String(),
+    };
+    try {
+      final app = Provider.of<AppState>(context, listen: false);
+      unawaited(app.api.post('/api/sessions', payload).catchError((_) async {
+        await app.queueOfflineWrite(
+          method: 'POST',
+          path: '/api/sessions',
+          body: payload,
+          dedupeKey: 'sess:${_startedAt.millisecondsSinceEpoch}',
+        );
+        return null;
+      }));
+    } catch (_) {}
+  }
+
+  String _fmtSec(int sec) {
+    final s = sec.abs();
+    final m = s ~/ 60;
+    final r = s % 60;
+    return '${sec < 0 ? '-' : ''}${m.toString().padLeft(2, '0')}:${r.toString().padLeft(2, '0')}';
+  }
+
+  int get _total {
+    final t = widget.total ?? _qs.length;
+    return t < _qs.length ? _qs.length : t;
+  }
 
   Future<void> go(int delta) async {
     final i = index + delta;
@@ -84,31 +165,62 @@ class QuestionPagerState extends State<QuestionPager> {
     final title = widget.title.isNotEmpty ? widget.title : (q.topic.isNotEmpty ? q.topic : q.subject);
 
     return Column(children: [
-      Padding(
-        padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
-        child: Row(children: [
-          if (widget.onClose != null)
-            IconButton(tooltip: 'Back', onPressed: widget.onClose, icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-          if (widget.onClose == null) const SizedBox(width: 12),
-          Expanded(
-            child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2)),
-          ),
-          IconButton(
-            tooltip: 'Previous question',
-            onPressed: index > 0 ? () => go(-1) : null,
-            icon: PPIcon('chev-left', size: 20, color: index > 0 ? c.ink : c.line2),
-          ),
-          Text('${index + 1} / $_total', style: PPType.mono(context, size: 12, color: c.ink)),
-          IconButton(
-            tooltip: 'Next question',
-            onPressed: _loading ? null : () => go(1),
-            icon: _loading
-                ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
-                : PPIcon('chev-right', size: 20, color: c.ink),
-          ),
-        ]),
+      Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 800),
+          child: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+              child: Row(children: [
+                if (widget.onClose != null)
+                  IconButton(tooltip: 'Back', onPressed: widget.onClose, icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+                if (widget.onClose == null) const SizedBox(width: 12),
+                Expanded(
+                  child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2)),
+                ),
+                // Tap to cycle timer: Off -> Stopwatch -> Exam Countdown
+                GestureDetector(
+                  onTap: () => setState(() => _timerMode = (_timerMode + 1) % 3),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    margin: const EdgeInsets.only(right: 4),
+                    decoration: BoxDecoration(
+                      color: _timerMode == 0 ? Colors.transparent : (_timerMode == 2 && _elapsedSec > _budgetSec ? c.badSoft : c.surface2),
+                      borderRadius: BorderRadius.circular(8),
+                      border: Border.all(color: _timerMode == 0 ? c.line : Colors.transparent),
+                    ),
+                    child: Text(
+                      _timerMode == 0
+                          ? 'Timer'
+                          : (_timerMode == 1 ? _fmtSec(_elapsedSec) : _fmtSec(_budgetSec - _elapsedSec)),
+                      style: PPType.mono(
+                        context,
+                        size: 11,
+                        color: _timerMode == 2 && _elapsedSec > _budgetSec ? c.bad : (_timerMode == 0 ? c.muted : c.ink),
+                        weight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Previous question',
+                  onPressed: index > 0 ? () => go(-1) : null,
+                  icon: PPIcon('chev-left', size: 20, color: index > 0 ? c.ink : c.line2),
+                ),
+                Text('${index + 1} / $_total', style: PPType.mono(context, size: 12, color: c.ink)),
+                IconButton(
+                  tooltip: 'Next question',
+                  onPressed: _loading ? null : () => go(1),
+                  icon: _loading
+                      ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
+                      : PPIcon('chev-right', size: 20, color: c.ink),
+                ),
+              ]),
+            ),
+            Padding(padding: const EdgeInsets.fromLTRB(20, 2, 20, 0), child: _Progress(count: _total, index: index)),
+          ]),
+        ),
       ),
-      Padding(padding: const EdgeInsets.fromLTRB(20, 2, 20, 0), child: _Progress(count: _total, index: index)),
       Expanded(
         child: QuestionCard(
           key: ValueKey('pq${q.id}'),

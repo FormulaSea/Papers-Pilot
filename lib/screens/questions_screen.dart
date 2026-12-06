@@ -21,6 +21,10 @@ class BankFilters {
   String paper = '';
   String difficulty = '';
   String status = '';
+  String tz = '';
+  int? yearMin;
+  int? marksMin;
+  int? marksMax;
   bool bookmarked = false;
   String search = '';
   String sort = 'year_desc';
@@ -33,6 +37,9 @@ class BankFilters {
       (paper.isNotEmpty ? 1 : 0) +
       (difficulty.isNotEmpty ? 1 : 0) +
       (status.isNotEmpty ? 1 : 0) +
+      (tz.isNotEmpty ? 1 : 0) +
+      (yearMin != null ? 1 : 0) +
+      (marksMin != null || marksMax != null ? 1 : 0) +
       (bookmarked ? 1 : 0);
 
   Map<String, String> query(int page, int pageSize, bool hasMySubjects) {
@@ -45,6 +52,10 @@ class BankFilters {
     if (paper.isNotEmpty) q['paper'] = paper;
     if (difficulty.isNotEmpty) q['difficulty'] = difficulty;
     if (status.isNotEmpty) q['status'] = status;
+    if (tz.isNotEmpty) q['tz'] = tz;
+    if (yearMin != null) q['year_min'] = '$yearMin';
+    if (marksMin != null) q['marks_min'] = '$marksMin';
+    if (marksMax != null) q['marks_max'] = '$marksMax';
     if (bookmarked) q['bookmarked'] = 'true';
     if (search.isNotEmpty) q['search'] = search;
     q['sort'] = sort;
@@ -71,6 +82,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   Map<String, dynamic> facets = {};
   bool loading = false;
   bool loadingMore = false;
+  bool servingOfflineVault = false;
   String? error;
   final _search = TextEditingController();
   final _scroll = ScrollController();
@@ -95,27 +107,86 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   Future<void> _load() async {
     final s = context.read<AppState>();
+    final hasMine = (s.user?.subjects ?? []).isNotEmpty;
+    final query = f.query(1, pageSize, hasMine);
+    final cacheKey = 'bank:${query.entries.map((e) => '${e.key}=${e.value}').join('&')}';
+
+    // Seed from user-scoped SWR cache when empty so Question Bank works offline.
+    if (questions.isEmpty) {
+      final cached = await s.store.readJson(cacheKey);
+      if (cached is Map && mounted) {
+        final r = asMap(cached);
+        final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+        if (qs.isNotEmpty) {
+          setState(() {
+            questions = qs;
+            total = asInt(r['total_matching'], asInt(r['total'], qs.length));
+            totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
+            if (r['facets'] != null) facets = asMap(r['facets']);
+          });
+        }
+      }
+    }
+
     setState(() {
       loading = true;
       error = null;
       page = 1;
     });
     try {
-      final hasMine = (s.user?.subjects ?? []).isNotEmpty;
-      final r = asMap(await s.api.get('/api/bank', query: f.query(1, pageSize, hasMine)));
+      final r = asMap(await s.api.get('/api/bank', query: query));
+      unawaited(s.store.writeJson(cacheKey, r));
       if (!mounted) return;
       setState(() {
         questions = asList(r['questions']).map((e) => Question(asMap(e))).toList();
         total = asInt(r['total_matching'], asInt(r['total'], questions.length));
         totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
         if (r['facets'] != null) facets = asMap(r['facets']);
+        servingOfflineVault = false;
         loading = false;
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
     } on ApiException catch (e) {
+      if (e.offline) {
+        final local = await s.store.queryOfflineBank(
+          subject: f.subject,
+          topics: f.topics.toList(),
+          level: f.level,
+          paper: f.paper,
+          difficulty: f.difficulty,
+          status: f.status,
+          yearMin: f.yearMin,
+          marksMin: f.marksMin,
+          marksMax: f.marksMax,
+          tz: f.tz,
+          bookmarked: f.bookmarked,
+          search: f.search,
+          sort: f.sort,
+          page: 1,
+          pageSize: pageSize,
+        );
+        final localQs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        final hasVault = (await s.store.readVaultMeta()).hasData;
+        if (mounted) {
+          setState(() {
+            if (localQs.isNotEmpty || hasVault) {
+              questions = localQs;
+              total = asInt(local['total_matching'], localQs.length);
+              totalPages = asInt(local['total_pages'], 1).clamp(1, 100000).toInt();
+              if (local['facets'] != null) facets = asMap(local['facets']);
+              servingOfflineVault = true;
+              error = null;
+            } else if (questions.isEmpty) {
+              error = '${e.message}. Download your Full Offline Vault in Settings to browse all past papers offline.';
+            }
+            loading = false;
+          });
+        }
+        return;
+      }
       if (mounted) {
         setState(() {
-          error = e.message;
+          if (questions.isEmpty) error = e.message;
           loading = false;
         });
       }
@@ -128,6 +199,34 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final s = context.read<AppState>();
     setState(() => loadingMore = true);
     try {
+      if (servingOfflineVault) {
+        final local = await s.store.queryOfflineBank(
+          subject: f.subject,
+          topics: f.topics.toList(),
+          level: f.level,
+          paper: f.paper,
+          difficulty: f.difficulty,
+          status: f.status,
+          yearMin: f.yearMin,
+          marksMin: f.marksMin,
+          marksMax: f.marksMax,
+          tz: f.tz,
+          bookmarked: f.bookmarked,
+          search: f.search,
+          sort: f.sort,
+          page: page + 1,
+          pageSize: pageSize,
+        );
+        final more = asList(local['questions']).map((e) => Question(asMap(e))).toList();
+        if (mounted) {
+          setState(() {
+            page++;
+            questions.addAll(more);
+            loadingMore = false;
+          });
+        }
+        return more;
+      }
       final hasMine = (s.user?.subjects ?? []).isNotEmpty;
       final r = asMap(await s.api.get('/api/bank', query: f.query(page + 1, pageSize, hasMine)));
       final more = asList(r['questions']).map((e) => Question(asMap(e))).toList();
@@ -215,11 +314,46 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         reload();
       }));
     }
-    if (f.bookmarked) out.add(('Saved', () {
-          f.bookmarked = false;
-          reload();
-        }));
+    if (f.bookmarked) {
+      out.add(('Saved', () {
+        f.bookmarked = false;
+        reload();
+      }));
+    }
+    if (f.tz.isNotEmpty) {
+      out.add((f.tz, () {
+        f.tz = '';
+        reload();
+      }));
+    }
+    if (f.yearMin != null) {
+      out.add(('${f.yearMin}+', () {
+        f.yearMin = null;
+        reload();
+      }));
+    }
+    if (f.marksMin != null || f.marksMax != null) {
+      final lbl = f.marksMax != null ? '${f.marksMin ?? 1}–${f.marksMax}m' : '${f.marksMin}+m';
+      out.add((lbl, () {
+        f.marksMin = null;
+        f.marksMax = null;
+        reload();
+      }));
+    }
     return out;
+  }
+
+  final Set<int> _drawingCards = {};
+
+  void _onFeedDrawToggle(int qid, bool active) {
+    final changed = active ? _drawingCards.add(qid) : _drawingCards.remove(qid);
+    if (changed && mounted) setState(() {});
+  }
+
+  void _scrollFeedBy(double dy) {
+    if (!_scroll.hasClients) return;
+    final pos = _scroll.position;
+    _scroll.jumpTo((pos.pixels - dy).clamp(pos.minScrollExtent, pos.maxScrollExtent));
   }
 
   @override
@@ -241,80 +375,85 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final hp = wide ? 40.0 : 20.0;
     final chips = _activeChips();
 
-    final header = Padding(
-      padding: EdgeInsets.fromLTRB(hp, 14, hp, 4),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _search,
-              textInputAction: TextInputAction.search,
-              decoration: ppInput(context, hint: 'Search questions', prefix: Padding(
-                padding: const EdgeInsets.all(12),
-                child: PPIcon('search', size: 18, color: c.muted),
-              )).copyWith(
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
-                enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
-                focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.ink, width: 1.4)),
+    final header = Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 840),
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(hp, 14, hp, 4),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              Expanded(
+                child: TextField(
+                  controller: _search,
+                  textInputAction: TextInputAction.search,
+                  decoration: ppInput(context, hint: 'Search Questions', prefix: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: PPIcon('search', size: 18, color: c.muted),
+                  )).copyWith(
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.ink, width: 1.4)),
+                  ),
+                  onChanged: (v) {
+                    _searchTimer?.cancel();
+                    _searchTimer = Timer(const Duration(milliseconds: 450), () {
+                      f.search = v.trim();
+                      _load();
+                    });
+                  },
+                ),
               ),
-              onChanged: (v) {
-                _searchTimer?.cancel();
-                _searchTimer = Timer(const Duration(milliseconds: 450), () {
-                  f.search = v.trim();
-                  _load();
-                });
-              },
-            ),
-          ),
-          const SizedBox(width: 10),
-          PPIconButton('filter',
-              tooltip: f.count > 0 ? 'Filters, ${f.count} on' : 'Filters',
-              size: 48,
-              onPressed: _openFilters,
-              badge: f.count > 0 ? CountBadge('${f.count}') : null),
-        ]),
-        const SizedBox(height: 10),
-        SizedBox(
-          height: 34,
-          child: Row(children: [
-            Expanded(
-              child: chips.isEmpty
-                  ? Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(f.myOnly ? 'My subjects' : 'All IB', style: PPType.body(context, size: 13, color: c.muted)),
-                    )
-                  : ListView.separated(
-                      scrollDirection: Axis.horizontal,
-                      itemCount: chips.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 6),
-                      itemBuilder: (context, i) => Semantics(
-                        button: true,
-                        label: 'Remove filter ${chips[i].$1}',
-                        excludeSemantics: true,
-                        child: Material(
-                          color: c.surface2,
-                          shape: const StadiumBorder(),
-                          child: InkWell(
-                            customBorder: const StadiumBorder(),
-                            onTap: chips[i].$2,
-                            child: Padding(
-                              padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
-                              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                Text(chips[i].$1, style: PPType.body(context, size: 13, weight: FontWeight.w500, height: 1)),
-                                const SizedBox(width: 4),
-                                PPIcon('close', size: 14, color: c.ink),
-                              ]),
+              const SizedBox(width: 10),
+              PPIconButton('filter',
+                  tooltip: f.count > 0 ? 'Filters, ${f.count} on' : 'Filters',
+                  size: 42,
+                  onPressed: _openFilters,
+                  badge: f.count > 0 ? CountBadge('${f.count}') : null),
+            ]),
+            const SizedBox(height: 10),
+            SizedBox(
+              height: 34,
+              child: Row(children: [
+                Expanded(
+                  child: chips.isEmpty
+                      ? Align(
+                          alignment: Alignment.centerLeft,
+                          child: Text(f.myOnly ? 'My subjects' : 'All IB', style: PPType.body(context, size: 13, color: c.muted)),
+                        )
+                      : ListView.separated(
+                          scrollDirection: Axis.horizontal,
+                          itemCount: chips.length,
+                          separatorBuilder: (_, __) => const SizedBox(width: 6),
+                          itemBuilder: (context, i) => Semantics(
+                            button: true,
+                            label: 'Remove filter ${chips[i].$1}',
+                            excludeSemantics: true,
+                            child: Material(
+                              color: c.surface2,
+                              shape: const StadiumBorder(),
+                              child: InkWell(
+                                customBorder: const StadiumBorder(),
+                                onTap: chips[i].$2,
+                                child: Padding(
+                                  padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
+                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                    Text(chips[i].$1, style: PPType.body(context, size: 13, weight: FontWeight.w500, height: 1)),
+                                    const SizedBox(width: 4),
+                                    PPIcon('close', size: 14, color: c.ink),
+                                  ]),
+                                ),
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                    ),
+                ),
+                const SizedBox(width: 8),
+                Text(loading ? 'Loading…' : '$total found', style: PPType.body(context, size: 13, color: c.muted)),
+              ]),
             ),
-            const SizedBox(width: 8),
-            Text(loading ? 'Loading…' : '$total found', style: PPType.body(context, size: 13, color: c.muted)),
           ]),
         ),
-      ]),
+      ),
     );
 
     Widget body;
@@ -360,7 +499,15 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 ),
               );
             }
-            final child = feed ? QuestionCard(key: ValueKey('feed${questions[i].id}'), q: questions[i]) : _row(context, c, s, i);
+            final qItem = questions[i];
+            final child = feed
+                ? QuestionCard(
+                    key: ValueKey('feed${qItem.id}'),
+                    q: qItem,
+                    onDrawingActiveChanged: (active) => _onFeedDrawToggle(qItem.id, active),
+                    onParentTwoFingerScroll: _scrollFeedBy,
+                  )
+                : _row(context, c, s, i);
             return Center(child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: child));
           },
         ),
@@ -376,7 +523,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         const SizedBox(width: 10),
         Expanded(
           child: PPButton('Start one at a time',
-              kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 52, onPressed: questions.isEmpty ? null : () => _openPager(0)),
+              kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
         ),
       ]),
     ]);
@@ -395,7 +542,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           borderRadius: BorderRadius.circular(16),
           onTap: () => nav.openPacks(step: s.packItems.isEmpty ? 1 : 2),
           child: SizedBox(
-            height: 52,
+            height: 38,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 14),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -430,7 +577,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       'wrong' => ('Review again', c.bad, c.badSoft),
       _ => (q.attempts > 0 ? 'Seen' : 'New', c.sl, c.surface2),
     };
-    final snippet = q.text.replaceAll(RegExp(r'\$+|\\\(|\\\)|\\\[|\\\]'), '').replaceAll(RegExp(r'\s+'), ' ').trim();
+    final snippet = _cleanLatexPreview(q.text);
     final inPack = s.inPack(q.id);
     return PPCard(
       radius: 16,
@@ -503,6 +650,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                           ..paper = ''
                           ..difficulty = ''
                           ..status = ''
+                          ..tz = ''
+                          ..yearMin = null
+                          ..marksMin = null
+                          ..marksMax = null
                           ..bookmarked = false
                           ..myOnly = true
                           ..sort = 'year_desc';
@@ -570,9 +721,50 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   value: f.difficulty,
                   onChanged: (v) => setSt(() => f.difficulty = v),
                 ),
+                label('Year'),
+                WideSegmented<int?>(
+                  options: const [(null, 'Any'), (2020, '2020+'), (2022, '2022+'), (2024, '2024+')],
+                  value: f.yearMin,
+                  onChanged: (v) => setSt(() => f.yearMin = v),
+                ),
+                label('Marks'),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  PPChip('Any', selected: f.marksMin == null && f.marksMax == null, onTap: () => setSt(() {
+                    f.marksMin = null;
+                    f.marksMax = null;
+                  })),
+                  PPChip('1–3m', selected: f.marksMin == 1 && f.marksMax == 3, onTap: () => setSt(() {
+                    f.marksMin = 1;
+                    f.marksMax = 3;
+                  })),
+                  PPChip('4–8m', selected: f.marksMin == 4 && f.marksMax == 8, onTap: () => setSt(() {
+                    f.marksMin = 4;
+                    f.marksMax = 8;
+                  })),
+                  PPChip('9+m', selected: f.marksMin == 9 && f.marksMax == null, onTap: () => setSt(() {
+                    f.marksMin = 9;
+                    f.marksMax = null;
+                  })),
+                ]),
+                label('Time zone'),
+                WideSegmented<String>(
+                  options: const [('', 'Any'), ('TZ0', 'TZ0'), ('TZ1', 'TZ1'), ('TZ2', 'TZ2')],
+                  value: f.tz,
+                  onChanged: (v) => setSt(() => f.tz = v),
+                ),
                 label('Sort'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final so in const [('year_desc', 'Newest paper'), ('year_asc', 'Oldest paper'), ('weakest', 'Weakest first'), ('marks_desc', 'Most marks'), ('newest', 'Recently added')])
+                  for (final so in const [
+                    ('year_desc', 'Newest paper'),
+                    ('year_asc', 'Oldest paper'),
+                    ('difficulty_desc', 'Hardest → Easiest'),
+                    ('difficulty_asc', 'Easiest → Hardest'),
+                    ('weakest', 'Weakest first'),
+                    ('marks_desc', 'Most marks'),
+                    ('marks_asc', 'Fewest marks'),
+                    ('topic', 'Topic'),
+                    ('newest', 'Recently added'),
+                  ])
                     PPChip(so.$2, selected: f.sort == so.$1, onTap: () => setSt(() => f.sort = so.$1)),
                 ]),
               ]),
@@ -591,5 +783,47 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     );
     // Filters apply whether the sheet was confirmed or swiped away.
     if (mounted) _load();
+  }
+
+  /// Strips raw LaTeX commands into clean readable Unicode for compact question list previews.
+  static String _cleanLatexPreview(String raw) {
+    if (raw.isEmpty) return '';
+    return raw
+        .replaceAll(RegExp(r'\[\[IMG:[^\]]+\]\]'), '')
+        .replaceAll(RegExp(r'\$\$|\$|\\\(|\\\)|\\\[|\\\]'), '')
+        .replaceAllMapped(RegExp(r'\\frac\{([^}]*)\}\{([^}]*)\}'), (m) => '(${m[1]})/(${m[2]})')
+        .replaceAllMapped(RegExp(r'\\(?:text|mathrm|mathbf|mathit|operatorname|ce)\{([^}]*)\}'), (m) => m[1] ?? '')
+        .replaceAllMapped(RegExp(r'\\sqrt\{([^}]*)\}'), (m) => '√(${m[1]})')
+        .replaceAll(r'\rightleftharpoons', '⇌')
+        .replaceAll(r'\leftrightarrow', '↔')
+        .replaceAll(r'\rightarrow', '→')
+        .replaceAll(r'\implies', '⇒')
+        .replaceAll(r'\to', '→')
+        .replaceAll(r'\Delta', 'Δ')
+        .replaceAll(r'\theta', 'θ')
+        .replaceAll(r'\lambda', 'λ')
+        .replaceAll(r'\omega', 'ω')
+        .replaceAll(r'\alpha', 'α')
+        .replaceAll(r'\beta', 'β')
+        .replaceAll(r'\gamma', 'γ')
+        .replaceAll(r'\mu', 'μ')
+        .replaceAll(r'\sigma', 'σ')
+        .replaceAll(r'\pi', 'π')
+        .replaceAll(r'\infty', '∞')
+        .replaceAll(r'\int', '∫')
+        .replaceAll(r'\sum', 'Σ')
+        .replaceAll(r'\pm', '±')
+        .replaceAll(r'\times', '×')
+        .replaceAll(r'\cdot', '·')
+        .replaceAll(r'\le', '≤')
+        .replaceAll(r'\ge', '≥')
+        .replaceAll(r'\neq', '≠')
+        .replaceAll(r'\approx', '≈')
+        .replaceAll(r'\degree', '°')
+        .replaceAll(RegExp(r'\\(?:quad|qquad|left|right|,|;|!)\b?'), ' ')
+        .replaceAll(RegExp(r'\\[a-zA-Z]+'), '')
+        .replaceAll(RegExp(r'[{}]'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
   }
 }

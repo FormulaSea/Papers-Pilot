@@ -132,6 +132,7 @@ jobs:
       # Android project files around lib/. The package name must never change,
       # or phones treat the update as a different app.
       - run: flutter create . --org org.paperpilot --project-name paperpilot --platforms android
+      - run: python3 tool/patch_desugaring.py
       - run: python3 tool/patch_signing.py
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:flutter/gestures.dart';
@@ -19,8 +20,9 @@ import '../widgets/icons.dart';
 import '../widgets/ink.dart';
 import 'practice_session.dart';
 
-/// Reads one revision note. PDF notes can be drawn on (Annotate), text notes get margin notes.
-/// Drawings use the same storage as the website, so they show up on both.
+/// Reads one revision note with edge-to-edge PDF rendering, native 2-finger pinch-to-zoom & pan
+/// (works seamlessly even while Annotating without breaking strokes), bounded LRU bitmap caching,
+/// and synced margin notes + vector annotations.
 class NoteReader extends StatefulWidget {
   final Note note;
   const NoteReader({super.key, required this.note});
@@ -33,25 +35,41 @@ class _PageInfo {
   final double width;
   final double height;
   Uint8List? image;
+  double renderedWidth = 0;
   bool rendering = false;
   _PageInfo(this.number, this.width, this.height);
 }
 
 class _NoteReaderState extends State<NoteReader> {
+  static const int _kMaxCachedPages = 6;
+  static const double _kMinZoom = 0.65;
+  static const double _kMaxZoom = 3.5;
+
   late Note note = widget.note;
   late AppState _app;
   String? error;
   bool loading = true;
+  bool _disposed = false;
 
-  // comfort + zoom
+  // Comfort + smooth pinch zoom
   String comfort = 'paper'; // paper | ivory | night
   double zoom = 1.0;
+  Timer? _zoomRerenderTimer;
 
-  // PDF
+  // Multi-touch pinch-to-zoom & 2-finger pan state (never fights 1-finger/stylus drawing!)
+  final Map<int, Offset> _touchPoints = {};
+  double _pinchStartDist = 0;
+  double _pinchStartZoom = 1.0;
+  Offset _pinchLastMid = Offset.zero;
+  bool _pinching = false;
+
+  // PDF + bounded LRU cache + serialized render queue
   PdfDocument? _pdf;
   final List<_PageInfo> _pages = [];
-  bool _renderBusy = false;
+  final List<int> _lruOrder = [];
+  Future<void> _renderChain = Future.value();
   bool savedOffline = false;
+  bool _savingOffline = false;
 
   // Annotation
   final InkTools tools = InkTools();
@@ -64,9 +82,12 @@ class _NoteReaderState extends State<NoteReader> {
   // Margin notes
   List<Map<String, dynamic>> annotations = [];
 
-  // Reading position
+  // Reading position (vertical + horizontal scroll controllers)
   final ScrollController _scroll = ScrollController();
+  final ScrollController _hScroll = ScrollController();
   double _pageW = 0;
+  double _basePageW = 0;
+  double _viewportW = 0;
   int currentPage = 1;
 
   @override
@@ -81,7 +102,7 @@ class _NoteReaderState extends State<NoteReader> {
     var y = _scroll.offset + 120;
     var page = 1;
     for (final p in _pages) {
-      final h = _pageW * p.height / p.width + 14;
+      final h = _pageW * p.height / p.width + 10;
       if (y < h) break;
       y -= h;
       page = p.number + 1;
@@ -90,6 +111,104 @@ class _NoteReaderState extends State<NoteReader> {
     if (page != currentPage) {
       setState(() => currentPage = page);
       _remember();
+    }
+  }
+
+  void _jumpToPage(int pageNum) {
+    if (!_scroll.hasClients || _pageW <= 0 || _pages.isEmpty) return;
+    final target = pageNum.clamp(1, _pages.length).toInt();
+    var y = 0.0;
+    for (final p in _pages.take(target - 1)) {
+      y += _pageW * p.height / p.width + 10;
+    }
+    _scroll.animateTo(
+      y.clamp(0.0, _scroll.position.maxScrollExtent).toDouble(),
+      duration: const Duration(milliseconds: 260),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _setZoom(double targetZoom, {Offset? focalViewport}) {
+    final next = targetZoom.clamp(_kMinZoom, _kMaxZoom).toDouble();
+    if ((next - zoom).abs() < 0.004) return;
+    final ratio = next / zoom;
+    final prevV = _scroll.hasClients ? _scroll.offset : 0.0;
+    final prevH = _hScroll.hasClients ? _hScroll.offset : 0.0;
+    final contentPadLeft = _viewportW > _pageW ? (_viewportW - _pageW) * 0.5 : 0.0;
+    final fx = ((focalViewport?.dx ?? (_viewportW > 0 ? _viewportW * 0.5 : _basePageW * 0.5)) - contentPadLeft).clamp(0.0, math.max(1.0, _pageW));
+    final fy = focalViewport?.dy ?? 200.0;
+
+    setState(() => zoom = next);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_disposed) return;
+      if (_scroll.hasClients) {
+        final nextV = ((prevV + fy) * ratio - fy).clamp(0.0, _scroll.position.maxScrollExtent);
+        _scroll.jumpTo(nextV);
+      }
+      if (_hScroll.hasClients) {
+        final nextH = next <= 1.01
+            ? 0.0
+            : ((prevH + fx) * ratio - fx).clamp(0.0, _hScroll.position.maxScrollExtent);
+        _hScroll.jumpTo(nextH);
+      }
+    });
+
+    _zoomRerenderTimer?.cancel();
+    _zoomRerenderTimer = Timer(const Duration(milliseconds: 240), () {
+      if (!mounted || _disposed) return;
+      // Refresh visible pages at crisp zoomed DPI after pinch settles.
+      for (final idx in [currentPage - 1, currentPage - 2, currentPage]) {
+        if (idx >= 0 && idx < _pages.length) {
+          _scheduleRender(_pages[idx], _basePageW * zoom);
+        }
+      }
+    });
+  }
+
+  void _handleMultiTouchDown(PointerDownEvent e) {
+    if (e.kind != PointerDeviceKind.touch) return;
+    _touchPoints[e.pointer] = e.localPosition;
+    if (_touchPoints.length == 2) {
+      final pts = _touchPoints.values.toList();
+      _pinchStartDist = math.max(12.0, (pts[0] - pts[1]).distance);
+      _pinchStartZoom = zoom;
+      _pinchLastMid = (pts[0] + pts[1]) * 0.5;
+      _pinching = true;
+    }
+  }
+
+  void _handleMultiTouchMove(PointerMoveEvent e) {
+    if (e.kind != PointerDeviceKind.touch || !_touchPoints.containsKey(e.pointer)) return;
+    _touchPoints[e.pointer] = e.localPosition;
+    if (_pinching && _touchPoints.length >= 2) {
+      final pts = _touchPoints.values.toList();
+      final dist = math.max(12.0, (pts[0] - pts[1]).distance);
+      final mid = (pts[0] + pts[1]) * 0.5;
+      final deltaMid = mid - _pinchLastMid;
+      _pinchLastMid = mid;
+
+      // Apply smooth focal pinch zoom OR 2-finger pan cleanly without fighting on the same frame
+      final targetZoom = (_pinchStartZoom * (dist / _pinchStartDist)).clamp(_kMinZoom, _kMaxZoom).toDouble();
+      if ((targetZoom - zoom).abs() >= 0.015) {
+        _setZoom(targetZoom, focalViewport: mid);
+      } else {
+        if (_scroll.hasClients && deltaMid.dy.abs() > 0.2) {
+          final nextY = (_scroll.offset - deltaMid.dy).clamp(0.0, _scroll.position.maxScrollExtent);
+          _scroll.jumpTo(nextY);
+        }
+        if (_hScroll.hasClients && deltaMid.dx.abs() > 0.2) {
+          final nextX = (_hScroll.offset - deltaMid.dx).clamp(0.0, _hScroll.position.maxScrollExtent);
+          _hScroll.jumpTo(nextX);
+        }
+      }
+    }
+  }
+
+  void _handleMultiTouchUp(PointerEvent e) {
+    _touchPoints.remove(e.pointer);
+    if (_touchPoints.length < 2) {
+      _pinching = false;
     }
   }
 
@@ -113,16 +232,45 @@ class _NoteReaderState extends State<NoteReader> {
 
   @override
   void dispose() {
+    _disposed = true;
+    _zoomRerenderTimer?.cancel();
+    final pendingFlushes = <int, Map<String, dynamic>>{};
     for (final e in _saveTimers.entries) {
       e.value.cancel();
-      _savePage(e.key);
+      final d = _docs[e.key];
+      if (d != null && d.dirty) {
+        d.dirty = false;
+        pendingFlushes[e.key] = d.payload();
+      }
+    }
+    _saveTimers.clear();
+    for (final e in pendingFlushes.entries) {
+      final page = e.key;
+      final payload = e.value;
+      unawaited(
+        _app.api.put('/api/notes/${note.id}/canvas/$page', payload).catchError((_) async {
+          await _app.queueOfflineWrite(
+            method: 'PUT',
+            path: '/api/notes/${note.id}/canvas/$page',
+            body: payload,
+            dedupeKey: 'note_canvas:${note.id}:$page',
+          );
+          return null;
+        }),
+      );
     }
     for (final d in _docs.values) {
       d.dispose();
     }
+    _docs.clear();
+    for (final p in _pages) {
+      p.image = null;
+    }
     tools.dispose();
     _scroll.dispose();
+    _hScroll.dispose();
     _pdf?.close();
+    _pdf = null;
     super.dispose();
   }
 
@@ -133,31 +281,48 @@ class _NoteReaderState extends State<NoteReader> {
 
   Future<void> _load() async {
     final api = _app.api;
+    final contentKey = 'note_content:${note.id}';
+
+    final cachedContent = await _app.store.readJson(contentKey);
+    if (cachedContent is Map) {
+      final cm = asMap(cachedContent);
+      if (cm['note'] != null) note = Note(asMap(cm['note']));
+      annotations = asList(cm['annotations']).map(asMap).toList();
+    }
+
     try {
       final content = asMap(await api.get('/api/notes/${note.id}/content'));
+      if (_disposed) return;
       if (content['note'] != null) note = Note(asMap(content['note']));
       annotations = asList(content['annotations']).map(asMap).toList();
+      unawaited(_app.store.writeJson(contentKey, content));
     } catch (_) {}
+
     if (note.hasPdf) {
       try {
-        Uint8List bytes;
+        PdfDocument? doc;
         final f = await _offlineFile();
         if (await f.exists()) {
-          bytes = await f.readAsBytes();
-          savedOffline = true;
-        } else {
-          var url = '/api/notes/${note.id}/pdf';
-          var withAuth = true;
-          try {
-            final meta = asMap(await api.get('/api/notes/${note.id}/pdf', query: {'resolve': '1'}));
-            if (asStr(meta['url']).isNotEmpty) {
-              url = asStr(meta['url']);
-              withAuth = !asBool(meta['external']);
-            }
-          } catch (_) {}
-          bytes = await api.bytes(url, withAuth: withAuth);
+          final existing = await f.readAsBytes();
+          if (Api.isValidPdfBytes(existing)) {
+            savedOffline = true;
+            doc = await PdfDocument.openFile(f.path);
+          } else {
+            // Auto-heal corrupt/HTML cached PDF so it never bricks opening the note.
+            try {
+              await f.delete();
+            } catch (_) {}
+          }
         }
-        final doc = await PdfDocument.openData(bytes);
+        if (doc == null) {
+          final bytes = await api.downloadNotePdf(note.id);
+          if (_disposed) return;
+          doc = await PdfDocument.openData(bytes);
+        }
+        if (_disposed) {
+          await doc.close();
+          return;
+        }
         _pdf = doc;
         for (var i = 1; i <= doc.pagesCount; i++) {
           final p = await doc.getPage(i);
@@ -169,35 +334,55 @@ class _NoteReaderState extends State<NoteReader> {
         error = e is ApiException ? e.message : 'This PDF could not be opened.';
       }
     }
-    if (mounted) setState(() => loading = false);
-    if (mounted) {
-      final last = _app.lastNote;
-      if (asInt(last['id']) == note.id && asInt(last['page']) > 1 && _pages.isNotEmpty) {
-        // Back to where the student stopped.
-        currentPage = asInt(last['page']).clamp(1, _pages.length).toInt();
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!_scroll.hasClients || _pageW <= 0) return;
-          var y = 0.0;
-          for (final p in _pages.take(currentPage - 1)) {
-            y += _pageW * p.height / p.width + 14;
-          }
-          _scroll.jumpTo(y.clamp(0, _scroll.position.maxScrollExtent).toDouble());
-        });
-      }
-      _remember();
+    if (!mounted || _disposed) return;
+    setState(() => loading = false);
+    final last = _app.lastNote;
+    if (asInt(last['id']) == note.id && asInt(last['page']) > 1 && _pages.isNotEmpty) {
+      currentPage = asInt(last['page']).clamp(1, _pages.length).toInt();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_scroll.hasClients || _pageW <= 0) return;
+        var y = 0.0;
+        for (final p in _pages.take(currentPage - 1)) {
+          y += _pageW * p.height / p.width + 10;
+        }
+        _scroll.jumpTo(y.clamp(0.0, _scroll.position.maxScrollExtent).toDouble());
+      });
     }
+    _remember();
   }
 
   Future<void> _loadCanvas() async {
+    final cacheKey = 'note_canvas:${note.id}';
+    Map<String, dynamic>? r;
     try {
-      final r = asMap(await _app.api.get('/api/notes/${note.id}/canvas'));
-      final pages = asMap(r['pages']);
-      final stamps = asMap(r['page_updated_at']);
-      for (final p in _pages) {
-        final objs = asList(pages['${p.number}']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
-        _docFor(p.number, objs, asStr(stamps['${p.number}']));
+      r = asMap(await _app.api.get('/api/notes/${note.id}/canvas'));
+      unawaited(_app.store.writeJson(cacheKey, r));
+    } catch (_) {
+      final cached = await _app.store.readJson(cacheKey);
+      if (cached is Map) r = asMap(cached);
+    }
+    if (r == null || _disposed) return;
+    final pages = asMap(r['pages']);
+    final stamps = asMap(r['page_updated_at']);
+    for (final p in _pages) {
+      final rawPage = pages['${p.number}'];
+      List<Map<String, dynamic>> objs;
+      String stamp = asStr(stamps['${p.number}']);
+      if (rawPage is Map) {
+        final pm = asMap(rawPage);
+        objs = asList(pm['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
+        if (stamp.isEmpty) stamp = asStr(pm['updated_at']);
+      } else {
+        objs = asList(rawPage).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
       }
-    } catch (_) {}
+      final existing = _docs[p.number];
+      if (existing != null && (existing.dirty || existing.version > 0)) {
+        // Never clobber local edits made while canvas was still loading.
+        if (existing.baseUpdatedAt.isEmpty && stamp.isNotEmpty) existing.baseUpdatedAt = stamp;
+        continue;
+      }
+      _docFor(p.number, objs, stamp);
+    }
   }
 
   InkDoc _docFor(int page, [List<Map<String, dynamic>>? objs, String stamp = '']) {
@@ -205,7 +390,7 @@ class _NoteReaderState extends State<NoteReader> {
     if (existing != null) return existing;
     final d = InkDoc(objects: objs, baseUpdatedAt: stamp);
     d.addListener(() {
-      if (!d.dirty) return;
+      if (_disposed || !d.dirty) return;
       _lastDoc = d;
       _saveTimers[page]?.cancel();
       _saveTimers[page] = Timer(const Duration(milliseconds: 1400), () => _savePage(page));
@@ -215,73 +400,203 @@ class _NoteReaderState extends State<NoteReader> {
     return d;
   }
 
+  InkDoc? get _activeToolbarDoc => _lastDoc ?? (_pages.isNotEmpty ? _docFor(currentPage) : null);
+
+  Future<void> _persistLocalCanvasSnapshot() async {
+    try {
+      final cacheKey = 'note_canvas:${note.id}';
+      final pagesMap = <String, dynamic>{};
+      _docs.forEach((p, doc) {
+        pagesMap['$p'] = {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt};
+      });
+      await _app.store.writeJson(cacheKey, {'pages': pagesMap});
+    } catch (_) {}
+  }
+
   Future<void> _savePage(int page) async {
     _saveTimers.remove(page);
+    if (_disposed) return;
     final d = _docs[page];
     if (d == null || !d.dirty) return;
-    d.dirty = false;
+    final sentVersion = d.version;
+    final sentDeletedIds = Set<String>.from(d.deletedIds);
+    final payload = d.payload();
+    unawaited(_persistLocalCanvasSnapshot());
     try {
-      final r = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', d.payload()));
-      d.baseUpdatedAt = asStr(r['updated_at'], d.baseUpdatedAt);
-      d.deletedIds.clear();
-      if (mounted) setState(() => _saveLabel = 'Saved');
+      final r = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', payload));
+      if (_disposed) return;
+      final serverUpd = asStr(r['updated_at'], d.baseUpdatedAt);
+      d.baseUpdatedAt = serverUpd;
+      if (d.version == sentVersion) {
+        // Safe: no new local edits happened while PUT was in flight.
+        if (asBool(r['merged']) && r['objects'] is List) {
+          d.replaceFromCloud(
+            asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
+            serverUpd,
+          );
+        } else {
+          d.dirty = false;
+          d.deletedIds.clear();
+        }
+        unawaited(_persistLocalCanvasSnapshot());
+        if (mounted) setState(() => _saveLabel = asBool(r['merged']) ? 'Merged & saved' : 'Saved');
+      } else {
+        // CRITICAL: User resized/edited another object while PUT was in flight!
+        // Never overwrite d.objects with pre-edit server snapshot — keep d.dirty = true and flush next!
+        d.deletedIds.removeAll(sentDeletedIds);
+        d.dirty = true;
+        unawaited(_persistLocalCanvasSnapshot());
+        if (!_saveTimers.containsKey(page)) {
+          _saveTimers[page] = Timer(const Duration(milliseconds: 500), () => _savePage(page));
+        }
+      }
     } on ApiException catch (e) {
-      d.dirty = true;
-      if (mounted) setState(() => _saveLabel = e.offline ? 'Offline — will retry' : 'Not saved');
-      _saveTimers[page] = Timer(const Duration(seconds: 8), () => _savePage(page));
+      if (_disposed) return;
+      if (e.offline) {
+        await _app.queueOfflineWrite(
+          method: 'PUT',
+          path: '/api/notes/${note.id}/canvas/$page',
+          body: payload,
+          dedupeKey: 'note_canvas:${note.id}:$page',
+        );
+        if (mounted) setState(() => _saveLabel = 'Saved offline');
+      } else if (e.status == 409) {
+        // Multi-device conflict: read nested body['cloud']['objects'] (plus legacy fallback) and union-merge.
+        final body = e.body ?? const <String, dynamic>{};
+        final cloudMap = asMap(body['cloud']);
+        final cloudObjs = asList(cloudMap['objects'] ?? body['cloud_objects'] ?? body['objects']).map(asMap).toList();
+        final cloudUpdated = asStr(cloudMap['updated_at'], asStr(body['cloud_updated_at'], asStr(body['updated_at'])));
+        final mergedById = <String, Map<String, dynamic>>{};
+        for (final co in cloudObjs) {
+          final id = asStr(co['id']);
+          if (id.isNotEmpty && !d.deletedIds.contains(id)) mergedById[id] = Map<String, dynamic>.from(co);
+        }
+        for (final lo in d.objects) {
+          final id = asStr(lo['id']);
+          if (id.isNotEmpty) mergedById[id] = Map<String, dynamic>.from(lo);
+        }
+        final merged = mergedById.values.toList();
+        final mergeSentVersion = d.version;
+        if (d.version == sentVersion) {
+          d.replaceFromCloud(merged, cloudUpdated);
+        } else {
+          d.baseUpdatedAt = cloudUpdated;
+        }
+        unawaited(_persistLocalCanvasSnapshot());
+        try {
+          final retry = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', {
+            'objects': merged,
+            'base_updated_at': cloudUpdated,
+            'deleted_ids': d.deletedIds.toList(),
+            'force_resolution': 'merge',
+          }));
+          if (_disposed) return;
+          d.baseUpdatedAt = asStr(retry['updated_at'], cloudUpdated);
+          if (d.version == mergeSentVersion) {
+            d.dirty = false;
+            d.deletedIds.clear();
+            if (mounted) setState(() => _saveLabel = 'Merged & saved');
+          } else {
+            d.dirty = true;
+            _saveTimers[page] = Timer(const Duration(milliseconds: 500), () => _savePage(page));
+          }
+        } catch (_) {
+          d.dirty = true;
+          if (mounted) setState(() => _saveLabel = 'Not saved');
+        }
+      } else {
+        d.dirty = true;
+        if (mounted) setState(() => _saveLabel = 'Not saved');
+        if (!_disposed) {
+          _saveTimers[page] = Timer(const Duration(seconds: 8), () => _savePage(page));
+        }
+      }
     }
   }
 
-  Future<void> _render(_PageInfo p, double targetWidth) async {
-    if (p.image != null || p.rendering || _pdf == null) return;
+  void _scheduleRender(_PageInfo p, double targetWidth) {
+    final widthDiff = (targetWidth - p.renderedWidth).abs();
+    final needsRender = p.image == null || widthDiff > 48 || (p.renderedWidth > 0 && widthDiff / p.renderedWidth > 0.12);
+    if (!needsRender || p.rendering || _pdf == null || _disposed) return;
     p.rendering = true;
-    while (_renderBusy) {
-      await Future.delayed(const Duration(milliseconds: 30));
-    }
-    _renderBusy = true;
-    try {
-      final page = await _pdf!.getPage(p.number);
-      final scale = (targetWidth * 2 / p.width).clamp(1.0, 3.0).toDouble();
-      final img = await page.render(
-        width: p.width * scale,
-        height: p.height * scale,
-        format: PdfPageImageFormat.png,
-        backgroundColor: '#FFFFFF',
-      );
-      await page.close();
-      p.image = img?.bytes;
-    } catch (_) {
-    } finally {
-      _renderBusy = false;
-      p.rendering = false;
-      if (mounted) setState(() {});
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
+
+    _renderChain = _renderChain.then((_) async {
+      if (_disposed || _pdf == null) {
+        p.rendering = false;
+        return;
+      }
+      try {
+        final page = await _pdf!.getPage(p.number);
+        try {
+          final desiredPx = (targetWidth * dpr.clamp(1.25, 2.25)).clamp(600.0, 3400.0);
+          final scale = (desiredPx / p.width).clamp(1.0, 3.8).toDouble();
+          final img = await page.render(
+            width: p.width * scale,
+            height: p.height * scale,
+            format: PdfPageImageFormat.png,
+            backgroundColor: '#FFFFFF',
+          );
+          if (!_disposed && img != null) {
+            p.image = img.bytes;
+            p.renderedWidth = targetWidth;
+            _touchLru(p.number);
+          }
+        } finally {
+          await page.close();
+        }
+      } catch (_) {
+      } finally {
+        p.rendering = false;
+        if (mounted && !_disposed) setState(() {});
+      }
+    });
+  }
+
+  void _touchLru(int pageNum) {
+    _lruOrder.remove(pageNum);
+    _lruOrder.add(pageNum);
+    while (_lruOrder.length > _kMaxCachedPages) {
+      final evictNum = _lruOrder.removeAt(0);
+      if ((evictNum - currentPage).abs() <= 1 && _lruOrder.isNotEmpty) {
+        _lruOrder.add(evictNum);
+        break;
+      }
+      final idx = evictNum - 1;
+      if (idx >= 0 && idx < _pages.length) {
+        _pages[idx].image = null;
+        _pages[idx].renderedWidth = 0;
+      }
     }
   }
 
   Future<void> _toggleOffline() async {
-    final f = await _offlineFile();
-    if (savedOffline) {
-      if (await f.exists()) await f.delete();
-      setState(() => savedOffline = false);
-      if (mounted) toast(context, 'Removed from this device');
-      return;
-    }
+    if (_savingOffline) return;
+    _savingOffline = true;
     try {
-      var url = '/api/notes/${note.id}/pdf';
-      var withAuth = true;
-      try {
-        final meta = asMap(await _app.api.get('/api/notes/${note.id}/pdf', query: {'resolve': '1'}));
-        if (asStr(meta['url']).isNotEmpty) {
-          url = asStr(meta['url']);
-          withAuth = !asBool(meta['external']);
+      final f = await _offlineFile();
+      if (savedOffline) {
+        if (await f.exists()) await f.delete();
+        if (mounted) {
+          setState(() => savedOffline = false);
+          toast(context, 'Removed from this device');
         }
-      } catch (_) {}
-      final bytes = await _app.api.bytes(url, withAuth: withAuth);
-      await f.writeAsBytes(bytes, flush: true);
-      setState(() => savedOffline = true);
-      if (mounted) toast(context, 'Saved — this note opens without internet');
+        return;
+      }
+      final bytes = await _app.api.downloadNotePdf(note.id);
+      final tmp = File('${f.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(f.path);
+      if (mounted) {
+        setState(() => savedOffline = true);
+        toast(context, 'Saved — this note opens without internet');
+      }
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
+    } catch (e) {
+      if (mounted) toast(context, 'Couldn\'t save PDF offline');
+    } finally {
+      _savingOffline = false;
     }
   }
 
@@ -323,77 +638,125 @@ class _NoteReaderState extends State<NoteReader> {
   Future<void> _addMarginNote({String quote = ''}) async {
     final quoteCtl = TextEditingController(text: quote);
     final commentCtl = TextEditingController();
-    String color = 'yellow';
-    final ok = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
-        final c = PPColors.of(ctx);
-        return Padding(
-          padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text('Margin note', style: PPType.display(ctx, size: 22)),
-            const SizedBox(height: 12),
-            TextField(controller: quoteCtl, decoration: ppInput(ctx, label: 'Words from the note (optional)')),
-            const SizedBox(height: 10),
-            TextField(controller: commentCtl, autofocus: true, minLines: 2, maxLines: 5, decoration: ppInput(ctx, label: 'Your note')),
-            const SizedBox(height: 12),
-            Row(children: [
-              for (final col in const ['yellow', 'blue', 'pink', 'green'])
-                GestureDetector(
-                  onTap: () => setSt(() => color = col),
-                  child: Container(
-                    width: 28,
-                    height: 28,
-                    margin: const EdgeInsets.only(right: 10),
-                    decoration: BoxDecoration(
-                      color: _noteColor(col),
-                      shape: BoxShape.circle,
-                      border: Border.all(color: color == col ? c.ink : c.line2, width: color == col ? 2.5 : 1),
-                    ),
-                  ),
-                ),
-              const Spacer(),
-              PPButton('Save', kind: BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
-            ]),
-          ]),
-        );
-      }),
-    );
-    if (ok != true || commentCtl.text.trim().isEmpty) return;
+    String color = 'amber';
+    bool? ok;
     try {
-      final r = asMap(await _app.write(() => _app.api.post('/api/notes/${note.id}/annotations', {
-            'page_num': 1,
-            'quote_text': quoteCtl.text.trim(),
-            'comment_text': commentCtl.text.trim(),
-            'color': color,
-          })));
-      setState(() {
-        if (r['annotations'] != null) {
-          annotations = asList(r['annotations']).map(asMap).toList();
-        } else if (r['annotation'] != null) {
-          annotations.add(asMap(r['annotation']));
+      ok = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: true,
+        builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+          final c = PPColors.of(ctx);
+          return Padding(
+            padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.of(ctx).viewInsets.bottom),
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  Expanded(child: Text('Margin note', style: PPType.display(ctx, size: 22))),
+                  if (_pages.isNotEmpty) MonoLabel('Page $currentPage'),
+                ]),
+                const SizedBox(height: 12),
+                TextField(controller: quoteCtl, decoration: ppInput(ctx, label: 'Words from the note (optional)')),
+                const SizedBox(height: 10),
+                TextField(controller: commentCtl, autofocus: true, minLines: 2, maxLines: 5, decoration: ppInput(ctx, label: 'Your note')),
+                const SizedBox(height: 12),
+                Row(children: [
+                  for (final col in const ['amber', 'blue', 'rose', 'green'])
+                    GestureDetector(
+                      onTap: () => setSt(() => color = col),
+                      child: Container(
+                        width: 28,
+                        height: 28,
+                        margin: const EdgeInsets.only(right: 10),
+                        decoration: BoxDecoration(
+                          color: _noteColor(col),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: color == col ? c.ink : c.line2, width: color == col ? 2.5 : 1),
+                        ),
+                      ),
+                    ),
+                  const Spacer(),
+                  PPButton('Save', kind: BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
+                ]),
+              ]),
+            ),
+          );
+        }),
+      );
+      if (ok != true) return;
+      final bodyText = commentCtl.text.trim();
+      final quoteText = quoteCtl.text.trim();
+      if (bodyText.isEmpty) return;
+
+      final payload = {
+        'page_num': currentPage,
+        'quote_text': quoteText,
+        'body': bodyText,
+        'color': color,
+      };
+      try {
+        final r = asMap(await _app.write(() => _app.api.post('/api/notes/${note.id}/annotations', payload)));
+        if (!mounted) return;
+        setState(() {
+          if (r['annotations'] != null) {
+            annotations = asList(r['annotations']).map(asMap).toList();
+          } else if (r['annotation'] != null) {
+            annotations.add(asMap(r['annotation']));
+          }
+        });
+      } on ApiException catch (e) {
+        if (e.offline) {
+          final localId = 'local_${DateTime.now().millisecondsSinceEpoch}';
+          await _app.queueOfflineWrite(
+            method: 'POST',
+            path: '/api/notes/${note.id}/annotations',
+            body: {...payload, 'annotation_id': localId},
+            dedupeKey: 'note_ann:$localId',
+          );
+          if (mounted) {
+            setState(() => annotations.add({...payload, 'annotation_id': localId}));
+            toast(context, 'Saved offline — will sync when online');
+          }
+        } else if (mounted) {
+          toast(context, e.message);
         }
-      });
-    } on ApiException catch (e) {
-      if (mounted) toast(context, e.message);
+      }
+    } finally {
+      quoteCtl.dispose();
+      commentCtl.dispose();
     }
   }
 
+  String _annotationId(Map<String, dynamic> a) => asStr(a['annotation_id'], asStr(a['id']));
+
   Future<void> _deleteMarginNote(Map<String, dynamic> a) async {
+    final annId = _annotationId(a);
+    if (annId.isEmpty) return;
     try {
-      await _app.write(() => _app.api.delete('/api/notes/annotations/${Uri.encodeComponent(asStr(a['id']))}'));
-      setState(() => annotations.removeWhere((x) => x['id'] == a['id']));
+      await _app.write(() => _app.api.delete('/api/notes/annotations/${Uri.encodeComponent(annId)}'));
+      if (mounted) setState(() => annotations.removeWhere((x) => _annotationId(x) == annId));
     } on ApiException catch (e) {
-      if (mounted) toast(context, e.message);
+      if (e.offline) {
+        await _app.queueOfflineWrite(
+          method: 'DELETE',
+          path: '/api/notes/annotations/${Uri.encodeComponent(annId)}',
+          dedupeKey: 'note_ann_del:$annId',
+        );
+        if (mounted) {
+          setState(() => annotations.removeWhere((x) => _annotationId(x) == annId));
+          toast(context, 'Removed offline — will sync when online');
+        }
+      } else if (mounted) {
+        toast(context, e.message);
+      }
     }
   }
 
   Color _noteColor(String c) {
-    switch (c) {
+    switch (c.toLowerCase()) {
       case 'blue':
         return const Color(0xFFBFDBFE);
+      case 'rose':
       case 'pink':
         return const Color(0xFFFBCFE8);
       case 'green':
@@ -401,6 +764,49 @@ class _NoteReaderState extends State<NoteReader> {
       default:
         return const Color(0xFFFDE68A);
     }
+  }
+
+  void _showToc() {
+    final terms = note.keyTerms;
+    if (terms.isEmpty) return;
+    showModalBottomSheet(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.55,
+        builder: (ctx, scroll) {
+          final c = PPColors.of(ctx);
+          return ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 28), children: [
+            Text('Sections', style: PPType.display(ctx, size: 22)),
+            const SizedBox(height: 10),
+            for (final t in terms)
+              InkWell(
+                onTap: () {
+                  Navigator.pop(ctx);
+                  final pg = asInt(t['page'], asInt(t['page_num'], 1));
+                  _jumpToPage(pg);
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+                  child: Row(children: [
+                    Expanded(
+                      child: Text(
+                        asStr(t['term'], asStr(t['title'], asStr(t['label']))),
+                        style: PPType.body(ctx, size: 15, weight: FontWeight.w500),
+                      ),
+                    ),
+                    if (asInt(t['page'], asInt(t['page_num'])) > 0)
+                      MonoLabel('p.${asInt(t['page'], asInt(t['page_num']))}'),
+                  ]),
+                ),
+              ),
+          ]);
+        },
+      ),
+    );
   }
 
   void _showMarginNotes() {
@@ -423,37 +829,62 @@ class _NoteReaderState extends State<NoteReader> {
             ]),
             const SizedBox(height: 10),
             if (annotations.isEmpty) Text('No margin notes yet.', style: PPType.body(ctx, color: c.muted)),
-            for (final a in annotations) _marginCard(ctx, c, a, onDelete: () async {
-              await _deleteMarginNote(a);
-              setSt(() {});
-            }),
+            for (final a in annotations)
+              _marginCard(
+                ctx,
+                c,
+                a,
+                onTap: _pages.isNotEmpty && asInt(a['page_num']) > 0
+                    ? () {
+                        Navigator.pop(ctx);
+                        _jumpToPage(asInt(a['page_num']));
+                      }
+                    : null,
+                onDelete: () async {
+                  await _deleteMarginNote(a);
+                  setSt(() {});
+                },
+              ),
           ]);
         }),
       ),
     );
   }
 
-  Widget _marginCard(BuildContext context, PPColors c, Map<String, dynamic> a, {VoidCallback? onDelete}) {
+  Widget _marginCard(BuildContext context, PPColors c, Map<String, dynamic> a,
+      {VoidCallback? onTap, VoidCallback? onDelete}) {
+    final text = asStr(a['body'], asStr(a['comment_text']));
+    final pg = asInt(a['page_num']);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(10), border: Border.all(color: c.line)),
       clipBehavior: Clip.antiAlias,
-      child: IntrinsicHeight(
-        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Container(width: 4, color: _noteColor(asStr(a['color']))),
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                if (asStr(a['quote_text']).isNotEmpty)
-                  Text('“${asStr(a['quote_text'])}”', style: PPType.body(context, size: 13, color: c.muted).copyWith(fontStyle: FontStyle.italic)),
-                Text(asStr(a['comment_text']), style: PPType.body(context, size: 14)),
-              ]),
+      child: InkWell(
+        onTap: onTap,
+        child: IntrinsicHeight(
+          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Container(width: 4, color: _noteColor(asStr(a['color']))),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 4, 10),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (pg > 0) ...[
+                    MonoLabel('Page $pg', size: 10),
+                    const SizedBox(height: 2),
+                  ],
+                  if (asStr(a['quote_text']).isNotEmpty)
+                    Text(
+                      '“${asStr(a['quote_text'])}”',
+                      style: PPType.body(context, size: 13, color: c.muted, fontStyle: FontStyle.italic),
+                    ),
+                  Text(text, style: PPType.body(context, size: 14)),
+                ]),
+              ),
             ),
-          ),
-          if (onDelete != null)
-            IconButton(tooltip: 'Delete note', onPressed: onDelete, icon: PPIcon('trash', size: 16, color: c.muted)),
-        ]),
+            if (onDelete != null)
+              IconButton(tooltip: 'Delete note', onPressed: onDelete, icon: PPIcon('trash', size: 16, color: c.muted)),
+          ]),
+        ),
       ),
     );
   }
@@ -461,10 +892,11 @@ class _NoteReaderState extends State<NoteReader> {
   ColorFilter? get _comfortFilter {
     switch (comfort) {
       case 'night':
+        // Maps #FFFFFF -> #1F1F1E (lifted cleanly above #111110 scaffold so left text edges never crush)
         return const ColorFilter.matrix(<double>[
-          -0.9, 0, 0, 0, 240, //
-          0, -0.9, 0, 0, 236,
-          0, 0, -0.9, 0, 230,
+          -0.88, 0, 0, 0, 255, //
+          0, -0.88, 0, 0, 255,
+          0, 0, -0.88, 0, 254,
           0, 0, 0, 1, 0,
         ]);
       case 'ivory':
@@ -498,19 +930,34 @@ class _NoteReaderState extends State<NoteReader> {
               ),
               const SizedBox(height: 18),
               Row(children: [
-                Expanded(child: Text('Text size', style: PPType.body(ctx, size: 15))),
+                Expanded(child: Text('Zoom (or pinch with 2 fingers)', style: PPType.body(ctx, size: 14))),
                 Container(
                   decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(14)),
                   child: Row(children: [
                     IconButton(
-                        tooltip: 'Smaller',
-                        onPressed: zoom > 1.0 ? () => both(() => zoom = (zoom - 0.25).clamp(1.0, 2.0).toDouble()) : null,
-                        icon: PPIcon('zoom-out', size: 18, color: c.ink)),
-                    SizedBox(width: 48, child: Text('${(zoom * 100).round()}%', textAlign: TextAlign.center, style: PPType.body(ctx, size: 14, weight: FontWeight.w600))),
+                      tooltip: 'Smaller',
+                      onPressed: zoom > _kMinZoom
+                          ? () {
+                              _setZoom(zoom - 0.25);
+                              setSt(() {});
+                            }
+                          : null,
+                      icon: PPIcon('zoom-out', size: 18, color: c.ink),
+                    ),
+                    SizedBox(
+                      width: 48,
+                      child: Text('${(zoom * 100).round()}%', textAlign: TextAlign.center, style: PPType.body(ctx, size: 14, weight: FontWeight.w600)),
+                    ),
                     IconButton(
-                        tooltip: 'Larger',
-                        onPressed: zoom < 2.0 ? () => both(() => zoom = (zoom + 0.25).clamp(1.0, 2.0).toDouble()) : null,
-                        icon: PPIcon('zoom-in', size: 18, color: c.ink)),
+                      tooltip: 'Larger',
+                      onPressed: zoom < _kMaxZoom
+                          ? () {
+                              _setZoom(zoom + 0.25);
+                              setSt(() {});
+                            }
+                          : null,
+                      icon: PPIcon('zoom-in', size: 18, color: c.ink),
+                    ),
                   ]),
                 ),
               ]),
@@ -518,10 +965,17 @@ class _NoteReaderState extends State<NoteReader> {
                 const SizedBox(height: 10),
                 SwitchRow('Save for offline', value: savedOffline, onChanged: (_) async {
                   await _toggleOffline();
-                  setSt(() {});
+                  if (ctx.mounted) setSt(() {});
                 }),
               ],
-              const SizedBox(height: 12),
+              if (note.keyTerms.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                PPButton('Sections · ${note.keyTerms.length}', icon: 'toc', expand: true, height: 46, onPressed: () {
+                  Navigator.pop(ctx);
+                  _showToc();
+                }),
+              ],
+              const SizedBox(height: 10),
               PPButton('Margin notes · ${annotations.length}', icon: 'note', expand: true, height: 48, onPressed: () {
                 Navigator.pop(ctx);
                 _showMarginNotes();
@@ -541,15 +995,22 @@ class _NoteReaderState extends State<NoteReader> {
 
     final bar = Container(
       decoration: BoxDecoration(color: c.bg, border: Border(bottom: BorderSide(color: c.line))),
-      padding: const EdgeInsets.fromLTRB(4, 6, 4, 6),
+      padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
       child: Row(children: [
-        IconButton(tooltip: 'Back to notes', onPressed: () => Navigator.of(context).pop(), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+        IconButton(tooltip: 'Back to notes', onPressed: () => Navigator.of(context).pop(), icon: PPIcon('arrow-left', size: 21, color: c.ink)),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(note.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.25)),
-            MonoLabel(_pages.isNotEmpty ? 'Page $currentPage of ${_pages.length}' : shortSubject(note.subject), size: 10),
+            Text(note.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14.5, weight: FontWeight.w600, height: 1.2)),
+            MonoLabel(
+              _pages.isNotEmpty
+                  ? 'Page $currentPage / ${_pages.length}${zoom > 1.02 ? ' · ${(zoom * 100).round()}%' : ''}'
+                  : shortSubject(note.subject),
+              size: 10,
+            ),
           ]),
         ),
+        if (note.keyTerms.isNotEmpty && _pages.isNotEmpty)
+          IconButton(tooltip: 'Jump to section', onPressed: _showToc, icon: PPIcon('toc', size: 20, color: c.ink)),
         if (note.hasPdf && _pages.isNotEmpty)
           Semantics(
             button: true,
@@ -561,11 +1022,11 @@ class _NoteReaderState extends State<NoteReader> {
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => _setAnnotating(!annotating),
-                child: SizedBox(width: 44, height: 44, child: Center(child: PPIcon('pen', size: 21, color: annotating ? c.onPrimary : c.ink))),
+                child: SizedBox(width: 42, height: 42, child: Center(child: PPIcon('pen', size: 20, color: annotating ? c.onPrimary : c.ink))),
               ),
             ),
           ),
-        IconButton(tooltip: 'Reading options', onPressed: _showOptions, icon: PPIcon('more', size: 22, color: c.ink, stroke: 2.6)),
+        IconButton(tooltip: 'Reading options', onPressed: _showOptions, icon: PPIcon('more', size: 21, color: c.ink, stroke: 2.6)),
       ]),
     );
 
@@ -576,72 +1037,137 @@ class _NoteReaderState extends State<NoteReader> {
       content = MessageView(title: 'Couldn\'t open this note', body: error);
     } else if (_pages.isNotEmpty) {
       content = LayoutBuilder(builder: (context, cons) {
-        final avail = cons.maxWidth - (wide ? 64 : 24);
-        final pageW = (wide ? avail.clamp(320.0, 900.0).toDouble() : avail) * zoom;
+        final hPad = wide ? 24.0 : 8.0;
+        final avail = cons.maxWidth - hPad * 2;
+        _viewportW = cons.maxWidth;
+        final isLandscapeTablet = wide && cons.maxWidth > cons.maxHeight;
+        final heightFitW = isLandscapeTablet ? (cons.maxHeight * 0.78).clamp(460.0, 860.0) : 940.0;
+        _basePageW = wide ? avail.clamp(320.0, heightFitW).toDouble() : avail;
+        final pageW = _basePageW * zoom;
         _pageW = pageW;
-        final list = ListView.builder(
-          controller: _scroll,
-          padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 14, wide ? 32 : 12, annotating ? 140 : 40),
-          itemCount: _pages.length,
-          itemBuilder: (context, i) {
-            final p = _pages[i];
-            if (p.image == null) _render(p, pageW);
-            final h = pageW * p.height / p.width;
-            Widget img = p.image == null
-                ? Container(color: Colors.white, child: const Center(child: CircularProgressIndicator(strokeWidth: 2)))
-                : Image.memory(p.image!, width: pageW, height: h, fit: BoxFit.fill, gaplessPlayback: true);
-            final f = _comfortFilter;
-            if (f != null) img = ColorFiltered(colorFilter: f, child: img);
-            return Padding(
-              padding: const EdgeInsets.only(bottom: 14),
-              child: Center(
-                child: Container(
-                  width: pageW,
-                  height: h,
-                  decoration: BoxDecoration(borderRadius: BorderRadius.circular(6), boxShadow: [
-                    BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 3, offset: const Offset(0, 1)),
-                  ]),
-                  child: InkLayer(doc: _docFor(p.number), tools: tools, child: img),
+
+        return AnimatedBuilder(
+          animation: tools,
+          builder: (context, _) {
+            // While drawing with finger (non-stylus-only), lock 1-finger ListView drag so strokes never fight scroll;
+            // 2-finger pinch & pan works seamlessly at all times via our Listener above!
+            final lockFingerScroll = annotating && !tools.stylusOnly;
+            final vPhysics = lockFingerScroll ? const NeverScrollableScrollPhysics() : const ClampingScrollPhysics();
+            final hPhysics = lockFingerScroll ? const NeverScrollableScrollPhysics() : const ClampingScrollPhysics();
+
+            final list = ListView.builder(
+              controller: _scroll,
+              physics: vPhysics,
+              padding: EdgeInsets.fromLTRB(hPad, 8, hPad, annotating ? 160 : 32),
+              itemCount: _pages.length,
+              itemBuilder: (context, i) {
+                final p = _pages[i];
+                final widthDiff = (pageW - p.renderedWidth).abs();
+                if (p.image == null || widthDiff > 48 || (p.renderedWidth > 0 && widthDiff / p.renderedWidth > 0.12)) {
+                  WidgetsBinding.instance.addPostFrameCallback((_) {
+                    if (mounted && !_disposed) _scheduleRender(p, pageW);
+                  });
+                }
+                final h = pageW * p.height / p.width;
+                final sheetColor = comfort == 'night'
+                    ? const Color(0xFF1F1F1E)
+                    : (comfort == 'ivory' ? const Color(0xFFF6EBD3) : Colors.white);
+                Widget img = p.image == null
+                    ? Container(
+                        color: sheetColor,
+                        child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                      )
+                    : Image.memory(p.image!, width: pageW, height: h, fit: BoxFit.fill, gaplessPlayback: true);
+                final f = _comfortFilter;
+                if (f != null && p.image != null) img = ColorFiltered(colorFilter: f, child: img);
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Center(
+                    child: Container(
+                      width: pageW,
+                      height: h,
+                      decoration: BoxDecoration(
+                        color: sheetColor,
+                        borderRadius: BorderRadius.circular(wide ? 6 : 4),
+                        border: comfort == 'night'
+                            ? Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.75)
+                            : null,
+                        boxShadow: [
+                          BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1)),
+                        ],
+                      ),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkLayer(
+                        doc: _docFor(p.number),
+                        tools: tools,
+                        nightInvert: comfort == 'night',
+                        child: img,
+                      ),
+                    ),
+                  ),
+                );
+              },
+            );
+
+            final scrollable = SingleChildScrollView(
+              controller: _hScroll,
+              scrollDirection: Axis.horizontal,
+              physics: zoom > 1.01 ? hPhysics : const NeverScrollableScrollPhysics(),
+              child: SizedBox(
+                width: math.max(cons.maxWidth, pageW + hPad * 2),
+                height: cons.maxHeight,
+                child: list,
+              ),
+            );
+
+            return Listener(
+              behavior: HitTestBehavior.translucent,
+              onPointerDown: _handleMultiTouchDown,
+              onPointerMove: _handleMultiTouchMove,
+              onPointerUp: _handleMultiTouchUp,
+              onPointerCancel: _handleMultiTouchUp,
+              child: GestureDetector(
+                behavior: HitTestBehavior.translucent,
+                onDoubleTapDown: annotating
+                    ? null
+                    : (d) => _setZoom(zoom > 1.25 ? 1.0 : 2.0, focalViewport: d.localPosition),
+                child: ScrollConfiguration(
+                  behavior: ScrollConfiguration.of(context).copyWith(
+                    dragDevices: tools.stylusOnly && annotating
+                        ? {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad}
+                        : {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus},
+                  ),
+                  child: scrollable,
                 ),
               ),
             );
           },
         );
-        final scrollable = zoom > 1.0
-            ? SingleChildScrollView(scrollDirection: Axis.horizontal, child: SizedBox(width: pageW + (wide ? 64 : 24), height: cons.maxHeight, child: list))
-            : list;
-        return AnimatedBuilder(
-          animation: tools,
-          builder: (context, child) => ScrollConfiguration(
-            // With "stylus only", the pen draws and fingers keep scrolling.
-            behavior: ScrollConfiguration.of(context).copyWith(
-              dragDevices: tools.stylusOnly && annotating
-                  ? {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad}
-                  : {PointerDeviceKind.touch, PointerDeviceKind.mouse, PointerDeviceKind.trackpad, PointerDeviceKind.stylus},
-            ),
-            child: child!,
-          ),
-          child: scrollable,
-        );
       });
     } else {
+      final htmlNight = comfort == 'night';
+      final htmlIvory = comfort == 'ivory';
+      final htmlTheme = htmlNight ? PPTheme.midnight : PPTheme.light;
+      final htmlBg = htmlNight ? const Color(0xFF1F1F1E) : (htmlIvory ? const Color(0xFFF6EBD3) : Colors.white);
       content = ListView(
-        padding: EdgeInsets.fromLTRB(wide ? 40 : 12, 14, wide ? 40 : 12, 40),
+        padding: EdgeInsets.fromLTRB(wide ? 40 : 10, 10, wide ? 40 : 10, 36),
         children: [
           Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 760),
-              child: ColorFiltered(
-                colorFilter: _comfortFilter ?? const ColorFilter.mode(Colors.transparent, BlendMode.dst),
-                child: Container(
-                  padding: EdgeInsets.all(wide ? 40 : 22),
-                  decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(6), boxShadow: [
-                    BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 3, offset: const Offset(0, 1)),
-                  ]),
-                  child: Theme(
-                    data: Theme.of(context).copyWith(extensions: [PPColors.build(PPTheme.light, accentFor(PPTheme.light, 'clay'))]),
-                    child: Builder(builder: (ctx) => HtmlNoteView(note.html, scale: zoom)),
-                  ),
+              child: Container(
+                padding: EdgeInsets.all(wide ? 36 : 18),
+                decoration: BoxDecoration(
+                  color: htmlBg,
+                  borderRadius: BorderRadius.circular(8),
+                  border: htmlNight ? Border.all(color: Colors.white.withValues(alpha: 0.08)) : null,
+                  boxShadow: [
+                    BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1)),
+                  ],
+                ),
+                child: Theme(
+                  data: Theme.of(context).copyWith(extensions: [PPColors.build(htmlTheme, accentFor(htmlTheme, 'clay'))]),
+                  child: Builder(builder: (ctx) => HtmlNoteView(note.html, scale: zoom)),
                 ),
               ),
             ),
@@ -660,21 +1186,46 @@ class _NoteReaderState extends State<NoteReader> {
             Expanded(child: content),
             if (!annotating)
               ActionBar(border: true, children: [
-                PPButton(annotations.isEmpty ? 'Add note' : '${annotations.length} note${annotations.length == 1 ? '' : 's'}',
-                    icon: 'note', height: 52, onPressed: annotations.isEmpty ? _addMarginNote : _showMarginNotes),
+                PPButton(
+                  annotations.isEmpty ? 'Add note' : '${annotations.length} note${annotations.length == 1 ? '' : 's'}',
+                  icon: 'note',
+                  height: 48,
+                  onPressed: annotations.isEmpty ? _addMarginNote : _showMarginNotes,
+                ),
                 const SizedBox(width: 10),
-                Expanded(child: PPButton('Practise this topic', kind: BtnKind.primary, expand: true, height: 52, onPressed: _practise)),
+                Expanded(child: PPButton('Practise this topic', kind: BtnKind.primary, expand: true, height: 48, onPressed: _practise)),
               ]),
           ]),
+          // Subtle floating Zoom Reset pill when zoomed in
+          if (_pages.isNotEmpty && zoom > 1.03)
+            Positioned(
+              top: 58,
+              right: 12,
+              child: Material(
+                color: const Color(0xDD1D1C1A),
+                borderRadius: BorderRadius.circular(99),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(99),
+                  onTap: () => _setZoom(1.0),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                    child: Text(
+                      '${(zoom * 100).round()}% · Reset',
+                      style: PPType.mono(context, size: 11, color: const Color(0xFFF1EEE8), weight: FontWeight.w600),
+                    ),
+                  ),
+                ),
+              ),
+            ),
           if (annotating)
             Positioned(
-              left: 12,
-              right: 12,
-              bottom: 20 + MediaQuery.of(context).padding.bottom,
+              left: 10,
+              right: 10,
+              bottom: 14 + MediaQuery.of(context).padding.bottom,
               child: Center(
                 child: InkToolbar(
                   tools: tools,
-                  doc: _lastDoc,
+                  doc: _activeToolbarDoc,
                   saveLabel: _saveLabel.isEmpty ? null : _saveLabel,
                   onDone: () => _setAnnotating(false),
                 ),

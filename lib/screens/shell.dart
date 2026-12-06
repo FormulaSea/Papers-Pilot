@@ -48,12 +48,65 @@ class _AppShellState extends State<AppShell> {
       value: nav,
       child: Consumer2<AppState, NavController>(builder: (context, s, n, _) {
         final c = PPColors.of(context);
-        final wide = MediaQuery.of(context).size.width >= 720;
-        final body = IndexedStack(index: n.index, children: const [
-          TodayScreen(),
-          PracticeScreen(),
-          NotesScreen(),
-          YouScreen(),
+        final size = MediaQuery.of(context).size;
+        final wide = size.width >= 700;
+        final railWidth = size.width >= 1024 ? 96.0 : 84.0;
+        final body = Column(children: [
+          if (s.maintenance.isNotEmpty && !s.maintenanceDismissed)
+            Container(
+              width: double.infinity,
+              color: c.warnSoft,
+              padding: const EdgeInsets.fromLTRB(14, 8, 6, 8),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    s.maintenance,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.body(context, size: 13, weight: FontWeight.w500, color: c.warn),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Dismiss',
+                  visualDensity: VisualDensity.compact,
+                  onPressed: s.dismissMaintenance,
+                  icon: PPIcon('close', size: 16, color: c.warn),
+                ),
+              ]),
+            ),
+          if (s.outboxCount > 0)
+            Container(
+              width: double.infinity,
+              color: c.surface2,
+              padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+              child: Row(children: [
+                PPIcon('wifi-off', size: 15, color: c.muted),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    '${s.outboxCount} offline change${s.outboxCount == 1 ? '' : 's'} queued',
+                    style: PPType.body(context, size: 12.5, color: c.ink2),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    final synced = await s.drainOutbox();
+                    if (context.mounted) {
+                      toast(context, synced > 0 ? 'Synced $synced change${synced == 1 ? '' : 's'}' : 'Still offline — kept safely queued');
+                    }
+                  },
+                  child: Text('Sync now', style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: c.accent)),
+                ),
+              ]),
+            ),
+          Expanded(
+            child: IndexedStack(index: n.index, children: const [
+              TodayScreen(),
+              PracticeScreen(),
+              NotesScreen(),
+              YouScreen(),
+            ]),
+          ),
         ]);
         final pdfReady = s.readyPdfs > 0;
 
@@ -118,16 +171,18 @@ class _AppShellState extends State<AppShell> {
           return Scaffold(
             body: Row(children: [
               Container(
-                width: 88,
+                width: railWidth,
                 decoration: BoxDecoration(border: Border(right: BorderSide(color: c.line))),
                 child: SafeArea(
                   right: false,
-                  child: Column(children: [
-                    const SizedBox(height: 18),
-                    BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
-                    const SizedBox(height: 24),
-                    for (var i = 0; i < 4; i++) Padding(padding: const EdgeInsets.only(bottom: 10), child: item(i)),
-                  ]),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Column(children: [
+                      BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                      const SizedBox(height: 24),
+                      for (var i = 0; i < 4; i++) Padding(padding: const EdgeInsets.only(bottom: 10), child: item(i)),
+                    ]),
+                  ),
                 ),
               ),
               Expanded(child: SafeArea(left: false, child: body)),

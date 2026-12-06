@@ -15,6 +15,8 @@ class User {
   final bool isRootOwner;
   final String? avatar;
   final List<SubjectPref> subjects;
+  final Map<String, dynamic> uiPrefs;
+  final Map<String, dynamic> raw;
 
   User({
     required this.id,
@@ -24,6 +26,8 @@ class User {
     required this.isRootOwner,
     required this.avatar,
     required this.subjects,
+    this.uiPrefs = const {},
+    this.raw = const {},
   });
 
   factory User.fromJson(dynamic j) {
@@ -39,6 +43,49 @@ class User {
           .map((e) => SubjectPref(asStr(asMap(e)['subject']), asStr(asMap(e)['level'], 'HL')))
           .where((s) => s.subject.isNotEmpty)
           .toList(),
+      uiPrefs: asMap(m['ui_prefs']),
+      raw: Map<String, dynamic>.from(m),
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        ...raw,
+        'id': id,
+        'username': username,
+        'display_name': displayName,
+        'role': role,
+        'is_root_owner': isRootOwner,
+        'avatar': avatar,
+        'my_subjects': subjects.map((s) => s.toJson()).toList(),
+        'ui_prefs': uiPrefs,
+      };
+
+  User copyWith({
+    String? displayName,
+    String? username,
+    String? avatar,
+    bool clearAvatar = false,
+    List<SubjectPref>? subjects,
+    Map<String, dynamic>? uiPrefs,
+  }) {
+    final nextAvatar = clearAvatar ? null : (avatar ?? this.avatar);
+    final nextUi = uiPrefs ?? this.uiPrefs;
+    return User(
+      id: id,
+      username: username ?? this.username,
+      displayName: displayName ?? this.displayName,
+      role: role,
+      isRootOwner: isRootOwner,
+      avatar: nextAvatar,
+      subjects: subjects ?? this.subjects,
+      uiPrefs: nextUi,
+      raw: {
+        ...raw,
+        'username': username ?? this.username,
+        'display_name': displayName ?? this.displayName,
+        'avatar': nextAvatar,
+        'ui_prefs': nextUi,
+      },
     );
   }
 
@@ -52,7 +99,7 @@ class Question {
   final Map<String, dynamic> raw;
   Question(this.raw);
 
-  int get id => asInt(raw['db_id']);
+  int get id => asInt(raw['db_id'], asInt(raw['id']));
   String get sourceId => asStr(raw['source_id']);
   String get title => asStr(raw['title']);
   String get subject => asStr(raw['subject_name']);
@@ -62,11 +109,18 @@ class Question {
   String get tz => asStr(raw['tz']);
   int get year => asInt(raw['year']);
   int get marks => asInt(raw['marks']);
+  bool get marksVerified => raw['marks_verified'] == null ? true : asBool(raw['marks_verified']);
   String get difficulty => asStr(raw['difficulty']);
+  double? get difficultyScore => asDoubleOrNull(raw['difficulty_score']);
   String get topic => asStr(raw['topic']);
   bool get isMcq => asBool(raw['is_mcq']);
   String get mcqAnswer => asStr(raw['mcq_answer']).trim().toUpperCase();
-  String get text => asStr(raw['question_text']);
+  String get text {
+    final q = asStr(raw['question_text']);
+    if (q.isNotEmpty) return q;
+    return asStr(raw['reconstructed_text']);
+  }
+
   String get answer => asStr(raw['answer_text']);
   List<String> get questionImages => asList(raw['question_urls']).map((e) => '$e').where((e) => e.isNotEmpty).toList();
   List<String> get markschemeImages => asList(raw['markscheme_urls']).map((e) => '$e').where((e) => e.isNotEmpty).toList();
@@ -79,6 +133,7 @@ class Question {
   List<String> get errorTags => asList(raw['error_tags']).map((e) => '$e').toList();
   set errorTags(List<String> v) => raw['error_tags'] = v;
   int get attempts => asInt(raw['attempts_count']);
+  int get wrongCount => asInt(raw['wrong_count']);
 
   /// "May 2025 · Paper 1 · TZ2"
   String get sourceLine {
@@ -112,6 +167,7 @@ class Note {
   String get topic => asStr(raw['topic']);
   bool get hasPdf => asBool(raw['has_pdf']);
   String get html => asStr(raw['content_html']);
+  List<Map<String, dynamic>> get keyTerms => asList(raw['key_terms']).map((e) => asMap(e)).toList();
 }
 
 class Pack {
@@ -122,6 +178,11 @@ class Pack {
   int get count => asInt(raw['question_count'], asInt(raw['q_count']));
   int get marks => asInt(raw['total_marks']);
   List<int> get questionIds => asList(raw['question_ids']).map((e) => asInt(e)).toList();
+  String get theme => asStr(raw['theme'], 'classic');
+  String get dotStyle => asStr(raw['dot_style'], 'dot_grid');
+  String get studentName => asStr(raw['student_name']);
+  bool get includeWorkingSpace => raw['include_working_space'] == null ? true : asBool(raw['include_working_space']);
+  bool get linkContinuationPages => raw['link_continuation_pages'] == null ? true : asBool(raw['link_continuation_pages']);
 }
 
 /// Error tags offered after a Partial / Review mark (same list as the website).

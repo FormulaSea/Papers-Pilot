@@ -7,22 +7,44 @@ import '../theme/tokens.dart';
 import 'math_text.dart';
 
 /// Renders the revision-note HTML the server stores (headings, paragraphs, lists,
-/// bold/italic, tables as text) with LaTeX support.
-class HtmlNoteView extends StatelessWidget {
+/// bold/italic, tables as text) with LaTeX support. Caches the parsed DOM fragment
+/// so parent rebuilds don't re-parse HTML on every frame.
+class HtmlNoteView extends StatefulWidget {
   final String html;
   final double scale;
   const HtmlNoteView(this.html, {super.key, this.scale = 1});
 
   @override
+  State<HtmlNoteView> createState() => _HtmlNoteViewState();
+}
+
+class _HtmlNoteViewState extends State<HtmlNoteView> {
+  late dom.DocumentFragment _doc;
+
+  @override
+  void initState() {
+    super.initState();
+    _doc = html_parser.parseFragment(widget.html);
+  }
+
+  @override
+  void didUpdateWidget(covariant HtmlNoteView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.html != widget.html) {
+      _doc = html_parser.parseFragment(widget.html);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final doc = html_parser.parseFragment(html);
     final blocks = <Widget>[];
-    for (final n in doc.nodes) {
+    for (final n in _doc.nodes) {
       _block(context, n, blocks, 0);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: blocks);
   }
 
+  double get scale => widget.scale;
   TextStyle _base(BuildContext c) => PPType.serif(c, size: 17 * scale);
 
   void _block(BuildContext context, dom.Node n, List<Widget> out, int depth) {
@@ -80,6 +102,48 @@ class HtmlNoteView extends StatelessWidget {
         }
         out.add(const SizedBox(height: 6));
         return;
+      case 'aside':
+        out.add(Container(
+          margin: const EdgeInsets.only(bottom: 12),
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          decoration: BoxDecoration(
+            color: c.surface2,
+            borderRadius: BorderRadius.circular(8),
+            border: Border(left: BorderSide(color: c.accent, width: 3)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final ch in n.nodes) ...(() {
+                final sub = <Widget>[];
+                _block(context, ch, sub, depth + 1);
+                return sub;
+              })(),
+            ],
+          ),
+        ));
+        return;
+      case 'figure':
+        for (final ch in n.nodes) {
+          _block(context, ch, out, depth);
+        }
+        return;
+      case 'img':
+        final src = (n.attributes['src'] ?? '').trim();
+        if (src.isNotEmpty) {
+          out.add(Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: Image.network(
+                src,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+            ),
+          ));
+        }
+        return;
       case 'blockquote':
         out.add(Container(
           margin: const EdgeInsets.only(bottom: 12),
@@ -105,8 +169,11 @@ class HtmlNoteView extends StatelessWidget {
                       Padding(
                         padding: const EdgeInsets.all(8),
                         child: Text.rich(TextSpan(
-                            children: _inline(context, cell,
-                                PPType.body(context, size: 14 * scale, weight: cell.localName == 'th' ? FontWeight.w600 : FontWeight.w400)))),
+                            children: _inline(
+                                context,
+                                cell,
+                                PPType.body(context,
+                                    size: 14 * scale, weight: cell.localName == 'th' ? FontWeight.w600 : FontWeight.w400)))),
                       ),
                   ]),
               ],

@@ -22,6 +22,8 @@ class NotesScreen extends StatefulWidget {
 class _NotesScreenState extends State<NotesScreen> {
   List<Note> notes = [];
   String subject = '';
+  String level = '';
+  bool myOnly = true;
   String search = '';
   String? error;
   bool loading = false;
@@ -31,12 +33,30 @@ class _NotesScreenState extends State<NotesScreen> {
 
   Future<void> _load() async {
     final s = context.read<AppState>();
+    // Seed from per-user offline SWR cache immediately if empty.
+    if (notes.isEmpty) {
+      final cached = await s.store.readJson('notes_library');
+      if (cached is Map && mounted) {
+        final list = asList(asMap(cached)['notes']).map((e) => Note(asMap(e))).toList();
+        if (list.isNotEmpty) {
+          setState(() {
+            notes = list;
+            final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
+            final subs = _subjects();
+            if (subject.isEmpty || !subs.contains(subject)) {
+              subject = subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
+            }
+          });
+        }
+      }
+    }
     setState(() {
       loading = true;
       error = null;
     });
     try {
       final r = asMap(await s.api.get('/api/notes', query: {'source': 'library'}));
+      s.store.writeJson('notes_library', r);
       if (!mounted) return;
       setState(() {
         notes = asList(r['notes']).map((e) => Note(asMap(e))).toList();
@@ -49,11 +69,29 @@ class _NotesScreenState extends State<NotesScreen> {
       });
       _scanOffline();
     } on ApiException catch (e) {
+      if (notes.isEmpty) {
+        final vn = await s.store.readVaultNotes();
+        if (vn.isNotEmpty && mounted) {
+          setState(() {
+            notes = vn.map((m) => Note(m)).toList();
+            final mine = (s.user?.subjects ?? []).map((x) => x.subject).toSet();
+            final subs = _subjects();
+            if (subject.isEmpty || !subs.contains(subject)) {
+              subject = subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
+            }
+            error = null;
+            loading = false;
+          });
+          _scanOffline();
+          return;
+        }
+      }
       if (mounted) {
         setState(() {
-          error = e.message;
+          if (notes.isEmpty) error = e.message;
           loading = false;
         });
+        _scanOffline();
       }
     }
   }
@@ -62,7 +100,7 @@ class _NotesScreenState extends State<NotesScreen> {
     try {
       final dir = await getApplicationDocumentsDirectory();
       final ids = <int>{};
-      for (final f in dir.listSync()) {
+      await for (final f in dir.list()) {
         final m = RegExp(r'pp_note_(\d+)\.pdf$').firstMatch(f.path);
         if (m != null) ids.add(int.parse(m.group(1)!));
       }
@@ -129,8 +167,12 @@ class _NotesScreenState extends State<NotesScreen> {
       }
     }
     final subs = _subjects();
+    final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
+    final filteredSubs = myOnly && mine.isNotEmpty ? subs.where((x) => mine.contains(x)).toList() : subs;
+    final activeSubs = filteredSubs.isNotEmpty ? filteredSubs : subs;
     final shown = notes.where((n) {
       if (subject.isNotEmpty && n.subject != subject) return false;
+      if (level.isNotEmpty && n.level.isNotEmpty && n.level.toUpperCase() != level) return false;
       if (search.isEmpty) return true;
       final q = search.toLowerCase();
       return n.title.toLowerCase().contains(q) || n.topic.toLowerCase().contains(q) || n.code.toLowerCase().contains(q);
@@ -145,9 +187,9 @@ class _NotesScreenState extends State<NotesScreen> {
     final wide = MediaQuery.of(context).size.width >= 700;
 
     return PageBody(
-      maxWidth: 640,
+      maxWidth: 780,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 40 : 20, wide ? 28 : 18, wide ? 40 : 20, 32),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
       children: [
         const PageTitle('Notes'),
         const SizedBox(height: 14),
@@ -160,16 +202,40 @@ class _NotesScreenState extends State<NotesScreen> {
           onChanged: (v) => setState(() => search = v.trim()),
         ),
         const SizedBox(height: 12),
-        if (subs.isNotEmpty)
-          SizedBox(
-            height: 38,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: subs.length,
-              separatorBuilder: (_, __) => const SizedBox(width: 8),
-              itemBuilder: (context, i) => PPChip(shortSubject(subs[i]), selected: subs[i] == subject, onTap: () => setState(() => subject = subs[i])),
-            ),
-          ),
+        if (activeSubs.isNotEmpty)
+          wide
+              ? Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    if (mine.isNotEmpty)
+                      PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
+                    for (final sj in activeSubs)
+                      PPChip(shortSubject(sj), selected: sj == subject, onTap: () => setState(() => subject = sj)),
+                    for (final lv in const ['HL', 'SL'])
+                      PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
+                  ],
+                )
+              : SizedBox(
+                  height: 38,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      if (mine.isNotEmpty) ...[
+                        PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
+                        const SizedBox(width: 8),
+                      ],
+                      for (final sj in activeSubs) ...[
+                        PPChip(shortSubject(sj), selected: sj == subject, onTap: () => setState(() => subject = sj)),
+                        const SizedBox(width: 8),
+                      ],
+                      for (final lv in const ['HL', 'SL']) ...[
+                        PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
+                        const SizedBox(width: 8),
+                      ],
+                    ],
+                  ),
+                ),
         const SizedBox(height: 16),
         if (last.isNotEmpty && search.isEmpty) ...[
           _continueCard(context, c, last),
@@ -212,14 +278,14 @@ class _NotesScreenState extends State<NotesScreen> {
               height: 46,
               padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
               decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4), boxShadow: [
-                BoxShadow(color: Colors.black.withOpacity(0.12), blurRadius: 2, offset: const Offset(0, 1)),
+                BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 2, offset: const Offset(0, 1)),
               ]),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Container(height: 3, width: 20, color: const Color(0xFFD4D0C7)),
                 const SizedBox(height: 3),
                 Container(height: 3, color: const Color(0xFFE7E4DD)),
                 const SizedBox(height: 3),
-                Container(height: 3, width: 16, color: c.accent.withOpacity(0.6)),
+                Container(height: 3, width: 16, color: c.accent.withValues(alpha: 0.6)),
               ]),
             ),
             const SizedBox(width: 12),

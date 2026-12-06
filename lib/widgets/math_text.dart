@@ -1,8 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 
+import 'net_image.dart';
+
 /// Renders text containing LaTeX the way the website's MathJax does:
-/// `$...$` / `\(...\)` inline, `$$...$$` / `\[...\]` on their own line.
+/// `$...$` / `\(...\)` inline, `$$...$$` / `\[...\]` on their own line,
+/// and `[[IMG:/api/notes/asset/...]]` embedded diagram tokens used in Concept Cards.
 class MathText extends StatelessWidget {
   final String text;
   final TextStyle style;
@@ -10,10 +13,37 @@ class MathText extends StatelessWidget {
   const MathText(this.text, {super.key, required this.style, this.textAlign = TextAlign.start});
 
   static final RegExp _token = RegExp(r'\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\$([^\$\n]+?)\$|\\\(([\s\S]+?)\\\)');
+  static final RegExp _imgToken = RegExp(r'\[\[IMG:([^\]]+)\]\]');
 
   @override
   Widget build(BuildContext context) {
-    return Text.rich(TextSpan(style: style, children: buildSpans(text, style)), textAlign: textAlign);
+    if (!_imgToken.hasMatch(text)) {
+      return Text.rich(TextSpan(style: style, children: buildSpans(text, style)), textAlign: textAlign);
+    }
+    final children = <Widget>[];
+    var last = 0;
+    for (final m in _imgToken.allMatches(text)) {
+      if (m.start > last) {
+        final chunk = text.substring(last, m.start).trim();
+        if (chunk.isNotEmpty) {
+          children.add(Text.rich(TextSpan(style: style, children: buildSpans(chunk, style)), textAlign: textAlign));
+          children.add(const SizedBox(height: 10));
+        }
+      }
+      final url = (m.group(1) ?? '').trim();
+      if (url.isNotEmpty) {
+        children.add(NetImage(url));
+        children.add(const SizedBox(height: 10));
+      }
+      last = m.end;
+    }
+    if (last < text.length) {
+      final tail = text.substring(last).trim();
+      if (tail.isNotEmpty) {
+        children.add(Text.rich(TextSpan(style: style, children: buildSpans(tail, style)), textAlign: textAlign));
+      }
+    }
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: children);
   }
 
   static List<InlineSpan> buildSpans(String text, TextStyle style) {

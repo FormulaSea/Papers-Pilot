@@ -1,0 +1,354 @@
+import 'dart:math' as math;
+
+import 'api.dart';
+import 'models.dart';
+
+/// Pure deterministic on-device analytics & study-plan engine (no AI, zero network).
+/// Computes mastery percentages, mistake counts, topic priority ("need score"),
+/// local streak progression, and a deterministic Flight Path schedule directly from
+/// the student's downloaded Offline Vault and local attempt log.
+class LocalAnalytics {
+  const LocalAnalytics._();
+
+  static String _dayKey(DateTime dt) {
+    final l = dt.toLocal();
+    return '${l.year.toString().padLeft(4, '0')}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')}';
+  }
+
+  /// Builds a deterministic `/api/analytics`-compatible report from local vault questions.
+  static Map<String, dynamic> buildOfflineAnalytics(
+    List<Map<String, dynamic>> vaultQuestions, {
+    String subjectFilter = '',
+    Map<String, dynamic>? cachedAnalytics,
+  }) {
+    final subjLow = subjectFilter.trim().toLowerCase();
+    final scoped = subjLow.isEmpty
+        ? vaultQuestions
+        : vaultQuestions.where((m) => '${m['subject_name'] ?? ''}'.trim().toLowerCase() == subjLow).toList();
+
+    var correct = 0;
+    var partial = 0;
+    var wrong = 0;
+    var unseen = 0;
+
+    final byTopic = <String, _TopicAgg>{};
+
+    for (final m in scoped) {
+      final subj = '${m['subject_name'] ?? 'General'}'.trim();
+      final topic = '${m['topic'] ?? m['primary_topic'] ?? 'General'}'.trim();
+      final st = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
+      if (st == 'correct') {
+        correct++;
+      } else if (st == 'partial') {
+        partial++;
+      } else if (st == 'wrong') {
+        wrong++;
+      } else {
+        unseen++;
+      }
+
+      final key = '$subj||$topic';
+      final agg = byTopic.putIfAbsent(key, () => _TopicAgg(subject: subj, topic: topic));
+      agg.total++;
+      if (st == 'correct') {
+        agg.correct++;
+      } else if (st == 'partial') {
+        agg.partial++;
+      } else if (st == 'wrong') {
+        agg.wrong++;
+      } else {
+        agg.unseen++;
+      }
+    }
+
+    final attempted = correct + partial + wrong;
+    final mistakes = wrong + partial;
+    final accuracyPct = attempted > 0 ? ((correct + partial * 0.5) / attempted * 100.0) : 0.0;
+
+    final topicRows = byTopic.values.map((t) {
+      final tAtt = t.correct + t.partial + t.wrong;
+      final tMast = tAtt > 0 ? ((t.correct + t.partial * 0.5) / tAtt * 100.0) : null;
+      final tMistakes = t.wrong + t.partial;
+      // Deterministic priority score: heavier weight on errors, low mastery, and untouched syllabus coverage.
+      final double needScore;
+      if (tAtt == 0) {
+        needScore = 18.0 + math.min(t.unseen, 25) * 0.35;
+      } else {
+        needScore = (t.wrong * 4.5) + (t.partial * 2.2) + ((100.0 - (tMast ?? 0.0)) * 0.45) + math.min(t.unseen, 20) * 0.15;
+      }
+      String reason;
+      if (t.wrong > 0) {
+        reason = '${t.wrong} wrong · ${tMast!.round()}% mastery';
+      } else if (t.partial > 0) {
+        reason = '${t.partial} partial · tighten markscheme steps';
+      } else if (tAtt == 0) {
+        reason = '${t.unseen} unseen questions ready';
+      } else {
+        reason = '${tMast!.round()}% mastery across $tAtt solved';
+      }
+
+      return <String, dynamic>{
+        'subject_name': t.subject,
+        'subject': t.subject,
+        'topic': t.topic,
+        'total': t.total,
+        'attempted': tAtt,
+        'attempts': tAtt,
+        'correct': t.correct,
+        'partial': t.partial,
+        'wrong': t.wrong,
+        'mistakes': tMistakes,
+        'unseen': t.unseen,
+        'mastery_pct': tMast == null ? null : double.parse(tMast.toStringAsFixed(1)),
+        'accuracy_pct': tMast == null ? null : double.parse(tMast.toStringAsFixed(1)),
+        'need_score': double.parse(needScore.toStringAsFixed(2)),
+        'reason': reason,
+      };
+    }).toList();
+
+    // Sort recommendations by highest deterministic need score (mistakes + weakest mastery first).
+    final recs = List<Map<String, dynamic>>.from(topicRows)
+      ..sort((a, b) => ((b['need_score'] as num?) ?? 0).compareTo((a['need_score'] as num?) ?? 0));
+
+    // Sort topic table by attempted topics first (lowest mastery first), then untouched.
+    final sortedTopics = List<Map<String, dynamic>>.from(topicRows)
+      ..sort((a, b) {
+        final aAtt = asInt(a['attempted']);
+        final bAtt = asInt(b['attempted']);
+        if (aAtt > 0 && bAtt == 0) return -1;
+        if (aAtt == 0 && bAtt > 0) return 1;
+        if (aAtt > 0 && bAtt > 0) {
+          return ((a['mastery_pct'] as num?) ?? 100).compareTo((b['mastery_pct'] as num?) ?? 100);
+        }
+        return asInt(b['total']).compareTo(asInt(a['total']));
+      });
+
+    final topRec = recs.isNotEmpty ? recs.first : null;
+    final topTopic = topRec == null ? '' : asStr(topRec['topic']);
+    final topSubj = topRec == null ? '' : asStr(topRec['subject_name']);
+    final headline = topTopic.isNotEmpty
+        ? (mistakes > 0
+            ? 'Focus next on $topTopic ($topSubj) — $mistakes total mistake${mistakes == 1 ? '' : 's'} queued.'
+            : 'Start with $topTopic ($topSubj) to build syllabus coverage.')
+        : 'Download your offline vault to generate deterministic topic diagnostics.';
+
+    return {
+      'is_offline_deterministic': true,
+      'kpis': {
+        'total_questions': scoped.length,
+        'attempted': attempted,
+        'correct': correct,
+        'partial': partial,
+        'wrong': wrong,
+        'mistakes': mistakes,
+        'accuracy_pct': double.parse(accuracyPct.toStringAsFixed(1)),
+        'mastery_pct': attempted > 0 ? double.parse(accuracyPct.toStringAsFixed(1)) : null,
+      },
+      'facets': {
+        'overall_mastery_pct': attempted > 0 ? double.parse(accuracyPct.toStringAsFixed(1)) : null,
+        'statuses': {
+          'correct': correct,
+          'partial': partial,
+          'wrong': wrong,
+          'unseen': unseen,
+        },
+      },
+      'recommendations': recs.take(8).toList(),
+      'analytics': sortedTopics,
+      'topics': sortedTopics,
+      'sessions': cachedAnalytics == null ? const <Map<String, dynamic>>[] : asList(cachedAnalytics['sessions']),
+      'deterministic_summary': {
+        'headline': headline,
+        'weakest_topic': topTopic,
+        'weakest_subject': topSubj,
+        'accuracy_pct': double.parse(accuracyPct.toStringAsFixed(1)),
+        'attempted': attempted,
+        'mistakes': mistakes,
+      },
+    };
+  }
+
+  /// Builds a deterministic `/api/home`-compatible dashboard (streak, calendar, subject mastery cards).
+  static Map<String, dynamic> buildOfflineHome(
+    List<Map<String, dynamic>> vaultQuestions,
+    List<Map<String, dynamic>> localAttempts, {
+    User? user,
+    Map<String, dynamic>? cachedHome,
+  }) {
+    final now = DateTime.now();
+    final todayStr = _dayKey(now);
+
+    // Merge cached calendar activity with local offline attempt timestamps.
+    final countsByDay = <String, int>{};
+    final cachedCal = asList(cachedHome?['calendar']).map(asMap);
+    for (final entry in cachedCal) {
+      final d = asStr(entry['date']);
+      final c = asInt(entry['count']);
+      if (d.isNotEmpty && c > 0) countsByDay[d] = math.max(countsByDay[d] ?? 0, c);
+    }
+
+    final todayDistinctQids = <int>{};
+    var todayLocalAttempts = 0;
+    for (final a in localAttempts) {
+      final dt = DateTime.tryParse('${a['at'] ?? ''}');
+      if (dt == null) continue;
+      final dk = _dayKey(dt);
+      countsByDay[dk] = (countsByDay[dk] ?? 0) + 1;
+      if (dk == todayStr) {
+        todayLocalAttempts++;
+        final qid = asInt(a['qid']);
+        if (qid > 0) todayDistinctQids.add(qid);
+      }
+    }
+
+    // Build last 28 days calendar.
+    final cal = <Map<String, dynamic>>[];
+    for (var i = 27; i >= 0; i--) {
+      final d = now.subtract(Duration(days: i));
+      final dk = _dayKey(d);
+      cal.add({'date': dk, 'count': countsByDay[dk] ?? 0});
+    }
+
+    final cachedStreak = asMap(cachedHome?['streak']);
+    final goal = asInt(cachedStreak['daily_goal_questions'], 5);
+    final cachedTodayQ = asInt(cachedStreak['today_distinct_questions'], asInt(cachedStreak['today_attempts']));
+    final todayQ = math.max(cachedTodayQ, todayDistinctQids.length);
+    final todayDone = asBool(cachedStreak['today_done']) || todayQ >= goal;
+
+    // Count consecutive active days ending today or yesterday.
+    var computedStreak = 0;
+    var cursor = todayDone ? now : now.subtract(const Duration(days: 1));
+    for (var i = 0; i < 60; i++) {
+      final dk = _dayKey(cursor);
+      if ((countsByDay[dk] ?? 0) > 0) {
+        computedStreak++;
+        cursor = cursor.subtract(const Duration(days: 1));
+      } else {
+        break;
+      }
+    }
+    var currentStreak = math.max(asInt(cachedStreak['current']), computedStreak);
+    if (todayDone && currentStreak == 0) currentStreak = 1;
+    final bestStreak = math.max(asInt(cachedStreak['best']), currentStreak);
+
+    // Subject mastery cards from local vault.
+    final bySubj = <String, _TopicAgg>{};
+    final levelBySubj = <String, String>{};
+    for (final sp in user?.subjects ?? const <SubjectPref>[]) {
+      levelBySubj[sp.subject] = sp.level;
+      bySubj.putIfAbsent(sp.subject, () => _TopicAgg(subject: sp.subject, topic: ''));
+    }
+    for (final m in vaultQuestions) {
+      final subj = '${m['subject_name'] ?? ''}'.trim();
+      if (subj.isEmpty) continue;
+      final agg = bySubj.putIfAbsent(subj, () => _TopicAgg(subject: subj, topic: ''));
+      agg.total++;
+      final st = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
+      if (st == 'correct') {
+        agg.correct++;
+      } else if (st == 'partial') {
+        agg.partial++;
+      } else if (st == 'wrong') {
+        agg.wrong++;
+      } else {
+        agg.unseen++;
+      }
+    }
+
+    final cards = bySubj.values.map((s) {
+      final att = s.correct + s.partial + s.wrong;
+      final mast = att > 0 ? ((s.correct + s.partial * 0.5) / att * 100.0).round() : 0;
+      return <String, dynamic>{
+        'subject': s.subject,
+        'subject_name': s.subject,
+        'level': levelBySubj[s.subject] ?? 'HL',
+        'total_questions': s.total,
+        'attempted': att,
+        'correct': s.correct,
+        'mistakes': s.wrong + s.partial,
+        'mastery_pct': mast,
+        'accuracy_pct': mast,
+      };
+    }).toList();
+
+    return {
+      'is_offline_deterministic': true,
+      'streak': {
+        'current': currentStreak,
+        'best': bestStreak,
+        'today_done': todayDone,
+        'today_distinct_questions': todayQ,
+        'today_attempts': math.max(asInt(cachedStreak['today_attempts']), todayLocalAttempts),
+        'daily_goal_questions': goal,
+        'flame_state': todayDone ? 'active' : 'warning',
+      },
+      'calendar': cal,
+      'subject_cards': cards,
+    };
+  }
+
+  /// Builds a deterministic offline Flight Path schedule from local weaknesses + cached exam dates.
+  static Map<String, dynamic> buildOfflineStudyPlan(
+    List<Map<String, dynamic>> vaultQuestions,
+    List<Map<String, dynamic>> localAttempts, {
+    Map<String, dynamic>? cachedPlan,
+  }) {
+    final analytics = buildOfflineAnalytics(vaultQuestions);
+    final recs = asList(analytics['recommendations']).map(asMap).toList();
+    final todayStr = _dayKey(DateTime.now());
+
+    // Count how many distinct questions the student already solved today per (subject, topic).
+    final solvedTodayByTopic = <String, Set<int>>{};
+    for (final a in localAttempts) {
+      final dt = DateTime.tryParse('${a['at'] ?? ''}');
+      if (dt == null || _dayKey(dt) != todayStr) continue;
+      final k = '${a['subject'] ?? ''}||${a['topic'] ?? ''}'.toLowerCase();
+      final qid = asInt(a['qid']);
+      if (qid > 0) solvedTodayByTopic.putIfAbsent(k, () => <int>{}).add(qid);
+    }
+
+    final dailyMinutes = asInt(cachedPlan?['effective_daily_minutes'], asInt(cachedPlan?['daily_minutes_target'], 45));
+    final stopsCount = recs.length.clamp(0, 4);
+    final minsPerStop = stopsCount > 0 ? math.max(10, (dailyMinutes / stopsCount).round()) : 15;
+
+    final schedule = <Map<String, dynamic>>[];
+    for (final r in recs.take(4)) {
+      final subj = asStr(r['subject_name']);
+      final topic = asStr(r['topic']);
+      final mistakes = asInt(r['mistakes']);
+      final targetQ = mistakes >= 3 ? 5 : 4;
+      final doneQ = solvedTodayByTopic['$subj||$topic'.toLowerCase()]?.length ?? 0;
+      schedule.add({
+        'subject': subj,
+        'subject_name': subj,
+        'topic': topic,
+        'allocated_minutes': minsPerStop,
+        'target_questions': targetQ,
+        'done_questions': doneQ,
+        'done': doneQ >= targetQ,
+        'recommended_action': mistakes > 0 ? 'Drill $mistakes mistake${mistakes == 1 ? '' : 's'}' : 'Practice unseen questions',
+        'mode': mistakes > 0 ? 'mistakes' : 'unseen',
+      });
+    }
+
+    return {
+      ...?cachedPlan,
+      'enabled': schedule.isNotEmpty || asBool(cachedPlan?['enabled']),
+      'is_offline_deterministic': true,
+      'effective_daily_minutes': dailyMinutes,
+      'today_schedule': schedule,
+    };
+  }
+}
+
+class _TopicAgg {
+  final String subject;
+  final String topic;
+  int total = 0;
+  int correct = 0;
+  int partial = 0;
+  int wrong = 0;
+  int unseen = 0;
+
+  _TopicAgg({required this.subject, required this.topic});
+}
