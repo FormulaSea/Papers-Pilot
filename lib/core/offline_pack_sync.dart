@@ -515,16 +515,23 @@ class OfflineVaultSync extends ChangeNotifier {
           if (await store.hasVaultMedia(u)) {
             savedMedia++;
           } else {
-            final bytes = await api.bytes(u, withAuth: api.isSameOrigin(u));
-            if (bytes.isNotEmpty) {
-              await store.writeVaultMedia(u, bytes);
+            // Reuse already-viewed disk cache instead of downloading the same image twice.
+            final existing = await store.readCachedImage(u);
+            if (existing != null && existing.isNotEmpty) {
+              await store.writeVaultMedia(u, existing);
               savedMedia++;
+            } else {
+              final bytes = await api.bytes(u, withAuth: api.isSameOrigin(u));
+              if (bytes.isNotEmpty) {
+                await store.writeVaultMedia(u, bytes);
+                savedMedia++;
+              }
             }
           }
         } catch (_) {}
         doneItems++;
         if (doneItems % 6 == 0 || doneItems == urls.length) {
-          stage = 'Caching lossless $label ($doneItems / ${urls.length})…';
+          stage = 'Saving $label ($doneItems / ${urls.length})…';
           progress = startP + (endP - startP) * (urls.isEmpty ? 1.0 : doneItems / urls.length);
           notifyListeners();
         }

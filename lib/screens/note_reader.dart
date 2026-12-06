@@ -65,6 +65,7 @@ class _NoteReaderState extends State<NoteReader> {
 
   // PDF + bounded LRU cache + serialized render queue
   PdfDocument? _pdf;
+  Uint8List? _loadedPdfBytes;
   final List<_PageInfo> _pages = [];
   final List<int> _lruOrder = [];
   Future<void> _renderChain = Future.value();
@@ -233,6 +234,7 @@ class _NoteReaderState extends State<NoteReader> {
   @override
   void dispose() {
     _disposed = true;
+    _loadedPdfBytes = null;
     _zoomRerenderTimer?.cancel();
     final pendingFlushes = <int, Map<String, dynamic>>{};
     for (final e in _saveTimers.entries) {
@@ -317,6 +319,7 @@ class _NoteReaderState extends State<NoteReader> {
         if (doc == null) {
           final bytes = await api.downloadNotePdf(note.id);
           if (_disposed) return;
+          _loadedPdfBytes = bytes;
           doc = await PdfDocument.openData(bytes);
         }
         if (_disposed) {
@@ -583,10 +586,15 @@ class _NoteReaderState extends State<NoteReader> {
         }
         return;
       }
-      final bytes = await _app.api.downloadNotePdf(note.id);
+      // Reuse the already-loaded PDF bytes when saving offline so we never download the PDF twice.
+      final cachedBytes = _loadedPdfBytes;
+      final bytes = (cachedBytes != null && Api.isValidPdfBytes(cachedBytes))
+          ? cachedBytes
+          : await _app.api.downloadNotePdf(note.id);
       final tmp = File('${f.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(f.path);
+      _loadedPdfBytes = null;
       if (mounted) {
         setState(() => savedOffline = true);
         toast(context, 'Saved — this note opens without internet');
