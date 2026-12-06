@@ -48,6 +48,9 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
             NOTES=""
+            if [ "$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}" 2>/dev/null || true)" = "tag" ]; then
+              NOTES="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" 2>/dev/null | sed -e 's/[[:space:]]*$//')"
+            fi
             REQUIRED="false"
           else
             VERSION="$IN_VERSION"
@@ -152,33 +155,66 @@ jobs:
             --dart-define=PP_REPO="${{ github.repository }}"
           )
           # 1. Universal APK (manual browser installs + fallback for older apps / unknown ABIs)
-          flutter build apk "${COMMON_ARGS[@]}"
+          PP_ABI_FILTER="" flutter build apk "${COMMON_ARGS[@]}"
           cp build/app/outputs/flutter-apk/app-release.apk "PaperPilot-$V.apk"
           cp "PaperPilot-$V.apk" PaperPilot.apk
 
-          # 2. Targeted per-ABI APKs (~25 MB each instead of ~73 MB) with the EXACT SAME versionCode ($B)
-          #    so switching between universal and per-ABI across future updates NEVER hits INSTALL_FAILED_VERSION_DOWNGRADE.
-          flutter build apk "${COMMON_ARGS[@]}" --target-platform android-arm64
+          # 2. Targeted per-ABI APKs (~26 MB each instead of ~73 MB) with the EXACT SAME versionCode ($B)
+          #    and strict ndk.abiFilters so ZERO stray native libs from other ABIs leak into the APK.
+          PP_ABI_FILTER="arm64-v8a" flutter build apk "${COMMON_ARGS[@]}" --target-platform android-arm64
           cp build/app/outputs/flutter-apk/app-release.apk "PaperPilot-$V-arm64-v8a.apk"
 
-          flutter build apk "${COMMON_ARGS[@]}" --target-platform android-arm
+          PP_ABI_FILTER="armeabi-v7a" flutter build apk "${COMMON_ARGS[@]}" --target-platform android-arm
           cp build/app/outputs/flutter-apk/app-release.apk "PaperPilot-$V-armeabi-v7a.apk"
 
-          flutter build apk "${COMMON_ARGS[@]}" --target-platform android-x64
+          PP_ABI_FILTER="x86_64" flutter build apk "${COMMON_ARGS[@]}" --target-platform android-x64
           cp build/app/outputs/flutter-apk/app-release.apk "PaperPilot-$V-x86_64.apk"
 
-      - name: Verify every APK is signed with the release key
+      - name: Verify signing, versionCode, and strict ABI isolation on every APK
         shell: bash
         run: |
           set -euo pipefail
           V="${{ steps.v.outputs.version }}"
+          B="${{ steps.v.outputs.build }}"
           APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -1)
+          AAPT2=$(ls "$ANDROID_HOME"/build-tools/*/aapt2 | sort | tail -1)
           EXPECTED=$(keytool -list -v -keystore "$PP_KEYSTORE_PATH" -storepass "$PP_KEYSTORE_PASSWORD" -alias "$PP_KEY_ALIAS" | grep -m1 "SHA256:" | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
           for APK in "PaperPilot-$V.apk" "PaperPilot-$V-arm64-v8a.apk" "PaperPilot-$V-armeabi-v7a.apk" "PaperPilot-$V-x86_64.apk"; do
             echo "Verifying signature: $APK ($(stat -c%s "$APK") bytes)"
             "$APKSIGNER" verify --print-certs "$APK" | tee certs.txt
             grep -qi "$EXPECTED" certs.txt || { echo "::error::$APK is not signed with the release key"; exit 1; }
           done
+
+          python3 - "$V" "$B" "$AAPT2" <<'PY'
+          import re, subprocess, sys, zipfile
+
+          v, expected_vc, aapt2 = sys.argv[1:4]
+          checks = [
+              (f"PaperPilot-{v}.apk", ["arm64-v8a", "armeabi-v7a", "x86_64"]),
+              (f"PaperPilot-{v}-arm64-v8a.apk", ["arm64-v8a"]),
+              (f"PaperPilot-{v}-armeabi-v7a.apk", ["armeabi-v7a"]),
+              (f"PaperPilot-{v}-x86_64.apk", ["x86_64"]),
+          ]
+          for apk, want_abis in checks:
+              with zipfile.ZipFile(apk) as z:
+                  libs = [n for n in z.namelist() if n.startswith("lib/") and n.endswith(".so")]
+              found_abis = sorted({p.split("/")[1] for p in libs})
+              if found_abis != sorted(want_abis):
+                  raise SystemExit(f"::error::{apk}: expected ABIs {want_abis}, got {found_abis}")
+              for abi in want_abis:
+                  for required_so in ("libflutter.so", "libapp.so"):
+                      if f"lib/{abi}/{required_so}" not in libs:
+                          raise SystemExit(f"::error::{apk}: missing lib/{abi}/{required_so}")
+              badging = subprocess.check_output([aapt2, "dump", "badging", apk], text=True)
+              m_vc = re.search(r"versionCode='(\d+)'", badging)
+              if not m_vc or m_vc.group(1) != expected_vc:
+                  raise SystemExit(f"::error::{apk}: expected versionCode={expected_vc}, got {m_vc.group(1) if m_vc else 'missing'}")
+              m_nc = re.search(r"native-code:\s*(.+)", badging)
+              nc_abis = sorted(re.findall(r"'([^']+)'", m_nc.group(1))) if m_nc else []
+              if nc_abis != sorted(want_abis):
+                  raise SystemExit(f"::error::{apk}: aapt2 native-code mismatch: expected {want_abis}, got {nc_abis}")
+              print(f"OK {apk}: versionCode={expected_vc}, native-code={nc_abis}")
+          PY
 
       - name: Prepare release files (latest.json with per-ABI map + rolling changelog history)
         id: files
