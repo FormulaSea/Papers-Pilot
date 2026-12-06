@@ -618,7 +618,7 @@ class _TodayScreenState extends State<TodayScreen> {
             Row(children: [
               col('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
               col('Tried', attempted > 0 ? '$attempted' : '—'),
-              col('Time', '~${minutes > 0 ? minutes : 20} min'),
+              col('Time', minutes > 0 ? '$minutes min' : '—'),
             ]),
           ],
         ]),

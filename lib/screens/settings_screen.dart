@@ -371,13 +371,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onTap: () => showSubjectsEditor(context)),
                       SettingsRow('Study plan & exams',
                           value: [
-                            if (_planLine() != 'Off') _planLine(),
-                            if (_firstExam() != 'Set dates') _firstExam(),
+                            if (_planLine().isNotEmpty && _planLine() != 'Off') _planLine(),
+                            if (_firstExam().isNotEmpty && _firstExam() != 'Not set') _firstExam(),
                           ].isEmpty
                               ? 'Set up'
                               : [
-                                  if (_planLine() != 'Off') _planLine(),
-                                  if (_firstExam() != 'Set dates') _firstExam(),
+                                  if (_planLine().isNotEmpty && _planLine() != 'Off') _planLine(),
+                                  if (_firstExam().isNotEmpty && _firstExam() != 'Not set') _firstExam(),
                                 ].join(' · '),
                           onTap: () => openStudyPlan(context).then((_) => _loadPlan())),
                     ]),

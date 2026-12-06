@@ -721,7 +721,7 @@ class PackPdfEngine {
               children: [
                 _coverStat('QUESTIONS', '$questionCount', lightText, mutedText),
                 _coverStat('TOTAL MARKS', '$totalMarks', lightText, mutedText),
-                _coverStat('EST. TIME', '~${math.max(5, (totalMarks * 1.2).round())} min', lightText, mutedText),
+                _coverStat('EST. TIME', totalMarks > 0 ? '${math.max(1, (totalMarks * 1.2).round())} min' : '—', lightText, mutedText),
                 _coverStat('PAPER', p.label, lightText, mutedText),
               ],
             ),

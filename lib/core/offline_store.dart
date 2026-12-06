@@ -791,7 +791,7 @@ class OfflineStore {
         if (dueDt != null && dueDt.isAfter(now)) continue;
       }
       final copy = Map<String, dynamic>.from(raw);
-      copy['next_intervals'] ??= const {'1': '10m', '2': '1d', '3': '4d', '4': '10d'};
+      copy['next_intervals'] ??= const {'again': '10m', 'hard': '1d', 'good': '4d', 'easy': '10d'};
       out.add(copy);
     }
     return out;
@@ -890,6 +890,38 @@ class OfflineStore {
       }
     } catch (_) {}
     return total;
+  }
+
+  /// Counts actual unique downloaded exam/markscheme diagram files on disk.
+  Future<int> computeVaultMediaCount() async {
+    if (_scope == 'anon') return 0;
+    try {
+      final d = await _vaultMediaDir();
+      if (!await d.exists()) return 0;
+      var count = 0;
+      await for (final entity in d.list(followLinks: false)) {
+        if (entity is File && entity.path.endsWith('.bin')) count++;
+      }
+      return count;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Counts actual downloaded revision note PDF files on disk.
+  Future<int> computeVaultPdfCount() async {
+    if (_scope == 'anon') return 0;
+    try {
+      final docs = await _docs();
+      final pdfRe = RegExp(r'pp_note_\d+\.pdf$');
+      var count = 0;
+      await for (final entity in docs.list(followLinks: false)) {
+        if (entity is File && pdfRe.hasMatch(entity.path)) count++;
+      }
+      return count;
+    } catch (_) {
+      return 0;
+    }
   }
 
   /// Clears downloaded offline bundle & cached note PDFs (keeps user signed in).

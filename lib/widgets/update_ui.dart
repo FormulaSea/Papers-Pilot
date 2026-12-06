@@ -48,6 +48,12 @@ class UpdateCard extends StatelessWidget {
   }
 }
 
+String _fmtApkBytes(int bytes) {
+  if (bytes <= 0) return '';
+  if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+  return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+}
+
 /// Update button with download progress and errors.
 class UpdateButton extends StatelessWidget {
   final UpdateInfo info;
@@ -59,12 +65,18 @@ class UpdateButton extends StatelessWidget {
     final c = PPColors.of(context);
     final resolvedSize = info.resolveForAbis(u.supportedAbis).size;
     final displayBytes = resolvedSize > 0 ? resolvedSize : info.size;
-    final mb = displayBytes > 0 ? ' · ${(displayBytes / 1048576).toStringAsFixed(0)} MB' : '';
+    final sizeText = _fmtApkBytes(displayBytes);
+    final mb = sizeText.isNotEmpty ? ' · $sizeText' : '';
     if (u.phase == UpdatePhase.downloading) {
+      final gotText = _fmtApkBytes(u.downloadedBytes);
+      final totalText = _fmtApkBytes(u.totalBytes);
+      final status = totalText.isNotEmpty
+          ? 'Downloading… ${gotText.isNotEmpty ? gotText : '0 KB'} / $totalText · ${(u.progress * 100).round()}%'
+          : (gotText.isNotEmpty ? 'Downloading… $gotText' : 'Downloading…');
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ThinBar(u.progress, color: c.accent),
         const SizedBox(height: 6),
-        Text('Downloading… ${(u.progress * 100).round()}%', style: PPType.body(context, size: 13, color: c.muted)),
+        Text(status, style: PPType.body(context, size: 13, color: c.muted)),
       ]);
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

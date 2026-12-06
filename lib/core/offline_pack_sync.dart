@@ -33,8 +33,28 @@ class OfflineVaultSync extends ChangeNotifier {
   int storageBytes = 0;
 
   Future<void> refreshStats() async {
-    meta = await OfflineStore.instance.readVaultMeta();
-    storageBytes = await OfflineStore.instance.computeVaultStorageBytes();
+    final store = OfflineStore.instance;
+    final stored = await store.readVaultMeta();
+    final diskPdfs = await store.computeVaultPdfCount();
+    final diskMedia = await store.computeVaultMediaCount();
+    storageBytes = await store.computeVaultStorageBytes();
+    if (stored.hasData && (stored.pdfCount != diskPdfs || stored.mediaCount != diskMedia)) {
+      meta = OfflineVaultMeta(
+        downloadedAt: stored.downloadedAt,
+        subjects: stored.subjects,
+        pinnedSubjects: stored.pinnedSubjects,
+        questionCount: stored.questionCount,
+        noteCount: stored.noteCount,
+        pdfCount: diskPdfs,
+        conceptCount: stored.conceptCount,
+        mediaCount: diskMedia,
+        complete: stored.complete,
+        downloadTier: stored.downloadTier,
+      );
+      await store.writeVaultMeta(meta);
+    } else {
+      meta = stored;
+    }
     notifyListeners();
   }
 
@@ -125,7 +145,6 @@ class OfflineVaultSync extends ChangeNotifier {
       stage = 'Saving $subjectName revision notes & PDFs…';
       progress = 0.28;
       notifyListeners();
-      var pdfCountAdded = 0;
       final nRes = asMap(await api.get('/api/notes', query: {'source': 'library'}));
       await store.writeJson('notes_library', nRes);
       final rawNotes = asList(nRes['notes']).map((e) => asMap(e)).toList();
@@ -154,15 +173,12 @@ class OfflineVaultSync extends ChangeNotifier {
               if (!alreadyValid) await pdfFile.delete();
             } catch (_) {}
           }
-          if (alreadyValid) {
-            pdfCountAdded++;
-          } else {
+          if (!alreadyValid) {
             try {
               final bytes = await api.downloadNotePdf(n.id);
               final tmp = File('${pdfFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
               await tmp.writeAsBytes(bytes, flush: true);
               await tmp.rename(pdfFile.path);
-              pdfCountAdded++;
             } catch (_) {}
           }
         }
@@ -177,26 +193,23 @@ class OfflineVaultSync extends ChangeNotifier {
           if (s.isNotEmpty && !s.startsWith('data:')) urlSet.add(s);
         }
       }
-      final savedMedia = await _fetchMediaBatch(api, store, urlSet.toList(), subjectName, 0.60, 0.96);
+      await _fetchMediaBatch(api, store, urlSet.toList(), subjectName, 0.60, 0.96);
       if (_cancelRequested) return _abort();
 
       final prevMeta = await store.readVaultMeta();
       final nextPinned = {...prevMeta.pinnedSubjects, subjectName}.toList()..sort();
       final nextSubjects = {...prevMeta.subjects, subjectName}.toList()..sort();
-      var totalPdfsOnDisk = pdfCountAdded;
-      try {
-        final pdfRe = RegExp(r'pp_note_\d+\.pdf$');
-        totalPdfsOnDisk = docs.listSync().whereType<File>().where((f) => pdfRe.hasMatch(f.path)).length;
-      } catch (_) {}
+      final totalPdfsOnDisk = await store.computeVaultPdfCount();
+      final totalMediaOnDisk = await store.computeVaultMediaCount();
       meta = OfflineVaultMeta(
         downloadedAt: DateTime.now(),
         subjects: nextSubjects,
         pinnedSubjects: nextPinned,
         questionCount: mergedQuestions.length,
         noteCount: rawNotes.length,
-        pdfCount: totalPdfsOnDisk > pdfCountAdded ? totalPdfsOnDisk : pdfCountAdded,
+        pdfCount: totalPdfsOnDisk,
         conceptCount: prevMeta.conceptCount,
-        mediaCount: prevMeta.mediaCount + savedMedia,
+        mediaCount: totalMediaOnDisk,
         complete: prevMeta.complete,
         downloadTier: prevMeta.complete ? 'full' : 'quick',
       );
@@ -346,7 +359,6 @@ class OfflineVaultSync extends ChangeNotifier {
       progress = 0.40;
       notifyListeners();
       var allNotes = <Map<String, dynamic>>[];
-      var downloadedPdfs = 0;
       try {
         final nRes = asMap(await api.get('/api/notes', query: {'source': 'library'}));
         await store.writeJson('notes_library', nRes);
@@ -381,15 +393,12 @@ class OfflineVaultSync extends ChangeNotifier {
                 if (!alreadyValid) await pdfFile.delete();
               } catch (_) {}
             }
-            if (alreadyValid) {
-              downloadedPdfs++;
-            } else {
+            if (!alreadyValid) {
               try {
                 final bytes = await api.downloadNotePdf(n.id);
                 final tmp = File('${pdfFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
                 await tmp.writeAsBytes(bytes, flush: true);
                 await tmp.rename(pdfFile.path);
-                downloadedPdfs++;
               } catch (_) {}
             }
           }
@@ -399,7 +408,6 @@ class OfflineVaultSync extends ChangeNotifier {
 
       // 5. Prefetch untouched original Question + Markscheme + Concept Card images
       // Prioritize mistakes & unseen questions first when `maxImagesLimit` is set (Core Fast Pack).
-      var savedMedia = 0;
       if (includeImages) {
         final prioritized = List<Map<String, dynamic>>.from(allQuestions);
         if (maxImagesLimit != null) {
@@ -434,7 +442,7 @@ class OfflineVaultSync extends ChangeNotifier {
           }
         }
 
-        savedMedia = await _fetchMediaBatch(api, store, urlSet.toList(), 'exam diagrams', 0.62, 0.98);
+        await _fetchMediaBatch(api, store, urlSet.toList(), 'exam diagrams', 0.62, 0.98);
         if (_cancelRequested) return _abort();
       }
 
@@ -451,12 +459,8 @@ class OfflineVaultSync extends ChangeNotifier {
             ? {...prevMeta.pinnedSubjects, ...finalSubjects}
             : prevMeta.pinnedSubjects,
       )..sort();
-      var totalPdfsOnDisk = downloadedPdfs;
-      try {
-        final docs = await getApplicationDocumentsDirectory();
-        final pdfRe = RegExp(r'pp_note_\d+\.pdf$');
-        totalPdfsOnDisk = docs.listSync().whereType<File>().where((f) => pdfRe.hasMatch(f.path)).length;
-      } catch (_) {}
+      final totalPdfsOnDisk = await store.computeVaultPdfCount();
+      final totalMediaOnDisk = await store.computeVaultMediaCount();
 
       meta = OfflineVaultMeta(
         downloadedAt: DateTime.now(),
@@ -464,9 +468,9 @@ class OfflineVaultSync extends ChangeNotifier {
         pinnedSubjects: pinned,
         questionCount: allQuestions.length,
         noteCount: allNotes.length,
-        pdfCount: totalPdfsOnDisk > downloadedPdfs ? totalPdfsOnDisk : downloadedPdfs,
+        pdfCount: totalPdfsOnDisk,
         conceptCount: allConcepts.length,
-        mediaCount: savedMedia,
+        mediaCount: totalMediaOnDisk,
         complete: isFull,
         downloadTier: isFull ? 'full' : 'quick',
       );

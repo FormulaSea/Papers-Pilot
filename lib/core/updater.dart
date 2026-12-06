@@ -154,6 +154,8 @@ class Updater extends ChangeNotifier {
   UpdateInfo? latest;
   UpdatePhase phase = UpdatePhase.idle;
   double progress = 0;
+  int downloadedBytes = 0;
+  int totalBytes = 0;
   String? error;
   DateTime? lastChecked;
   int _dismissedBuild = 0;
@@ -255,9 +257,13 @@ class Updater extends ChangeNotifier {
     final file = File('${dir.path}/PaperPilot-$version-$safeAbi.apk');
     final resp = await client.send(http.Request('GET', Uri.parse(art.url))).timeout(const Duration(seconds: 30));
     if (resp.statusCode != 200) throw HttpException('Download failed (HTTP ${resp.statusCode})');
-    final total = resp.contentLength ?? art.size;
+    final total = (resp.contentLength != null && resp.contentLength! > 0) ? resp.contentLength! : art.size;
+    totalBytes = total;
+    downloadedBytes = 0;
+    notifyListeners();
     final sink = file.openWrite();
     var got = 0;
+    var lastNotifiedBytes = 0;
     final digestSink = _DigestSink();
     final hasher = sha256.startChunkedConversion(digestSink);
     try {
@@ -265,12 +271,17 @@ class Updater extends ChangeNotifier {
         sink.add(chunk);
         hasher.add(chunk);
         got += chunk.length;
+        downloadedBytes = got;
         if (total > 0) {
           final pr = got / total;
           if (pr - progress >= 0.01 || pr >= 1) {
             progress = pr.clamp(0, 1).toDouble();
+            lastNotifiedBytes = got;
             notifyListeners();
           }
+        } else if (got - lastNotifiedBytes >= 262144) {
+          lastNotifiedBytes = got;
+          notifyListeners();
         }
       }
       await sink.close();
@@ -303,6 +314,8 @@ class Updater extends ChangeNotifier {
 
     phase = UpdatePhase.downloading;
     progress = 0;
+    downloadedBytes = 0;
+    totalBytes = primary.size;
     error = null;
     notifyListeners();
     final client = http.Client();
@@ -316,6 +329,8 @@ class Updater extends ChangeNotifier {
         // seamlessly fall back to the universal APK before surfacing any error.
         if (primary.url != fallback.url && fallback.isValid) {
           progress = 0;
+          downloadedBytes = 0;
+          totalBytes = fallback.size;
           notifyListeners();
           file = await _downloadAndVerify(client, dir, l.version, fallback);
         } else {
