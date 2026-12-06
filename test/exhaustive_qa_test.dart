@@ -236,7 +236,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       expect(find.text('Notifications'), findsOneWidget);
       expect(find.text('Enable notifications'), findsOneWidget);
-      expect(find.text('Send live notification'), findsOneWidget);
+      expect(find.text('Send a test notification'), findsOneWidget);
       expect(find.text('Test background alert (15s)'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
