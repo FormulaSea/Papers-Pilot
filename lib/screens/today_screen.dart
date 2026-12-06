@@ -100,8 +100,11 @@ class _TodayScreenState extends State<TodayScreen> {
       final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
       app.store.writeJson('home', h);
       if (!mounted) return;
+      final totals = asMap(h['totals']);
+      final hasHomeDue = totals.containsKey('cards_due');
       setState(() {
         home = h;
+        if (hasHomeDue) dueCards = asInt(totals['cards_due']);
         error = null;
       });
       final u = h['user'];
@@ -134,7 +137,9 @@ class _TodayScreenState extends State<TodayScreen> {
     // The rest is extra; each part fails quietly.
     _loadPlan(api);
     _loadAnnouncements(api);
-    _loadDueCards(api);
+    if (!asMap(home?['totals']).containsKey('cards_due')) {
+      _loadDueCards(api);
+    }
     try {
       final a = asMap(await api.get('/api/analytics', query: {'my_subjects_only': 'true'}));
       app.store.writeJson('analytics_my', a);
@@ -197,7 +202,7 @@ class _TodayScreenState extends State<TodayScreen> {
       await Navigator.of(context).push(MaterialPageRoute(
         builder: (_) => PracticeSession(title: kind == 'mistakes' ? 'Mistake drill' : 'Unseen questions', questions: qs),
       ));
-      _load();
+      _refreshToday();
     } on ApiException catch (e) {
       if (e.offline) {
         final local = await s.store.queryOfflineBank(
@@ -386,7 +391,10 @@ class _TodayScreenState extends State<TodayScreen> {
 
   Widget _streakChip(BuildContext context, PPColors c, NavController nav, Map<String, dynamic> st) {
     final done = asBool(st['today_done']);
-    final flame = asStr(st['flame_state'], done ? 'active' : 'warning');
+    final goal = math.max(1, asInt(st['daily_goal_questions'], 5));
+    final today = asInt(st['today_distinct_questions'], asInt(st['today_attempts']));
+    final progress = done ? 1.0 : (today / goal).clamp(0.0, 1.0);
+    final flame = asStr(st['flame_state'], done ? 'active' : (today > 0 ? 'warning' : 'extinguished'));
     return Semantics(
       button: true,
       label: '${asInt(st['current'])}-day streak',
@@ -400,7 +408,7 @@ class _TodayScreenState extends State<TodayScreen> {
           child: Padding(
             padding: const EdgeInsets.fromLTRB(10, 7, 13, 7),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              StreakFlame(state: flame, accent: c.accent, off: c.line2, size: 20),
+              StreakFlame(state: flame, progress: progress, accent: c.accent, off: c.line2, size: 22),
               const SizedBox(width: 6),
               Text('${asInt(st['current'])}', style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.1)),
             ]),

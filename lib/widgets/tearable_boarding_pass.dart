@@ -43,6 +43,9 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
   Duration? _lastTick;
   late final Ticker _pendulumTicker;
 
+  // Subtle ambient mica glow behind the ticket (matches web #ppNextUp)
+  late final AnimationController _micaCtl;
+
   // Full tear detach-and-fall animation
   bool _detaching = false;
   bool _detached = false;
@@ -53,6 +56,7 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
   void initState() {
     super.initState();
     _pendulumTicker = createTicker(_onPhysicsTick);
+    _micaCtl = AnimationController(vsync: this, duration: const Duration(seconds: 24))..repeat();
     _detachCtl = AnimationController(vsync: this, duration: const Duration(milliseconds: 280))
       ..addListener(() {
         if (mounted) setState(() {});
@@ -79,6 +83,7 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
   @override
   void dispose() {
     _pendulumTicker.dispose();
+    _micaCtl.dispose();
     _detachCtl.dispose();
     super.dispose();
   }
@@ -254,7 +259,14 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
         final detachT = _detaching ? Curves.easeInCubic.transform(_detachCtl.value) : 0.0;
         final dir = _tearFromLeft ? -1.0 : 1.0;
 
-        // Top ticket body (always stays anchored; bottom seam rips pixel-by-pixel)
+        final reducedMotion = MediaQuery.disableAnimationsOf(context);
+        if (reducedMotion && _micaCtl.isAnimating) {
+          _micaCtl.stop();
+        } else if (!reducedMotion && !_micaCtl.isAnimating) {
+          _micaCtl.repeat();
+        }
+
+        // Top ticket body (always stays anchored; bottom seam rips pixel-by-pixel; subtle mica glow behind text)
         final topPiece = CustomPaint(
           foregroundPainter: _TicketEdgePainter(
             isTop: true,
@@ -272,10 +284,31 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
               tearFromLeft: _tearFromLeft,
               notchR: notchR,
             ),
-            child: Container(
+            child: ColoredBox(
               color: c.paper,
-              padding: const EdgeInsets.only(bottom: notchR),
-              child: widget.topContent,
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: IgnorePointer(
+                      child: AnimatedBuilder(
+                        animation: _micaCtl,
+                        builder: (context, _) => CustomPaint(
+                          painter: _TicketMicaPainter(
+                            phase: reducedMotion ? 0.0 : _micaCtl.value * math.pi * 2,
+                            accent: c.accent,
+                            paper: c.paper,
+                            dark: c.dark,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: notchR),
+                    child: widget.topContent,
+                  ),
+                ],
+              ),
             ),
           ),
         );
@@ -652,4 +685,80 @@ class _TicketEdgePainter extends CustomPainter {
       old.accentColor != accentColor ||
       (old.tearProgress - tearProgress).abs() > 0.0005 ||
       old.tearFromLeft != tearFromLeft;
+}
+
+/// Subtle drifting translucent mica blobs behind the top boarding-pass card,
+/// keeping text contrast >= 5:1 across Light, Ivory, Midnight, and Plum.
+class _TicketMicaPainter extends CustomPainter {
+  final double phase;
+  final Color accent;
+  final Color paper;
+  final bool dark;
+
+  const _TicketMicaPainter({
+    required this.phase,
+    required this.accent,
+    required this.paper,
+    required this.dark,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    if (w <= 0 || h <= 0) return;
+
+    final alphaMain = dark ? 0.14 : 0.10;
+    final alphaAlt = dark ? 0.10 : 0.07;
+    final alt1 = Color.lerp(accent, const Color(0xFF7FA8FF), 0.55)!;
+    final alt2 = Color.lerp(accent, const Color(0xFFD7A6FF), 0.6)!;
+
+    void blob(Offset center, double radius, Color col, double alpha) {
+      canvas.drawCircle(
+        center,
+        radius,
+        Paint()
+          ..shader = RadialGradient(
+            colors: [col.withValues(alpha: alpha), col.withValues(alpha: 0.0)],
+          ).createShader(Rect.fromCircle(center: center, radius: radius)),
+      );
+    }
+
+    blob(
+      Offset(w * (0.82 + 0.07 * math.sin(phase)), h * (0.24 + 0.12 * math.cos(phase))),
+      w * 0.44,
+      accent,
+      alphaMain,
+    );
+    blob(
+      Offset(w * (0.64 + 0.09 * math.cos(phase * 0.8 + 1.2)), h * (0.82 + 0.10 * math.sin(phase * 0.8))),
+      w * 0.36,
+      alt1,
+      alphaAlt,
+    );
+    blob(
+      Offset(w * (0.18 + 0.06 * math.sin(phase * 0.7 + 2.4)), h * (0.16 + 0.08 * math.cos(phase * 0.7))),
+      w * 0.30,
+      alt2,
+      alphaAlt * 0.75,
+    );
+
+    // Subtle veil heavier on the left text side so typography stays razor sharp
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            paper.withValues(alpha: dark ? 0.46 : 0.52),
+            paper.withValues(alpha: dark ? 0.14 : 0.18),
+          ],
+        ).createShader(Offset.zero & size),
+    );
+  }
+
+  @override
+  bool shouldRepaint(covariant _TicketMicaPainter old) =>
+      old.phase != phase || old.accent != accent || old.paper != paper || old.dark != dark;
 }

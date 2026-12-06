@@ -58,7 +58,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   int cIndex = 0;
   bool flipped = false;
   bool cDone = false;
-  bool dueOnly = true;
+  bool dueOnly = false;
   bool generating = false;
   bool bookmarkedOnly = false;
 
@@ -73,13 +73,13 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           (sort != 'year_desc' ? 1 : 0) +
           (bookmarkedOnly ? 1 : 0);
     }
-    return (subject.isNotEmpty ? 1 : 0) + (level.isNotEmpty ? 1 : 0) + (noteKey.isNotEmpty ? 1 : 0) + (!dueOnly ? 1 : 0);
+    return (subject.isNotEmpty ? 1 : 0) + (level.isNotEmpty ? 1 : 0) + (noteKey.isNotEmpty ? 1 : 0) + (dueOnly ? 1 : 0);
   }
 
-  Future<void> _loadMcq({int? toBatch, int startIdx = 0}) async {
+  Future<void> _loadMcq({int? toBatch, int startIdx = 0, bool resetSubjectFallback = false}) async {
     final s = context.read<AppState>();
     if (toBatch != null) batchPage = toBatch;
-    if (toBatch == 1) _mcqFallbackAllSubjects = false;
+    if (resetSubjectFallback) _mcqFallbackAllSubjects = false;
     final useMySubjects = subject.isEmpty && !_mcqFallbackAllSubjects && (s.user?.subjects ?? []).isNotEmpty;
     final q = <String, String>{
       'page': '$batchPage',
@@ -328,16 +328,19 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     }
   }
 
-  Future<void> _generateConcepts() async {
+  Future<void> _generateConcepts({bool forceRebuild = false}) async {
     if (generating) return;
     final s = context.read<AppState>();
     setState(() => generating = true);
     try {
-      final body = <String, dynamic>{};
+      final body = <String, dynamic>{
+        'use_ai': true,
+        if (forceRebuild) 'force_rebuild': true,
+      };
       if (subject.isNotEmpty) body['subject'] = subject;
       await s.api.post('/api/concept-cards/generate', body);
       if (!mounted) return;
-      toast(context, 'Deck ready');
+      toast(context, forceRebuild ? 'Deck rebuilt' : 'Deck ready');
       await _loadConcepts();
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
@@ -381,7 +384,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
 
   void _reload() {
     if (deck == 'mcq') {
-      _loadMcq(toBatch: 1, startIdx: 0);
+      _loadMcq(toBatch: 1, startIdx: 0, resetSubjectFallback: true);
     } else {
       _loadConcepts();
     }
@@ -431,7 +434,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 sort = 'year_desc';
                 bookmarkedOnly = false;
                 noteKey = '';
-                dueOnly = true;
+                dueOnly = false;
               })),
             ]),
             lbl('Subject'),
@@ -490,6 +493,23 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                         _generateConcepts();
                       },
               ),
+              if (context.read<AppState>().user?.isAdmin == true) ...[
+                const SizedBox(height: 8),
+                PPButton(
+                  generating ? 'Rebuilding…' : 'Rebuild deck (AI)',
+                  icon: 'refresh',
+                  kind: BtnKind.outline,
+                  expand: true,
+                  height: 42,
+                  busy: generating,
+                  onPressed: generating
+                      ? null
+                      : () {
+                          Navigator.pop(ctx);
+                          _generateConcepts(forceRebuild: true);
+                        },
+                ),
+              ],
             ],
             const SizedBox(height: 20),
             PPButton('Apply', kind: BtnKind.primary, expand: true, height: 40, onPressed: () => Navigator.pop(ctx)),

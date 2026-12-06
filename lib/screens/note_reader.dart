@@ -1155,8 +1155,11 @@ class _NoteReaderState extends State<NoteReader> {
     } else {
       final htmlNight = comfort == 'night';
       final htmlIvory = comfort == 'ivory';
-      final htmlTheme = htmlNight ? PPTheme.midnight : PPTheme.light;
-      final htmlBg = htmlNight ? const Color(0xFF1F1F1E) : (htmlIvory ? const Color(0xFFF6EBD3) : Colors.white);
+      final isPlum = _app.theme == PPTheme.plum;
+      final htmlTheme = htmlNight ? (isPlum ? PPTheme.plum : PPTheme.midnight) : PPTheme.light;
+      final htmlBg = htmlNight
+          ? (isPlum ? const Color(0xFF221729) : const Color(0xFF1F1F1E))
+          : (htmlIvory ? const Color(0xFFF6EBD3) : Colors.white);
       content = ListView(
         padding: EdgeInsets.fromLTRB(wide ? 40 : 10, 10, wide ? 40 : 10, 36),
         children: [

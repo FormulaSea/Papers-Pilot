@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -145,29 +147,266 @@ class BrandMark extends StatelessWidget {
 }
 
 /// Streak flame: 'extinguished' (dashed outline), 'warning' (outline + ember), active/done (solid).
-class StreakFlame extends StatelessWidget {
+/// Living progress-scaled streak flame (matching the web Today polish):
+/// - At 0% / extinguished: calm dashed outline.
+/// - At 1%..100%: accent-colored flame whose scale, fill, warm core, breathing glow,
+///   licking morph, and rising embers grow dynamically with today's progress.
+class StreakFlame extends StatefulWidget {
   final String state;
+  final double? progress;
   final Color accent;
   final Color off;
   final double size;
-  const StreakFlame({super.key, required this.state, required this.accent, required this.off, this.size = 40});
+
+  const StreakFlame({
+    super.key,
+    required this.state,
+    this.progress,
+    required this.accent,
+    required this.off,
+    this.size = 40,
+  });
+
+  @override
+  State<StreakFlame> createState() => _StreakFlameState();
+}
+
+class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctl;
+
+  double get _effProgress {
+    if (widget.progress != null) return widget.progress!.clamp(0.0, 1.0);
+    if (widget.state == 'extinguished' || widget.state.isEmpty) return 0.0;
+    if (widget.state == 'warning') return 0.35;
+    return 1.0;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
+    _syncAnim();
+  }
+
+  @override
+  void didUpdateWidget(covariant StreakFlame old) {
+    super.didUpdateWidget(old);
+    if (old.progress != widget.progress || old.state != widget.state) {
+      _syncAnim();
+    }
+  }
+
+  void _syncAnim() {
+    final p = _effProgress;
+    if (p <= 0.01) {
+      _ctl.stop();
+      _ctl.value = 0.0;
+    } else {
+      final ms = (2400 - (p * 950)).round().clamp(1300, 2400);
+      _ctl.duration = Duration(milliseconds: ms);
+      if (!_ctl.isAnimating) _ctl.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    const outer = 'M18 3C21.6 9.4 29 14.3 29 25.2A11 11 0 0 1 7 25.2C7 19.6 9.6 15.7 12.6 12.8C13 16.7 14.6 19 16.9 20.1C15.9 14.3 16.2 8.3 18 3Z';
-    const inner = 'M18 22.5C20.6 25.4 23 27.7 23 31.1A5 5 0 0 1 13 31.1C13 28 15.4 25.4 18 22.5Z';
-    final a = _hex(accent);
-    final ember = _hex(Color.lerp(accent, const Color(0xFFFFD9A8), 0.4)!);
-    final core = _hex(Color.lerp(accent, const Color(0xFFFFE7A8), 0.78)!);
-    String body;
-    if (state == 'extinguished' || state.isEmpty) {
-      body = '<path d="$outer" fill="none" stroke="${_hex(off)}" stroke-width="1.8" stroke-dasharray="2.6 2.6" stroke-linejoin="round"/>';
-    } else if (state == 'warning') {
-      body = '<path d="$outer" fill="none" stroke="$a" stroke-width="2" stroke-linejoin="round"/><path d="$inner" fill="$ember"/>';
-    } else {
-      body = '<path d="$outer" fill="$a"/><path d="$inner" fill="$core"/>';
+    final p = _effProgress;
+    final reduced = MediaQuery.disableAnimationsOf(context);
+    if (reduced && _ctl.isAnimating) {
+      _ctl.stop();
+    } else if (!reduced && p > 0.01 && !_ctl.isAnimating) {
+      _ctl.repeat();
     }
-    return SvgPicture.string('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 44">$body</svg>',
-        width: size * 36 / 44, height: size);
+
+    final w = widget.size * 36 / 44;
+    final h = widget.size;
+    return SizedBox(
+      width: w,
+      height: h,
+      child: AnimatedBuilder(
+        animation: _ctl,
+        builder: (context, _) => CustomPaint(
+          painter: _LivingFlamePainter(
+            progress: p,
+            phase: reduced ? 0.0 : _ctl.value * math.pi * 2,
+            accent: widget.accent,
+            off: widget.off,
+            showEmbers: widget.size >= 28,
+          ),
+        ),
+      ),
+    );
   }
+}
+
+class _LivingFlamePainter extends CustomPainter {
+  final double progress;
+  final double phase;
+  final Color accent;
+  final Color off;
+  final bool showEmbers;
+
+  const _LivingFlamePainter({
+    required this.progress,
+    required this.phase,
+    required this.accent,
+    required this.off,
+    required this.showEmbers,
+  });
+
+  Path _flamePath(double sx, double sy, double tipDx, double tipDy, double bulge) {
+    final p = Path();
+    p.moveTo((18 + tipDx) * sx, (3 + tipDy) * sy);
+    p.cubicTo(
+      (21.6 + bulge) * sx,
+      9.4 * sy,
+      (29 + bulge * 0.6) * sx,
+      14.3 * sy,
+      29 * sx,
+      25.2 * sy,
+    );
+    p.arcToPoint(Offset(7 * sx, 25.2 * sy), radius: Radius.circular(11 * sx), clockwise: true);
+    p.cubicTo(7 * sx, 19.6 * sy, 9.6 * sx, 15.7 * sy, 12.6 * sx, 12.8 * sy);
+    p.cubicTo(13 * sx, 16.7 * sy, 14.6 * sx, 19 * sy, 16.9 * sx, 20.1 * sy);
+    p.cubicTo(15.9 * sx, 14.3 * sy, (16.2 + tipDx * 0.5) * sx, 8.3 * sy, (18 + tipDx) * sx, (3 + tipDy) * sy);
+    p.close();
+    return p;
+  }
+
+  void _drawDashedPath(Canvas canvas, Path path, Paint paint) {
+    for (final metric in path.computeMetrics()) {
+      var d = 0.0;
+      while (d < metric.length) {
+        final end = math.min(metric.length, d + 2.8);
+        canvas.drawPath(metric.extractPath(d, end), paint);
+        d += 5.4;
+      }
+    }
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final sx = size.width / 36.0;
+    final sy = size.height / 44.0;
+
+    // 0% -> calm dashed outline
+    if (progress <= 0.01) {
+      final outline = _flamePath(sx, sy, 0, 0, 0);
+      _drawDashedPath(
+        canvas,
+        outline,
+        Paint()
+          ..color = off
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.2, 1.8 * sx)
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+      return;
+    }
+
+    final p = progress;
+    final breath = 0.85 + 0.15 * math.sin(phase);
+    final lick = math.sin(phase) * (0.6 + 1.4 * p) + math.cos(phase * 2) * (0.3 + 0.6 * p);
+    final tipDy = -math.cos(phase * 2) * (0.4 + 0.9 * p);
+    final bulge = math.sin(phase + 0.8) * (0.3 + 0.8 * p);
+
+    // 1. Soft breathing radial glow behind the flame
+    final glowR = size.width * (0.55 + 0.35 * p) * breath;
+    final glowCenter = Offset(size.width * 0.5, size.height * 0.64);
+    final glowPaint = Paint()
+      ..shader = RadialGradient(
+        colors: [
+          accent.withValues(alpha: (0.12 + 0.24 * p) * breath),
+          accent.withValues(alpha: 0.0),
+        ],
+      ).createShader(Rect.fromCircle(center: glowCenter, radius: glowR));
+    canvas.drawCircle(glowCenter, glowR, glowPaint);
+
+    // 2. Scale flame from bottom pivot (0.68..1.00 based on today's progress)
+    final scale = 0.68 + 0.32 * p;
+    canvas.save();
+    canvas.translate(size.width * 0.5, size.height * 0.88);
+    canvas.scale(scale, scale);
+    canvas.translate(-size.width * 0.5, -size.height * 0.88);
+
+    final outer = _flamePath(sx, sy, lick, tipDy, bulge);
+    if (p < 0.35) {
+      // Low progress ("warming up"): accented outline + soft tinted fill
+      canvas.drawPath(outer, Paint()..color = accent.withValues(alpha: 0.22 + p * 0.6));
+      canvas.drawPath(
+        outer,
+        Paint()
+          ..color = accent
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = math.max(1.2, 1.9 * sx)
+          ..strokeJoin = StrokeJoin.round,
+      );
+    } else {
+      // Active flame with vertical luminous gradient
+      final outerPaint = Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.bottomCenter,
+          end: Alignment.topCenter,
+          colors: [
+            accent,
+            Color.lerp(accent, const Color(0xFFFFD599), 0.28 + 0.16 * p)!,
+          ],
+        ).createShader(Rect.fromLTWH(0, 0, size.width, size.height));
+      canvas.drawPath(outer, outerPaint);
+    }
+
+    // 3. Incandescent inner core dancing slightly out of phase
+    final coreScale = 0.55 + 0.48 * p;
+    final coreDx = math.sin(phase * 2 + 1.1) * (0.5 + 0.7 * p);
+    final corePath = Path()
+      ..moveTo((18 + coreDx) * sx, (31.1 - 8.6 * coreScale) * sy)
+      ..cubicTo(
+        (18 + 2.6 * coreScale + coreDx * 0.5) * sx,
+        (31.1 - 5.7 * coreScale) * sy,
+        (18 + 5.0 * coreScale) * sx,
+        (31.1 - 3.4 * coreScale) * sy,
+        (18 + 5.0 * coreScale) * sx,
+        31.1 * sy,
+      )
+      ..arcToPoint(
+        Offset((18 - 5.0 * coreScale) * sx, 31.1 * sy),
+        radius: Radius.circular(5.0 * coreScale * sx),
+        clockwise: true,
+      )
+      ..cubicTo(
+        (18 - 5.0 * coreScale) * sx,
+        (31.1 - 3.1 * coreScale) * sy,
+        (18 - 2.6 * coreScale + coreDx * 0.5) * sx,
+        (31.1 - 5.7 * coreScale) * sy,
+        (18 + coreDx) * sx,
+        (31.1 - 8.6 * coreScale) * sy,
+      )
+      ..close();
+    final coreCol = Color.lerp(accent, const Color(0xFFFFEAB0), 0.55 + 0.3 * p)!;
+    canvas.drawPath(corePath, Paint()..color = coreCol);
+    canvas.restore();
+
+    // 4. Tiny rising embers on medium/large flames when progress >= 30%
+    if (showEmbers && p >= 0.30) {
+      for (var i = 0; i < 2; i++) {
+        final t = ((phase / (math.pi * 2)) + i * 0.5) % 1.0;
+        final ey = size.height * (0.48 - t * 0.42);
+        final ex = size.width * (0.5 + math.sin(t * math.pi * 2 + i * 2.1) * (0.14 + 0.06 * i));
+        final alpha = math.sin(t * math.pi).clamp(0.0, 1.0) * (0.4 + 0.5 * p);
+        final er = (1.3 + 0.9 * p) * (1.0 - t * 0.45);
+        canvas.drawCircle(Offset(ex, ey), er, Paint()..color = coreCol.withValues(alpha: alpha));
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _LivingFlamePainter old) =>
+      old.progress != progress || old.phase != phase || old.accent != accent || old.off != off;
 }

@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -348,10 +350,11 @@ class _YouScreenState extends State<YouScreen> {
   }
 
   Widget _streakCard(BuildContext context, PPColors c, Map<String, dynamic> st) {
-    final goal = asInt(st['daily_goal_questions'], 5);
+    final goal = math.max(1, asInt(st['daily_goal_questions'], 5));
     final today = asInt(st['today_distinct_questions'], asInt(st['today_attempts']));
     final done = asBool(st['today_done']);
-    final flame = asStr(st['flame_state'], done ? 'active' : 'warning');
+    final progress = done ? 1.0 : (today / goal).clamp(0.0, 1.0);
+    final flame = asStr(st['flame_state'], done ? 'active' : (today > 0 ? 'warning' : 'extinguished'));
     final left = (goal - today).clamp(0, goal).toInt();
     // Last 7 days from the activity calendar (oldest first).
     final cal = asList(home?['calendar']).map(asMap).toList();
@@ -362,12 +365,24 @@ class _YouScreenState extends State<YouScreen> {
       padding: const EdgeInsets.all(18),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          StreakFlame(state: flame, accent: c.accent, off: c.line2, size: 42),
+          StreakFlame(state: flame, progress: progress, accent: c.accent, off: c.line2, size: 46),
           const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('${asInt(st['current'])}-day streak', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
-              Text(done ? 'Today counts · best ${asInt(st['best'])}' : '$today of $goal today${left > 0 ? ' — $left more keeps it alive' : ''}',
+              Row(children: [
+                Flexible(
+                  child: Text('${asInt(st['current'])}-day streak', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                ),
+                if (!done && today > 0) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(999)),
+                    child: Text('In progress', style: PPType.mono(context, size: 9.5, color: c.accent)),
+                  ),
+                ],
+              ]),
+              Text(done ? 'Today counts · best ${asInt(st['best'])}' : '$today of $goal today${left > 0 ? ' · $left more to keep it alive' : ''}',
                   style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
             ]),
           ),
@@ -418,7 +433,7 @@ class _YouScreenState extends State<YouScreen> {
     final label = p != null && asStr(p['curriculum_mode']) == 'meb_ib' ? 'IB Mocks' : 'IB Exams';
     final minutes = asInt(p?['effective_daily_minutes'], asInt(p?['daily_minutes_target']));
     final pace = asStr(p?['mode'], 'steady') == 'intensive' ? 'Intensive' : 'Steady';
-    final dark = PPColors.build(PPTheme.midnight, accentFor(PPTheme.midnight, null));
+    final dark = c.dark ? c : PPColors.build(PPTheme.midnight, accentFor(PPTheme.midnight, null));
     return Material(
       color: c.dark ? c.surface2 : c.ink,
       borderRadius: BorderRadius.circular(18),
