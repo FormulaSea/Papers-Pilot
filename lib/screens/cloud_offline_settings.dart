@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -764,10 +765,10 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                           ),
 
                           const SizedBox(height: 20),
-                          const MonoLabel('Verify delivery'),
+                          const MonoLabel('Check it works'),
                           const SizedBox(height: 8),
                           PPButton(
-                            'Send live notification',
+                            'Send a test notification',
                             kind: BtnKind.outline,
                             expand: true,
                             busy: _sendingTest,
@@ -779,8 +780,8 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                                   toast(
                                     context,
                                     aiWritten
-                                        ? 'Sent fresh AI-written notification from Cloud!'
-                                        : 'Sent gentle reminder (Cloud AI activates once online)',
+                                        ? 'Test sent. Check your notifications.'
+                                        : 'Test sent. Personal reminders start once you\'re online.',
                                   );
                                 }
                               } finally {
@@ -788,6 +789,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                               }
                             },
                           ),
+                          if (kDebugMode) ...[
                           const SizedBox(height: 8),
                           PPButton(
                             'Test background alert (15s)',
@@ -806,6 +808,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                               }
                             },
                           ),
+                          ],
                         ]),
                       ),
                     ),
