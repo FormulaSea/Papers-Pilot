@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -36,7 +37,11 @@ class Api {
   static const _kServer = 'pp_server';
   static const _kCookies = 'pp_cookies';
 
-  final http.Client _client = http.Client();
+  http.Client _client = http.Client();
+
+  /// Swaps the HTTP client (tests render screens against canned responses).
+  @visibleForTesting
+  set testClient(http.Client c) => _client = c;
   String baseUrl = '';
   final Map<String, String> _cookies = {};
   Future<void> _cookieSaveChain = Future.value();

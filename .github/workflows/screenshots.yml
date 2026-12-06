@@ -1,0 +1,26 @@
+name: Screenshots
+
+# Renders the main screens with sample data and uploads PNGs for design review.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ui-review]
+
+jobs:
+  shots:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - run: flutter create . --org org.paperpilot --project-name paperpilot --platforms android
+      - run: flutter pub get
+      - run: PP_SHOTS=1 flutter test --update-goldens test/screenshots_test.dart
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: screenshots
+          path: test/shots/
+          retention-days: 7
