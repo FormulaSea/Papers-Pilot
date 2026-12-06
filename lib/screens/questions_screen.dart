@@ -786,6 +786,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   }
 
   /// Strips raw LaTeX commands into clean readable Unicode for compact question list previews.
+  static const Map<String, String> _kLatexSymbols = {
+    'rightleftharpoons': '⇌', 'leftrightarrow': '↔', 'rightarrow': '→', 'Rightarrow': '⇒', 'implies': '⇒', 'to': '→',
+    'Delta': 'Δ', 'delta': 'δ', 'theta': 'θ', 'lambda': 'λ', 'omega': 'ω', 'Omega': 'Ω', 'alpha': 'α', 'beta': 'β',
+    'gamma': 'γ', 'mu': 'μ', 'sigma': 'σ', 'Sigma': 'Σ', 'pi': 'π', 'rho': 'ρ', 'phi': 'φ', 'epsilon': 'ε', 'varepsilon': 'ε',
+    'infty': '∞', 'int': '∫', 'sum': 'Σ', 'pm': '±', 'times': '×', 'cdot': '·', 'le': '≤', 'leq': '≤', 'ge': '≥',
+    'geq': '≥', 'neq': '≠', 'ne': '≠', 'approx': '≈', 'degree': '°', 'circ': '°',
+  };
+
   static String _cleanLatexPreview(String raw) {
     if (raw.isEmpty) return '';
     return raw
@@ -794,33 +802,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         .replaceAllMapped(RegExp(r'\\frac\{([^}]*)\}\{([^}]*)\}'), (m) => '(${m[1]})/(${m[2]})')
         .replaceAllMapped(RegExp(r'\\(?:text|mathrm|mathbf|mathit|operatorname|ce)\{([^}]*)\}'), (m) => m[1] ?? '')
         .replaceAllMapped(RegExp(r'\\sqrt\{([^}]*)\}'), (m) => '√(${m[1]})')
-        .replaceAll(r'\rightleftharpoons', '⇌')
-        .replaceAll(r'\leftrightarrow', '↔')
-        .replaceAll(r'\rightarrow', '→')
-        .replaceAll(r'\implies', '⇒')
-        .replaceAll(r'\to', '→')
-        .replaceAll(r'\Delta', 'Δ')
-        .replaceAll(r'\theta', 'θ')
-        .replaceAll(r'\lambda', 'λ')
-        .replaceAll(r'\omega', 'ω')
-        .replaceAll(r'\alpha', 'α')
-        .replaceAll(r'\beta', 'β')
-        .replaceAll(r'\gamma', 'γ')
-        .replaceAll(r'\mu', 'μ')
-        .replaceAll(r'\sigma', 'σ')
-        .replaceAll(r'\pi', 'π')
-        .replaceAll(r'\infty', '∞')
-        .replaceAll(r'\int', '∫')
-        .replaceAll(r'\sum', 'Σ')
-        .replaceAll(r'\pm', '±')
-        .replaceAll(r'\times', '×')
-        .replaceAll(r'\cdot', '·')
-        .replaceAll(r'\le', '≤')
-        .replaceAll(r'\ge', '≥')
-        .replaceAll(r'\neq', '≠')
-        .replaceAll(r'\approx', '≈')
-        .replaceAll(r'\degree', '°')
-        .replaceAll(RegExp(r'\\(?:quad|qquad|left|right|,|;|!)\b?'), ' ')
+        .replaceAll(RegExp(r'\\(?:quad|qquad|left|right)(?![a-zA-Z])|\\[,;!]'), ' ')
+        .replaceAllMapped(RegExp(r'\\([a-zA-Z]+)'), (m) => _kLatexSymbols[m[1]] ?? m[0]!)
         .replaceAll(RegExp(r'\\[a-zA-Z]+'), '')
         .replaceAll(RegExp(r'[{}]'), '')
         .replaceAll(RegExp(r'\s+'), ' ')

@@ -20,7 +20,7 @@ import 'package:paperpilot/core/models.dart';
 import 'package:paperpilot/core/updater.dart';
 import 'package:paperpilot/screens/cloud_offline_settings.dart';
 import 'package:paperpilot/screens/login_screen.dart';
-import 'package:paperpilot/screens/question_pager.dart';
+import 'package:paperpilot/screens/practice_session.dart';
 import 'package:paperpilot/screens/settings_screen.dart';
 import 'package:paperpilot/screens/shell.dart';
 import 'package:paperpilot/state/app_state.dart';
@@ -267,6 +267,14 @@ Future<void> _tapText(WidgetTester tester, String text) async {
 }
 
 void main() {
+  final tmp = Directory.systemTemp.createTempSync('pp_shots');
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('plugins.flutter.io/path_provider'),
+      (call) async => tmp.path,
+    );
+  });
+
   setUpAll(() async {
     SharedPreferences.setMockInitialValues({});
     await _loadFonts();
@@ -316,7 +324,7 @@ void main() {
       await _shot(tester, '${t}_13_study_plan');
 
       final qs = _qs.take(5).map((e) => Question(Map<String, dynamic>.of(e))).toList();
-      await tester.pumpWidget(_wrap(QuestionPager(questions: qs, title: 'Kinematics'), s, theme));
+      await tester.pumpWidget(_wrap(PracticeSession(title: 'Kinematics', questions: qs), s, theme));
       await _shot(tester, '${t}_14_question');
       await _tapText(tester, 'Show answer');
       await _tapText(tester, 'Markscheme');
