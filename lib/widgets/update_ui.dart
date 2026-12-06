@@ -18,6 +18,7 @@ class UpdateCard extends StatelessWidget {
     if (!u.showCard) return const SizedBox.shrink();
     final c = PPColors.of(context);
     final l = u.latest!;
+    final notesText = l.notesSince(kAppBuild);
     return Padding(
       padding: const EdgeInsets.only(top: 18),
       child: PPCard(
@@ -34,10 +35,10 @@ class UpdateCard extends StatelessWidget {
             if (!u.required)
               IconButton(tooltip: 'Not now', onPressed: u.dismiss, icon: PPIcon('close', size: 16, color: c.muted)),
           ]),
-          if (l.notes.isNotEmpty)
+          if (notesText.isNotEmpty)
             Padding(
               padding: const EdgeInsets.fromLTRB(30, 4, 8, 0),
-              child: Text(l.notes, maxLines: 4, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, color: c.ink2, height: 1.4)),
+              child: Text(notesText, maxLines: 6, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, color: c.ink2, height: 1.4)),
             ),
           const SizedBox(height: 12),
           Padding(padding: const EdgeInsets.only(right: 8), child: UpdateButton(info: l)),
@@ -56,7 +57,9 @@ class UpdateButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final u = context.watch<Updater>();
     final c = PPColors.of(context);
-    final mb = info.size > 0 ? ' · ${(info.size / 1048576).toStringAsFixed(0)} MB' : '';
+    final resolvedSize = info.resolveForAbis(u.supportedAbis).size;
+    final displayBytes = resolvedSize > 0 ? resolvedSize : info.size;
+    final mb = displayBytes > 0 ? ' · ${(displayBytes / 1048576).toStringAsFixed(0)} MB' : '';
     if (u.phase == UpdatePhase.downloading) {
       return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         ThinBar(u.progress, color: c.accent),
@@ -101,9 +104,9 @@ class RequiredUpdateGate extends StatelessWidget {
                 const SizedBox(height: 8),
                 Text('Version ${l.version} is needed to keep using the app. You have $kAppVersion.',
                     textAlign: TextAlign.center, style: PPType.body(context, size: 15, color: c.muted)),
-                if (l.notes.isNotEmpty) ...[
+                if (l.notesSince(kAppBuild).isNotEmpty) ...[
                   const SizedBox(height: 14),
-                  Text(l.notes, textAlign: TextAlign.center, style: PPType.body(context, size: 14, color: c.ink2)),
+                  Text(l.notesSince(kAppBuild), textAlign: TextAlign.center, style: PPType.body(context, size: 14, color: c.ink2)),
                 ],
                 const SizedBox(height: 24),
                 UpdateButton(info: l),

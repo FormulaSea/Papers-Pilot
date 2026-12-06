@@ -21,6 +21,15 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "deviceManufacturer" -> result.success(Build.MANUFACTURER ?: "")
+                    "supportedAbis" -> {
+                        val abis = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                            Build.SUPPORTED_ABIS?.filter { !it.isNullOrBlank() } ?: emptyList()
+                        } else {
+                            @Suppress("DEPRECATION")
+                            listOfNotNull(Build.CPU_ABI, Build.CPU_ABI2).filter { it.isNotBlank() }
+                        }
+                        result.success(abis)
+                    }
                     "isIgnoringBatteryOptimizations" -> {
                         val pm = getSystemService(POWER_SERVICE) as? PowerManager
                         val ignoring = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && pm != null) {

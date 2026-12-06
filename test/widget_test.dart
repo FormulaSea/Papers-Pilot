@@ -614,4 +614,58 @@ void main() {
     await tester.pump();
     expect(find.text('Slide to tear'), findsOneWidget);
   });
+
+  test('UpdateInfo resolves exact device ABI, safely falls back to universal, and bundles skipped changelogs', () {
+    final info = UpdateInfo.fromJson({
+      'version': '1.3.0',
+      'build': 10300,
+      'min_build': 0,
+      'apk_url': 'https://example.com/PaperPilot-1.3.0.apk',
+      'sha256': 'univsha',
+      'size': 73000000,
+      'notes': 'Latest polish',
+      'apks': {
+        'arm64-v8a': {'url': 'https://example.com/arm64.apk', 'sha256': 'arm64sha', 'size': 25000000},
+        'armeabi-v7a': {'url': 'https://example.com/arm32.apk', 'sha256': 'arm32sha', 'size': 24000000},
+        'x86_64': {'url': 'https://example.com/x64.apk', 'sha256': 'x64sha', 'size': 26000000},
+        'universal': {'url': 'https://example.com/PaperPilot-1.3.0.apk', 'sha256': 'univsha', 'size': 73000000},
+      },
+      'history': [
+        {'version': '1.3.0', 'build': 10300, 'notes': 'Latest polish'},
+        {'version': '1.2.0', 'build': 10200, 'notes': 'Plum theme & tear-off ticket'},
+        {'version': '1.1.0', 'build': 10100, 'notes': 'Offline PDFs & flashcards'},
+      ],
+    });
+
+    // Modern 64-bit Android phone
+    expect(info.resolveForAbis(const ['arm64-v8a', 'armeabi-v7a']).abi, 'arm64-v8a');
+    expect(info.resolveForAbis(const ['arm64-v8a', 'armeabi-v7a']).size, 25000000);
+    // 32-bit-only Android OS on budget/older hardware
+    expect(info.resolveForAbis(const ['armeabi-v7a', 'armeabi']).abi, 'armeabi-v7a');
+    // x86_64 tablet / Chromebook / emulator
+    expect(info.resolveForAbis(const ['x86_64', 'x86']).abi, 'x86_64');
+    // Unknown/future ABI or empty list -> safe universal fallback
+    expect(info.resolveForAbis(const ['riscv64']).abi, 'universal');
+    expect(info.resolveForAbis(const []).abi, 'universal');
+
+    // User skipping multiple versions sees bundled changelog for all missed releases
+    final bundled = info.notesSince(10000);
+    expect(bundled, contains('v1.3.0 — Latest polish'));
+    expect(bundled, contains('v1.2.0 — Plum theme & tear-off ticket'));
+    expect(bundled, contains('v1.1.0 — Offline PDFs & flashcards'));
+    // User only 1 version behind sees plain latest notes
+    expect(info.notesSince(10200), 'Latest polish');
+
+    // Backwards-compatible legacy latest.json (no apks map or history)
+    final legacy = UpdateInfo.fromJson({
+      'version': '1.1.0',
+      'build': 10100,
+      'apk_url': 'https://example.com/legacy.apk',
+      'sha256': 'legsha',
+      'size': 70000000,
+      'notes': 'Legacy note',
+    });
+    expect(legacy.resolveForAbis(const ['arm64-v8a']).url, 'https://example.com/legacy.apk');
+    expect(legacy.notesSince(10000), 'Legacy note');
+  });
 }

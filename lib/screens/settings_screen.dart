@@ -462,8 +462,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ],
       above: u.available
           ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (u.latest!.notes.isNotEmpty) ...[
-                Text(u.latest!.notes, style: PPType.body(context, size: 14, color: c.ink2)),
+              if (u.latest!.notesSince(kAppBuild).isNotEmpty) ...[
+                Text(u.latest!.notesSince(kAppBuild), style: PPType.body(context, size: 14, color: c.ink2)),
                 const SizedBox(height: 10),
               ],
               UpdateButton(info: u.latest!),

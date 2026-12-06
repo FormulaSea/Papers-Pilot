@@ -137,49 +137,132 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
 
-      - name: Build the signed APK
-        run: >
-          flutter build apk --release
-          --build-name=${{ steps.v.outputs.version }}
-          --build-number=${{ steps.v.outputs.build }}
-          --dart-define=PP_VERSION=${{ steps.v.outputs.version }}
-          --dart-define=PP_BUILD=${{ steps.v.outputs.build }}
-          --dart-define=PP_REPO=${{ github.repository }}
-
-      - name: Check the APK is signed with the release key
+      - name: Build signed universal and per-ABI APKs (identical versionCode across all ABIs)
         shell: bash
         run: |
-          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -1)
-          "$APKSIGNER" verify --print-certs build/app/outputs/flutter-apk/app-release.apk | tee certs.txt
-          EXPECTED=$(keytool -list -v -keystore "$PP_KEYSTORE_PATH" -storepass "$PP_KEYSTORE_PASSWORD" -alias "$PP_KEY_ALIAS" | grep -m1 "SHA256:" | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
-          grep -qi "$EXPECTED" certs.txt || { echo "::error::APK is not signed with the release key"; exit 1; }
+          set -euo pipefail
+          V="${{ steps.v.outputs.version }}"
+          B="${{ steps.v.outputs.build }}"
+          COMMON_ARGS=(
+            --release
+            --build-name="$V"
+            --build-number="$B"
+            --dart-define=PP_VERSION="$V"
+            --dart-define=PP_BUILD="$B"
+            --dart-define=PP_REPO="${{ github.repository }}"
+          )
+          # 1. Universal APK (manual browser installs + fallback for older apps / unknown ABIs)
+          flutter build apk "${COMMON_ARGS[@]}"
+          cp build/app/outputs/flutter-apk/app-release.apk "PaperPilot-$V.apk"
+          cp "PaperPilot-$V.apk" PaperPilot.apk
 
-      - name: Prepare release files
+          # 2. Targeted per-ABI APKs (~25 MB each instead of ~73 MB) with the EXACT SAME versionCode ($B)
+          #    so switching between universal and per-ABI across future updates NEVER hits INSTALL_FAILED_VERSION_DOWNGRADE.
+          flutter build apk "${COMMON_ARGS[@]}" --target-platform android-arm64
+          cp build/app/outputs/flutter-apk/app-release.apk "PaperPilot-$V-arm64-v8a.apk"
+
+          flutter build apk "${COMMON_ARGS[@]}" --target-platform android-arm
+          cp build/app/outputs/flutter-apk/app-release.apk "PaperPilot-$V-armeabi-v7a.apk"
+
+          flutter build apk "${COMMON_ARGS[@]}" --target-platform android-x64
+          cp build/app/outputs/flutter-apk/app-release.apk "PaperPilot-$V-x86_64.apk"
+
+      - name: Verify every APK is signed with the release key
+        shell: bash
+        run: |
+          set -euo pipefail
+          V="${{ steps.v.outputs.version }}"
+          APKSIGNER=$(ls "$ANDROID_HOME"/build-tools/*/apksigner | sort | tail -1)
+          EXPECTED=$(keytool -list -v -keystore "$PP_KEYSTORE_PATH" -storepass "$PP_KEYSTORE_PASSWORD" -alias "$PP_KEY_ALIAS" | grep -m1 "SHA256:" | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+          for APK in "PaperPilot-$V.apk" "PaperPilot-$V-arm64-v8a.apk" "PaperPilot-$V-armeabi-v7a.apk" "PaperPilot-$V-x86_64.apk"; do
+            echo "Verifying signature: $APK ($(stat -c%s "$APK") bytes)"
+            "$APKSIGNER" verify --print-certs "$APK" | tee certs.txt
+            grep -qi "$EXPECTED" certs.txt || { echo "::error::$APK is not signed with the release key"; exit 1; }
+          done
+
+      - name: Prepare release files (latest.json with per-ABI map + rolling changelog history)
         id: files
         shell: bash
         env:
           REL_NOTES: ${{ steps.v.outputs.notes }}
         run: |
           set -euo pipefail
-          V=${{ steps.v.outputs.version }}
+          V="${{ steps.v.outputs.version }}"
           APK="PaperPilot-$V.apk"
-          cp build/app/outputs/flutter-apk/app-release.apk "$APK"
-          # Same file under a fixed name, so .../releases/latest/download/PaperPilot.apk
-          # always gives the newest version.
-          cp "$APK" PaperPilot.apk
-          SHA=$(sha256sum "$APK" | awk '{print $1}')
-          URL="https://github.com/${{ github.repository }}/releases/download/v$V/$APK"
+          BASE_URL="https://github.com/${{ github.repository }}/releases/download/v$V"
           NOTES_FILE=notes.txt
           printf '%s' "$REL_NOTES" > "$NOTES_FILE"
-          python3 - "$V" "${{ steps.v.outputs.build }}" "${{ steps.v.outputs.min_build }}" "$URL" "$SHA" "$(stat -c%s "$APK")" <<'PY'
-          import json, sys, datetime
-          v, build, min_build, url, sha, size = sys.argv[1:7]
-          notes = open("notes.txt").read().strip()
-          json.dump({
-              "version": v, "build": int(build), "min_build": int(min_build),
-              "apk_url": url, "sha256": sha, "size": int(size), "notes": notes,
-              "published": datetime.datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ"),
-          }, open("latest.json", "w"), indent=2)
+
+          # Fetch previous latest.json (if any) to carry forward rolling changelog history for users skipping versions
+          curl -fsSL "https://github.com/${{ github.repository }}/releases/latest/download/latest.json" -o prev_latest.json || true
+
+          python3 - "$V" "${{ steps.v.outputs.build }}" "${{ steps.v.outputs.min_build }}" "$BASE_URL" <<'PY'
+          import datetime, hashlib, json, os, sys
+
+          v, build_s, min_build_s, base_url = sys.argv[1:5]
+          build = int(build_s)
+          min_build = int(min_build_s)
+          notes = open("notes.txt", encoding="utf-8").read().strip()
+
+          def info_for(filename):
+              h = hashlib.sha256()
+              with open(filename, "rb") as f:
+                  for chunk in iter(lambda: f.read(1 << 20), b""):
+                      h.update(chunk)
+              return {
+                  "url": f"{base_url}/{filename}",
+                  "sha256": h.hexdigest(),
+                  "size": os.path.getsize(filename),
+              }
+
+          univ = info_for(f"PaperPilot-{v}.apk")
+          apks = {
+              "arm64-v8a": info_for(f"PaperPilot-{v}-arm64-v8a.apk"),
+              "armeabi-v7a": info_for(f"PaperPilot-{v}-armeabi-v7a.apk"),
+              "x86_64": info_for(f"PaperPilot-{v}-x86_64.apk"),
+              "universal": univ,
+          }
+
+          history = []
+          if os.path.exists("prev_latest.json"):
+              try:
+                  prev = json.load(open("prev_latest.json", encoding="utf-8"))
+                  if isinstance(prev.get("history"), list):
+                      for item in prev["history"]:
+                          if isinstance(item, dict) and int(item.get("build") or 0) > 0:
+                              history.append({
+                                  "version": str(item.get("version") or ""),
+                                  "build": int(item.get("build") or 0),
+                                  "notes": str(item.get("notes") or "").strip(),
+                              })
+                  elif prev.get("version") and int(prev.get("build") or 0) > 0:
+                      history.append({
+                          "version": str(prev["version"]),
+                          "build": int(prev["build"]),
+                          "notes": str(prev.get("notes") or "").strip(),
+                      })
+              except Exception:
+                  history = []
+
+          history = [h for h in history if h["build"] != build]
+          history.insert(0, {"version": v, "build": build, "notes": notes})
+          history.sort(key=lambda x: x["build"], reverse=True)
+          history = history[:12]
+
+          payload = {
+              "version": v,
+              "build": build,
+              "min_build": min_build,
+              "apk_url": univ["url"],
+              "sha256": univ["sha256"],
+              "size": univ["size"],
+              "notes": notes,
+              "apks": apks,
+              "history": history,
+              "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("latest.json", "w", encoding="utf-8") as f:
+              json.dump(payload, f, indent=2)
           PY
           cat latest.json
           echo "apk=$APK" >> "$GITHUB_OUTPUT"
@@ -192,11 +275,14 @@ jobs:
           body: |
             ${{ steps.v.outputs.notes }}
 
-            Install **${{ steps.files.outputs.apk }}** on Android. Students who already have PaperPilot will see the update in the app.
+            Install **PaperPilot.apk** on Android (universal). Students who already have PaperPilot will automatically receive the smaller device-matched update inside the app.
 
             Always-newest download link: https://github.com/${{ github.repository }}/releases/latest/download/PaperPilot.apk
           files: |
-            ${{ steps.files.outputs.apk }}
+            PaperPilot-${{ steps.v.outputs.version }}.apk
+            PaperPilot-${{ steps.v.outputs.version }}-arm64-v8a.apk
+            PaperPilot-${{ steps.v.outputs.version }}-armeabi-v7a.apk
+            PaperPilot-${{ steps.v.outputs.version }}-x86_64.apk
             PaperPilot.apk
             latest.json
           make_latest: true
