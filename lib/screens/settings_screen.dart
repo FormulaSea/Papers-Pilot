@@ -540,8 +540,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   ]),
                 ),
               ),
-              const SizedBox(height: 8),
-              Text(name, style: PPType.body(context, size: 13, weight: on ? FontWeight.w600 : FontWeight.w400, height: 1.2)),
+              const SizedBox(height: 6),
+              Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.body(context, size: 12.5, weight: on ? FontWeight.w600 : FontWeight.w400, height: 1.2),
+              ),
             ]),
           ),
         ),
@@ -551,10 +556,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Row(children: [
         themeCard(PPTheme.light, 'Light'),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         themeCard(PPTheme.ivory, 'Ivory'),
-        const SizedBox(width: 10),
+        const SizedBox(width: 8),
         themeCard(PPTheme.midnight, 'Midnight'),
+        const SizedBox(width: 8),
+        themeCard(PPTheme.plum, 'Plum'),
       ]),
       const SizedBox(height: 18),
       Row(children: [

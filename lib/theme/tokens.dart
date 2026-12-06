@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// The three PaperPilot themes, matching the website.
-enum PPTheme { light, ivory, midnight }
+/// The four PaperPilot themes, matching the website.
+enum PPTheme { light, ivory, midnight, plum }
 
 PPTheme ppThemeFromName(String? s) {
   switch (s) {
@@ -10,6 +10,8 @@ PPTheme ppThemeFromName(String? s) {
     case 'midnight':
     case 'dark':
       return PPTheme.midnight;
+    case 'plum':
+      return PPTheme.plum;
     default:
       return PPTheme.light;
   }
@@ -50,6 +52,14 @@ const Map<PPTheme, List<AccentOption>> kAccents = {
     AccentOption('violet', 'Lilac', Color(0xFFB9A0FF)),
     AccentOption('teal', 'Mint', Color(0xFF4CC9C0)),
     AccentOption('amber', 'Gold', Color(0xFFE8C25A)),
+  ],
+  PPTheme.plum: [
+    AccentOption('clay', 'Apricot', Color(0xFFF4A27A)),
+    AccentOption('crimson', 'Rose', Color(0xFFFF8FB0)),
+    AccentOption('blue', 'Sky', Color(0xFF8DB0FF)),
+    AccentOption('violet', 'Orchid', Color(0xFFD7A6FF)),
+    AccentOption('teal', 'Mint', Color(0xFF5FD0C0)),
+    AccentOption('amber', 'Gold', Color(0xFFEBC866)),
   ],
 };
 
@@ -149,6 +159,32 @@ class PPColors extends ThemeExtension<PPColors> {
           onAccent: const Color(0xFF111110),
           brandFold: const Color(0xFFC4410C),
           brandPlane: const Color(0xFF111110),
+          dark: true,
+        );
+      case PPTheme.plum:
+        return PPColors(
+          bg: const Color(0xFF1A1120),
+          surface2: const Color(0xFF2A1D33),
+          paper: const Color(0xFF221729),
+          line: const Color(0xFF37283F),
+          line2: const Color(0xFF4D3959),
+          ink: const Color(0xFFF3ECF4),
+          ink2: const Color(0xFFDACDDC),
+          muted: const Color(0xFFAC98B1),
+          sl: const Color(0xFFC6B6CA),
+          primary: const Color(0xFFF3ECF4),
+          onPrimary: const Color(0xFF1A1120),
+          ok: const Color(0xFF74CFA0),
+          okSoft: const Color(0xFF1A2C25),
+          warn: const Color(0xFFE9B656),
+          warnSoft: const Color(0xFF33291A),
+          bad: const Color(0xFFF58C8C),
+          badSoft: const Color(0xFF3B1D27),
+          accent: accent.color,
+          accentSoft: Color.alphaBlend(accent.color.withValues(alpha: 0.16), const Color(0xFF1A1120)),
+          onAccent: const Color(0xFF1A1120),
+          brandFold: const Color(0xFFC4410C),
+          brandPlane: const Color(0xFF1A1120),
           dark: true,
         );
       case PPTheme.light:
