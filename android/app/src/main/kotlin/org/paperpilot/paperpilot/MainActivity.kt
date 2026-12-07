@@ -2,6 +2,8 @@ package org.paperpilot.paperpilot
 
 import android.content.ComponentName
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -21,6 +23,22 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "deviceManufacturer" -> result.success(Build.MANUFACTURER ?: "")
+                    "networkInfo" -> {
+                        try {
+                            val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager
+                            val metered = cm?.isActiveNetworkMetered ?: false
+                            var cellular = false
+                            var wifi = false
+                            if (cm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                                val caps = cm.getNetworkCapabilities(cm.activeNetwork)
+                                cellular = caps?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == true
+                                wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                            }
+                            result.success(mapOf("metered" to metered, "cellular" to cellular, "wifi" to wifi))
+                        } catch (_: Throwable) {
+                            result.success(mapOf("metered" to false, "cellular" to false, "wifi" to false))
+                        }
+                    }
                     "supportedAbis" -> {
                         val abis = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                             Build.SUPPORTED_ABIS?.filter { !it.isNullOrBlank() } ?: emptyList()

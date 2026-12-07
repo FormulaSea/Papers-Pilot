@@ -74,12 +74,13 @@ class OfflineVaultSync extends ChangeNotifier {
 
   /// Quick download for the student's configured subjects: questions, priority diagrams,
   /// flashcards, and full revision note PDFs so every note opens offline without error.
-  Future<bool> downloadCoreVault({required User? user}) => downloadFullVault(
+  Future<bool> downloadCoreVault({required User? user, bool forceRedownloadPdfs = false}) => downloadFullVault(
         user: user,
         includeAllSubjects: false,
         includeImages: true,
         includeNotePdfs: true,
         maxImagesLimit: 180,
+        forceRedownloadPdfs: forceRedownloadPdfs,
       );
 
   /// Tier 2: Pin a specific IB subject offline at 100% original lossless quality
@@ -88,6 +89,7 @@ class OfflineVaultSync extends ChangeNotifier {
     required User? user,
     required String subjectName,
     bool includeNotePdfs = true,
+    bool forceRedownloadPdfs = false,
   }) async {
     if (running || subjectName.trim().isEmpty) return false;
     running = true;
@@ -166,7 +168,7 @@ class OfflineVaultSync extends ChangeNotifier {
         if (includeNotePdfs && n.hasPdf) {
           final pdfFile = File('${docs.path}/pp_note_${n.id}.pdf');
           var alreadyValid = false;
-          if (await pdfFile.exists()) {
+          if (!forceRedownloadPdfs && await pdfFile.exists()) {
             try {
               final existingBytes = await pdfFile.readAsBytes();
               alreadyValid = Api.isValidPdfBytes(existingBytes);
@@ -247,6 +249,7 @@ class OfflineVaultSync extends ChangeNotifier {
     bool includeImages = true,
     bool includeNotePdfs = true,
     int? maxImagesLimit,
+    bool forceRedownloadPdfs = false,
   }) async {
     if (running) return false;
     running = true;
@@ -386,7 +389,7 @@ class OfflineVaultSync extends ChangeNotifier {
           if (includeNotePdfs && n.hasPdf) {
             final pdfFile = File('${docs.path}/pp_note_${n.id}.pdf');
             var alreadyValid = false;
-            if (await pdfFile.exists()) {
+            if (!forceRedownloadPdfs && await pdfFile.exists()) {
               try {
                 final existingBytes = await pdfFile.readAsBytes();
                 alreadyValid = Api.isValidPdfBytes(existingBytes);
@@ -434,7 +437,7 @@ class OfflineVaultSync extends ChangeNotifier {
         }
         final imgRe = RegExp(r'\[\[IMG:([^\]]+)\]\]');
         for (final c in allConcepts) {
-          for (final field in ['front', 'back']) {
+          for (final field in const ['front_text', 'back_text', 'front', 'back']) {
             for (final match in imgRe.allMatches('${c[field] ?? ''}')) {
               final s = (match.group(1) ?? '').trim();
               if (s.isNotEmpty && !s.startsWith('data:')) urlSet.add(s);
@@ -455,7 +458,7 @@ class OfflineVaultSync extends ChangeNotifier {
       final prevMeta = await store.readVaultMeta();
       final isFull = includeNotePdfs && maxImagesLimit == null;
       final pinned = List<String>.from(
-        includeNotePdfs
+        isFull
             ? {...prevMeta.pinnedSubjects, ...finalSubjects}
             : prevMeta.pinnedSubjects,
       )..sort();

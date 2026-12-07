@@ -213,23 +213,26 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Future<bool> _attempt(Map<String, dynamic> body, {String? newStatus}) async {
     final prev = q.status;
+    final isUpdateLatest = body['update_latest'] == true;
     if (newStatus != null) setState(() => q.status = newStatus);
     final effectiveStatus = newStatus ?? q.status;
     if (effectiveStatus.isNotEmpty) {
       unawaited(s.store.updateOfflineQuestion(q.id, {
         'mastery_status': effectiveStatus,
         'error_tags': q.errorTags,
-        'attempts_count': q.attempts + 1,
-        if (effectiveStatus == 'wrong' || effectiveStatus == 'partial') 'wrong_count': q.wrongCount + 1,
+        if (!isUpdateLatest) 'attempts_count': q.attempts + 1,
+        if (!isUpdateLatest && (effectiveStatus == 'wrong' || effectiveStatus == 'partial')) 'wrong_count': q.wrongCount + 1,
       }));
-      unawaited(s.store.recordLocalAttempt(
-        qid: q.id,
-        subject: q.subject,
-        topic: q.topic,
-        status: effectiveStatus,
-        marksAwarded: asInt(body['marks_earned']),
-        maxMarks: q.marks,
-      ));
+      if (!isUpdateLatest) {
+        unawaited(s.store.recordLocalAttempt(
+          qid: q.id,
+          subject: q.subject,
+          topic: q.topic,
+          status: effectiveStatus,
+          marksAwarded: asInt(body['marks_earned']),
+          maxMarks: q.marks,
+        ));
+      }
     }
     try {
       final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body)));
@@ -332,7 +335,7 @@ class _QuestionCardState extends State<QuestionCard> {
         'marks_earned': earned,
         'duration_sec': _duration,
         'pass_id': _passId,
-        'update_latest': !isFreshPass && (q.status == 'wrong' || q.status == 'partial'),
+        'update_latest': !isFreshPass && q.status != 'unseen',
       }, newStatus: status);
       if (saved && mounted) {
         setState(() => _markedHere = true);

@@ -37,6 +37,7 @@ class _PageInfo {
   Uint8List? image;
   double renderedWidth = 0;
   bool rendering = false;
+  bool renderFailed = false;
   _PageInfo(this.number, this.width, this.height);
 }
 
@@ -490,18 +491,19 @@ class _NoteReaderState extends State<NoteReader> {
           if (id.isNotEmpty) mergedById[id] = Map<String, dynamic>.from(lo);
         }
         final merged = mergedById.values.toList();
-        final mergeSentVersion = d.version;
+        final pendingDeleted = d.deletedIds.toList();
         if (d.version == sentVersion) {
           d.replaceFromCloud(merged, cloudUpdated);
         } else {
           d.baseUpdatedAt = cloudUpdated;
         }
+        final mergeSentVersion = d.version;
         unawaited(_persistLocalCanvasSnapshot());
         try {
           final retry = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', {
             'objects': merged,
             'base_updated_at': cloudUpdated,
-            'deleted_ids': d.deletedIds.toList(),
+            'deleted_ids': pendingDeleted,
             'force_resolution': 'merge',
             'client_id': InkDoc.clientId,
           }));
@@ -539,7 +541,7 @@ class _NoteReaderState extends State<NoteReader> {
   void _scheduleRender(_PageInfo p, double targetWidth) {
     final widthDiff = (targetWidth - p.renderedWidth).abs();
     final needsRender = p.image == null || widthDiff > 48 || (p.renderedWidth > 0 && widthDiff / p.renderedWidth > 0.12);
-    if (!needsRender || p.rendering || _pdf == null || _disposed) return;
+    if (!needsRender || p.rendering || p.renderFailed || _pdf == null || _disposed) return;
     p.rendering = true;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
 
@@ -562,12 +564,16 @@ class _NoteReaderState extends State<NoteReader> {
           if (!_disposed && img != null) {
             p.image = img.bytes;
             p.renderedWidth = targetWidth;
+            p.renderFailed = false;
             _touchLru(p.number);
+          } else if (!_disposed) {
+            p.renderFailed = true;
           }
         } finally {
           await page.close();
         }
       } catch (_) {
+        p.renderFailed = true;
       } finally {
         p.rendering = false;
         if (mounted && !_disposed) setState(() {});
@@ -592,21 +598,13 @@ class _NoteReaderState extends State<NoteReader> {
     }
   }
 
-  Future<void> _toggleOffline() async {
+  Future<void> _downloadOffline({bool forceRedownload = false}) async {
     if (_savingOffline) return;
-    _savingOffline = true;
+    setState(() => _savingOffline = true);
     try {
       final f = await _offlineFile();
-      if (savedOffline) {
-        if (await f.exists()) await f.delete();
-        if (mounted) {
-          setState(() => savedOffline = false);
-          toast(context, 'Removed from this device');
-        }
-        return;
-      }
-      // Reuse the already-loaded PDF bytes when saving offline so we never download the PDF twice.
-      final cachedBytes = _loadedPdfBytes;
+      // Reuse already-loaded PDF bytes on initial download; always fetch fresh bytes on force re-download.
+      final cachedBytes = forceRedownload ? null : _loadedPdfBytes;
       final bytes = (cachedBytes != null && Api.isValidPdfBytes(cachedBytes))
           ? cachedBytes
           : await _app.api.downloadNotePdf(note.id);
@@ -614,16 +612,60 @@ class _NoteReaderState extends State<NoteReader> {
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(f.path);
       _loadedPdfBytes = null;
+      if (forceRedownload && !_disposed) {
+        // Reload vector document from the fresh file while keeping all GoodNotes drawings & margin notes intact
+        final nextDoc = await PdfDocument.openFile(f.path);
+        final nextPages = <_PageInfo>[];
+        for (var i = 1; i <= nextDoc.pagesCount; i++) {
+          final p = await nextDoc.getPage(i);
+          nextPages.add(_PageInfo(i, p.width, p.height));
+          await p.close();
+        }
+        final oldPdf = _pdf;
+        _pdf = nextDoc;
+        _pages
+          ..clear()
+          ..addAll(nextPages);
+        _lruOrder.clear();
+        try {
+          await oldPdf?.close();
+        } catch (_) {}
+      }
       if (mounted) {
         setState(() => savedOffline = true);
-        toast(context, 'Saved — this note opens without internet');
+        toast(context, forceRedownload ? 'Re-downloaded fresh PDF' : 'Downloaded — opens without internet');
       }
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
     } catch (e) {
-      if (mounted) toast(context, 'Couldn\'t save PDF offline');
+      if (mounted) toast(context, forceRedownload ? 'Couldn\'t re-download PDF' : 'Couldn\'t download PDF offline');
     } finally {
-      _savingOffline = false;
+      if (mounted) {
+        setState(() => _savingOffline = false);
+      } else {
+        _savingOffline = false;
+      }
+    }
+  }
+
+  Future<void> _removeOffline() async {
+    if (_savingOffline) return;
+    setState(() => _savingOffline = true);
+    try {
+      final f = await _offlineFile();
+      if (await f.exists()) await f.delete();
+      if (mounted) {
+        setState(() => savedOffline = false);
+        toast(context, 'Removed offline copy');
+      }
+    } catch (_) {
+      if (mounted) toast(context, 'Couldn\'t remove offline copy');
+    } finally {
+      if (mounted) {
+        setState(() => _savingOffline = false);
+      } else {
+        _savingOffline = false;
+      }
     }
   }
 
@@ -717,6 +759,7 @@ class _NoteReaderState extends State<NoteReader> {
 
       final payload = {
         'page_num': currentPage,
+        'anchor_offset': currentPage * 1000000,
         'quote_text': quoteText,
         'body': bodyText,
         'color': color,
@@ -861,10 +904,10 @@ class _NoteReaderState extends State<NoteReader> {
                 ctx,
                 c,
                 a,
-                onTap: _pages.isNotEmpty && asInt(a['page_num']) > 0
+                onTap: _pages.isNotEmpty && _annotationPage(a) > 0
                     ? () {
                         Navigator.pop(ctx);
-                        _jumpToPage(asInt(a['page_num']));
+                        _jumpToPage(_annotationPage(a));
                       }
                     : null,
                 onDelete: () async {
@@ -878,10 +921,17 @@ class _NoteReaderState extends State<NoteReader> {
     );
   }
 
+  int _annotationPage(Map<String, dynamic> a) {
+    final direct = asInt(a['page_num']);
+    if (direct > 0) return direct;
+    final off = asInt(a['anchor_offset']);
+    return off >= 1000000 ? off ~/ 1000000 : 0;
+  }
+
   Widget _marginCard(BuildContext context, PPColors c, Map<String, dynamic> a,
       {VoidCallback? onTap, VoidCallback? onDelete}) {
     final text = asStr(a['body'], asStr(a['comment_text']));
-    final pg = asInt(a['page_num']);
+    final pg = _annotationPage(a);
     return Container(
       margin: const EdgeInsets.only(bottom: 10),
       decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(10), border: Border.all(color: c.line)),
@@ -991,10 +1041,71 @@ class _NoteReaderState extends State<NoteReader> {
               ]),
               if (note.hasPdf) ...[
                 const SizedBox(height: 10),
-                SwitchRow('Save for offline', value: savedOffline, onChanged: (_) async {
-                  await _toggleOffline();
-                  if (ctx.mounted) setSt(() {});
-                }),
+                if (!savedOffline)
+                  PPButton(
+                    _savingOffline ? 'Downloading…' : 'Download for offline',
+                    icon: 'download',
+                    kind: BtnKind.outline,
+                    expand: true,
+                    height: 46,
+                    busy: _savingOffline,
+                    onPressed: _savingOffline
+                        ? null
+                        : () async {
+                            await _downloadOffline(forceRedownload: false);
+                            if (ctx.mounted) setSt(() {});
+                          },
+                  )
+                else
+                  Container(
+                    height: 46,
+                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                    decoration: BoxDecoration(
+                      color: c.surface2,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: c.line),
+                    ),
+                    child: Row(children: [
+                      Icon(Icons.check_circle_rounded, size: 17, color: c.ok.withValues(alpha: 0.82)),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _savingOffline ? 'Refreshing…' : 'Downloaded',
+                          style: PPType.body(ctx, size: 14, weight: FontWeight.w600, color: c.muted),
+                        ),
+                      ),
+                      Opacity(
+                        opacity: _savingOffline ? 0.35 : 0.48,
+                        child: IconButton(
+                          tooltip: 'Force re-download fresh PDF',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                          onPressed: _savingOffline
+                              ? null
+                              : () async {
+                                  await _downloadOffline(forceRedownload: true);
+                                  if (ctx.mounted) setSt(() {});
+                                },
+                          icon: Icon(Icons.refresh_rounded, size: 18, color: c.ink),
+                        ),
+                      ),
+                      Opacity(
+                        opacity: _savingOffline ? 0.35 : 0.42,
+                        child: IconButton(
+                          tooltip: 'Remove offline copy',
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints.tightFor(width: 34, height: 34),
+                          onPressed: _savingOffline
+                              ? null
+                              : () async {
+                                  await _removeOffline();
+                                  if (ctx.mounted) setSt(() {});
+                                },
+                          icon: Icon(Icons.delete_outline_rounded, size: 17, color: c.muted),
+                        ),
+                      ),
+                    ]),
+                  ),
               ],
               if (note.keyTerms.isNotEmpty) ...[
                 const SizedBox(height: 10),
@@ -1089,7 +1200,8 @@ class _NoteReaderState extends State<NoteReader> {
               itemBuilder: (context, i) {
                 final p = _pages[i];
                 final widthDiff = (pageW - p.renderedWidth).abs();
-                if (p.image == null || widthDiff > 48 || (p.renderedWidth > 0 && widthDiff / p.renderedWidth > 0.12)) {
+                if (!p.renderFailed &&
+                    (p.image == null || widthDiff > 48 || (p.renderedWidth > 0 && widthDiff / p.renderedWidth > 0.12))) {
                   WidgetsBinding.instance.addPostFrameCallback((_) {
                     if (mounted && !_disposed) _scheduleRender(p, pageW);
                   });
@@ -1101,7 +1213,18 @@ class _NoteReaderState extends State<NoteReader> {
                 Widget img = p.image == null
                     ? Container(
                         color: sheetColor,
-                        child: const Center(child: CircularProgressIndicator(strokeWidth: 2)),
+                        child: Center(
+                          child: p.renderFailed
+                              ? TextButton.icon(
+                                  onPressed: () {
+                                    setState(() => p.renderFailed = false);
+                                    _scheduleRender(p, pageW);
+                                  },
+                                  icon: Icon(Icons.refresh_rounded, size: 18, color: c.muted),
+                                  label: Text('Retry page ${p.number}', style: PPType.body(context, size: 13, color: c.muted)),
+                                )
+                              : const CircularProgressIndicator(strokeWidth: 2),
+                        ),
                       )
                     : Image.memory(p.image!, width: pageW, height: h, fit: BoxFit.fill, gaplessPlayback: true);
                 final f = _comfortFilter;

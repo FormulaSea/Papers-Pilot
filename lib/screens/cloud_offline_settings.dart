@@ -1,5 +1,8 @@
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kDebugMode, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/notification_service.dart';
@@ -31,6 +34,7 @@ class OfflineVaultPage extends StatefulWidget {
 }
 
 class _OfflineVaultPageState extends State<OfflineVaultPage> {
+  static const MethodChannel _deviceChannel = MethodChannel('org.paperpilot/device_power');
   bool _includeAllSubjects = false;
   bool _includeImages = true;
   bool _includeNotePdfs = true;
@@ -41,6 +45,40 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       OfflineVaultSync.instance.refreshStats();
     });
+  }
+
+  /// Checks Android's `ConnectivityManager.isActiveNetworkMetered` (catches both mobile data and
+  /// mobile hotspots). On unmetered Wi-Fi proceeds immediately; on metered connections asks once.
+  Future<bool> _confirmIfMetered(BuildContext context, {String label = 'this offline download'}) async {
+    if (kIsWeb || !Platform.isAndroid) return true;
+    var metered = false;
+    var cellular = false;
+    try {
+      final raw = await _deviceChannel.invokeMethod<dynamic>('networkInfo');
+      if (raw is Map) {
+        metered = raw['metered'] == true;
+        cellular = raw['cellular'] == true;
+      }
+    } catch (_) {
+      return true;
+    }
+    if (!metered && !cellular) return true;
+    if (!context.mounted) return false;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: PPColors.of(ctx).bg,
+        title: const Text('Wi-Fi recommended'),
+        content: Text(
+          'You appear to be on mobile data or a hotspot. Starting $label may use significant mobile data — continue anyway?',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Download anyway')),
+        ],
+      ),
+    );
+    return ok == true;
   }
 
   @override
@@ -194,46 +232,86 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                     Builder(builder: (ctx) {
                                       final pinned = meta.pinnedSubjects.contains(sp.subject);
                                       final busySubj = vault.running && vault.activeSubjectPin == sp.subject;
-                                      return InkWell(
-                                        borderRadius: BorderRadius.circular(10),
-                                        onTap: vault.running
-                                            ? null
-                                            : () async {
-                                                final ok = await vault.pinSubjectOffline(
-                                                  user: s.user,
-                                                  subjectName: sp.subject,
-                                                  includeNotePdfs: _includeNotePdfs,
-                                                );
-                                                if (context.mounted && ok) {
-                                                  toast(context, '${shortSubject(sp.subject)} saved offline');
-                                                }
-                                              },
-                                        child: Container(
-                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                                          decoration: BoxDecoration(
-                                            color: pinned ? c.okSoft : c.surface2,
-                                            borderRadius: BorderRadius.circular(10),
-                                            border: Border.all(color: pinned ? c.ok.withValues(alpha: 0.4) : c.line),
-                                          ),
-                                          child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                            Icon(
-                                              busySubj
-                                                  ? Icons.downloading_rounded
-                                                  : (pinned ? Icons.check_circle_rounded : Icons.download_for_offline_outlined),
-                                              size: 15,
-                                              color: pinned ? c.ok : c.ink2,
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Flexible(
-                                              child: Text(
-                                                '${shortSubject(sp.subject)} ${sp.level}',
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: pinned ? c.ok : c.ink),
+                                      return Container(
+                                        decoration: BoxDecoration(
+                                          color: pinned ? c.surface2 : c.surface2,
+                                          borderRadius: BorderRadius.circular(10),
+                                          border: Border.all(color: pinned ? c.ok.withValues(alpha: 0.35) : c.line),
+                                        ),
+                                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                          Flexible(
+                                            child: InkWell(
+                                              borderRadius: BorderRadius.circular(10),
+                                              onTap: (vault.running || pinned)
+                                                  ? null
+                                                  : () async {
+                                                      if (!await _confirmIfMetered(context, label: shortSubject(sp.subject))) return;
+                                                      final ok = await vault.pinSubjectOffline(
+                                                        user: s.user,
+                                                        subjectName: sp.subject,
+                                                        includeNotePdfs: _includeNotePdfs,
+                                                      );
+                                                      if (context.mounted && ok) {
+                                                        toast(context, '${shortSubject(sp.subject)} downloaded');
+                                                      }
+                                                    },
+                                              child: Padding(
+                                                padding: EdgeInsets.fromLTRB(10, 7, pinned ? 4 : 10, 7),
+                                                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                                  Icon(
+                                                    busySubj
+                                                        ? Icons.downloading_rounded
+                                                        : (pinned ? Icons.check_circle_rounded : Icons.download_for_offline_outlined),
+                                                    size: 15,
+                                                    color: pinned ? c.ok.withValues(alpha: 0.78) : c.ink2,
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Flexible(
+                                                    child: Text(
+                                                      '${shortSubject(sp.subject)} ${sp.level}',
+                                                      maxLines: 1,
+                                                      overflow: TextOverflow.ellipsis,
+                                                      style: PPType.body(
+                                                        context,
+                                                        size: 12.5,
+                                                        weight: FontWeight.w600,
+                                                        color: pinned ? c.muted : c.ink,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ]),
                                               ),
                                             ),
-                                          ]),
-                                        ),
+                                          ),
+                                          if (pinned)
+                                            Opacity(
+                                              opacity: vault.running ? 0.25 : 0.45,
+                                              child: InkWell(
+                                                borderRadius: BorderRadius.circular(8),
+                                                onTap: vault.running
+                                                    ? null
+                                                    : () async {
+                                                        if (!await _confirmIfMetered(context, label: 're-downloading ${shortSubject(sp.subject)}')) return;
+                                                        final ok = await vault.pinSubjectOffline(
+                                                          user: s.user,
+                                                          subjectName: sp.subject,
+                                                          includeNotePdfs: _includeNotePdfs,
+                                                          forceRedownloadPdfs: true,
+                                                        );
+                                                        if (context.mounted && ok) {
+                                                          toast(context, '${shortSubject(sp.subject)} re-downloaded');
+                                                        }
+                                                      },
+                                                child: Padding(
+                                                  padding: const EdgeInsets.fromLTRB(4, 6, 8, 6),
+                                                  child: Tooltip(
+                                                    message: 'Force re-download ${shortSubject(sp.subject)}',
+                                                    child: Icon(Icons.refresh_rounded, size: 14, color: c.ink),
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                        ]),
                                       );
                                     }),
                                 ],
@@ -301,18 +379,20 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                 kind: BtnKind.primary,
                                 expand: true,
                                 onPressed: () async {
+                                  if (!await _confirmIfMetered(context, label: 'quick download')) return;
                                   final ok = await vault.downloadCoreVault(user: s.user);
                                   if (context.mounted && ok) {
-                                    toast(context, 'Saved offline (${_fmtBytes(vault.storageBytes)})');
+                                    toast(context, 'Downloaded (${_fmtBytes(vault.storageBytes)})');
                                   }
                                 },
                               ),
                               const SizedBox(height: 8),
                               PPButton(
-                                'Download all (Wi-Fi)',
+                                'Download all',
                                 kind: BtnKind.outline,
                                 expand: true,
                                 onPressed: () async {
+                                  if (!await _confirmIfMetered(context, label: 'downloading all offline files')) return;
                                   final ok = await vault.downloadFullVault(
                                     user: s.user,
                                     includeAllSubjects: _includeAllSubjects,
@@ -320,33 +400,52 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                     includeNotePdfs: _includeNotePdfs,
                                   );
                                   if (context.mounted && ok) {
-                                    toast(context, 'Saved offline (${_fmtBytes(vault.storageBytes)})');
+                                    toast(context, 'Downloaded (${_fmtBytes(vault.storageBytes)})');
                                   }
                                 },
                               ),
                             ] else ...[
                               Row(children: [
                                 Expanded(
-                                  child: PPButton(
-                                    'Check for updates',
-                                    icon: 'refresh',
-                                    kind: BtnKind.outline,
+                                  child: Container(
+                                    height: 44,
+                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    decoration: BoxDecoration(
+                                      color: c.surface2,
+                                      borderRadius: BorderRadius.circular(12),
+                                      border: Border.all(color: c.line),
+                                    ),
+                                    child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                                      Icon(Icons.check_circle_rounded, size: 16, color: c.ok.withValues(alpha: 0.82)),
+                                      const SizedBox(width: 7),
+                                      Text('Downloaded', style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.muted)),
+                                    ]),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                Opacity(
+                                  opacity: 0.46,
+                                  child: IconButton(
+                                    tooltip: 'Force re-download fresh offline files',
                                     onPressed: () async {
+                                      if (!await _confirmIfMetered(context, label: 're-downloading offline files')) return;
                                       final ok = isFull
                                           ? await vault.downloadFullVault(
                                               user: s.user,
                                               includeAllSubjects: _includeAllSubjects,
                                               includeImages: _includeImages,
                                               includeNotePdfs: _includeNotePdfs,
+                                              forceRedownloadPdfs: true,
                                             )
-                                          : await vault.downloadCoreVault(user: s.user);
+                                          : await vault.downloadCoreVault(user: s.user, forceRedownloadPdfs: true);
                                       if (context.mounted && ok) {
-                                        toast(context, 'Offline files up to date (${_fmtBytes(vault.storageBytes)})');
+                                        toast(context, 'Re-downloaded fresh files (${_fmtBytes(vault.storageBytes)})');
                                       }
                                     },
+                                    icon: Icon(Icons.refresh_rounded, size: 20, color: c.ink),
                                   ),
                                 ),
-                                const SizedBox(width: 8),
+                                const SizedBox(width: 2),
                                 PPButton(
                                   'Clear',
                                   kind: BtnKind.ghost,
@@ -377,6 +476,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                   kind: BtnKind.soft,
                                   expand: true,
                                   onPressed: () async {
+                                    if (!await _confirmIfMetered(context, label: 'downloading all diagrams & subjects')) return;
                                     final ok = await vault.downloadFullVault(
                                       user: s.user,
                                       includeAllSubjects: _includeAllSubjects,
@@ -384,7 +484,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                       includeNotePdfs: _includeNotePdfs,
                                     );
                                     if (context.mounted && ok) {
-                                      toast(context, 'Saved offline (${_fmtBytes(vault.storageBytes)})');
+                                      toast(context, 'Downloaded (${_fmtBytes(vault.storageBytes)})');
                                     }
                                   },
                                 ),
