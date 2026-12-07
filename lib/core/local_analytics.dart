@@ -284,6 +284,14 @@ class LocalAnalytics {
       },
       'calendar': cal,
       'subject_cards': cards,
+      // Same shape as /api/home totals, so Today's quick starts and the Getting
+      // started list don't read 0 while offline. Keeps the larger cached value.
+      'totals': {
+        ...asMap(cachedHome?['totals']),
+        'attempted': math.max(asInt(asMap(cachedHome?['totals'])['attempted']), cards.fold<int>(0, (a, c) => a + asInt(c['attempted']))),
+        'mistakes': cards.fold<int>(0, (a, c) => a + asInt(c['mistakes'])),
+        'total_questions': cards.fold<int>(0, (a, c) => a + asInt(c['total_questions'])),
+      },
     };
   }
 

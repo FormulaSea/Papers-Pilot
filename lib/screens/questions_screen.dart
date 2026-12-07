@@ -482,7 +482,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             ]),
             const SizedBox(height: 10),
             SizedBox(
-              height: 40,
+              height: 40 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 40,
               child: Row(children: [
                 Expanded(
                   child: chips.isEmpty
@@ -524,7 +524,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             if (questions.isNotEmpty && f.search.isEmpty) ...[
               const SizedBox(height: 6),
               SizedBox(
-                height: 40,
+                height: 44 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 40,
                 child: ListView(scrollDirection: Axis.horizontal, children: [
                   Center(child: MonoLabel('Timed practice')),
                   const SizedBox(width: 10),

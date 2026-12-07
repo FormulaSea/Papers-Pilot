@@ -177,7 +177,7 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
           const SheetHandle(),
           const SizedBox(height: 8),
           Row(children: [
-            SizedBox(width: 64, height: 64, child: CustomPaint(painter: MasteryRingPainter(pct == null ? 0 : pct / 100, c.accent, c.line))),
+            SizedBox(width: 64, height: 64, child: CustomPaint(painter: MasteryRingPainter(pct == null ? null : pct / 100, c.accent, c.line))),
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -267,8 +267,10 @@ Widget _kv(BuildContext context, PPColors c, String k, String v) => Expanded(
       ]),
     );
 
+/// Ring for a mastery value in 0..1; null means not started (shown as "—"),
+/// which is different from 0% (tried, nothing right yet).
 class MasteryRingPainter extends CustomPainter {
-  final double value;
+  final double? value;
   final Color color;
   final Color track;
   final bool label;
@@ -283,15 +285,16 @@ class MasteryRingPainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = stroke;
     canvas.drawCircle(center, r, base);
-    if (value > 0) {
-      canvas.drawArc(Rect.fromCircle(center: center, radius: r), -math.pi / 2, 2 * math.pi * value.clamp(0, 1), false,
+    final v = value;
+    if (v != null && v > 0) {
+      canvas.drawArc(Rect.fromCircle(center: center, radius: r), -math.pi / 2, 2 * math.pi * v.clamp(0, 1), false,
           base
             ..color = color
             ..strokeCap = StrokeCap.round);
     }
     if (!label) return;
     final tp = TextPainter(
-      text: TextSpan(text: value > 0 ? '${(value * 100).round()}%' : '—', style: TextStyle(fontFamily: 'InterTight', fontSize: 14, fontWeight: FontWeight.w700, color: color)),
+      text: TextSpan(text: v == null ? '—' : '${(v * 100).round()}%', style: TextStyle(fontFamily: 'InterTight', fontSize: 14, fontWeight: FontWeight.w700, color: color)),
       textDirection: TextDirection.ltr,
     )..layout();
     tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -31,6 +33,10 @@ class _NotesScreenState extends State<NotesScreen> {
   bool _started = false;
   Set<int> offline = {};
   List<Map<String, dynamic>> topics = [];
+
+  /// Per-subject topic rows (from /api/analytics) so the same syllabus code in two
+  /// subjects never shares a mastery colour. The flat `topics` list is the fallback.
+  List<Map<String, dynamic>> subjectTopics = [];
 
   Future<void> _load() async {
     final s = context.read<AppState>();
@@ -72,6 +78,7 @@ class _NotesScreenState extends State<NotesScreen> {
         loading = false;
       });
       _scanOffline();
+      unawaited(_loadSubjectTopics());
     } on ApiException catch (e) {
       if (notes.isEmpty) {
         final vn = await s.store.readVaultNotes();
@@ -98,6 +105,24 @@ class _NotesScreenState extends State<NotesScreen> {
         _scanOffline();
       }
     }
+  }
+
+  Future<void> _loadSubjectTopics() async {
+    final s = context.read<AppState>();
+    List<Map<String, dynamic>> rows(dynamic d) {
+      final m = asMap(d);
+      final a = asList(m['analytics']).isNotEmpty ? asList(m['analytics']) : asList(m['topics']);
+      return a.map(asMap).where((t) => asStr(t['subject_name'], asStr(t['subject'])).isNotEmpty).toList();
+    }
+
+    final cached = await s.store.readJson('analytics_my');
+    if (cached is Map && mounted && subjectTopics.isEmpty) setState(() => subjectTopics = rows(cached));
+    try {
+      final q = <String, String>{};
+      if ((s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
+      final d = await s.api.get('/api/analytics', query: q);
+      if (mounted) setState(() => subjectTopics = rows(d));
+    } catch (_) {}
   }
 
   Future<void> _scanOffline() async {
@@ -214,22 +239,36 @@ class _NotesScreenState extends State<NotesScreen> {
     return out.isEmpty ? t : out;
   }
 
+  /// Mastery by "subject|code" when per-subject rows are known, else by code alone.
   Map<String, double> _masteryByCode() {
     final pct = <String, double>{};
     final att = <String, int>{};
+    void add(String key, double m, int a) {
+      if (!pct.containsKey(key)) {
+        pct[key] = m;
+        att[key] = a;
+      } else {
+        final tot = att[key]! + a;
+        pct[key] = tot == 0 ? pct[key]! : (pct[key]! * att[key]! + m * a) / tot;
+        att[key] = tot;
+      }
+    }
+
+    if (subjectTopics.isNotEmpty) {
+      for (final t in subjectTopics) {
+        final code = normCode(asStr(t['topic'], asStr(t['name'])));
+        final m = asDoubleOrNull(t['mastery_pct']);
+        final a = asInt(t['attempted']);
+        if (code.isEmpty || m == null || a == 0) continue;
+        add('${canonicalSubjectName(asStr(t['subject_name'], asStr(t['subject'])))}|$code', m, a);
+      }
+      return pct;
+    }
     for (final t in topics) {
       final code = normCode(asStr(t['name']));
       final m = asDoubleOrNull(t['mastery_pct']);
       if (code.isEmpty || m == null) continue;
-      final a = asInt(t['attempted']);
-      if (!pct.containsKey(code)) {
-        pct[code] = m;
-        att[code] = a;
-      } else {
-        final tot = att[code]! + a;
-        pct[code] = tot == 0 ? pct[code]! : (pct[code]! * att[code]! + m * a) / tot;
-        att[code] = tot;
-      }
+      add(code, m, asInt(t['attempted']));
     }
     return pct;
   }
@@ -251,7 +290,8 @@ class _NotesScreenState extends State<NotesScreen> {
     }
     return picked.values.map((n) {
       final code = n.code.isNotEmpty ? n.code : normCode(n.title);
-      final m = mastery[normCode(code.isNotEmpty ? code : n.title)];
+      final c0 = normCode(code.isNotEmpty ? code : n.title);
+      final m = subjectTopics.isNotEmpty ? mastery['${canonicalSubjectName(n.subject)}|$c0'] : mastery[c0];
       final local = s.noteReads[n.id];
       final read = local ?? (n.raw['read'] is Map ? asMap(n.raw['read']) : null);
       final pc = asInt(read?['page_count'], asInt(n.raw['page_count']));
@@ -354,7 +394,7 @@ class _NotesScreenState extends State<NotesScreen> {
         const SizedBox(height: 12),
         if (activeSubs.isNotEmpty)
           SizedBox(
-            height: 44,
+            height: 44 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 40,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
@@ -496,7 +536,10 @@ class _NotesScreenState extends State<NotesScreen> {
         Text('$opened of ${items.length} opened', style: PPType.body(context, size: 12, color: c.muted)),
       ]));
       out.add(const SizedBox(height: 10));
-      final books = [for (final i in items) _Notebook(info: i, onOpen: () => _openAt(i.n, i.partial ? asInt(i.read!['last_page'], 1) : 1))];
+      final books = [
+        for (final i in items)
+          _Notebook(info: i, saved: offline.contains(i.n.id), onOpen: () => _openAt(i.n, i.partial ? asInt(i.read!['last_page'], 1) : 1)),
+      ];
       final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
       out.add(wide
           ? Wrap(spacing: 12, runSpacing: 14, children: books)
@@ -621,7 +664,8 @@ class _NotebookColors {
 class _Notebook extends StatelessWidget {
   final _ShelfNote info;
   final VoidCallback onOpen;
-  const _Notebook({required this.info, required this.onOpen});
+  final bool saved;
+  const _Notebook({required this.info, required this.onOpen, this.saved = false});
 
   static const double width = 112;
   static const double coverHeight = 150;
@@ -633,7 +677,7 @@ class _Notebook extends StatelessWidget {
     final pal = _NotebookColors.of(c, info.band);
     return Semantics(
       button: true,
-      label: [info.code, info.title, info.bandLabel, info.progress, if (info.marginNotes > 0) '${info.marginNotes} margin notes', if (info.partial) 'partly read']
+      label: [info.code, info.title, info.bandLabel, info.progress, if (info.marginNotes > 0) '${info.marginNotes} margin notes', if (info.partial) 'partly read', if (saved) 'saved offline']
           .where((e) => e.isNotEmpty)
           .join(', '),
       excludeSemantics: true,
@@ -710,7 +754,12 @@ class _Notebook extends StatelessWidget {
               ]),
             ),
             const SizedBox(height: 6),
-            Text(info.progress, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.ink2, height: 1.25)),
+            Row(children: [
+              Expanded(
+                child: Text(info.progress, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.ink2, height: 1.25)),
+              ),
+              if (saved) PPIcon('download', size: 13, color: c.accent),
+            ]),
             Text(
               info.marginNotes > 0 ? '${info.marginNotes} margin note${info.marginNotes == 1 ? '' : 's'}' : info.bandLabel,
               maxLines: 1,

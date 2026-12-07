@@ -111,7 +111,7 @@ class AppState extends ChangeNotifier {
         user = null;
         store.setUserScope(null);
         packItems.clear();
-        lastNote = {};
+        _clearNoteState();
         localPdfs = const [];
         outboxCount = 0;
         unawaited(api.clearSession());
@@ -257,6 +257,17 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// Forgets everything about the signed-in student's reading: the last note, local
+  /// reading progress and any pending sync, so nothing leaks into the next account.
+  void _clearNoteState() {
+    lastNote = {};
+    noteReads.clear();
+    _noteReadTimer?.cancel();
+    _noteReadTimer = null;
+    _lastNoteSyncTimer?.cancel();
+    _lastNoteSyncTimer = null;
+  }
+
   /// First-visit flags shared with the website (ui_prefs.onboarding).
   Map<String, dynamic> get onboarding => asMap(user?.uiPrefs['onboarding']);
 
@@ -354,7 +365,7 @@ class AppState extends ChangeNotifier {
         user = null;
         store.setUserScope(null);
         packItems.clear();
-        lastNote = {};
+        _clearNoteState();
         localPdfs = const [];
         outboxCount = 0;
         _cacheUser(null);
@@ -369,7 +380,7 @@ class AppState extends ChangeNotifier {
         user = null;
         store.setUserScope(null);
         packItems.clear();
-        lastNote = {};
+        _clearNoteState();
         localPdfs = const [];
         outboxCount = 0;
       } else {
@@ -423,7 +434,7 @@ class AppState extends ChangeNotifier {
       await p.remove('pp_last_note');
       await p.remove('pp_dismissed_ann');
       packItems.clear();
-      lastNote = {};
+      _clearNoteState();
       localPdfs = const [];
       outboxCount = 0;
     } else {
@@ -473,7 +484,7 @@ class AppState extends ChangeNotifier {
     await p.remove('pp_dismissed_ann');
 
     packItems.clear();
-    lastNote = {};
+    _clearNoteState();
     localPdfs = const [];
     outboxCount = 0;
     pdfBuilding = false;

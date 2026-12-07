@@ -978,7 +978,7 @@ class _TodayScreenState extends State<TodayScreen> {
                 width: 44,
                 height: 44,
                 child: Stack(alignment: Alignment.center, children: [
-                  CustomPaint(size: const Size(44, 44), painter: MasteryRingPainter(pct == null ? 0 : pct / 100, c.accent, c.line, label: false)),
+                  CustomPaint(size: const Size(44, 44), painter: MasteryRingPainter(pct == null ? null : pct / 100, c.accent, c.line, label: false)),
                   SubjectIcon(subject, size: 18, color: c.ink),
                 ]),
               ),
