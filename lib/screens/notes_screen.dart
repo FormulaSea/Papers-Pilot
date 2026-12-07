@@ -181,7 +181,10 @@ class _NotesScreenState extends State<NotesScreen> {
       RegExp(r'^((?:SL|AHL|HL)\s*\d+\.\d+|[A-E]\d?\.\d+|[SR]\d\.\d+|\d+\.\d+)(?=\s|$|[:\-–·])', caseSensitive: false);
 
   static String normCode(String raw) {
-    final t = raw.replaceFirst(_themePrefix, '').trim();
+    final t = raw
+        .replaceFirst(_themePrefix, '')
+        .trim()
+        .replaceFirstMapped(RegExp(r'^(Structure|Reactivity)\s+(\d\.\d+)', caseSensitive: false), (m) => '${m[1]![0].toUpperCase()}${m[2]}');
     final m = _codeRe.firstMatch(t);
     return m == null ? '' : m.group(1)!.replaceAll(RegExp(r'\s+'), '').toUpperCase();
   }
@@ -189,6 +192,8 @@ class _NotesScreenState extends State<NotesScreen> {
   static String cleanTitle(Note n, String code) {
     final t = n.title.isNotEmpty ? n.title : n.topic;
     if (code.isEmpty) return t;
+    final long = RegExp(r'^(?:Structure|Reactivity)\s+\d\.\d+\s*[:\-–·]?\s*', caseSensitive: false);
+    if (long.hasMatch(t) && normCode(t) == code.toUpperCase()) return t.replaceFirst(long, '').trim();
     final squashed = t.replaceAll(RegExp(r'\s+'), '').toUpperCase();
     if (!squashed.startsWith(code.toUpperCase())) return t;
     final out = t.replaceFirst(RegExp(r'^\s*\S+(?:\s+\d+\.\d+)?\s*[:\-–·]?\s*'), '').trim();
@@ -468,7 +473,7 @@ class _NotesScreenState extends State<NotesScreen> {
       out.add(wide
           ? Wrap(spacing: 12, runSpacing: 14, children: books)
           : SizedBox(
-              height: _Notebook.totalHeight + (scale - 1) * 40,
+              height: _Notebook.totalHeight + (scale - 1) * 80,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 clipBehavior: Clip.none,
@@ -663,7 +668,7 @@ class _Notebook extends StatelessWidget {
                   bottom: 12,
                   child: Text(
                     info.title,
-                    maxLines: 4,
+                    maxLines: MediaQuery.textScalerOf(context).scale(1) > 1.1 ? 3 : 4,
                     overflow: TextOverflow.ellipsis,
                     style: PPType.body(context, size: 13, weight: FontWeight.w600, color: pal.ink, height: 1.25),
                   ),

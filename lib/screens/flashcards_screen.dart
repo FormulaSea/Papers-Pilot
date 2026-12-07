@@ -289,7 +289,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     try {
       final r = asMap(await s.api.get('/api/concept-cards', query: q));
       unawaited(s.store.writeJson(cacheKey, r));
-      if (!mounted || mySeq != _loadSeq || deck != 'concepts') return;
+      if (!mounted || mySeq != _loadSeq || deck != 'concept') return;
       setState(() {
         concepts = asList(r['cards']).map(asMap).toList();
         if (r['deck_sources'] != null) deckSources = asList(r['deck_sources']).map(asMap).toList();
@@ -299,7 +299,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         loading = false;
       });
     } on ApiException catch (e) {
-      if (!mounted || mySeq != _loadSeq || deck != 'concepts') return;
+      if (!mounted || mySeq != _loadSeq || deck != 'concept') return;
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final localCards = await s.store.queryOfflineConcepts(
           subject: subject,
@@ -308,7 +308,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           dueOnly: dueOnly,
         );
         final hasVault = (await s.store.readVaultMeta()).hasData;
-        if (!mounted || mySeq != _loadSeq || deck != 'concepts') return;
+        if (!mounted || mySeq != _loadSeq || deck != 'concept') return;
         if (localCards.isNotEmpty || hasVault) {
           setState(() {
             concepts = localCards;
@@ -321,7 +321,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         }
       }
       final cached = await s.store.readJson(cacheKey);
-      if (!mounted || mySeq != _loadSeq || deck != 'concepts') return;
+      if (!mounted || mySeq != _loadSeq || deck != 'concept') return;
       if (cached is Map) {
         setState(() {
           concepts = asList(asMap(cached)['cards']).map(asMap).toList();
@@ -406,7 +406,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       }
     }
     _ratingBusy = false;
-    if (!mounted || _loadSeq != startSeq || deck != 'concepts' || cIndex != startIdx) return;
+    if (!mounted || _loadSeq != startSeq || deck != 'concept' || cIndex != startIdx) return;
     setState(() {
       _slideDir = 1;
       flipped = false;

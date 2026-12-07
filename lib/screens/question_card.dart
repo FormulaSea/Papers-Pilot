@@ -1115,7 +1115,7 @@ class _QuestionCardState extends State<QuestionCard> {
           borderRadius: BorderRadius.circular(14),
           onTap: () => _mark(status),
           child: SizedBox(
-            height: 40,
+            height: 48,
             child: Padding(
               padding: const EdgeInsets.symmetric(horizontal: 6),
               child: Center(

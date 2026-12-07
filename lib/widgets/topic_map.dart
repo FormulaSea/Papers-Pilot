@@ -44,7 +44,11 @@ final RegExp _codeRe =
 
 /// "A.2 Forces and momentum" → "A.2".
 String syllabusCode(String raw) {
-  final t = raw.replaceFirst(_themePrefix, '').trim();
+  // "Structure 1.4 …" / "Reactivity 2.2 …" are written S1.4 / R2.2 on the syllabus.
+  final t = raw
+      .replaceFirst(_themePrefix, '')
+      .trim()
+      .replaceFirstMapped(RegExp(r'^(Structure|Reactivity)\s+(\d\.\d+)', caseSensitive: false), (m) => '${m[1]![0].toUpperCase()}${m[2]}');
   final m = _codeRe.firstMatch(t);
   return m == null ? '' : m.group(1)!.replaceAll(RegExp(r'\s+'), '').toUpperCase();
 }
@@ -66,7 +70,8 @@ String topicTitle(String topic) {
   final code = syllabusCode(topic);
   if (code.isEmpty) return topic;
   final t = topic.replaceFirst(_themePrefix, '').trim();
-  final out = t.replaceFirst(RegExp(r'^\S+\s*[:\-–·]?\s*'), '').trim();
+  final long = RegExp(r'^(?:Structure|Reactivity)\s+\d\.\d+\s*[:\-–·]?\s*', caseSensitive: false);
+  final out = (long.hasMatch(t) ? t.replaceFirst(long, '') : t.replaceFirst(RegExp(r'^\S+\s*[:\-–·]?\s*'), '')).trim();
   return out.isEmpty ? topic : out;
 }
 
@@ -131,9 +136,8 @@ class TopicMap extends StatelessWidget {
           child: Container(
             constraints: const BoxConstraints(minWidth: 56, minHeight: 48),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            alignment: Alignment.center,
             child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Text(code.isEmpty ? topicTitle(topic).split(' ').first : code,
+              Text(code.isEmpty ? _shortLabel(topic) : code,
                   style: PPType.mono(context, size: 12, weight: FontWeight.w700, color: ink)),
               Text(pct == null ? '—' : '${pct.round()}%', style: PPType.body(context, size: 11, color: ink, height: 1.2)),
             ]),
@@ -142,6 +146,12 @@ class TopicMap extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Cell label for a topic with no syllabus code: its first word, at most 12 letters.
+String _shortLabel(String topic) {
+  final w = topic.split(RegExp(r'[\s:,·–-]+')).firstWhere((e) => e.isNotEmpty, orElse: () => topic);
+  return w.length > 12 ? '${w.substring(0, 11)}…' : w;
 }
 
 /// Bottom sheet for one topic: mastery ring, attempts, marks lost, and Practise / Revise.

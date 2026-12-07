@@ -343,7 +343,7 @@ void main() {
 
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -700), warnIfMissed: false);
       await _shot(tester, '${t}_09b_you_map');
-      final cell = find.textContaining('%');
+      final cell = find.text('A.1');
       if (cell.evaluate().isNotEmpty) {
         await tester.tap(cell.first, warnIfMissed: false);
         await _shot(tester, '${t}_09c_topic_sheet');
