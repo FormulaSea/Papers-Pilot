@@ -819,7 +819,338 @@ class AccentBar extends StatelessWidget {
   }
 }
 
-String shortSubject(String s) => s.replaceFirst(RegExp(r'^IB\s+'), '');
+/// Collapses legacy / "(First Assessment 2025)" / trailing HL/SL variants into the
+/// exact canonical IB subject name that the backend's `expand_subject_aliases()` queries.
+String canonicalSubjectName(String raw) {
+  var s = raw.trim();
+  if (s.isEmpty) return '';
+  s = s.replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '').trim();
+  s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
+  final low = s.toLowerCase();
+  if (low == 'ib mathematics' || low == 'mathematics' || low == 'ib mathematics aa' || low == 'ib math aa') {
+    return 'IB Mathematics: Analysis & Approaches';
+  }
+  if (low == 'ib mathematics ai' || low == 'ib math ai') {
+    return 'IB Mathematics: Applications & Interpretation';
+  }
+  return s;
+}
+
+/// Deduplicates raw subject names into canonical IB subjects (preserving `preferred` order first).
+List<String> dedupeCanonicalSubjects(Iterable<String> raw, {Iterable<String> preferred = const []}) {
+  final out = <String>[];
+  final seen = <String>{};
+  void addOne(String s) {
+    final c = canonicalSubjectName(s);
+    if (c.isEmpty) return;
+    final k = c.toLowerCase();
+    if (seen.add(k)) out.add(c);
+  }
+
+  for (final p in preferred) {
+    addOne(p);
+  }
+  for (final r in raw) {
+    addOne(r);
+  }
+  return out;
+}
+
+String shortSubject(String s) {
+  final clean = s
+      .replaceFirst(RegExp(r'^IB\s+', caseSensitive: false), '')
+      .replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '')
+      .trim();
+  final low = clean.toLowerCase();
+  if (low.startsWith('mathematics: analysis')) return 'Math AA';
+  if (low.startsWith('mathematics: applications')) return 'Math AI';
+  return clean;
+}
+
+/// Item displayed inside [showSearchablePickerSheet].
+class PPPickerOption {
+  final String id;
+  final String label;
+  final String? subtitle;
+  final int? count;
+  final String? icon;
+  const PPPickerOption({
+    required this.id,
+    required this.label,
+    this.subtitle,
+    this.count,
+    this.icon,
+  });
+}
+
+/// Compact 1-row selector field that opens a searchable bottom sheet instead of bombing
+/// the screen with dozens of inline filter chips.
+class PPPickerField extends StatelessWidget {
+  final String label;
+  final String placeholder;
+  final int selectedCount;
+  final VoidCallback onTap;
+  final VoidCallback? onClear;
+  const PPPickerField({
+    super.key,
+    required this.label,
+    required this.placeholder,
+    required this.selectedCount,
+    required this.onTap,
+    this.onClear,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final active = selectedCount > 0;
+    return Material(
+      color: active ? c.surface2 : c.paper,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(13),
+        side: BorderSide(color: active ? c.ink : c.line, width: active ? 1.2 : 1),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(13),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 11),
+          child: Row(children: [
+            Expanded(
+              child: Text(
+                active ? label : placeholder,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.body(
+                  context,
+                  size: 13.5,
+                  weight: active ? FontWeight.w600 : FontWeight.w400,
+                  color: active ? c.ink : c.muted,
+                  height: 1.2,
+                ),
+              ),
+            ),
+            if (active && onClear != null) ...[
+              const SizedBox(width: 6),
+              GestureDetector(
+                onTap: onClear,
+                behavior: HitTestBehavior.opaque,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: PPIcon('close', size: 15, color: c.muted),
+                ),
+              ),
+            ],
+            const SizedBox(width: 6),
+            PPIcon('chev-right', size: 16, color: c.muted),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Searchable bottom-sheet picker (single- or multi-select) for subjects and syllabus topics.
+Future<Set<String>?> showSearchablePickerSheet({
+  required BuildContext context,
+  required String title,
+  required List<PPPickerOption> options,
+  required Set<String> initialSelected,
+  bool multiSelect = true,
+  String searchHint = 'Search…',
+  String emptyMessage = 'No matching options.',
+  String? allOptionLabel,
+}) async {
+  final selected = Set<String>.from(initialSelected);
+  final searchCtl = TextEditingController();
+  var query = '';
+  try {
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        final qLow = query.trim().toLowerCase();
+        final filtered = qLow.isEmpty
+            ? options
+            : options.where((o) {
+                return o.label.toLowerCase().contains(qLow) ||
+                    (o.subtitle?.toLowerCase().contains(qLow) ?? false);
+              }).toList();
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.78,
+          minChildSize: 0.45,
+          maxChildSize: 0.94,
+          builder: (ctx, scroll) => Column(children: [
+            const SheetHandle(),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 2, 16, 10),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    multiSelect && selected.isNotEmpty ? '$title (${selected.length})' : title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.display(ctx, size: 20, weight: FontWeight.w600),
+                  ),
+                ),
+                if (selected.isNotEmpty)
+                  PPButton('Clear', kind: BtnKind.ghost, onPressed: () => setSt(selected.clear)),
+              ]),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: TextField(
+                controller: searchCtl,
+                textInputAction: TextInputAction.search,
+                decoration: ppInput(
+                  ctx,
+                  hint: searchHint,
+                  prefix: Padding(
+                    padding: const EdgeInsets.all(11),
+                    child: PPIcon('search', size: 17, color: c.muted),
+                  ),
+                ).copyWith(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.line)),
+                  enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.line)),
+                  focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: c.ink, width: 1.3)),
+                ),
+                onChanged: (v) => setSt(() => query = v),
+              ),
+            ),
+            Expanded(
+              child: filtered.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(emptyMessage, style: PPType.body(ctx, size: 14, color: c.muted)),
+                      ),
+                    )
+                  : ListView.separated(
+                      controller: scroll,
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      itemCount: filtered.length + (allOptionLabel != null && qLow.isEmpty ? 1 : 0),
+                      separatorBuilder: (_, __) => Divider(height: 1, thickness: 0.7, color: c.line),
+                      itemBuilder: (ctx, idx) {
+                        if (allOptionLabel != null && qLow.isEmpty && idx == 0) {
+                          final isSel = selected.isEmpty;
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
+                              selected.clear();
+                              if (!multiSelect) {
+                                Navigator.pop(ctx, true);
+                              } else {
+                                setSt(() {});
+                              }
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 12),
+                              child: Row(children: [
+                                Expanded(
+                                  child: Text(
+                                    allOptionLabel,
+                                    style: PPType.body(ctx, size: 14.5, weight: isSel ? FontWeight.w600 : FontWeight.w400),
+                                  ),
+                                ),
+                                if (isSel) PPIcon('check', size: 17, color: c.accent),
+                              ]),
+                            ),
+                          );
+                        }
+                        final opt = filtered[allOptionLabel != null && qLow.isEmpty ? idx - 1 : idx];
+                        final isSel = selected.contains(opt.id);
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () {
+                            if (!multiSelect) {
+                              selected
+                                ..clear()
+                                ..add(opt.id);
+                              Navigator.pop(ctx, true);
+                            } else {
+                              setSt(() {
+                                if (!selected.remove(opt.id)) selected.add(opt.id);
+                              });
+                            }
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 11),
+                            child: Row(children: [
+                              if (opt.icon != null) ...[
+                                PPIcon(opt.icon!, size: 16, color: isSel ? c.accent : c.muted),
+                                const SizedBox(width: 10),
+                              ],
+                              Expanded(
+                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                  Text(
+                                    opt.label,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: PPType.body(
+                                      ctx,
+                                      size: 14,
+                                      weight: isSel ? FontWeight.w600 : FontWeight.w400,
+                                      color: isSel ? c.ink : c.ink2,
+                                      height: 1.25,
+                                    ),
+                                  ),
+                                  if (opt.subtitle != null && opt.subtitle!.isNotEmpty)
+                                    Text(
+                                      opt.subtitle!,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: PPType.body(ctx, size: 11.5, color: c.muted, height: 1.2),
+                                    ),
+                                ]),
+                              ),
+                              if (opt.count != null) ...[
+                                const SizedBox(width: 8),
+                                Text('${opt.count}', style: PPType.mono(ctx, size: 11.5, color: c.muted)),
+                              ],
+                              const SizedBox(width: 10),
+                              Container(
+                                width: 20,
+                                height: 20,
+                                decoration: BoxDecoration(
+                                  color: isSel ? c.accent : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(multiSelect ? 6 : 99),
+                                  border: Border.all(color: isSel ? c.accent : c.line2, width: 1.4),
+                                ),
+                                child: isSel ? Center(child: PPIcon('check', size: 13, color: c.onAccent)) : null,
+                              ),
+                            ]),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            if (multiSelect)
+              Container(
+                padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+                decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+                child: SafeArea(
+                  top: false,
+                  child: PPButton(
+                    selected.isEmpty ? 'Done (All)' : 'Apply (${selected.length})',
+                    kind: BtnKind.primary,
+                    expand: true,
+                    height: 44,
+                    onPressed: () => Navigator.pop(ctx, true),
+                  ),
+                ),
+              ),
+          ]),
+        );
+      }),
+    );
+    return confirmed == true ? selected : null;
+  } finally {
+    searchCtl.dispose();
+  }
+}
 
 /// dd/mm/yyyy from an ISO date string.
 String dmy(String iso) {

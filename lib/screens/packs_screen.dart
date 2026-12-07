@@ -485,8 +485,15 @@ class _PacksScreenState extends State<PacksScreen> {
   Widget _label(BuildContext context, String t) => Padding(padding: const EdgeInsets.only(top: 16, bottom: 8), child: MonoLabel(t));
 
   List<Widget> _step1(BuildContext context, PPColors c, AppState s) {
-    final mine = (s.user?.subjects ?? []).map((e) => e.subject).toList();
-    final subjOptions = {...mine, ...subjects}.toList();
+    final mine = (s.user?.subjects ?? []).map((e) => canonicalSubjectName(e.subject)).where((e) => e.isNotEmpty).toList();
+    final subjOptions = dedupeCanonicalSubjects(subjects, preferred: mine);
+    final activeSubjCanon = canonicalSubjectName(subject);
+    final inlineSubjs = (mine.isNotEmpty ? mine.where(subjOptions.contains).toList() : subjOptions.take(5).toList());
+    if (inlineSubjs.isEmpty) inlineSubjs.addAll(subjOptions.take(5));
+    if (activeSubjCanon.isNotEmpty && !inlineSubjs.contains(activeSubjCanon)) {
+      inlineSubjs.add(activeSubjCanon);
+    }
+    final hasOtherSubjs = subjOptions.length > inlineSubjs.length;
     final ready = s.localPdfs;
     return [
       PPCard(
@@ -507,35 +514,92 @@ class _PacksScreenState extends State<PacksScreen> {
           ]),
           _label(context, 'Subject'),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            PPChip('My subjects', selected: subject.isEmpty, onTap: () {
+            PPChip('My subjects', selected: activeSubjCanon.isEmpty, onTap: () {
               setState(() {
                 subject = '';
                 topics.clear();
               });
               _loadTopics();
             }),
-            for (final sj in subjOptions)
-              PPChip(shortSubject(sj), selected: subject == sj, onTap: () {
+            for (final sj in inlineSubjs)
+              PPChip(shortSubject(sj), icon: subjectIconKey(sj), selected: activeSubjCanon == sj, onTap: () {
                 setState(() {
                   subject = sj;
                   topics.clear();
                 });
                 _loadTopics();
               }),
+            if (hasOtherSubjs)
+              PPChip('Other…', onTap: () async {
+                final picked = await showSearchablePickerSheet(
+                  context: context,
+                  title: 'Subject',
+                  searchHint: 'Search IB subjects…',
+                  multiSelect: false,
+                  allOptionLabel: 'My subjects',
+                  initialSelected: activeSubjCanon.isEmpty ? {} : {activeSubjCanon},
+                  options: [
+                    for (final sj in subjOptions)
+                      PPPickerOption(id: sj, label: shortSubject(sj), icon: subjectIconKey(sj)),
+                  ],
+                );
+                if (picked != null && mounted) {
+                  setState(() {
+                    subject = picked.isEmpty ? '' : picked.first;
+                    topics.clear();
+                  });
+                  _loadTopics();
+                }
+              }),
           ]),
           if (topicOptions.isNotEmpty) ...[
             _label(context, 'Topics'),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final t in topicOptions)
-                PPChip(
-                  previewTopicCounts.containsKey(t) ? '$t (${previewTopicCounts[t]})' : t,
-                  selected: topics.contains(t),
-                  onTap: () {
-                    setState(() => topics.contains(t) ? topics.remove(t) : topics.add(t));
-                    _schedulePreview();
-                  },
-                ),
-            ]),
+            PPPickerField(
+              label: topics.length == 1 ? topics.first : '${topics.length} topics selected',
+              placeholder: 'All topics (${topicOptions.length}) · tap to choose',
+              selectedCount: topics.length,
+              onClear: topics.isEmpty
+                  ? null
+                  : () {
+                      setState(() => topics.clear());
+                      _schedulePreview();
+                    },
+              onTap: () async {
+                final picked = await showSearchablePickerSheet(
+                  context: context,
+                  title: activeSubjCanon.isEmpty ? 'Topics' : '${shortSubject(activeSubjCanon)} topics',
+                  searchHint: 'Search topics…',
+                  multiSelect: true,
+                  initialSelected: topics,
+                  options: [
+                    for (final t in topicOptions)
+                      PPPickerOption(id: t, label: t, count: previewTopicCounts[t]),
+                  ],
+                );
+                if (picked != null && mounted) {
+                  setState(() {
+                    topics
+                      ..clear()
+                      ..addAll(picked);
+                  });
+                  _schedulePreview();
+                }
+              },
+            ),
+            if (topics.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Wrap(spacing: 6, runSpacing: 6, children: [
+                for (final t in topics)
+                  PPChip(
+                    '${previewTopicCounts.containsKey(t) ? '$t (${previewTopicCounts[t]})' : t} ×',
+                    selected: true,
+                    onTap: () {
+                      setState(() => topics.remove(t));
+                      _schedulePreview();
+                    },
+                  ),
+              ]),
+            ],
           ],
           const SizedBox(height: 10),
           Align(

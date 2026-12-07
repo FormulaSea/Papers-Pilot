@@ -679,17 +679,66 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   }
 
   Future<void> _openFilters() async {
-    final subjects = asList(facets['subjects']).map(asMap).toList();
-    final topics = asList(facets['topics']).map(asMap).toList();
+    final rawSubjects = asList(facets['subjects']).map(asMap).toList();
+    final rawTopics = asList(facets['topics']).map(asMap).toList();
     final papers = asList(facets['papers']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
     final s = context.read<AppState>();
+    final myCanon = (s.user?.subjects ?? []).map((e) => canonicalSubjectName(e.subject)).where((e) => e.isNotEmpty).toList();
+
+    // Collapse duplicate subject variants (e.g. "IB Physics" + "IB Physics (First Assessment 2025)")
+    // into one clean canonical subject, merging their topic counts so selecting a subject immediately
+    // narrows the searchable topic sheet with zero extra network call!
+    final subjTopicsByCanon = <String, Map<String, int>>{};
+    final subjCountByCanon = <String, int>{};
+    final allSubjNames = <String>[];
+    for (final sj in rawSubjects) {
+      final rawName = asStr(sj['name']);
+      final canon = canonicalSubjectName(rawName);
+      if (canon.isEmpty) continue;
+      allSubjNames.add(canon);
+      subjCountByCanon[canon] = (subjCountByCanon[canon] ?? 0) + asInt(sj['count']);
+      final tMap = subjTopicsByCanon.putIfAbsent(canon, () => <String, int>{});
+      for (final t in asList(sj['topics']).map(asMap)) {
+        final tn = asStr(t['name']);
+        if (tn.isNotEmpty) tMap[tn] = (tMap[tn] ?? 0) + asInt(t['count']);
+      }
+    }
+    final dedupedSubjects = dedupeCanonicalSubjects(allSubjNames, preferred: myCanon);
+
+    List<PPPickerOption> topicOptionsFor(String selectedSubj) {
+      final canonSel = canonicalSubjectName(selectedSubj);
+      if (canonSel.isNotEmpty && (subjTopicsByCanon[canonSel]?.isNotEmpty ?? false)) {
+        final entries = subjTopicsByCanon[canonSel]!.entries.toList()
+          ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+        return [
+          for (final e in entries) PPPickerOption(id: e.key, label: e.key, count: e.value > 0 ? e.value : null),
+        ];
+      }
+      final merged = <String, int>{};
+      for (final t in rawTopics) {
+        final tn = asStr(t['name']);
+        if (tn.isNotEmpty) merged[tn] = (merged[tn] ?? 0) + asInt(t['count']);
+      }
+      final entries = merged.entries.toList()..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
+      return [
+        for (final e in entries) PPPickerOption(id: e.key, label: e.key, count: e.value > 0 ? e.value : null),
+      ];
+    }
+
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         final view = ctx.watch<AppState>().bankView;
-        Widget label(String t) => Padding(padding: const EdgeInsets.only(top: 20, bottom: 8), child: MonoLabel(t));
+        Widget label(String t) => Padding(padding: const EdgeInsets.only(top: 18, bottom: 8), child: MonoLabel(t));
+        final activeSubjCanon = canonicalSubjectName(f.subject);
+        final inlineSubjs = dedupedSubjects.take(6).toList();
+        if (activeSubjCanon.isNotEmpty && !inlineSubjs.contains(activeSubjCanon) && dedupedSubjects.contains(activeSubjCanon)) {
+          inlineSubjs.add(activeSubjCanon);
+        }
+        final hasMoreSubjs = dedupedSubjects.length > inlineSubjs.length;
+        final availTopicOpts = topicOptionsFor(activeSubjCanon);
         return DraggableScrollableSheet(
           expand: false,
           initialChildSize: 0.85,
@@ -740,30 +789,81 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 ]),
                 label('Subject'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
-                  PPChip('Any', selected: f.subject.isEmpty, onTap: () => setSt(() {
+                  PPChip('Any', selected: activeSubjCanon.isEmpty, onTap: () => setSt(() {
                         f.subject = '';
                         f.topics = {};
                       })),
-                  for (final sj in subjects)
-                    PPChip(shortSubject(asStr(sj['name'])),
-                        icon: subjectIconKey(asStr(sj['name'])),
-                        selected: f.subject == asStr(sj['name']),
-                        onTap: () => setSt(() {
-                              f.subject = asStr(sj['name']);
-                              f.topics = {};
-                            })),
+                  for (final sj in inlineSubjs)
+                    PPChip(
+                      shortSubject(sj),
+                      icon: subjectIconKey(sj),
+                      selected: activeSubjCanon == sj,
+                      onTap: () => setSt(() {
+                        f.subject = sj;
+                        f.topics = {};
+                      }),
+                    ),
+                  if (hasMoreSubjs)
+                    PPChip('More…', onTap: () async {
+                      final picked = await showSearchablePickerSheet(
+                        context: ctx,
+                        title: 'Subject',
+                        searchHint: 'Search subjects…',
+                        multiSelect: false,
+                        allOptionLabel: 'Any subject',
+                        initialSelected: activeSubjCanon.isEmpty ? {} : {activeSubjCanon},
+                        options: [
+                          for (final sj in dedupedSubjects)
+                            PPPickerOption(
+                              id: sj,
+                              label: shortSubject(sj),
+                              icon: subjectIconKey(sj),
+                              count: (subjCountByCanon[sj] ?? 0) > 0 ? subjCountByCanon[sj] : null,
+                            ),
+                        ],
+                      );
+                      if (picked != null && ctx.mounted) {
+                        setSt(() {
+                          f.subject = picked.isEmpty ? '' : picked.first;
+                          f.topics = {};
+                        });
+                      }
+                    }),
                 ]),
-                if (topics.isNotEmpty) ...[
+                if (availTopicOpts.isNotEmpty) ...[
                   label('Syllabus topics'),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (final t in topics.take(80))
-                      PPChip('${asStr(t['name'])}${t['count'] != null ? ' · ${asInt(t['count'])}' : ''}',
-                          selected: f.topics.contains(asStr(t['name'])),
-                          onTap: () => setSt(() {
-                                final n = asStr(t['name']);
-                                if (!f.topics.remove(n)) f.topics.add(n);
-                              })),
-                  ]),
+                  PPPickerField(
+                    label: f.topics.length == 1 ? f.topics.first : '${f.topics.length} topics selected',
+                    placeholder: activeSubjCanon.isEmpty
+                        ? 'All topics (${availTopicOpts.length}) · tap to search'
+                        : 'All ${shortSubject(activeSubjCanon)} topics (${availTopicOpts.length})',
+                    selectedCount: f.topics.length,
+                    onClear: f.topics.isEmpty ? null : () => setSt(() => f.topics = {}),
+                    onTap: () async {
+                      final picked = await showSearchablePickerSheet(
+                        context: ctx,
+                        title: activeSubjCanon.isEmpty ? 'Syllabus topics' : '${shortSubject(activeSubjCanon)} topics',
+                        searchHint: 'Search topics…',
+                        multiSelect: true,
+                        initialSelected: f.topics,
+                        options: availTopicOpts,
+                      );
+                      if (picked != null && ctx.mounted) {
+                        setSt(() => f.topics = picked);
+                      }
+                    },
+                  ),
+                  if (f.topics.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final tn in f.topics)
+                        PPChip(
+                          '$tn ×',
+                          selected: true,
+                          onTap: () => setSt(() => f.topics.remove(tn)),
+                        ),
+                    ]),
+                  ],
                 ],
                 label('Level'),
                 WideSegmented<String>(options: const [('', 'Both'), ('HL', 'HL'), ('SL', 'SL')], value: f.level, onChanged: (v) => setSt(() => f.level = v)),

@@ -473,11 +473,50 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
               })),
             ]),
             lbl('Subject'),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              PPChip('My subjects', selected: subject.isEmpty, onTap: () => setSt(() => subject = '')),
-              for (final sj in subjects)
-                PPChip(shortSubject(sj), selected: subject == sj, onTap: () => setSt(() => subject = sj)),
-            ]),
+            Builder(builder: (_) {
+              final mine = (context.read<AppState>().user?.subjects ?? [])
+                  .map((e) => canonicalSubjectName(e.subject))
+                  .where((e) => e.isNotEmpty)
+                  .toList();
+              final deduped = dedupeCanonicalSubjects(subjects, preferred: mine);
+              final activeCanon = canonicalSubjectName(subject);
+              final inline = deduped.take(6).toList();
+              if (activeCanon.isNotEmpty && !inline.contains(activeCanon) && deduped.contains(activeCanon)) {
+                inline.add(activeCanon);
+              }
+              return Wrap(spacing: 8, runSpacing: 8, children: [
+                PPChip('My subjects', selected: activeCanon.isEmpty, onTap: () => setSt(() {
+                      subject = '';
+                      noteKey = '';
+                    })),
+                for (final sj in inline)
+                  PPChip(shortSubject(sj), icon: subjectIconKey(sj), selected: activeCanon == sj, onTap: () => setSt(() {
+                        subject = sj;
+                        noteKey = '';
+                      })),
+                if (deduped.length > inline.length)
+                  PPChip('More…', onTap: () async {
+                    final picked = await showSearchablePickerSheet(
+                      context: ctx,
+                      title: 'Subject',
+                      searchHint: 'Search subjects…',
+                      multiSelect: false,
+                      allOptionLabel: 'My subjects',
+                      initialSelected: activeCanon.isEmpty ? {} : {activeCanon},
+                      options: [
+                        for (final sj in deduped)
+                          PPPickerOption(id: sj, label: shortSubject(sj), icon: subjectIconKey(sj)),
+                      ],
+                    );
+                    if (picked != null && ctx.mounted) {
+                      setSt(() {
+                        subject = picked.isEmpty ? '' : picked.first;
+                        noteKey = '';
+                      });
+                    }
+                  }),
+              ]);
+            }),
             lbl('Level'),
             WideSegmented<String>(
               options: const [('', 'Both'), ('HL', 'HL'), ('SL', 'SL')],
@@ -504,15 +543,52 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
               SwitchRow('Due today only', value: dueOnly, onChanged: (v) => setSt(() => dueOnly = v)),
               if (deckSources.isNotEmpty) ...[
                 lbl('Topic'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  PPChip('All topics', selected: noteKey.isEmpty, onTap: () => setSt(() => noteKey = '')),
-                  for (final ds in deckSources.take(20))
-                    PPChip(
-                      asStr(ds['title'], asStr(ds['topic'])),
-                      selected: noteKey == asStr(ds['note_key']),
-                      onTap: () => setSt(() => noteKey = asStr(ds['note_key'])),
-                    ),
-                ]),
+                Builder(builder: (_) {
+                  final activeCanon = canonicalSubjectName(subject);
+                  final filteredSources = activeCanon.isEmpty
+                      ? deckSources
+                      : deckSources
+                          .where((ds) => canonicalSubjectName(asStr(ds['subject_name'])).toLowerCase() == activeCanon.toLowerCase())
+                          .toList();
+                  final pool = filteredSources.isNotEmpty ? filteredSources : deckSources;
+                  String selectedTitle = '';
+                  if (noteKey.isNotEmpty) {
+                    for (final ds in deckSources) {
+                      if (asStr(ds['note_key']) == noteKey) {
+                        selectedTitle = asStr(ds['title'], asStr(ds['topic']));
+                        break;
+                      }
+                    }
+                  }
+                  return PPPickerField(
+                    label: selectedTitle.isNotEmpty ? selectedTitle : '1 topic selected',
+                    placeholder: 'All topics (${pool.length}) · tap to search',
+                    selectedCount: noteKey.isEmpty ? 0 : 1,
+                    onClear: noteKey.isEmpty ? null : () => setSt(() => noteKey = ''),
+                    onTap: () async {
+                      final picked = await showSearchablePickerSheet(
+                        context: ctx,
+                        title: 'Concept topic',
+                        searchHint: 'Search topics…',
+                        multiSelect: false,
+                        allOptionLabel: 'All topics',
+                        initialSelected: noteKey.isEmpty ? {} : {noteKey},
+                        options: [
+                          for (final ds in pool)
+                            PPPickerOption(
+                              id: asStr(ds['note_key']),
+                              label: asStr(ds['title'], asStr(ds['topic'])),
+                              subtitle: shortSubject(asStr(ds['subject_name'])),
+                              count: asInt(ds['card_count']) > 0 ? asInt(ds['card_count']) : null,
+                            ),
+                        ],
+                      );
+                      if (picked != null && ctx.mounted) {
+                        setSt(() => noteKey = picked.isEmpty ? '' : picked.first);
+                      }
+                    },
+                  );
+                }),
               ],
               if (context.read<AppState>().user?.isAdmin == true) ...[
                 const SizedBox(height: 16),
