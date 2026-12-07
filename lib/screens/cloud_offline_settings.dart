@@ -572,6 +572,16 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
     }
   }
 
+  Future<void> _pickMorningTime(NotificationService ns) async {
+    final picked = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay(hour: ns.prefs.morningHour, minute: ns.prefs.morningMinute),
+    );
+    if (picked != null) {
+      await ns.updatePrefs(ns.prefs.copyWith(morningHour: picked.hour, morningMinute: picked.minute));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -625,8 +635,8 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                             Expanded(
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                 Text('Allow notifications', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
-                                if (p.enabled && ns.scheduledCount > 0)
-                                  Text('${ns.scheduledCount} scheduled', style: PPType.body(context, size: 12, color: c.muted)),
+                                if (p.enabled)
+                                  Text(p.scheduleSummary, style: PPType.body(context, size: 12, color: c.muted)),
                               ]),
                             ),
                             Switch(
@@ -752,16 +762,31 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                                   Divider(height: 1, color: c.line),
                                   Row(children: [
                                     Expanded(
-                                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                        Text('Morning summary', style: PPType.body(context, size: 14, weight: FontWeight.w500)),
-                                        Text('08:15 daily', style: PPType.body(context, size: 12, color: c.muted)),
-                                      ]),
+                                      child: Text('Morning summary', style: PPType.body(context, size: 14, weight: FontWeight.w500)),
                                     ),
                                     Switch(
                                       value: p.examBriefing,
                                       onChanged: (v) => ns.updatePrefs(p.copyWith(examBriefing: v)),
                                     ),
                                   ]),
+                                  if (p.examBriefing) ...[
+                                    Divider(height: 1, color: c.line),
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(10),
+                                      onTap: () => _pickMorningTime(ns),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(vertical: 10),
+                                        child: Row(children: [
+                                          Icon(Icons.wb_sunny_outlined, size: 18, color: c.muted),
+                                          const SizedBox(width: 8),
+                                          Expanded(child: Text('Morning time', style: PPType.body(context, size: 14))),
+                                          Text(p.formattedMorningTime, style: PPType.mono(context, size: 14, color: c.accent)),
+                                          const SizedBox(width: 4),
+                                          Icon(Icons.chevron_right_rounded, size: 18, color: c.muted),
+                                        ]),
+                                      ),
+                                    ),
+                                  ],
                                   Divider(height: 1, color: c.line),
                                   Row(children: [
                                     Expanded(

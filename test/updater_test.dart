@@ -134,6 +134,14 @@ void main() {
       expect(downloadedUrls, ['https://example.test/PaperPilot-1.1.7-arm64-v8a.apk']);
       expect(installedPath, isNotNull);
       expect(installedPath, contains('PaperPilot-1.1.7-arm64-v8a.apk'));
+      expect(u.hasReadyApk, isTrue);
+
+      // Tapping install a second time (e.g. after accidentally dismissing Android's installer popup)
+      // must reuse the verified cached APK with ZERO additional APK download requests!
+      installedPath = null;
+      await u.install();
+      expect(downloadedUrls.length, 1);
+      expect(installedPath, contains('PaperPilot-1.1.7-arm64-v8a.apk'));
     });
   });
 }

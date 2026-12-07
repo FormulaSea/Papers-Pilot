@@ -79,9 +79,34 @@ class UpdateButton extends StatelessWidget {
         Text(status, style: PPType.body(context, size: 13, color: c.muted)),
       ]);
     }
+    final ready = u.hasReadyApk;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      PPButton(u.phase == UpdatePhase.installing ? 'Opening installer…' : 'Update now$mb',
-          kind: BtnKind.primary, icon: 'download', expand: true, height: 48, busy: u.phase == UpdatePhase.installing, onPressed: u.install),
+      Row(children: [
+        Expanded(
+          child: PPButton(
+            u.phase == UpdatePhase.installing
+                ? 'Opening installer…'
+                : (ready ? 'Install update · Ready' : 'Update now$mb'),
+            kind: BtnKind.primary,
+            icon: ready ? 'check' : 'download',
+            expand: true,
+            height: 48,
+            busy: u.phase == UpdatePhase.installing,
+            onPressed: () => u.install(),
+          ),
+        ),
+        if (ready && u.phase != UpdatePhase.installing) ...[
+          const SizedBox(width: 6),
+          Opacity(
+            opacity: 0.48,
+            child: IconButton(
+              tooltip: 'Re-download update file',
+              onPressed: () => u.install(forceRedownload: true),
+              icon: Icon(Icons.refresh_rounded, size: 20, color: c.ink),
+            ),
+          ),
+        ],
+      ]),
       if (u.error != null) ...[
         const SizedBox(height: 8),
         Text(u.error!, style: PPType.body(context, size: 13, color: c.bad, height: 1.35)),

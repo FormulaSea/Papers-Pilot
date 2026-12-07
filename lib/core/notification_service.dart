@@ -22,6 +22,8 @@ class NotificationPrefs {
   final bool examBriefing;
   final int reminderHour;
   final int reminderMinute;
+  final int morningHour;
+  final int morningMinute;
 
   const NotificationPrefs({
     this.enabled = true,
@@ -31,6 +33,8 @@ class NotificationPrefs {
     this.examBriefing = true,
     this.reminderHour = 19,
     this.reminderMinute = 30,
+    this.morningHour = 8,
+    this.morningMinute = 15,
   });
 
   NotificationPrefs copyWith({
@@ -41,6 +45,8 @@ class NotificationPrefs {
     bool? examBriefing,
     int? reminderHour,
     int? reminderMinute,
+    int? morningHour,
+    int? morningMinute,
   }) =>
       NotificationPrefs(
         enabled: enabled ?? this.enabled,
@@ -50,6 +56,8 @@ class NotificationPrefs {
         examBriefing: examBriefing ?? this.examBriefing,
         reminderHour: reminderHour ?? this.reminderHour,
         reminderMinute: reminderMinute ?? this.reminderMinute,
+        morningHour: morningHour ?? this.morningHour,
+        morningMinute: morningMinute ?? this.morningMinute,
       );
 
   factory NotificationPrefs.fromJson(Map<String, dynamic> m) => NotificationPrefs(
@@ -60,6 +68,8 @@ class NotificationPrefs {
         examBriefing: m['exam_briefing'] == null ? true : m['exam_briefing'] == true,
         reminderHour: ((m['reminder_hour'] as num?)?.toInt() ?? 19).clamp(0, 23),
         reminderMinute: ((m['reminder_minute'] as num?)?.toInt() ?? 30).clamp(0, 59),
+        morningHour: ((m['morning_hour'] as num?)?.toInt() ?? 8).clamp(0, 23),
+        morningMinute: ((m['morning_minute'] as num?)?.toInt() ?? 15).clamp(0, 59),
       );
 
   Map<String, dynamic> toJson() => {
@@ -70,10 +80,25 @@ class NotificationPrefs {
         'exam_briefing': examBriefing,
         'reminder_hour': reminderHour,
         'reminder_minute': reminderMinute,
+        'morning_hour': morningHour,
+        'morning_minute': morningMinute,
       };
 
   String get formattedTime =>
       '${reminderHour.toString().padLeft(2, '0')}:${reminderMinute.toString().padLeft(2, '0')}';
+
+  String get formattedMorningTime =>
+      '${morningHour.toString().padLeft(2, '0')}:${morningMinute.toString().padLeft(2, '0')}';
+
+  String get scheduleSummary {
+    if (!enabled) return 'Off';
+    final times = <String>[
+      if (examBriefing) formattedMorningTime,
+      if (streakReminder) formattedTime,
+    ];
+    if (times.isEmpty) return flashcardReminders ? 'Due flashcards only' : 'No daily reminders set';
+    return 'Daily at ${times.join(' & ')}';
+  }
 }
 
 /// Manages calm, gentle Android notifications:
@@ -222,6 +247,7 @@ class NotificationService extends ChangeNotifier {
     required String body,
     required tz.TZDateTime when,
     required NotificationDetails details,
+    DateTimeComponents? matchDateTimeComponents,
   }) async {
     // Xiaomi HyperOS / MIUI aggressively drops inexact alarms in background.
     // Use alarmClock on Xiaomi (never throttled by MIUI PowerKeeper) and exactAllowWhileIdle elsewhere,
@@ -241,6 +267,7 @@ class NotificationService extends ChangeNotifier {
           details,
           androidScheduleMode: mode,
           uiLocalNotificationDateInterpretation: UILocalNotificationDateInterpretation.absoluteTime,
+          matchDateTimeComponents: matchDateTimeComponents,
         );
         return mode;
       } catch (_) {}
@@ -570,6 +597,7 @@ class NotificationService extends ChangeNotifier {
 
   Future<void> _rescheduleAllLocked() async {
     try {
+      // Cancel all legacy 7-day rolling slots cleanly so upgrading users never get duplicates.
       for (var d = 1; d <= _kHorizonDays; d++) {
         await _plugin.cancel(_idDailyBase + d);
         await _plugin.cancel(_idMorningBase + d);
@@ -584,95 +612,76 @@ class NotificationService extends ChangeNotifier {
 
     try {
       final firstDaily = _nextInstanceOf(prefs.reminderHour, prefs.reminderMinute);
-      final firstMorning = _nextInstanceOf(8, 15);
+      final firstMorning = _nextInstanceOf(prefs.morningHour, prefs.morningMinute);
       final ctx = await _readLocalStudentContext();
 
+      // 1 permanent repeating daily alarm per enabled slot (stays active until manually toggled off).
       if (prefs.streakReminder) {
-        var lastIdx = -1;
-        for (var d = 0; d < _kHorizonDays; d++) {
-          final when = firstDaily.add(Duration(days: d));
-          (String, String) copy;
-          if (_aiDailySlots.isNotEmpty && d < _aiDailySlots.length) {
-            copy = _aiDailySlots[d];
-          } else if (d == 0 && _aiDailyCopy != null) {
-            copy = _aiDailyCopy!;
-          } else {
-            final (picked, idx) = pickOfflineReminder(
-              firstName: ctx.firstName,
-              weakTopic: ctx.weakTopic,
-              weakSubject: ctx.weakSubject,
-              mistakes: ctx.mistakes,
-              dueCards: ctx.dueCards,
-              streak: ctx.streak,
-              morning: false,
-              lastIndex: lastIdx,
-              seed: when.day * 31 + when.month * 7 + d,
-            );
-            lastIdx = idx;
-            copy = picked;
-          }
-          await _zonedScheduleReliable(
-            id: _idDailyBase + d + 1,
-            title: copy.$1,
-            body: copy.$2,
-            when: when,
-            details: NotificationDetails(
-              android: AndroidNotificationDetails(
-                _kChannelReminder,
-                'Daily Study Reminder',
-                channelDescription: 'Gentle daily study reminder',
-                importance: Importance.high,
-                priority: Priority.high,
-                styleInformation: BigTextStyleInformation(copy.$2),
-              ),
-              iOS: const DarwinNotificationDetails(),
+        final copy = _aiDailySlots.isNotEmpty
+            ? _aiDailySlots.first
+            : (_aiDailyCopy ??
+                pickOfflineReminder(
+                  firstName: ctx.firstName,
+                  weakTopic: ctx.weakTopic,
+                  weakSubject: ctx.weakSubject,
+                  mistakes: ctx.mistakes,
+                  dueCards: ctx.dueCards,
+                  streak: ctx.streak,
+                  morning: false,
+                  seed: firstDaily.day * 31 + firstDaily.month * 7,
+                ).$1);
+        await _zonedScheduleReliable(
+          id: _idDailyBase + 1,
+          title: copy.$1,
+          body: copy.$2,
+          when: firstDaily,
+          matchDateTimeComponents: DateTimeComponents.time,
+          details: NotificationDetails(
+            android: AndroidNotificationDetails(
+              _kChannelReminder,
+              'Daily Study Reminder',
+              channelDescription: 'Gentle daily study reminder',
+              importance: Importance.high,
+              priority: Priority.high,
+              styleInformation: BigTextStyleInformation(copy.$2),
             ),
-          );
-        }
+            iOS: const DarwinNotificationDetails(),
+          ),
+        );
       }
 
       if (prefs.examBriefing) {
-        var lastIdx = -1;
-        for (var d = 0; d < _kHorizonDays; d++) {
-          final when = firstMorning.add(Duration(days: d));
-          (String, String) copy;
-          if (_aiMorningSlots.isNotEmpty && d < _aiMorningSlots.length) {
-            copy = _aiMorningSlots[d];
-          } else if (d == 0 && _aiMorningCopy != null) {
-            copy = _aiMorningCopy!;
-          } else {
-            final (picked, idx) = pickOfflineReminder(
-              firstName: ctx.firstName,
-              weakTopic: ctx.weakTopic,
-              weakSubject: ctx.weakSubject,
-              mistakes: ctx.mistakes,
-              dueCards: ctx.dueCards,
-              streak: ctx.streak,
-              morning: true,
-              lastIndex: lastIdx,
-              seed: when.day * 17 + when.month * 13 + d,
-            );
-            lastIdx = idx;
-            copy = picked;
-          }
-          await _zonedScheduleReliable(
-            id: _idMorningBase + d + 1,
-            title: copy.$1,
-            body: copy.$2,
-            when: when,
-            details: NotificationDetails(
-              android: AndroidNotificationDetails(
-                _kChannelBriefing,
-                'Morning Study Briefing',
-                channelDescription: 'Gentle morning study check-in',
-                importance: Importance.high,
-                priority: Priority.defaultPriority,
-                styleInformation: BigTextStyleInformation(copy.$2),
-              ),
-              iOS: const DarwinNotificationDetails(),
+        final copy = _aiMorningSlots.isNotEmpty
+            ? _aiMorningSlots.first
+            : (_aiMorningCopy ??
+                pickOfflineReminder(
+                  firstName: ctx.firstName,
+                  weakTopic: ctx.weakTopic,
+                  weakSubject: ctx.weakSubject,
+                  mistakes: ctx.mistakes,
+                  dueCards: ctx.dueCards,
+                  streak: ctx.streak,
+                  morning: true,
+                  seed: firstMorning.day * 17 + firstMorning.month * 13,
+                ).$1);
+        await _zonedScheduleReliable(
+          id: _idMorningBase + 1,
+          title: copy.$1,
+          body: copy.$2,
+          when: firstMorning,
+          matchDateTimeComponents: DateTimeComponents.time,
+          details: NotificationDetails(
+            android: AndroidNotificationDetails(
+              _kChannelBriefing,
+              'Morning Study Briefing',
+              channelDescription: 'Gentle morning study check-in',
+              importance: Importance.high,
+              priority: Priority.defaultPriority,
+              styleInformation: BigTextStyleInformation(copy.$2),
             ),
-          );
-        }
+            iOS: const DarwinNotificationDetails(),
+          ),
+        );
       }
       await refreshPendingCount();
     } catch (_) {}
@@ -751,7 +760,8 @@ class NotificationService extends ChangeNotifier {
         'tz_offset': '$tzMin',
         'reminder_hour': '${prefs.reminderHour}',
         'reminder_minute': '${prefs.reminderMinute}',
-        'morning_hour': '8',
+        'morning_hour': '${prefs.morningHour}',
+        'morning_minute': '${prefs.morningMinute}',
         if (fresh) 'fresh': '1',
       }));
       lastCloudCoachData = res;

@@ -186,8 +186,16 @@ class Updater extends ChangeNotifier {
   DateTime? lastChecked;
   int _dismissedBuild = 0;
   List<String> supportedAbis = const [];
+  String? _readyApkPath;
+  String? _readyApkVersion;
 
   static const _kDismissed = 'pp_update_dismissed_build';
+
+  bool get hasReadyApk =>
+      _readyApkPath != null &&
+      _readyApkVersion != null &&
+      latest != null &&
+      _readyApkVersion == latest!.version;
 
   bool get _isAndroid => _isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
 
@@ -222,14 +230,28 @@ class Updater extends ChangeNotifier {
     final p = await SharedPreferences.getInstance();
     _dismissedBuild = p.getInt(_kDismissed) ?? 0;
     await _detectSupportedAbis();
-    // Remove any APK left over from a finished update asynchronously.
+    // Remove APKs for already-installed/older versions (keep any newer downloaded APK so
+    // tapping Install never re-downloads if the user dismissed Android's installer popup!).
     try {
-      final dir = await getTemporaryDirectory();
+      final dir = await _tempDirProvider();
+      final verRe = RegExp(r'^PaperPilot-(\d+)\.(\d+)\.(\d+)-');
       await for (final f in dir.list()) {
         if (f is File && f.path.endsWith('.apk')) {
-          try {
-            await f.delete();
-          } catch (_) {}
+          final name = f.uri.pathSegments.isNotEmpty ? f.uri.pathSegments.last : '';
+          final m = verRe.firstMatch(name);
+          var shouldDelete = true;
+          if (m != null) {
+            final maj = int.tryParse(m.group(1) ?? '') ?? 0;
+            final min = int.tryParse(m.group(2) ?? '') ?? 0;
+            final pat = int.tryParse(m.group(3) ?? '') ?? 0;
+            final b = maj * 10000 + min * 100 + pat;
+            if (b > _currentBuild) shouldDelete = false;
+          }
+          if (shouldDelete) {
+            try {
+              await f.delete();
+            } catch (_) {}
+          }
         }
       }
     } catch (_) {}
@@ -354,22 +376,61 @@ class Updater extends ChangeNotifier {
     return file;
   }
 
+  File _apkFileFor(Directory dir, String version, ApkArtifact art) {
+    final safeAbi = art.abi.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '');
+    return File('${dir.path}/PaperPilot-$version-$safeAbi.apk');
+  }
+
+  /// Checks whether [art] for [version] is already downloaded on disk and passes integrity check.
+  Future<File?> _findVerifiedCachedApk(Directory dir, String version, ApkArtifact primary, ApkArtifact fallback) async {
+    for (final art in [primary, if (fallback.url != primary.url) fallback]) {
+      final f = _apkFileFor(dir, version, art);
+      if (!await f.exists()) continue;
+      try {
+        final len = await f.length();
+        if (len <= 0) continue;
+        if (art.sha256.isNotEmpty) {
+          final digestSink = _DigestSink();
+          final hasher = sha256.startChunkedConversion(digestSink);
+          await for (final chunk in f.openRead()) {
+            hasher.add(chunk);
+          }
+          hasher.close();
+          if (digestSink.value.toString() == art.sha256) return f;
+        } else if (art.size <= 0 || len == art.size) {
+          return f;
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
   /// Downloads the device-matched APK (automatically falling back to universal if needed),
   /// verifies its SHA-256 checksum, and opens Android's package installer.
-  /// Always refreshes `latest.json` right before downloading so a stale in-memory update card
-  /// jumps straight to the newest release instead of downloading an intermediate version.
-  Future<void> install() async {
+  /// Always refreshes `latest.json` right before downloading, and reuses an already-verified
+  /// downloaded APK on disk so accidentally dismissing Android's installer popup never
+  /// re-downloads the file again unless [forceRedownload] is explicitly requested.
+  Future<void> install({bool forceRedownload = false}) async {
     final initial = latest;
     if (initial == null || phase == UpdatePhase.downloading || phase == UpdatePhase.installing) return;
     var l = initial;
     if (supportedAbis.isEmpty) await _detectSupportedAbis();
 
-    phase = UpdatePhase.downloading;
-    progress = 0;
-    downloadedBytes = 0;
-    totalBytes = l.resolveForAbis(supportedAbis).size;
     error = null;
+    final dir = await _tempDirProvider();
+
+    // Fast path: if the currently known release's APK is already verified on disk and we aren't
+    // forcing a re-download, avoid flashing the download progress bar unless a newer release exists.
+    final initialPrimary = l.resolveForAbis(supportedAbis);
+    final initialFallback = l.universalArtifact;
+    File? cachedFile = forceRedownload ? null : await _findVerifiedCachedApk(dir, l.version, initialPrimary, initialFallback);
+
+    phase = cachedFile != null ? UpdatePhase.installing : UpdatePhase.downloading;
+    progress = cachedFile != null ? 1.0 : 0.0;
+    downloadedBytes = 0;
+    totalBytes = initialPrimary.size;
     notifyListeners();
+
     final client = _clientFactory();
     try {
       // Quick pre-download freshness check: never waste bandwidth on a superseded release
@@ -381,49 +442,68 @@ class Updater extends ChangeNotifier {
             lastChecked = _now();
             if (fresh.build <= _currentBuild) {
               latest = fresh;
+              _readyApkPath = null;
+              _readyApkVersion = null;
               phase = UpdatePhase.idle;
               return;
             }
-            if (fresh.build >= l.build) {
+            if (fresh.build > l.build) {
               latest = fresh;
               l = fresh;
-              totalBytes = l.resolveForAbis(supportedAbis).size;
-              notifyListeners();
+              cachedFile = forceRedownload
+                  ? null
+                  : await _findVerifiedCachedApk(dir, l.version, l.resolveForAbis(supportedAbis), l.universalArtifact);
+              if (cachedFile == null) {
+                _readyApkPath = null;
+                _readyApkVersion = null;
+                phase = UpdatePhase.downloading;
+                progress = 0;
+                totalBytes = l.resolveForAbis(supportedAbis).size;
+                notifyListeners();
+              }
+            } else if (fresh.build == l.build) {
+              latest = fresh;
+              l = fresh;
             }
           }
         } catch (_) {
-          // Offline / transient check hiccup: fall back gracefully to the already-known release.
+          // Offline / transient check hiccup: fall back gracefully to the already-known release / cached APK.
         }
       }
 
       final primary = l.resolveForAbis(supportedAbis);
       final fallback = l.universalArtifact;
-      totalBytes = primary.size;
-      notifyListeners();
-
-      final dir = await _tempDirProvider();
       File file;
-      try {
-        file = await _downloadAndVerify(client, dir, l.version, primary);
-      } catch (e) {
-        // Belt-and-suspenders: if an ABI-specific APK fails (e.g. 404 or corrupted mirror),
-        // seamlessly fall back to the universal APK before surfacing any error.
-        if (primary.url != fallback.url && fallback.isValid) {
-          progress = 0;
-          downloadedBytes = 0;
-          totalBytes = fallback.size;
-          notifyListeners();
-          file = await _downloadAndVerify(client, dir, l.version, fallback);
-        } else {
-          rethrow;
+      if (cachedFile != null) {
+        file = cachedFile;
+      } else {
+        phase = UpdatePhase.downloading;
+        totalBytes = primary.size;
+        notifyListeners();
+        try {
+          file = await _downloadAndVerify(client, dir, l.version, primary);
+        } catch (e) {
+          // Belt-and-suspenders: if an ABI-specific APK fails (e.g. 404 or corrupted mirror),
+          // seamlessly fall back to the universal APK before surfacing any error.
+          if (primary.url != fallback.url && fallback.isValid) {
+            progress = 0;
+            downloadedBytes = 0;
+            totalBytes = fallback.size;
+            notifyListeners();
+            file = await _downloadAndVerify(client, dir, l.version, fallback);
+          } else {
+            rethrow;
+          }
         }
       }
+      _readyApkPath = file.path;
+      _readyApkVersion = l.version;
       phase = UpdatePhase.installing;
       notifyListeners();
       final res = await _openInstaller(file.path);
       if (res.type != ResultType.done) {
         throw HttpException(res.type == ResultType.permissionDenied
-            ? 'Allow PaperPilot to install apps (Android will ask), then tap Update again.'
+            ? 'Allow PaperPilot to install apps (Android will ask), then tap Install again.'
             : 'Couldn\'t open the installer: ${res.message}');
       }
       // Android's installer is now on screen; it replaces the app when the student confirms.
