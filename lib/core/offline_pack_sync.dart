@@ -104,6 +104,8 @@ class OfflineVaultSync extends ChangeNotifier {
 
     final api = Api.instance;
     final store = OfflineStore.instance;
+    final startScope = store.userScope;
+    bool aborted() => _cancelRequested || store.userScope != startScope || startScope == 'anon';
     final targetLow = subjectName.trim().toLowerCase();
 
     try {
@@ -118,7 +120,7 @@ class OfflineVaultSync extends ChangeNotifier {
       var totalQ = 1;
       const pageSize = 100;
       while (page <= 20 && subjQuestions.length < totalQ) {
-        if (_cancelRequested) return _abort();
+        if (aborted()) return _abort();
         final res = asMap(await api.get('/api/bank', query: {
           'subject': subjectName,
           'page': '$page',
@@ -140,32 +142,37 @@ class OfflineVaultSync extends ChangeNotifier {
         page++;
       }
       final mergedQuestions = byId.values.toList();
+      if (aborted()) return _abort();
       await store.writeVaultQuestions(mergedQuestions);
-      if (_cancelRequested) return _abort();
+      if (aborted()) return _abort();
 
       // 2. Download this subject's Revision Notes + Canvases + Full Lossless PDFs
       stage = 'Saving $subjectName revision notes & PDFs…';
       progress = 0.28;
       notifyListeners();
       final nRes = asMap(await api.get('/api/notes', query: {'source': 'library'}));
+      if (aborted()) return _abort();
       await store.writeJson('notes_library', nRes);
       final rawNotes = asList(nRes['notes']).map((e) => asMap(e)).toList();
       final subjNotes = rawNotes.where((m) => '${m['subject_name'] ?? ''}'.trim().toLowerCase() == targetLow).toList();
       final docs = await getApplicationDocumentsDirectory();
       for (var i = 0; i < subjNotes.length; i++) {
-        if (_cancelRequested) return _abort();
+        if (aborted()) return _abort();
         final n = Note(subjNotes[i]);
         if (n.id <= 0) continue;
         stage = '$subjectName note ${i + 1} / ${subjNotes.length}…';
         progress = 0.28 + 0.32 * ((i + 1) / subjNotes.length);
         notifyListeners();
         try {
-          await store.writeJson('note_content:${n.id}', asMap(await api.get('/api/notes/${n.id}/content')));
+          final nc = asMap(await api.get('/api/notes/${n.id}/content'));
+          if (!aborted()) await store.writeJson('note_content:${n.id}', nc);
         } catch (_) {}
         try {
-          await store.writeJson('note_canvas:${n.id}', asMap(await api.get('/api/notes/${n.id}/canvas')));
+          final cv = asMap(await api.get('/api/notes/${n.id}/canvas'));
+          if (!aborted()) await store.writeJson('note_canvas:${n.id}', cv);
         } catch (_) {}
         if (includeNotePdfs && n.hasPdf) {
+          if (aborted()) return _abort();
           final pdfFile = File('${docs.path}/pp_note_${n.id}.pdf');
           var alreadyValid = false;
           if (!forceRedownloadPdfs && await pdfFile.exists()) {
@@ -178,6 +185,7 @@ class OfflineVaultSync extends ChangeNotifier {
           if (!alreadyValid) {
             try {
               final bytes = await api.downloadNotePdf(n.id);
+              if (aborted()) return _abort();
               final tmp = File('${pdfFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
               await tmp.writeAsBytes(bytes, flush: true);
               await tmp.rename(pdfFile.path);
@@ -185,7 +193,7 @@ class OfflineVaultSync extends ChangeNotifier {
           }
         }
       }
-      if (_cancelRequested) return _abort();
+      if (aborted()) return _abort();
 
       // 3. Download untouched original exam & markscheme PNGs for this subject
       final urlSet = <String>{};
@@ -195,8 +203,8 @@ class OfflineVaultSync extends ChangeNotifier {
           if (s.isNotEmpty && !s.startsWith('data:')) urlSet.add(s);
         }
       }
-      await _fetchMediaBatch(api, store, urlSet.toList(), subjectName, 0.60, 0.96);
-      if (_cancelRequested) return _abort();
+      await _fetchMediaBatch(api, store, urlSet.toList(), subjectName, 0.60, 0.96, startScope: startScope);
+      if (aborted()) return _abort();
 
       final prevMeta = await store.readVaultMeta();
       final nextPinned = {...prevMeta.pinnedSubjects, subjectName}.toList()..sort();
@@ -264,8 +272,11 @@ class OfflineVaultSync extends ChangeNotifier {
 
     final api = Api.instance;
     final store = OfflineStore.instance;
+    final startScope = store.userScope;
+    bool aborted() => _cancelRequested || store.userScope != startScope || startScope == 'anon';
     final myOnly = !includeAllSubjects && (user?.subjects.isNotEmpty ?? false);
     final subjectNames = myOnly ? user!.subjects.map((s) => s.subject).toList() : <String>[];
+    var failedItems = 0;
 
     try {
       // 1. Snapshot Home, Study Plan & Analytics in parallel (fails fast if offline)
@@ -307,7 +318,7 @@ class OfflineVaultSync extends ChangeNotifier {
           } catch (_) {}
         }(),
       ]);
-      if (_cancelRequested) return _abort();
+      if (aborted()) return _abort();
       if (offlineHits == 3 && firstOffline != null) throw firstOffline!;
 
       // 2. Paginate all questions for student's syllabus
@@ -320,7 +331,7 @@ class OfflineVaultSync extends ChangeNotifier {
       const pageSize = 100;
       const maxPages = 35;
       while (page <= maxPages && allQuestions.length < totalQ) {
-        if (_cancelRequested) return _abort();
+        if (aborted()) return _abort();
         final q = <String, String>{
           'page': '$page',
           'page_size': '$pageSize',
@@ -338,8 +349,31 @@ class OfflineVaultSync extends ChangeNotifier {
         if (items.length < pageSize) break;
         page++;
       }
-      await store.writeVaultQuestions(allQuestions);
-      if (_cancelRequested) return _abort();
+      if (aborted()) return _abort();
+      // Preserve separately pinned subjects' questions when running a my-subjects-only Quick Download!
+      if (myOnly) {
+        final prevMetaCheck = await store.readVaultMeta();
+        final pinnedLow = prevMetaCheck.pinnedSubjects.map((s) => s.trim().toLowerCase()).toSet();
+        if (pinnedLow.isNotEmpty) {
+          final existingQ = await store.readVaultQuestions();
+          final mergedById = <int, Map<String, dynamic>>{};
+          for (final m in existingQ) {
+            final sLow = '${m['subject_name'] ?? ''}'.trim().toLowerCase();
+            final id = ((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0;
+            if (id > 0 && pinnedLow.contains(sLow)) mergedById[id] = m;
+          }
+          for (final m in allQuestions) {
+            final id = ((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0;
+            if (id > 0) mergedById[id] = m;
+          }
+          await store.writeVaultQuestions(mergedById.values.toList());
+        } else {
+          await store.writeVaultQuestions(allQuestions);
+        }
+      } else {
+        await store.writeVaultQuestions(allQuestions);
+      }
+      if (aborted()) return _abort();
 
       // 3. Download Concept Flashcards (all due + future)
       stage = 'Downloading concept flashcards…';
@@ -353,9 +387,11 @@ class OfflineVaultSync extends ChangeNotifier {
           if (myOnly) 'my_subjects_only': 'true',
         }));
         allConcepts = asList(cRes['cards'] ?? cRes['items']).map((e) => asMap(e)).toList();
-        await store.writeVaultConcepts(allConcepts);
-      } catch (_) {}
-      if (_cancelRequested) return _abort();
+        if (!aborted()) await store.writeVaultConcepts(allConcepts);
+      } catch (_) {
+        failedItems++;
+      }
+      if (aborted()) return _abort();
 
       // 4. Download Revision Notes library + vector HTML content/annotations + canvases + optional PDFs
       stage = 'Downloading revision notes…';
@@ -364,29 +400,36 @@ class OfflineVaultSync extends ChangeNotifier {
       var allNotes = <Map<String, dynamic>>[];
       try {
         final nRes = asMap(await api.get('/api/notes', query: {'source': 'library'}));
-        await store.writeJson('notes_library', nRes);
+        if (!aborted()) await store.writeJson('notes_library', nRes);
         final rawNotes = asList(nRes['notes']).map((e) => asMap(e)).toList();
         final mySubjSet = subjectNames.map((s) => s.toLowerCase()).toSet();
         allNotes = myOnly && mySubjSet.isNotEmpty
             ? rawNotes.where((m) => mySubjSet.contains('${m['subject_name'] ?? ''}'.trim().toLowerCase())).toList()
             : rawNotes;
-        await store.writeVaultNotes(allNotes);
+        if (!aborted()) await store.writeVaultNotes(allNotes);
 
         final docs = await getApplicationDocumentsDirectory();
         for (var i = 0; i < allNotes.length; i++) {
-          if (_cancelRequested) return _abort();
+          if (aborted()) return _abort();
           final n = Note(allNotes[i]);
           if (n.id <= 0) continue;
           stage = 'Saving revision note ${i + 1} / ${allNotes.length}…';
           progress = 0.40 + 0.22 * ((i + 1) / allNotes.length);
           notifyListeners();
           try {
-            await store.writeJson('note_content:${n.id}', asMap(await api.get('/api/notes/${n.id}/content')));
-          } catch (_) {}
+            final nc = asMap(await api.get('/api/notes/${n.id}/content'));
+            if (!aborted()) await store.writeJson('note_content:${n.id}', nc);
+          } catch (_) {
+            failedItems++;
+          }
           try {
-            await store.writeJson('note_canvas:${n.id}', asMap(await api.get('/api/notes/${n.id}/canvas')));
-          } catch (_) {}
+            final cv = asMap(await api.get('/api/notes/${n.id}/canvas'));
+            if (!aborted()) await store.writeJson('note_canvas:${n.id}', cv);
+          } catch (_) {
+            failedItems++;
+          }
           if (includeNotePdfs && n.hasPdf) {
+            if (aborted()) return _abort();
             final pdfFile = File('${docs.path}/pp_note_${n.id}.pdf');
             var alreadyValid = false;
             if (!forceRedownloadPdfs && await pdfFile.exists()) {
@@ -399,15 +442,20 @@ class OfflineVaultSync extends ChangeNotifier {
             if (!alreadyValid) {
               try {
                 final bytes = await api.downloadNotePdf(n.id);
+                if (aborted()) return _abort();
                 final tmp = File('${pdfFile.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
                 await tmp.writeAsBytes(bytes, flush: true);
                 await tmp.rename(pdfFile.path);
-              } catch (_) {}
+              } catch (_) {
+                failedItems++;
+              }
             }
           }
         }
-      } catch (_) {}
-      if (_cancelRequested) return _abort();
+      } catch (_) {
+        failedItems++;
+      }
+      if (aborted()) return _abort();
 
       // 5. Prefetch untouched original Question + Markscheme + Concept Card images
       // Prioritize mistakes & unseen questions first when `maxImagesLimit` is set (Core Fast Pack).
@@ -445,8 +493,11 @@ class OfflineVaultSync extends ChangeNotifier {
           }
         }
 
-        await _fetchMediaBatch(api, store, urlSet.toList(), 'exam diagrams', 0.62, 0.98);
-        if (_cancelRequested) return _abort();
+        final savedMediaCount = await _fetchMediaBatch(api, store, urlSet.toList(), 'exam diagrams', 0.62, 0.98, startScope: startScope);
+        if (urlSet.isNotEmpty && savedMediaCount < urlSet.length) {
+          failedItems += (urlSet.length - savedMediaCount);
+        }
+        if (aborted()) return _abort();
       }
 
       // 6. Persist Vault Metadata
@@ -456,7 +507,7 @@ class OfflineVaultSync extends ChangeNotifier {
             : allQuestions.map((m) => '${m['subject_name'] ?? ''}'.trim()).where((s) => s.isNotEmpty).toSet(),
       )..sort();
       final prevMeta = await store.readVaultMeta();
-      final isFull = includeNotePdfs && maxImagesLimit == null;
+      final isFull = includeNotePdfs && maxImagesLimit == null && failedItems == 0;
       final pinned = List<String>.from(
         isFull
             ? {...prevMeta.pinnedSubjects, ...finalSubjects}
@@ -480,10 +531,15 @@ class OfflineVaultSync extends ChangeNotifier {
       await store.writeVaultMeta(meta);
       storageBytes = await store.computeVaultStorageBytes();
       progress = 1.0;
-      stage = 'Download complete';
+      if (failedItems > 0) {
+        error = '$failedItems file${failedItems == 1 ? '' : 's'} couldn\'t be downloaded — retry on a stable connection.';
+        stage = 'Partially downloaded ($failedItems skipped)';
+      } else {
+        stage = 'Download complete';
+      }
       running = false;
       notifyListeners();
-      return true;
+      return failedItems == 0;
     } on ApiException catch (e) {
       error = e.message;
       running = false;
@@ -505,8 +561,9 @@ class OfflineVaultSync extends ChangeNotifier {
     List<String> urls,
     String label,
     double startP,
-    double endP,
-  ) async {
+    double endP, {
+    String? startScope,
+  }) async {
     totalItems = urls.length;
     doneItems = 0;
     var savedMedia = 0;
@@ -514,7 +571,7 @@ class OfflineVaultSync extends ChangeNotifier {
     var cursor = 0;
 
     Future<void> worker() async {
-      while (!_cancelRequested) {
+      while (!_cancelRequested && (startScope == null || store.userScope == startScope)) {
         final idx = cursor++;
         if (idx >= urls.length) break;
         final u = urls[idx];

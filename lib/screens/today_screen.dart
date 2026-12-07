@@ -823,8 +823,20 @@ class _TodayScreenState extends State<TodayScreen> {
                 maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, weight: FontWeight.w600, height: 1.2)),
           ),
           Row(children: [
-            Expanded(child: Text('Mastery', style: PPType.body(context, size: 11, color: c.muted, height: 1.2))),
-            Text(pct == null ? '—' : '${pct.round()}%', style: PPType.body(context, size: 11, color: c.muted, height: 1.2)),
+            Expanded(
+              child: Text(
+                'Mastery',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.body(context, size: 11, color: c.muted, height: 1.2),
+              ),
+            ),
+            const SizedBox(width: 4),
+            Text(
+              pct == null ? '—' : '${pct.round()}%',
+              maxLines: 1,
+              style: PPType.body(context, size: 11, color: c.muted, height: 1.2),
+            ),
           ]),
           const SizedBox(height: 6),
           AccentBar((pct ?? 0) / 100),

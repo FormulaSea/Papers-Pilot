@@ -268,13 +268,27 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
     }
   }
 
+  bool _disposed = false;
+  Future<void> _pdfLock = Future.value();
+
+  Future<T> _serializedPdf<T>(Future<T> Function() op) {
+    final next = _pdfLock.then((_) => op());
+    _pdfLock = next.then((_) {}, onError: (_) {});
+    return next;
+  }
+
   @override
   void dispose() {
+    _disposed = true;
     _retractTimer?.cancel();
     _turnCtl.dispose();
     _zoomCtl.removeListener(_onZoomChanged);
     _zoomCtl.dispose();
-    _doc?.close();
+    final closing = _doc;
+    _doc = null;
+    if (closing != null) {
+      unawaited(_serializedPdf(() => closing.close().catchError((_) {})));
+    }
     super.dispose();
   }
 
@@ -380,35 +394,44 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
   }
 
   Future<Uint8List?> _renderPage(int pageNum) async {
-    if (_doc == null || pageNum < 1 || pageNum > _totalPages) return null;
+    if (_disposed || _doc == null || pageNum < 1 || pageNum > _totalPages) return null;
     if (_pageCache.containsKey(pageNum)) {
       final hit = _pageCache.remove(pageNum)!;
       _pageCache[pageNum] = hit;
       return hit;
     }
-    try {
-      final p = await _doc!.getPage(pageNum);
-      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
-      final targetW = (520 * dpr.clamp(1.75, 3.0)).clamp(980.0, 1650.0);
-      final targetH = targetW * (p.height / math.max(1.0, p.width));
-      final img = await p.render(
-        width: targetW,
-        height: targetH,
-        format: PdfPageImageFormat.png,
-        backgroundColor: '#FFFFFF',
-      );
-      await p.close();
-      final bytes = img?.bytes;
-      if (bytes != null) {
-        _pageCache[pageNum] = bytes;
-        while (_pageCache.length > 6) {
-          _pageCache.remove(_pageCache.keys.first);
+    final dpr = mounted ? (MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0) : 2.0;
+    return _serializedPdf(() async {
+      if (_disposed || _doc == null) return null;
+      if (_pageCache.containsKey(pageNum)) return _pageCache[pageNum];
+      PdfPage? p;
+      try {
+        p = await _doc!.getPage(pageNum);
+        if (_disposed) return null;
+        final targetW = (520 * dpr.clamp(1.75, 3.0)).clamp(980.0, 1650.0);
+        final targetH = targetW * (p.height / math.max(1.0, p.width));
+        final img = await p.render(
+          width: targetW,
+          height: targetH,
+          format: PdfPageImageFormat.png,
+          backgroundColor: '#FFFFFF',
+        );
+        final bytes = img?.bytes;
+        if (bytes != null && !_disposed) {
+          _pageCache[pageNum] = bytes;
+          while (_pageCache.length > 6) {
+            _pageCache.remove(_pageCache.keys.first);
+          }
         }
+        return bytes;
+      } catch (_) {
+        return null;
+      } finally {
+        try {
+          await p?.close();
+        } catch (_) {}
       }
-      return bytes;
-    } catch (_) {
-      return null;
-    }
+    });
   }
 
   void _prewarmNeighbors() {
@@ -573,6 +596,9 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                         quarterTurns: 3,
                         child: Text(
                           '$shortSubj DATA',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          textScaler: TextScaler.noScaling,
                           style: TextStyle(
                             fontSize: 9.5,
                             fontWeight: FontWeight.w800,

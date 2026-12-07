@@ -306,12 +306,24 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
         if (ctl.active) {
           WidgetsBinding.instance.addPostFrameCallback((_) => _refreshHole());
         }
-        return Stack(
-          children: [
-            widget.child,
-            if (ctl.welcomeVisible && !ctl.active) _buildWelcomePrompt(context, ctl),
-            if (ctl.active) _buildActiveTour(context, ctl),
-          ],
+        final interceptBack = ctl.active || ctl.welcomeVisible;
+        return PopScope(
+          canPop: !interceptBack,
+          onPopInvokedWithResult: (didPop, _) {
+            if (didPop) return;
+            if (ctl.active) {
+              ctl.stop(completed: false);
+            } else if (ctl.welcomeVisible) {
+              ctl.dismissWelcome();
+            }
+          },
+          child: Stack(
+            children: [
+              widget.child,
+              if (ctl.welcomeVisible && !ctl.active) _buildWelcomePrompt(context, ctl),
+              if (ctl.active) _buildActiveTour(context, ctl),
+            ],
+          ),
         );
       },
     );

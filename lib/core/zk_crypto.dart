@@ -224,6 +224,7 @@ class ZkVaultSession {
     final wrappedRk = await ZkCrypto.aeadEncrypt(rec.recKek, vmk, 'pp-vmk-rk-v1|$uname', keyEpoch: 1);
 
     final res = asMap(await api.post('/api/auth/zk/setup', {
+      'current_password': currentPassword,
       'kdf_salt_b64': base64Encode(salt),
       'kdf_params': ZkCrypto.defaultKdfParams,
       'recovery_pub_b64': base64Encode(rec.edPubBytes),
@@ -246,7 +247,10 @@ class ZkVaultSession {
   }) async {
     final uname = username.trim().toLowerCase();
     final res = asMap(await api.get('/api/auth/zk/status'));
-    if (!asBool(res['enrolled'])) return false;
+    if (!asBool(res['enrolled'])) {
+      lock();
+      return false;
+    }
     final v = asMap(res['vault']);
     final salt = base64Decode(asStr(v['kdf_salt_b64']));
     final kekPw = await ZkCrypto.derivePasswordKek(password, salt, asMap(v['kdf_params']));
@@ -254,6 +258,37 @@ class ZkVaultSession {
     _keyEpoch = asInt(v['key_epoch'], 1);
     _username = uname;
     return true;
+  }
+
+  /// Re-wraps the enrolled Vault Master Key under [newPassword] for `POST /api/auth/password`.
+  Future<Map<String, dynamic>?> preparePasswordRewrap({
+    required Api api,
+    required String username,
+    required String currentPassword,
+    required String newPassword,
+  }) async {
+    final uname = username.trim().toLowerCase();
+    final res = asMap(await api.get('/api/auth/zk/status'));
+    if (!asBool(res['enrolled'])) return null;
+    final v = asMap(res['vault']);
+    var vmk = (_vmk != null && _username == uname) ? _vmk : null;
+    if (vmk == null) {
+      final salt = base64Decode(asStr(v['kdf_salt_b64']));
+      final curKek = await ZkCrypto.derivePasswordKek(currentPassword, salt, asMap(v['kdf_params']));
+      vmk = await ZkCrypto.aeadDecrypt(curKek, asMap(v['wrapped_vmk_pw']), 'pp-vmk-pw-v1|$uname');
+    }
+    final newSalt = ZkCrypto.randomBytes(16);
+    final newKek = await ZkCrypto.derivePasswordKek(newPassword, newSalt, ZkCrypto.defaultKdfParams);
+    final epoch = asInt(v['key_epoch'], 1);
+    final newWrappedPw = await ZkCrypto.aeadEncrypt(newKek, vmk, 'pp-vmk-pw-v1|$uname', keyEpoch: epoch);
+    _vmk = vmk;
+    _keyEpoch = epoch;
+    _username = uname;
+    return {
+      'kdf_salt_b64': base64Encode(newSalt),
+      'kdf_params': ZkCrypto.defaultKdfParams,
+      'wrapped_vmk_pw': newWrappedPw,
+    };
   }
 
   /// Zero-PII, cryptographically verified self-service password reset using the 256-bit Recovery Kit.

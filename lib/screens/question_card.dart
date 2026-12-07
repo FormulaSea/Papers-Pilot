@@ -66,6 +66,7 @@ class _QuestionCardState extends State<QuestionCard> {
 
   InkDoc? _sp;
   final InkTools _spTools = InkTools()..tool = InkTool.pen;
+  final InkTools _readOnlyTools = InkTools()..tool = InkTool.read;
   Timer? _spTimer;
   bool _spSaving = false;
   bool _spSaveQueued = false;
@@ -206,6 +207,7 @@ class _QuestionCardState extends State<QuestionCard> {
     _sp?.dispose();
     _spTools.removeListener(_onToolsChanged);
     _spTools.dispose();
+    _readOnlyTools.dispose();
     super.dispose();
   }
 
@@ -508,6 +510,7 @@ class _QuestionCardState extends State<QuestionCard> {
     final stableK = q.stableKey;
     final appRef = s;
     var hadConflict = false;
+    Map<String, dynamic>? pendingConflictBody;
     try {
       final r = asMap(await appRef.api.put('/api/bank/question/$qId/scratchpad', body));
       final serverUpd = asStr(r['updated_at'], doc.baseUpdatedAt);
@@ -547,7 +550,7 @@ class _QuestionCardState extends State<QuestionCard> {
         }
       } else if (e.status == 409 && e.body != null && asBool(e.body!['conflict'])) {
         hadConflict = true;
-        await _handleConflict(e.body!);
+        pendingConflictBody = e.body!;
       } else if (e.offline) {
         await appRef.queueOfflineWrite(
           method: 'PUT',
@@ -561,6 +564,12 @@ class _QuestionCardState extends State<QuestionCard> {
       }
     } finally {
       _spSaving = false;
+    }
+    if (pendingConflictBody != null) {
+      // Run conflict modal AFTER releasing `_spSaving` so choosing "Keep my device version"
+      // or "Merge both" can immediately execute `_saveSp(forceOverwrite: true)` without deadlocking!
+      await _handleConflict(pendingConflictBody);
+      return;
     }
     if (!hadConflict && _spSaveQueued && doc.dirty) {
       _spSaveQueued = false;
@@ -860,7 +869,7 @@ class _QuestionCardState extends State<QuestionCard> {
           borderRadius: BorderRadius.circular(18),
           child: InkLayer(
             doc: _sp!,
-            tools: drawOnQuestion ? _spTools : (InkTools()..tool = InkTool.read),
+            tools: drawOnQuestion ? _spTools : _readOnlyTools,
             surface: 'q',
             nightInvert: c.dark && !hasOnlyImages,
             textScaleBase: 760,

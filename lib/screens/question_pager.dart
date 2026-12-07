@@ -94,8 +94,11 @@ class QuestionPagerState extends State<QuestionPager> {
       'target_sec': _timerMode == 2 ? _budgetSec : 0,
       'question_count': attempted.length,
       'correct_count': correct,
+      'partial_count': partial,
+      'wrong_count': wrong,
       'marks_earned': marksEarn,
       'marks_possible': marksPoss,
+      'total_marks': marksPoss,
       'started_at': _startedAt.toUtc().toIso8601String(),
     };
     try {

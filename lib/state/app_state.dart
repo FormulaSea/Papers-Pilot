@@ -100,10 +100,17 @@ class AppState extends ChangeNotifier {
     };
     api.onUnauthorized = () {
       if (auth == AuthStatus.signedIn) {
+        OfflineVaultSync.instance.cancel();
+        ZkVaultSession.instance.lock();
         auth = AuthStatus.signedOut;
         user = null;
         store.setUserScope(null);
+        packItems.clear();
+        lastNote = {};
+        localPdfs = const [];
+        outboxCount = 0;
         unawaited(api.clearSession());
+        unawaited(NotificationService.instance.cancelAll());
         notifyListeners();
       }
     };
@@ -301,15 +308,34 @@ class AppState extends ChangeNotifier {
         unawaited(drainOutbox());
         if (packItems.isEmpty) unawaited(_pullServerPackDraft());
       } else {
+        OfflineVaultSync.instance.cancel();
+        ZkVaultSession.instance.lock();
         auth = AuthStatus.signedOut;
         user = null;
         store.setUserScope(null);
+        packItems.clear();
+        lastNote = {};
+        localPdfs = const [];
+        outboxCount = 0;
         _cacheUser(null);
+        unawaited(NotificationService.instance.cancelAll());
       }
     } on ApiException catch (e) {
-      // Offline but we have a session: let the student study cached data.
-      auth = e.offline ? AuthStatus.signedIn : AuthStatus.signedOut;
-      if (e.offline) sync = SyncState.offline;
+      // Only sign out on genuine 401 unauthorized; keep signed-in cached state on offline or transient 5xx/429 server hiccups!
+      if (e.status == 401) {
+        OfflineVaultSync.instance.cancel();
+        ZkVaultSession.instance.lock();
+        auth = AuthStatus.signedOut;
+        user = null;
+        store.setUserScope(null);
+        packItems.clear();
+        lastNote = {};
+        localPdfs = const [];
+        outboxCount = 0;
+      } else {
+        auth = AuthStatus.signedIn;
+        if (e.offline || e.status >= 500 || e.status == 429) sync = SyncState.offline;
+      }
     }
     notifyListeners();
   }
@@ -336,15 +362,33 @@ class AppState extends ChangeNotifier {
       return;
     }
     // Cross-user privacy guard: if a different account signs in (e.g. after a 401 session expiry),
-    // wipe the previous user's local downloads & caches before attaching the new scope.
-    final prevCachedRaw = (_prefs ?? await SharedPreferences.getInstance()).getString(_kCachedUser);
+    // cancel any in-flight sync, lock ZK vault, and wipe the previous user's local downloads & prefs.
+    final p = _prefs ?? await SharedPreferences.getInstance();
+    final prevCachedRaw = p.getString(_kCachedUser);
+    var switchedAccount = false;
     if (prevCachedRaw != null && prevCachedRaw.isNotEmpty) {
       try {
         final prevU = User.fromJson(jsonDecode(prevCachedRaw));
         if (prevU.id != 0 && prevU.id != nextUser.id) {
-          await store.purgeAllUserData();
+          switchedAccount = true;
         }
       } catch (_) {}
+    }
+    if (switchedAccount) {
+      OfflineVaultSync.instance.cancel();
+      ZkVaultSession.instance.lock();
+      await store.purgeAllUserData();
+      await NotificationService.instance.cancelAll();
+      await p.remove('pp_pack_items');
+      await p.remove('pp_last_note');
+      await p.remove('pp_dismissed_ann');
+      packItems.clear();
+      lastNote = {};
+      localPdfs = const [];
+      outboxCount = 0;
+    } else {
+      // Always lock any prior RAM VMK before unlocking under the signing-in user
+      ZkVaultSession.instance.lock();
     }
     user = nextUser;
     store.setUserScope(user!.id);
@@ -355,6 +399,7 @@ class AppState extends ChangeNotifier {
     maintenance = '';
     unawaited(refreshLocalPdfs());
     unawaited(_refreshOutboxCount());
+    unawaited(drainOutbox());
     unawaited(OfflineVaultSync.instance.refreshStats());
     unawaited(NotificationService.instance.checkCloudCoachNudges(api));
     final pw = '${body['password'] ?? ''}';
@@ -371,6 +416,7 @@ class AppState extends ChangeNotifier {
 
   /// Strict cross-user privacy wipe on logout (matching PaperPilot web).
   Future<void> signOut() async {
+    OfflineVaultSync.instance.cancel();
     try {
       await api.post('/api/auth/logout');
     } catch (_) {}
@@ -475,7 +521,8 @@ class AppState extends ChangeNotifier {
 
   /// Drains queued offline mutations in FIFO order when connectivity is back.
   Future<int> drainOutbox() async {
-    if (_drainingOutbox || auth != AuthStatus.signedIn) return 0;
+    final startUid = user?.id;
+    if (_drainingOutbox || auth != AuthStatus.signedIn || startUid == null || startUid <= 0) return 0;
     final entries = await store.readOutbox();
     if (entries.isEmpty) {
       if (outboxCount != 0) {
@@ -488,19 +535,31 @@ class AppState extends ChangeNotifier {
     var synced = 0;
     final completedIds = <String>{};
     var hitOffline = false;
+    var authAborted = false;
     try {
       for (final e in entries) {
-        if (hitOffline) break;
+        if (hitOffline || authAborted) break;
+        if (auth != AuthStatus.signedIn || user?.id != startUid) {
+          authAborted = true;
+          break;
+        }
         try {
           await api.request(e.method, e.path, body: e.body);
           completedIds.add(e.id);
           synced++;
         } on ApiException catch (err) {
-          if (err.offline || err.status == 408 || err.status == 429 || err.status >= 500) {
+          if (err.status == 401) {
+            authAborted = true;
+            break;
+          } else if (err.offline || err.status == 408 || err.status == 429 || err.status >= 500) {
             hitOffline = true;
           } else if (err.status == 409 && e.method.toUpperCase() == 'PUT' && e.body is Map) {
             // Non-destructive auto-merge for concurrent offline canvas/scratchpad edits instead of silently dropping!
             try {
+              if (auth != AuthStatus.signedIn || user?.id != startUid) {
+                authAborted = true;
+                break;
+              }
               final mergedBody = Map<String, dynamic>.from(e.body as Map)
                 ..['force_resolution'] = 'merge'
                 ..['client_id'] = InkDoc.clientId;
@@ -508,7 +567,9 @@ class AppState extends ChangeNotifier {
               completedIds.add(e.id);
               synced++;
             } on ApiException catch (mergeErr) {
-              if (mergeErr.offline || mergeErr.status == 408 || mergeErr.status == 429 || mergeErr.status >= 500) {
+              if (mergeErr.status == 401) {
+                authAborted = true;
+              } else if (mergeErr.offline || mergeErr.status == 408 || mergeErr.status == 429 || mergeErr.status >= 500) {
                 hitOffline = true;
               } else if (mergeErr.status == 400 || mergeErr.status == 404 || mergeErr.status == 413 || mergeErr.status == 422) {
                 completedIds.add(e.id);
@@ -520,21 +581,23 @@ class AppState extends ChangeNotifier {
             // Permanent validation/not-found errors -> drop so queue doesn't wedge forever.
             completedIds.add(e.id);
           } else {
-            // Transient/unknown errors (401/403/etc.): keep safely in outbox for retry.
+            // Transient/unknown errors (403/etc.): keep safely in outbox for retry.
             hitOffline = true;
           }
         } catch (_) {
           hitOffline = true;
         }
       }
-      final remainingCount = await store.reconcileOutboxAfterDrain(completedIds);
-      outboxCount = remainingCount;
-      if (remainingCount == 0 && sync != SyncState.synced) {
-        sync = SyncState.synced;
-      } else if (hitOffline) {
-        sync = SyncState.offline;
+      if (!authAborted && auth == AuthStatus.signedIn && user?.id == startUid) {
+        final remainingCount = await store.reconcileOutboxAfterDrain(completedIds);
+        outboxCount = remainingCount;
+        if (remainingCount == 0 && sync != SyncState.synced) {
+          sync = SyncState.synced;
+        } else if (hitOffline) {
+          sync = SyncState.offline;
+        }
+        notifyListeners();
       }
-      notifyListeners();
     } finally {
       _drainingOutbox = false;
     }

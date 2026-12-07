@@ -242,13 +242,18 @@ class _NoteReaderState extends State<NoteReader> {
     final pendingFlushes = <int, Map<String, dynamic>>{};
     for (final e in _saveTimers.entries) {
       e.value.cancel();
-      final d = _docs[e.key];
-      if (d != null && d.dirty) {
-        d.dirty = false;
-        pendingFlushes[e.key] = d.payload();
-      }
     }
     _saveTimers.clear();
+    // Flush ALL dirty pages (including queued pages whose timer already fired) so Back never drops offline ink!
+    for (final e in _docs.entries) {
+      final page = e.key;
+      final d = e.value;
+      if (d.dirty && (!_savingPages.contains(page) || _queuedSavePages.contains(page))) {
+        d.dirty = false;
+        pendingFlushes[page] = d.payload();
+      }
+    }
+    _queuedSavePages.clear();
     for (final e in pendingFlushes.entries) {
       final page = e.key;
       final payload = e.value;
@@ -466,7 +471,6 @@ class _NoteReaderState extends State<NoteReader> {
         _queuedSavePages.add(page);
       }
     } on ApiException catch (e) {
-      if (_disposed) return;
       if (e.offline) {
         await _app.queueOfflineWrite(
           method: 'PUT',
@@ -474,7 +478,9 @@ class _NoteReaderState extends State<NoteReader> {
           body: payload,
           dedupeKey: 'note_canvas:${note.id}:$page',
         );
-        if (mounted) setState(() => _saveLabel = 'Saved offline');
+        if (!_disposed && mounted) setState(() => _saveLabel = 'Saved offline');
+      } else if (_disposed) {
+        return;
       } else if (e.status == 409) {
         // Multi-device conflict: read nested body['cloud']['objects'] (plus legacy fallback) and union-merge.
         final body = e.body ?? const <String, dynamic>{};
@@ -912,7 +918,7 @@ class _NoteReaderState extends State<NoteReader> {
                     : null,
                 onDelete: () async {
                   await _deleteMarginNote(a);
-                  setSt(() {});
+                  if (ctx.mounted) setSt(() {});
                 },
               ),
           ]);

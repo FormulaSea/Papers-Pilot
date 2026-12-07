@@ -136,6 +136,23 @@ class _NotesScreenState extends State<NotesScreen> {
         final r = asMap(await s.api.get('/api/notes/match-topic', query: q));
         if (r['note'] != null && asBool(r['matched'] ?? true)) note = Note(asMap(r['note']));
       } catch (_) {}
+      // Offline / fallback: match against locally loaded/cached revision notes so "Revise" works offline!
+      if (note == null && notes.isNotEmpty) {
+        final tLow = topic.trim().toLowerCase();
+        final sLow = (subj ?? '').trim().toLowerCase();
+        final pool = sLow.isNotEmpty
+            ? notes.where((n) => n.subject.trim().toLowerCase() == sLow).toList()
+            : notes;
+        final searchList = pool.isNotEmpty ? pool : notes;
+        for (final n in searchList) {
+          final nt = n.topic.trim().toLowerCase();
+          final title = n.title.trim().toLowerCase();
+          if (nt == tLow || title == tLow || nt.contains(tLow) || tLow.contains(nt) && nt.isNotEmpty || title.contains(tLow)) {
+            note = n;
+            break;
+          }
+        }
+      }
     }
     if (!mounted) return;
     if (note == null) {

@@ -83,10 +83,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 if (r['user'] != null) s.setUser(User.fromJson(r['user']));
                 if (ctx.mounted) Navigator.pop(ctx);
               } on ApiException catch (e) {
-                setSt(() {
-                  err = e.message;
-                  busy = false;
-                });
+                if (ctx.mounted) {
+                  setSt(() {
+                    err = e.message;
+                    busy = false;
+                  });
+                }
               }
             }),
           ],
@@ -134,14 +136,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 err = null;
               });
               try {
-                await s.api.post('/api/auth/password', {'current_password': cur.text, 'new_password': nw.text});
+                Map<String, dynamic>? zkRewrap;
+                final uname = s.user?.username ?? '';
+                if (uname.isNotEmpty) {
+                  try {
+                    zkRewrap = await ZkVaultSession.instance.preparePasswordRewrap(
+                      api: s.api,
+                      username: uname,
+                      currentPassword: cur.text,
+                      newPassword: nw.text,
+                    );
+                  } catch (_) {}
+                }
+                final body = <String, dynamic>{
+                  'current_password': cur.text,
+                  'new_password': nw.text,
+                  if (zkRewrap != null) 'zk_rewrap': zkRewrap,
+                };
+                await s.api.post('/api/auth/password', body);
                 if (ctx.mounted) Navigator.pop(ctx);
                 if (mounted) toast(context, 'Password changed');
               } on ApiException catch (e) {
-                setSt(() {
-                  err = e.message;
-                  busy = false;
-                });
+                if (ctx.mounted) {
+                  setSt(() {
+                    err = e.message;
+                    busy = false;
+                  });
+                }
               }
             }),
           ],

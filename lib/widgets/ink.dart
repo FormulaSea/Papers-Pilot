@@ -520,9 +520,11 @@ Rect _objectBounds(Map<String, dynamic> o, double w, double h, double textScaleB
   if (t == 'text') {
     final fs = _numD(o['fontSize'], 16) * (w / textScaleBase);
     final x = _numD(o['x']) * w;
-    final y = _numD(o['y']) * h - fs;
+    final y = _numD(o['y']) * h;
     final txt = '${o['text'] ?? ''}';
-    final estW = math.max(44.0, math.min(w - x, txt.length * fs * 0.60 + 20));
+    final boxW = _numD(o['boxWidth'], 0);
+    final maxW = boxW > 0.05 ? math.min(w - x - 4, boxW * w) : (w - x - 4);
+    final estW = boxW > 0.05 ? math.max(44.0, maxW) : math.max(44.0, math.min(math.max(44.0, maxW), txt.length * fs * 0.60 + 20));
     final lines = '\n'.allMatches(txt).length + 1;
     final estH = math.max(fs * 1.4, lines * fs * 1.35);
     return Rect.fromLTWH(x - 4, y - 4, estW + 8, estH + 8);
@@ -936,7 +938,13 @@ class _InkLayerState extends State<InkLayer> {
     final started = _strokeStartedAt;
     final hadDrag = _dragMode != null && _dragTarget != null;
     if (_dragTarget != null) {
-      _dragTarget!.remove('_baseFs');
+      _dragTarget!
+        ..remove('_baseFs')
+        ..remove('_basePts')
+        ..remove('_bx1')
+        ..remove('_by1')
+        ..remove('_bx2')
+        ..remove('_by2');
     }
     _pointer = null;
     _active = null;
@@ -1028,8 +1036,10 @@ class _InkLayerState extends State<InkLayer> {
                       if (sel['type'] == 'text') {
                         sel['_baseFs'] = _numD(sel['fontSize'], 16);
                       } else if (sel['type'] == 'pen' || sel['type'] == 'highlighter') {
-                        sel['_basePts'] =
-                            ((sel['points'] as List?) ?? const []).map((pt) => List.from(pt as List)).toList();
+                        sel['_basePts'] = ((sel['points'] as List?) ?? const [])
+                            .where((pt) => pt is List && pt.length >= 2)
+                            .map((pt) => List.from(pt as List))
+                            .toList();
                       } else {
                         sel['_bx1'] = _numD(sel['x1']);
                         sel['_by1'] = _numD(sel['y1']);
@@ -1094,10 +1104,11 @@ class _InkLayerState extends State<InkLayer> {
               final baseW = widget.tools.penWidth / 1000.0;
               if (tool == InkTool.pen || tool == InkTool.highlighter) {
                 final hl = tool == InkTool.highlighter;
-                final pFactor = (e.kind == PointerDeviceKind.stylus && e.pressure > 0)
-                    ? (0.42 + e.pressure.clamp(0.0, 1.0) * 0.78)
-                    : 0.85;
-                _lastWidthFactor = pFactor;
+                // Store normalized pressure in [0.05, 1.0] matching Web (`studio.js`) and backend clamp (`web_app.py`)
+                final normP = (e.kind == PointerDeviceKind.stylus && e.pressure > 0)
+                    ? e.pressure.clamp(0.05, 1.0)
+                    : 0.55;
+                _lastWidthFactor = 0.42 + normP * 0.78;
                 final strokeW = hl ? math.max(0.016, baseW * 3.8) : baseW;
                 _active = {
                   'id': _newId(),
@@ -1106,8 +1117,8 @@ class _InkLayerState extends State<InkLayer> {
                   'width': double.parse(strokeW.toStringAsFixed(4)),
                   'opacity': hl ? 0.34 : 1.0,
                   'points': [
-                    if (hl) [n.dx, n.dy] else [n.dx, n.dy, double.parse(pFactor.toStringAsFixed(2))],
-                    if (hl) [n.dx, n.dy] else [n.dx, n.dy, double.parse(pFactor.toStringAsFixed(2))],
+                    if (hl) [n.dx, n.dy] else [n.dx, n.dy, double.parse(normP.toStringAsFixed(3))],
+                    if (hl) [n.dx, n.dy] else [n.dx, n.dy, double.parse(normP.toStringAsFixed(3))],
                   ],
                   if (widget.surface != null) 'surface': widget.surface,
                 };
@@ -1191,20 +1202,22 @@ class _InkLayerState extends State<InkLayer> {
                   final nowMs = DateTime.now().millisecondsSinceEpoch;
                   final dt = math.max(4, nowMs - _lastMoveMs);
                   _lastMoveMs = nowMs;
-                  double factor;
+                  double normP;
                   if (e.kind == PointerDeviceKind.stylus && e.pressure > 0) {
-                    factor = 0.42 + e.pressure.clamp(0.0, 1.0) * 0.78;
+                    normP = e.pressure.clamp(0.05, 1.0);
+                    _lastWidthFactor = 0.42 + normP * 0.78;
                   } else {
-                    // Velocity-based calligraphic thinning on finger/mouse (matching web 0.48..1.05)
+                    // Velocity-based calligraphic thinning on finger/mouse, encoded as Web-compatible pressure [0.05..1.0]
                     final speed = math.sqrt(distSq) / dt * 1000.0;
                     final targetF = (1.05 - speed * 0.42).clamp(0.48, 1.05);
-                    factor = _lastWidthFactor * 0.65 + targetF * 0.35;
+                    final factor = _lastWidthFactor * 0.65 + targetF * 0.35;
+                    _lastWidthFactor = factor;
+                    normP = ((factor - 0.42) / 0.78).clamp(0.05, 1.0);
                   }
-                  _lastWidthFactor = factor;
                   pts.add([
                     double.parse(smooth.dx.toStringAsFixed(4)),
                     double.parse(smooth.dy.toStringAsFixed(4)),
-                    double.parse(factor.toStringAsFixed(2)),
+                    double.parse(normP.toStringAsFixed(3)),
                   ]);
                   widget.doc.liveTick();
                 }
@@ -1308,8 +1321,10 @@ class _InkPainter extends CustomPainter {
   });
 
   /// Draws a calligraphic tapered variable-width ribbon outline for pen strokes (matching web `_ppInkOutlinePath`).
-  void _drawCalligraphicPen(Canvas canvas, List<dynamic> pts, double w, double h, double baseSw, Color color, double opacity) {
+  void _drawCalligraphicPen(Canvas canvas, List<dynamic> rawPts, double w, double h, double baseSw, Color color, double opacity) {
+    final pts = rawPts.where((p) => p is List && p.length >= 2).cast<List>().toList();
     final n = pts.length;
+    if (n < 2) return;
     if (n < 3) {
       final p = Paint()
         ..color = color.withValues(alpha: opacity)
@@ -1317,8 +1332,8 @@ class _InkPainter extends CustomPainter {
         ..strokeWidth = baseSw
         ..strokeCap = StrokeCap.round
         ..strokeJoin = StrokeJoin.round;
-      final p0 = pts.first as List;
-      final p1 = pts.last as List;
+      final p0 = pts.first;
+      final p1 = pts.last;
       canvas.drawLine(Offset(_numD(p0[0]) * w, _numD(p0[1]) * h), Offset(_numD(p1[0]) * w, _numD(p1[1]) * h), p);
       return;
     }
@@ -1326,10 +1341,12 @@ class _InkPainter extends CustomPainter {
     final left = <Offset>[];
     final right = <Offset>[];
     for (var i = 0; i < n; i++) {
-      final cur = pts[i] as List;
+      final cur = pts[i];
       final cx = _numD(cur[0]) * w;
       final cy = _numD(cur[1]) * h;
-      final pFactor = cur.length >= 3 ? _numD(cur[2], 0.88).clamp(0.4, 1.3) : 0.90;
+      // Match Web `_ppInkOutlinePath`: raw pressure p in (0..1] maps to `0.42 + p * 0.78`
+      final rawP = cur.length >= 3 ? _numD(cur[2], 0.0) : 0.0;
+      final pFactor = rawP > 0 ? (0.42 + rawP.clamp(0.05, 1.0) * 0.78) : 0.90;
 
       // Subtle start/end taper so strokes look like real fountain/GoodNotes ink.
       var taper = 1.0;
@@ -1337,8 +1354,8 @@ class _InkPainter extends CustomPainter {
       if (i >= n - 2) taper = math.min(taper, 0.55 + 0.22 * (n - 1 - i));
       final r = math.max(0.55, baseSw * 0.5 * pFactor * taper);
 
-      final prev = pts[i > 0 ? i - 1 : i] as List;
-      final next = pts[i < n - 1 ? i + 1 : i] as List;
+      final prev = pts[i > 0 ? i - 1 : i];
+      final next = pts[i < n - 1 ? i + 1 : i];
       final tx = (_numD(next[0]) - _numD(prev[0])) * w;
       final ty = (_numD(next[1]) - _numD(prev[1])) * h;
       final len = math.sqrt(tx * tx + ty * ty);
@@ -1371,8 +1388,8 @@ class _InkPainter extends CustomPainter {
     canvas.drawPath(path, fillPaint);
 
     // Smooth circular start & end caps
-    final first = pts.first as List;
-    final last = pts.last as List;
+    final first = pts.first;
+    final last = pts.last;
     canvas.drawCircle(Offset(_numD(first[0]) * w, _numD(first[1]) * h), math.max(0.55, baseSw * 0.28), fillPaint);
     canvas.drawCircle(Offset(_numD(last[0]) * w, _numD(last[1]) * h), math.max(0.55, baseSw * 0.28), fillPaint);
   }
@@ -1388,7 +1405,7 @@ class _InkPainter extends CustomPainter {
     for (final o in objects) {
       final type = o['type'];
       if (type == null) continue;
-      var color = hexToColor(o['color'] as String?);
+      var color = hexToColor(o['color']?.toString());
       if (nightInvert && _isVeryDarkInk(color) && type != 'highlighter') {
         color = const Color(0xFFF1EEE8);
       }
@@ -1408,16 +1425,16 @@ class _InkPainter extends CustomPainter {
         if (pts.length < 2) continue;
         _drawCalligraphicPen(canvas, pts, w, h, sw, color, opacity);
       } else if (type == 'highlighter') {
-        final pts = (o['points'] as List?) ?? const [];
+        final rawPts = (o['points'] as List?) ?? const [];
+        final pts = rawPts.where((p) => p is List && p.length >= 2).cast<List>().toList();
         if (pts.length < 2) continue;
         final path = Path();
-        final p0 = pts[0] as List;
+        final p0 = pts[0];
         var prevX = _numD(p0[0]) * w;
         var prevY = _numD(p0[1]) * h;
         path.moveTo(prevX, prevY);
         for (var i = 1; i < pts.length; i++) {
           final p = pts[i];
-          if (p is! List || p.length < 2) continue;
           final x = _numD(p[0]) * w, y = _numD(p[1]) * h;
           if (i == pts.length - 1) {
             path.lineTo(x, y);
@@ -1461,14 +1478,19 @@ class _InkPainter extends CustomPainter {
         }
       } else if (type == 'text') {
         final fs = _numD(o['fontSize'], 16) * (w / textScaleBase);
+        final ox = _numD(o['x']) * w;
+        final oy = _numD(o['y']) * h;
+        final boxW = _numD(o['boxWidth'], 0);
+        final maxW = boxW > 0.05 ? math.max(40.0, math.min(w - ox - 4, boxW * w)) : math.max(40.0, w - ox - 4);
         final tp = TextPainter(
           text: TextSpan(
             text: '${o['text'] ?? ''}',
             style: _inkTextStyle(o, color, opacity, fs),
           ),
           textDirection: TextDirection.ltr,
-        )..layout(maxWidth: math.max(40, w - _numD(o['x']) * w - 4));
-        tp.paint(canvas, Offset(_numD(o['x']) * w, _numD(o['y']) * h - fs));
+        )..layout(maxWidth: maxW);
+        // Align top edge `y * h` identically to Web CSS `top: (oy * 100)%`
+        tp.paint(canvas, Offset(ox, oy));
       }
 
       if (selectedId != null && '${o['id']}' == selectedId) {

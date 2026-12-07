@@ -158,6 +158,13 @@ class _PacksScreenState extends State<PacksScreen> {
       final tc = <String, int>{};
       final rawTc = asMap(r['topic_counts']);
       rawTc.forEach((k, v) => tc[k] = asInt(v));
+      if (tc.isEmpty) {
+        for (final item in asList(r['topics'])) {
+          final m = asMap(item);
+          final name = asStr(m['name']);
+          if (name.isNotEmpty) tc[name] = asInt(m['count']);
+        }
+      }
       setState(() {
         previewTotal = asInt(r['matched_count'], asInt(r['total_matching']));
         previewTopicCounts = tc;

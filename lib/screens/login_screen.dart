@@ -60,9 +60,9 @@ class _LoginScreenState extends State<LoginScreen> {
         await s.signIn('login', {'username': username, 'password': password});
       }
     } on ApiException catch (e) {
-      setState(() => error = e.message);
+      if (mounted) setState(() => error = e.message);
     } catch (e) {
-      setState(() => error = '$e');
+      if (mounted) setState(() => error = '$e');
     } finally {
       if (mounted) setState(() => busy = false);
     }

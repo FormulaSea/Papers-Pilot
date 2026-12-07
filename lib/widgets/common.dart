@@ -93,8 +93,8 @@ class PPButton extends StatelessWidget {
           borderRadius: BorderRadius.circular(radius),
           onTap: disabled ? null : onPressed,
           child: Container(
-            height: height,
-            padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 13),
+            constraints: BoxConstraints(minHeight: height),
+            padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 13, vertical: 4),
             alignment: Alignment.center,
             child: child,
           ),

@@ -78,7 +78,10 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     return (subject.isNotEmpty ? 1 : 0) + (level.isNotEmpty ? 1 : 0) + (noteKey.isNotEmpty ? 1 : 0) + (dueOnly ? 1 : 0);
   }
 
+  int _loadSeq = 0;
+
   Future<void> _loadMcq({int? toBatch, int startIdx = 0, bool resetSubjectFallback = false}) async {
+    final mySeq = ++_loadSeq;
     final s = context.read<AppState>();
     if (toBatch != null) batchPage = toBatch;
     if (resetSubjectFallback) _mcqFallbackAllSubjects = false;
@@ -116,8 +119,10 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         }
       }
       unawaited(s.store.writeJson(cacheKey, r));
+      if (!mounted || mySeq != _loadSeq || deck != 'mcq') return;
       _applyMcqResponse(r, startIdx: startIdx);
     } on ApiException catch (e) {
+      if (!mounted || mySeq != _loadSeq || deck != 'mcq') return;
       if (e.offline) {
         final localCards = await s.store.queryOfflinePaper1(
           subject: subject,
@@ -125,7 +130,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           bookmarked: bookmarkedOnly,
           limit: 500,
         );
-        if (localCards.isNotEmpty && mounted) {
+        if (!mounted || mySeq != _loadSeq || deck != 'mcq') return;
+        if (localCards.isNotEmpty) {
           final subjSet = localCards
               .map((m) => '${m['subject_name'] ?? ''}'.trim())
               .where((x) => x.isNotEmpty)
@@ -149,16 +155,15 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         }
       }
       final cached = await s.store.readJson(cacheKey);
-      if (cached is Map && mounted) {
+      if (!mounted || mySeq != _loadSeq || deck != 'mcq') return;
+      if (cached is Map) {
         _applyMcqResponse(asMap(cached), startIdx: startIdx);
         return;
       }
-      if (mounted) {
-        setState(() {
-          error = e.message;
-          loading = false;
-        });
-      }
+      setState(() {
+        error = e.message;
+        loading = false;
+      });
     }
   }
 
@@ -265,6 +270,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   }
 
   Future<void> _loadConcepts() async {
+    final mySeq = ++_loadSeq;
     final s = context.read<AppState>();
     final q = <String, String>{};
     if (dueOnly) q['due_only'] = 'true';
@@ -282,7 +288,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     try {
       final r = asMap(await s.api.get('/api/concept-cards', query: q));
       unawaited(s.store.writeJson(cacheKey, r));
-      if (!mounted) return;
+      if (!mounted || mySeq != _loadSeq || deck != 'concepts') return;
       setState(() {
         concepts = asList(r['cards']).map(asMap).toList();
         if (r['deck_sources'] != null) deckSources = asList(r['deck_sources']).map(asMap).toList();
@@ -292,6 +298,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         loading = false;
       });
     } on ApiException catch (e) {
+      if (!mounted || mySeq != _loadSeq || deck != 'concepts') return;
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final localCards = await s.store.queryOfflineConcepts(
           subject: subject,
@@ -300,7 +307,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           dueOnly: dueOnly,
         );
         final hasVault = (await s.store.readVaultMeta()).hasData;
-        if ((localCards.isNotEmpty || hasVault) && mounted) {
+        if (!mounted || mySeq != _loadSeq || deck != 'concepts') return;
+        if (localCards.isNotEmpty || hasVault) {
           setState(() {
             concepts = localCards;
             cIndex = 0;
@@ -312,7 +320,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         }
       }
       final cached = await s.store.readJson(cacheKey);
-      if (cached is Map && mounted) {
+      if (!mounted || mySeq != _loadSeq || deck != 'concepts') return;
+      if (cached is Map) {
         setState(() {
           concepts = asList(asMap(cached)['cards']).map(asMap).toList();
           cIndex = 0;
@@ -322,12 +331,10 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         });
         return;
       }
-      if (mounted) {
-        setState(() {
-          error = e.message;
-          loading = false;
-        });
-      }
+      setState(() {
+        error = e.message;
+        loading = false;
+      });
     }
   }
 
@@ -373,6 +380,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
 
   Future<void> _rate(String rating) async {
     if (_ratingBusy || cIndex >= concepts.length) return;
+    final startSeq = _loadSeq;
+    final startIdx = cIndex;
     _ratingBusy = true;
     final s = context.read<AppState>();
     final c = concepts[cIndex];
@@ -396,7 +405,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       }
     }
     _ratingBusy = false;
-    if (!mounted) return;
+    if (!mounted || _loadSeq != startSeq || deck != 'concepts' || cIndex != startIdx) return;
     setState(() {
       _slideDir = 1;
       flipped = false;
@@ -675,7 +684,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     );
 
     Widget body;
-    if (loading && card == null && concepts.isEmpty) {
+    final activeDeckEmpty = deck == 'mcq' ? card == null : concepts.isEmpty;
+    if (loading && activeDeckEmpty) {
       body = const LoadingView();
     } else if (error != null) {
       body = MessageView(title: 'Couldn\'t load cards', body: error, actionLabel: 'Try again', onAction: _reload);
@@ -763,8 +773,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                         direction: _slideDir,
                         stackDepth: concepts.length > 2 ? 2 : (concepts.length > 1 ? 1 : 0),
                         radius: isPhone ? 16.0 : 20.0,
-                        canSwipeNext: cIndex < concepts.length - 1,
-                        canSwipePrev: cIndex > 0,
+                        canSwipeNext: !_ratingBusy && cIndex < concepts.length - 1,
+                        canSwipePrev: !_ratingBusy && cIndex > 0,
                         onSwipeNext: () => setState(() {
                           _slideDir = 1;
                           flipped = false;
@@ -1152,23 +1162,26 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       child: InkWell(
         borderRadius: BorderRadius.circular(isPhone ? 10 : 12),
         onTap: () => _rate(rating),
-        child: SizedBox(
-          height: isPhone ? 38 : 44,
-          child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-            Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: PPType.body(context, size: isPhone ? 12.5 : 13.5, weight: FontWeight.w600, color: col, height: 1.05),
-            ),
-            if (sub.isNotEmpty)
+        child: ConstrainedBox(
+          constraints: BoxConstraints(minHeight: isPhone ? 38 : 44),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+            child: Column(mainAxisAlignment: MainAxisAlignment.center, mainAxisSize: MainAxisSize.min, children: [
               Text(
-                sub,
+                label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: PPType.body(context, size: isPhone ? 10 : 11, color: c.muted, height: 1.2),
+                style: PPType.body(context, size: isPhone ? 12.5 : 13.5, weight: FontWeight.w600, color: col, height: 1.05),
               ),
-          ]),
+              if (sub.isNotEmpty)
+                Text(
+                  sub,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PPType.body(context, size: isPhone ? 10 : 11, color: c.muted, height: 1.2),
+                ),
+            ]),
+          ),
         ),
       ),
     );

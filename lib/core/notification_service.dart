@@ -843,7 +843,7 @@ class NotificationService extends ChangeNotifier {
       // Avoid colliding with a scheduled reminder firing within ±15 minutes of right now.
       final nowMins = now.hour * 60 + now.minute;
       final remMins = prefs.reminderHour * 60 + prefs.reminderMinute;
-      final mornMins = 8 * 60 + 15;
+      final mornMins = prefs.morningHour * 60 + prefs.morningMinute;
       final nearScheduled = (nowMins - remMins).abs() <= 15 || (nowMins - mornMins).abs() <= 15;
       if (!force && nearScheduled) return aiGenerated;
 

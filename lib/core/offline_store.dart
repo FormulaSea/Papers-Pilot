@@ -169,6 +169,7 @@ class OfflineStore {
   static final OfflineStore instance = OfflineStore._();
 
   String _scope = 'anon';
+  String get userScope => _scope;
   Directory? _supportDir;
   Directory? _docDir;
   Directory? _tempDir;
@@ -794,9 +795,11 @@ class OfflineStore {
     final out = <Map<String, dynamic>>[];
     for (final m in all) {
       final isMcq = m['is_mcq'] == true || m['is_mcq'] == 1;
+      final mcqAns = '${m['mcq_answer'] ?? ''}'.trim().toUpperCase();
+      final hasValidAns = mcqAns == 'A' || mcqAns == 'B' || mcqAns == 'C' || mcqAns == 'D';
       final paper = '${m['paper'] ?? ''}'.toLowerCase();
-      final isP1 = isMcq || paper.contains('paper 1') || paper == '1' || paper == '1a';
-      if (!isP1) continue;
+      final isP1b = paper.contains('paper 1b') || paper == '1b';
+      if (isP1b || (!isMcq && !hasValidAns)) continue;
       if (subjLow.isNotEmpty && '${m['subject_name'] ?? ''}'.trim().toLowerCase() != subjLow) continue;
       final mSt = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
       if (stLow == 'mistakes' && mSt != 'wrong' && mSt != 'partial') continue;

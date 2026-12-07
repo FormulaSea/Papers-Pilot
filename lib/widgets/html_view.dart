@@ -5,6 +5,7 @@ import 'package:html/parser.dart' as html_parser;
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import 'math_text.dart';
+import 'net_image.dart';
 
 /// Renders the revision-note HTML the server stores (headings, paragraphs, lists,
 /// bold/italic, tables as text) with LaTeX support. Caches the parsed DOM fragment
@@ -133,14 +134,7 @@ class _HtmlNoteViewState extends State<HtmlNoteView> {
         if (src.isNotEmpty) {
           out.add(Padding(
             padding: const EdgeInsets.only(bottom: 12),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(6),
-              child: Image.network(
-                src,
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-              ),
-            ),
+            child: NetImage(src, smartTrim: false),
           ));
         }
         return;
