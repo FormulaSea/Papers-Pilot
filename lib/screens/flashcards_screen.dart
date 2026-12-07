@@ -613,6 +613,35 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                         ),
                       ),
                     ],
+                    if (deck == 'concept') ...[
+                      const SizedBox(width: 6),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(999),
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => dueOnly = !dueOnly);
+                          _loadConcepts();
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: dueOnly ? c.primary : c.surface2,
+                            borderRadius: BorderRadius.circular(999),
+                            border: Border.all(color: dueOnly ? c.primary : c.line),
+                          ),
+                          child: Text(
+                            'Due',
+                            maxLines: 1,
+                            style: PPType.mono(
+                              context,
+                              size: 10.5,
+                              weight: FontWeight.w600,
+                              color: dueOnly ? c.onPrimary : c.muted,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ]),
                 ),
               ),
@@ -729,30 +758,24 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 680),
-                      child: GestureDetector(
-                        onHorizontalDragEnd: (details) {
-                          final vx = details.primaryVelocity ?? 0;
-                          if (vx < -220 && cIndex < concepts.length - 1) {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _slideDir = 1;
-                              flipped = false;
-                              cIndex++;
-                            });
-                          } else if (vx > 220 && cIndex > 0) {
-                            HapticFeedback.selectionClick();
-                            setState(() {
-                              _slideDir = -1;
-                              flipped = false;
-                              cIndex--;
-                            });
-                          }
-                        },
-                        child: _DeckSlideSwitcher(
-                          cardKey: ValueKey('cc_${asStr(concepts[cIndex]['card_id'], '$cIndex')}'),
-                          direction: _slideDir,
-                          child: _conceptCard(context, c, concepts[cIndex], isPhone, isShortLandscape),
-                        ),
+                      child: _LayeredCardDeck(
+                        cardKey: ValueKey('cc_${asStr(concepts[cIndex]['card_id'], '$cIndex')}'),
+                        direction: _slideDir,
+                        stackDepth: concepts.length > 2 ? 2 : (concepts.length > 1 ? 1 : 0),
+                        radius: isPhone ? 16.0 : 20.0,
+                        canSwipeNext: cIndex < concepts.length - 1,
+                        canSwipePrev: cIndex > 0,
+                        onSwipeNext: () => setState(() {
+                          _slideDir = 1;
+                          flipped = false;
+                          cIndex++;
+                        }),
+                        onSwipePrev: () => setState(() {
+                          _slideDir = -1;
+                          flipped = false;
+                          cIndex--;
+                        }),
+                        child: _conceptCard(context, c, concepts[cIndex], isPhone, isShortLandscape),
                       ),
                     ),
                   ),
@@ -1020,37 +1043,54 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final hasNext = mcqIdx < mcqBatch.length - 1 || batchPage < totalBatches;
     final barH = isShortLandscape ? 32.0 : (isPhone ? 36.0 : 40.0);
 
+    final globalPos = _globalMcqIndex;
+    final totalCount = math.max(total, mcqBatch.length);
     return Column(children: [
-      if (loading) LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent),
+      if (loading)
+        LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent)
+      else if (totalCount > 1)
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: hp, vertical: isShortLandscape ? 2 : 4),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 740),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(99),
+                child: LinearProgressIndicator(
+                  value: (globalPos / totalCount).clamp(0.0, 1.0),
+                  minHeight: 3,
+                  color: c.accent,
+                  backgroundColor: c.line,
+                ),
+              ),
+            ),
+          ),
+        ),
       Expanded(
-        child: GestureDetector(
-          onHorizontalDragEnd: (details) {
-            final vx = details.primaryVelocity ?? 0;
-            if (vx < -240) {
-              HapticFeedback.selectionClick();
-              setState(() => _slideDir = 1);
-              _nextMcq();
-            } else if (vx > 240 && canPrev) {
-              HapticFeedback.selectionClick();
-              setState(() => _slideDir = -1);
-              _prevMcq();
-            }
-          },
-          child: SingleChildScrollView(
-            padding: EdgeInsets.fromLTRB(hp, isShortLandscape ? 4 : 8, hp, 12),
-            child: Center(
-              child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 740),
-                child: _DeckSlideSwitcher(
-                  cardKey: ValueKey('p1_${q.id}'),
-                  direction: _slideDir,
-                  child: _Flip3DCard(
-                    flipped: p1Flipped,
-                    stackDepth: math.max(total, mcqBatch.length) > 1 ? 2 : 0,
-                    radius: cardRadius,
-                    front: frontFace,
-                    back: backFace,
-                  ),
+        child: SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(hp, isShortLandscape ? 4 : 8, hp, 16),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 740),
+              child: _LayeredCardDeck(
+                cardKey: ValueKey('p1_${q.id}'),
+                direction: _slideDir,
+                stackDepth: totalCount > 2 ? 2 : (totalCount > 1 ? 1 : 0),
+                radius: cardRadius,
+                canSwipeNext: true,
+                canSwipePrev: canPrev,
+                onSwipeNext: () {
+                  setState(() => _slideDir = 1);
+                  _nextMcq();
+                },
+                onSwipePrev: () {
+                  setState(() => _slideDir = -1);
+                  _prevMcq();
+                },
+                child: _Flip3DCard(
+                  flipped: p1Flipped,
+                  front: frontFace,
+                  back: backFace,
                 ),
               ),
             ),
@@ -1211,9 +1251,12 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     for (final u in imgs) ...[
-                      ClipRRect(
-                        borderRadius: BorderRadius.circular(10),
-                        child: NetImage(u, bleed: true, smartTrim: false),
+                      GestureDetector(
+                        onTap: () => _openDiagramZoom(context, u),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(10),
+                          child: NetImage(u, bleed: true, smartTrim: false),
+                        ),
                       ),
                       const SizedBox(height: 12),
                     ],
@@ -1264,6 +1307,32 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     );
   }
 
+  void _openDiagramZoom(BuildContext context, String url) {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black87,
+        insetPadding: const EdgeInsets.all(14),
+        child: Stack(children: [
+          InteractiveViewer(
+            minScale: 1.0,
+            maxScale: 4.0,
+            child: Center(child: NetImage(url, bleed: false, smartTrim: false)),
+          ),
+          Positioned(
+            top: 8,
+            right: 8,
+            child: IconButton(
+              onPressed: () => Navigator.pop(ctx),
+              icon: const Icon(Icons.close_rounded, color: Colors.white),
+              tooltip: 'Close',
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
   Widget _conceptCard(BuildContext context, PPColors c, Map<String, dynamic> card, bool isPhone, bool isShortLandscape) {
     final frontRaw = asStr(card['front_text']);
     final backRaw = asStr(card['back_text']);
@@ -1297,8 +1366,6 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           },
           child: _Flip3DCard(
             flipped: flipped,
-            stackDepth: concepts.length > 1 ? 2 : 0,
-            radius: radius,
             front: _conceptFace(
               context: context,
               c: c,
@@ -1334,48 +1401,248 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   }
 }
 
-/// Directional horizontal slide + fade transition when stepping across a deck of cards.
-class _DeckSlideSwitcher extends StatelessWidget {
+/// Physical layered flashcard bundle with real Next/Prev card-stack choreography and live thumb-drag:
+/// - Next: front card peels smoothly off the top while Layer 1 rises up into Front.
+/// - Prev: front card sinks smoothly back to Layer 1 while the previous card swoops onto Front.
+class _LayeredCardDeck extends StatefulWidget {
   final Key cardKey;
   final int direction;
+  final int stackDepth;
+  final double radius;
+  final bool canSwipeNext;
+  final bool canSwipePrev;
+  final VoidCallback? onSwipeNext;
+  final VoidCallback? onSwipePrev;
   final Widget child;
-  const _DeckSlideSwitcher({required this.cardKey, required this.direction, required this.child});
+
+  const _LayeredCardDeck({
+    required this.cardKey,
+    required this.direction,
+    required this.stackDepth,
+    required this.radius,
+    required this.canSwipeNext,
+    required this.canSwipePrev,
+    required this.onSwipeNext,
+    required this.onSwipePrev,
+    required this.child,
+  });
+
+  @override
+  State<_LayeredCardDeck> createState() => _LayeredCardDeckState();
+}
+
+class _LayeredCardDeckState extends State<_LayeredCardDeck> {
+  double _dragDx = 0.0;
+  bool _dragging = false;
+
+  @override
+  void didUpdateWidget(covariant _LayeredCardDeck oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.cardKey != widget.cardKey && (_dragDx != 0.0 || _dragging)) {
+      _dragDx = 0.0;
+      _dragging = false;
+    }
+  }
+
+  void _onDragUpdate(DragUpdateDetails d) {
+    final next = _dragDx + d.delta.dx;
+    final blockedRight = next > 0 && !widget.canSwipePrev;
+    final blockedLeft = next < 0 && !widget.canSwipeNext;
+    final damp = (blockedRight || blockedLeft) ? 0.22 : 1.0;
+    setState(() {
+      _dragging = true;
+      _dragDx = (_dragDx + d.delta.dx * damp).clamp(-150.0, 150.0);
+    });
+  }
+
+  void _onDragEnd(DragEndDetails d) {
+    final vx = d.primaryVelocity ?? 0.0;
+    final dx = _dragDx;
+    setState(() {
+      _dragging = false;
+      _dragDx = 0.0;
+    });
+    if ((vx < -220 || dx < -72) && widget.canSwipeNext && widget.onSwipeNext != null) {
+      HapticFeedback.selectionClick();
+      widget.onSwipeNext!();
+    } else if ((vx > 220 || dx > 72) && widget.canSwipePrev && widget.onSwipePrev != null) {
+      HapticFeedback.selectionClick();
+      widget.onSwipePrev!();
+    }
+  }
+
+  void _onDragCancel() {
+    if (_dragging || _dragDx != 0.0) {
+      setState(() {
+        _dragging = false;
+        _dragDx = 0.0;
+      });
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final c = PPColors.of(context);
     final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    return AnimatedSwitcher(
-      duration: Duration(milliseconds: reduceMotion ? 0 : 260),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (w, anim) {
-        if (reduceMotion) return w;
-        final isIncoming = w.key == cardKey;
-        final dx = isIncoming ? (direction >= 0 ? 0.14 : -0.14) : (direction >= 0 ? -0.10 : 0.10);
-        return FadeTransition(
-          opacity: anim,
-          child: SlideTransition(
-            position: Tween<Offset>(begin: Offset(dx, 0), end: Offset.zero).animate(anim),
-            child: w,
+    final dragLift = (_dragDx.abs() / 160.0).clamp(0.0, 1.0);
+    final bottomPad = widget.stackDepth >= 2 ? 14.0 : (widget.stackDepth == 1 ? 8.0 : 0.0);
+
+    return GestureDetector(
+      behavior: HitTestBehavior.translucent,
+      onHorizontalDragUpdate: reduceMotion ? null : _onDragUpdate,
+      onHorizontalDragEnd: _onDragEnd,
+      onHorizontalDragCancel: _onDragCancel,
+      child: Stack(
+        clipBehavior: Clip.none,
+        children: [
+          if (widget.stackDepth >= 2)
+            Positioned(
+              left: 16 - dragLift * 4,
+              right: 16 - dragLift * 4,
+              top: 12 - dragLift * 3,
+              bottom: 0,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: c.surface2,
+                    borderRadius: BorderRadius.circular(widget.radius),
+                    border: Border.all(color: c.line.withValues(alpha: 0.72)),
+                  ),
+                ),
+              ),
+            ),
+          if (widget.stackDepth >= 1)
+            Positioned(
+              left: 8 - dragLift * 5,
+              right: 8 - dragLift * 5,
+              top: 6 - dragLift * 4,
+              bottom: bottomPad > 8 ? 6 : 0,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: c.bg,
+                    borderRadius: BorderRadius.circular(widget.radius),
+                    border: Border.all(color: c.line),
+                  ),
+                ),
+              ),
+            ),
+          Padding(
+            padding: EdgeInsets.only(bottom: bottomPad),
+            child: AnimatedContainer(
+              duration: Duration(milliseconds: _dragging || reduceMotion ? 0 : 180),
+              curve: Curves.easeOutCubic,
+              transformAlignment: Alignment.bottomCenter,
+              transform: Matrix4.identity()
+                ..translateByDouble(_dragDx, -_dragDx.abs() * 0.06, 0.0, 1.0)
+                ..rotateZ((_dragDx / 1100.0).clamp(-0.08, 0.08)),
+              child: AnimatedSwitcher(
+                duration: Duration(milliseconds: reduceMotion ? 0 : 320),
+                layoutBuilder: (currentChild, previousChildren) {
+                  // Physical z-order:
+                  // Forward (Next): departing front card peels ON TOP while next card rises from Layer 1 underneath.
+                  // Backward (Prev): current card sinks underneath while returning card swoops onto Front on top.
+                  final children = widget.direction >= 0
+                      ? <Widget>[
+                          if (currentChild != null) currentChild,
+                          ...previousChildren,
+                        ]
+                      : <Widget>[
+                          ...previousChildren,
+                          if (currentChild != null) currentChild,
+                        ];
+                  return Stack(
+                    alignment: Alignment.topCenter,
+                    clipBehavior: Clip.none,
+                    children: children,
+                  );
+                },
+                transitionBuilder: (w, anim) {
+                  if (reduceMotion) return w;
+                  final isIncoming = w.key == widget.cardKey;
+                  final forward = widget.direction >= 0;
+                  return AnimatedBuilder(
+                    animation: anim,
+                    child: w,
+                    builder: (_, child) {
+                      if (forward) {
+                        if (!isIncoming) {
+                          // Outgoing front card peels up-and-left off the bundle
+                          final p = Curves.easeInCubic.transform(1.0 - anim.value);
+                          return Opacity(
+                            opacity: (1.0 - p).clamp(0.0, 1.0),
+                            child: Transform(
+                              alignment: Alignment.bottomCenter,
+                              transform: Matrix4.identity()
+                                ..translateByDouble(-86.0 * p, -16.0 * p, 0.0, 1.0)
+                                ..rotateZ(-0.072 * p),
+                              child: child,
+                            ),
+                          );
+                        }
+                        // Incoming next card promotes smoothly from Layer 1 -> Front
+                        final t = Curves.easeOutCubic.transform(anim.value);
+                        final sc = 0.962 + 0.038 * t;
+                        return Opacity(
+                          opacity: (0.80 + 0.20 * t).clamp(0.0, 1.0),
+                          child: Transform(
+                            alignment: Alignment.bottomCenter,
+                            transform: Matrix4.identity()
+                              ..translateByDouble(0.0, 10.0 * (1.0 - t), 0.0, 1.0)
+                              ..scaleByDouble(sc, sc, 1.0, 1.0),
+                            child: child,
+                          ),
+                        );
+                      } else {
+                        if (isIncoming) {
+                          // Returning previous card swoops cleanly back onto Front of the bundle
+                          final t = Curves.easeOutCubic.transform(anim.value);
+                          final u = 1.0 - t;
+                          return Opacity(
+                            opacity: t.clamp(0.0, 1.0),
+                            child: Transform(
+                              alignment: Alignment.bottomCenter,
+                              transform: Matrix4.identity()
+                                ..translateByDouble(-86.0 * u, -16.0 * u, 0.0, 1.0)
+                                ..rotateZ(-0.072 * u),
+                              child: child,
+                            ),
+                          );
+                        }
+                        // Outgoing front card sinks smoothly back down into Layer 1
+                        final p = Curves.easeInOutCubic.transform(1.0 - anim.value);
+                        final sc = 1.0 - 0.038 * p;
+                        return Opacity(
+                          opacity: (1.0 - p * 0.85).clamp(0.0, 1.0),
+                          child: Transform(
+                            alignment: Alignment.bottomCenter,
+                            transform: Matrix4.identity()
+                              ..translateByDouble(0.0, 10.0 * p, 0.0, 1.0)
+                              ..scaleByDouble(sc, sc, 1.0, 1.0),
+                            child: child,
+                          ),
+                        );
+                      }
+                    },
+                  );
+                },
+                child: KeyedSubtree(key: widget.cardKey, child: widget.child),
+              ),
+            ),
           ),
-        );
-      },
-      child: KeyedSubtree(key: cardKey, child: child),
+        ],
+      ),
     );
   }
 }
 
-/// Tactile 3D physical flashcard with smooth rotateY(pi) flip and stacked deck depth beneath it.
+/// Tactile 3D physical flashcard with smooth rotateY(pi) flip.
 class _Flip3DCard extends StatefulWidget {
   final bool flipped;
-  final int stackDepth;
-  final double radius;
   final Widget front;
   final Widget back;
   const _Flip3DCard({
     required this.flipped,
-    required this.stackDepth,
-    required this.radius,
     required this.front,
     required this.back,
   });
@@ -1420,65 +1687,23 @@ class _Flip3DCardState extends State<_Flip3DCard> with SingleTickerProviderState
 
   @override
   Widget build(BuildContext context) {
-    final c = PPColors.of(context);
-    final hasStack = widget.stackDepth > 0;
-    return Stack(
-      clipBehavior: Clip.none,
-      children: [
-        if (hasStack)
-          Positioned(
-            left: 16,
-            right: 16,
-            top: 12,
-            bottom: -10,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: c.surface2,
-                  borderRadius: BorderRadius.circular(widget.radius),
-                  border: Border.all(color: c.line.withValues(alpha: 0.7)),
-                ),
-              ),
-            ),
-          ),
-        if (hasStack)
-          Positioned(
-            left: 8,
-            right: 8,
-            top: 6,
-            bottom: -5,
-            child: IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: c.bg,
-                  borderRadius: BorderRadius.circular(widget.radius),
-                  border: Border.all(color: c.line),
-                ),
-              ),
-            ),
-          ),
-        Padding(
-          padding: EdgeInsets.only(bottom: hasStack ? 10 : 0),
-          child: AnimatedBuilder(
-            animation: _ctl,
-            builder: (_, __) {
-              final t = Curves.easeInOutCubic.transform(_ctl.value);
-              final angle = t * math.pi;
-              final showBack = angle > math.pi / 2;
-              final displayAngle = showBack ? angle - math.pi : angle;
-              final lift = math.sin(angle) * 0.03;
-              return Transform(
-                alignment: Alignment.center,
-                transform: Matrix4.identity()
-                  ..setEntry(3, 2, 0.0011)
-                  ..rotateY(displayAngle)
-                  ..scale(1.0 + lift),
-                child: showBack ? widget.back : widget.front,
-              );
-            },
-          ),
-        ),
-      ],
+    return AnimatedBuilder(
+      animation: _ctl,
+      builder: (_, __) {
+        final t = Curves.easeInOutCubic.transform(_ctl.value);
+        final angle = t * math.pi;
+        final showBack = angle > math.pi / 2;
+        final displayAngle = showBack ? angle - math.pi : angle;
+        final lift = 1.0 + math.sin(angle) * 0.03;
+        return Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.0011)
+            ..rotateY(displayAngle)
+            ..scaleByDouble(lift, lift, 1.0, 1.0),
+          child: showBack ? widget.back : widget.front,
+        );
+      },
     );
   }
 }
