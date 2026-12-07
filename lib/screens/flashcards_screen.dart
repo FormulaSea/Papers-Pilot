@@ -333,16 +333,33 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   Future<void> _generateConcepts({bool forceRebuild = false}) async {
     if (generating) return;
     final s = context.read<AppState>();
+    if (s.user?.isAdmin != true) return;
     setState(() => generating = true);
     try {
+      int selectedNoteId = 0;
+      if (noteKey.isNotEmpty) {
+        for (final ds in deckSources) {
+          if (asStr(ds['note_key']) == noteKey) {
+            selectedNoteId = asInt(ds['note_id']);
+            break;
+          }
+        }
+      }
       final body = <String, dynamic>{
         'use_ai': true,
+        if (selectedNoteId > 0) 'note_id': selectedNoteId,
         if (forceRebuild) 'force_rebuild': true,
       };
-      if (subject.isNotEmpty) body['subject'] = subject;
-      await s.api.post('/api/concept-cards/generate', body);
+      if (selectedNoteId == 0 && subject.isNotEmpty) body['subject'] = subject;
+      final res = asMap(await s.api.post('/api/concept-cards/generate', body));
       if (!mounted) return;
-      toast(context, forceRebuild ? 'Deck rebuilt' : 'Deck ready');
+      final bg = asInt(res['queued_background']);
+      toast(
+        context,
+        bg > 0
+            ? 'Deck updated · $bg more topics refreshing in background'
+            : (forceRebuild ? 'Deck rebuilt' : 'Deck ready'),
+      );
       await _loadConcepts();
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
@@ -486,21 +503,21 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                     ),
                 ]),
               ],
-              const SizedBox(height: 16),
-              PPButton(
-                generating ? 'Building…' : 'Build deck',
-                icon: 'sparkle',
-                expand: true,
-                height: 44,
-                busy: generating,
-                onPressed: generating
-                    ? null
-                    : () {
-                        Navigator.pop(ctx);
-                        _generateConcepts();
-                      },
-              ),
               if (context.read<AppState>().user?.isAdmin == true) ...[
+                const SizedBox(height: 16),
+                PPButton(
+                  generating ? 'Building…' : 'Build deck (Admin)',
+                  icon: 'sparkle',
+                  expand: true,
+                  height: 44,
+                  busy: generating,
+                  onPressed: generating
+                      ? null
+                      : () {
+                          Navigator.pop(ctx);
+                          _generateConcepts();
+                        },
+                ),
                 const SizedBox(height: 8),
                 PPButton(
                   generating ? 'Rebuilding…' : 'Rebuild deck (AI)',
@@ -648,14 +665,20 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       body = concepts.isEmpty
           ? MessageView(
               title: dueOnly ? 'Nothing due today' : 'No cards yet',
-              body: dueOnly ? 'Turn off "Due today only" to review all cards.' : 'Build cards from your revision notes.',
-              actionLabel: dueOnly ? 'Show all cards' : 'Build deck',
+              body: dueOnly
+                  ? 'Turn off "Due today only" to review all cards.'
+                  : (context.read<AppState>().user?.isAdmin == true
+                      ? 'Build cards from your revision notes.'
+                      : 'Pick another subject or topic in filters, or check back soon.'),
+              actionLabel: dueOnly
+                  ? 'Show all cards'
+                  : (context.read<AppState>().user?.isAdmin == true ? 'Build deck' : null),
               onAction: dueOnly
                   ? () {
                       setState(() => dueOnly = false);
                       _loadConcepts();
                     }
-                  : _generateConcepts,
+                  : (context.read<AppState>().user?.isAdmin == true ? _generateConcepts : null),
             )
           : Column(children: [
               Expanded(
