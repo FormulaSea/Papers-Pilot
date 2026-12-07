@@ -209,8 +209,38 @@ class _NetImageState extends State<NetImage> {
     final c = PPColors.of(context);
     if (_failed) {
       return Padding(
-        padding: const EdgeInsets.all(16),
-        child: Text('Image could not load', style: TextStyle(fontFamily: 'Inter', color: c.muted)),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
+        child: Center(
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () {
+              setState(() {
+                _failed = false;
+                _loading = true;
+              });
+              _resolve();
+            },
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              decoration: BoxDecoration(
+                color: c.surface2,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.line),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.refresh_rounded, size: 15, color: c.accent),
+                  const SizedBox(width: 6),
+                  Text(
+                    'Image temporarily unavailable · Tap to retry',
+                    style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, color: c.ink2),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
       );
     }
     if (_svgText != null) {
@@ -220,7 +250,7 @@ class _NetImageState extends State<NetImage> {
       final sz = MediaQuery.sizeOf(context);
       final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
       final isTablet = sz.width >= 680;
-      final cw = fullRes ? null : (sz.width * dpr * 1.15).round().clamp(720, 2200);
+      final cw = fullRes ? 2600 : (sz.width * dpr * 1.15).round().clamp(720, 2200);
       final image = Image.memory(
         _bytes!,
         width: (fullRes || isTablet) ? null : double.infinity,

@@ -90,7 +90,10 @@ class Api {
     await p.setString(_kServer, u);
   }
 
+  int _sessionEpoch = 0;
+
   Future<void> clearSession() async {
+    _sessionEpoch++;
     _cookies.clear();
     await _cookieSaveChain;
     final p = await SharedPreferences.getInstance();
@@ -133,7 +136,8 @@ class Api {
     return h;
   }
 
-  void _storeCookies(http.BaseResponse resp) {
+  void _storeCookies(http.BaseResponse resp, {int? epoch}) {
+    if (epoch != null && epoch != _sessionEpoch) return;
     final raw = resp.headers['set-cookie'];
     if (raw == null || raw.isEmpty) return;
     final parts = raw.split(RegExp(r',(?=\s*[^;,=\s]+=[^;,]*)'));
@@ -209,9 +213,11 @@ class Api {
         try {
           final streamed = await _client.send(_clone(req)).timeout(timeout);
           resp = await http.Response.fromStream(streamed).timeout(timeout);
-          // Respect transient 429/503 Retry-After on idempotent GETs (capped at 8s).
-          if (method == 'GET' && (resp.statusCode == 429 || resp.statusCode == 503) && i < attempts) {
-            final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? 1;
+          // Respect transient 429/502/503/504 Retry-After on idempotent GETs (capped at 8s).
+          if (method == 'GET' &&
+              (resp.statusCode == 429 || resp.statusCode == 502 || resp.statusCode == 503 || resp.statusCode == 504) &&
+              i < attempts) {
+            final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? (i == 1 ? 1 : 2);
             final waitMs = (retrySec.clamp(1, 8)) * 1000;
             await Future.delayed(Duration(milliseconds: waitMs));
             continue;
@@ -307,6 +313,28 @@ class Api {
   /// - Invokes `onSlow` and `onUnauthorized`
   /// - Retries transient 429/503/network errors and always throws `ApiException`
   /// - Validates `%PDF-` magic bytes when `expectPdf` is true
+  static int _imgInFlight = 0;
+  static const int _maxImgConcurrent = 4;
+  static final List<Completer<void>> _imgWaiters = <Completer<void>>[];
+
+  Future<void> _acquireImgSlot() async {
+    if (_imgInFlight < _maxImgConcurrent) {
+      _imgInFlight++;
+      return;
+    }
+    final c = Completer<void>();
+    _imgWaiters.add(c);
+    await c.future;
+  }
+
+  void _releaseImgSlot() {
+    if (_imgWaiters.isNotEmpty) {
+      _imgWaiters.removeAt(0).complete();
+    } else if (_imgInFlight > 0) {
+      _imgInFlight--;
+    }
+  }
+
   Future<Uint8List> bytes(String pathOrUrl, {bool? withAuth, bool expectPdf = false}) async {
     final rawTarget = pathOrUrl.trim();
     if (rawTarget.isEmpty || rawTarget.startsWith('data:')) {
@@ -315,6 +343,7 @@ class Api {
     final initialUri = Uri.parse(absolute(rawTarget));
     final allowAuth = withAuth ?? isSameOrigin(initialUri.toString());
 
+    await _acquireImgSlot();
     var slowShown = false;
     final slowTimer = Timer(const Duration(seconds: 4), () {
       slowShown = true;
@@ -322,11 +351,13 @@ class Api {
       if (_slowCount == 1) onSlow?.call(true);
     });
 
+    final reqEpoch = _sessionEpoch;
     try {
+      const maxAttempts = 4;
       for (var attempt = 1;; attempt++) {
         try {
           var currentUri = initialUri;
-          late http.Response resp;
+          http.Response? resp;
           for (var hop = 0; hop < 6; hop++) {
             final req = http.Request('GET', currentUri)
               ..followRedirects = false
@@ -343,13 +374,17 @@ class Api {
             resp = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 95));
             break;
           }
+          if (resp == null) {
+            throw ApiException(310, 'Too many redirects while downloading file');
+          }
 
           if (allowAuth && isSameOrigin(currentUri.toString())) {
-            _storeCookies(resp);
+            _storeCookies(resp, epoch: reqEpoch);
           }
-          if ((resp.statusCode == 429 || resp.statusCode == 503) && attempt < 3) {
-            final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? 2;
-            await Future.delayed(Duration(seconds: retrySec.clamp(1, 6)));
+          if ((resp.statusCode == 429 || resp.statusCode == 502 || resp.statusCode == 503 || resp.statusCode == 504) &&
+              attempt < maxAttempts) {
+            final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? (attempt * 2);
+            await Future.delayed(Duration(seconds: retrySec.clamp(1, 8)));
             continue;
           }
           if (resp.statusCode == 401) {
@@ -373,23 +408,24 @@ class Api {
           return body;
         } catch (e) {
           if (e is ApiException) {
-            if ((e.status == 429 || e.status >= 500) && attempt < 3) {
-              await Future.delayed(Duration(milliseconds: attempt == 1 ? 500 : 1200));
+            if ((e.status == 429 || e.status >= 500) && attempt < maxAttempts) {
+              await Future.delayed(Duration(milliseconds: 550 * attempt * attempt));
               continue;
             }
             rethrow;
           }
-          if (attempt >= 3) {
+          if (attempt >= maxAttempts) {
             throw ApiException(
               0,
               e is TimeoutException ? 'Download timed out — please retry' : 'No connection — check your internet',
               offline: true,
             );
           }
-          await Future.delayed(Duration(milliseconds: attempt == 1 ? 450 : 1000));
+          await Future.delayed(Duration(milliseconds: 500 * attempt * attempt));
         }
       }
     } finally {
+      _releaseImgSlot();
       slowTimer.cancel();
       if (slowShown) {
         _slowCount--;

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
@@ -290,14 +291,15 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         loading = false;
       });
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final localCards = await s.store.queryOfflineConcepts(
           subject: subject,
           level: level,
           noteKey: noteKey,
           dueOnly: dueOnly,
         );
-        if (localCards.isNotEmpty && mounted) {
+        final hasVault = (await s.store.readVaultMeta()).hasData;
+        if ((localCards.isNotEmpty || hasVault) && mounted) {
           setState(() {
             concepts = localCards;
             cIndex = 0;
@@ -349,8 +351,11 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     }
   }
 
+  bool _ratingBusy = false;
+
   Future<void> _rate(String rating) async {
-    if (cIndex >= concepts.length) return;
+    if (_ratingBusy || cIndex >= concepts.length) return;
+    _ratingBusy = true;
     final s = context.read<AppState>();
     final c = concepts[cIndex];
     final cardId = asStr(c['card_id']);
@@ -359,7 +364,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     try {
       await s.write(() => s.api.post('/api/concept-cards/${Uri.encodeComponent(cardId)}/review', {'rating': rating}));
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         await s.queueOfflineWrite(
           method: 'POST',
           path: '/api/concept-cards/${Uri.encodeComponent(cardId)}/review',
@@ -367,10 +372,12 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           dedupeKey: 'cc_rev:$cardId',
         );
       } else {
+        _ratingBusy = false;
         if (mounted) toast(context, e.message);
         return;
       }
     }
+    _ratingBusy = false;
     if (!mounted) return;
     setState(() {
       flipped = false;
@@ -741,30 +748,16 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             final double tileFont = landscapeSplit ? 19 : (isPhone ? 15.5 : 18);
             final double tileRadius = isPhone ? 10 : 12;
 
-            Widget buildChoiceTile(String letter) => Material(
-                  color: p1Pick == letter ? c.primary : c.surface2,
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(tileRadius),
-                    side: BorderSide(color: p1Pick == letter ? c.primary : c.line2, width: 1.2),
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(tileRadius),
-                    onTap: () => _pickP1(letter),
-                    child: SizedBox(
-                      height: tileH,
-                      child: Center(
-                        child: Text(
-                          letter,
-                          style: PPType.display(
-                            context,
-                            size: tileFont,
-                            weight: FontWeight.w700,
-                            color: p1Pick == letter ? c.onPrimary : c.ink,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
+            Widget buildChoiceTile(String letter) => _HoverSelectChoiceTile(
+                  letter: letter,
+                  selected: p1Pick == letter,
+                  height: tileH,
+                  fontSize: tileFont,
+                  radius: tileRadius,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    _pickP1(letter);
+                  },
                 );
 
             final stemWidget = Column(
@@ -1023,12 +1016,37 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   }
 
   Widget _conceptCard(BuildContext context, PPColors c, Map<String, dynamic> card, bool isPhone) {
-    final raw = asStr(flipped ? card['back_text'] : card['front_text']);
+    final frontRaw = asStr(card['front_text']);
+    final raw = asStr(flipped ? card['back_text'] : frontRaw);
     final imgs = _imgTokenRe.allMatches(raw).map((m) => (m.group(1) ?? '').trim()).where((u) => u.isNotEmpty).toList();
     final cleanText = raw.replaceAll(_imgTokenRe, '').trim();
     final subj = shortSubject(asStr(card['subject_name']));
     final topic = asStr(card['topic']);
     final meta = [subj, if (topic.isNotEmpty) topic].join(' · ');
+    final ctype = asStr(card['card_type'], 'recall_check').toLowerCase();
+    final isCloze = frontRaw.contains('[ ______ ]') || frontRaw.contains('______');
+    final typeLabel = switch (ctype) {
+      'definition' => 'Definition',
+      'formula' => 'Formula',
+      'comparison' => 'Compare',
+      'recall_check' => 'Recall Check',
+      'exam_check' || 'examiner_tip' => 'Exam Check',
+      'diagram' => 'Diagram',
+      _ => 'Knowledge Check',
+    };
+
+    // Split cloze answer header ("positive · decreases\n\nFull fact...") for crisp instant verification
+    String? clozeKeyAnswer;
+    String bodyText = cleanText;
+    if (flipped && isCloze && cleanText.contains('\n\n')) {
+      final splitIdx = cleanText.indexOf('\n\n');
+      final head = cleanText.substring(0, splitIdx).trim();
+      final tail = cleanText.substring(splitIdx + 2).trim();
+      if (head.isNotEmpty && head.length <= 90 && !head.startsWith('•') && tail.isNotEmpty) {
+        clozeKeyAnswer = head;
+        bodyText = tail;
+      }
+    }
 
     return LayoutBuilder(builder: (context, cons) {
       final availH = cons.maxHeight.isFinite ? cons.maxHeight : 540.0;
@@ -1036,7 +1054,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       final maxH = math.max(minH, math.min(680.0, availH * 0.96));
       return Semantics(
         button: true,
-        label: flipped ? 'Answer' : 'Question',
+        label: flipped ? 'Answer' : 'Knowledge Check',
         child: GestureDetector(
           onTap: () => setState(() => flipped = !flipped),
           child: Container(
@@ -1046,7 +1064,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             decoration: BoxDecoration(
               color: c.paper,
               borderRadius: BorderRadius.circular(isPhone ? 16 : 20),
-              border: Border.all(color: c.line),
+              border: Border.all(color: flipped ? c.ok.withValues(alpha: 0.45) : c.line),
             ),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
@@ -1059,7 +1077,18 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                   ),
                 ),
                 const SizedBox(width: 8),
-                MonoLabel(flipped ? 'Answer' : 'Prompt', size: 10, color: flipped ? c.ok : c.accent),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: (flipped ? c.ok : c.accent).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: MonoLabel(
+                    flipped ? 'Answer' : typeLabel,
+                    size: 9.5,
+                    color: flipped ? c.ok : c.accent,
+                  ),
+                ),
               ]),
               const SizedBox(height: 12),
               Expanded(
@@ -1076,12 +1105,27 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                           ),
                           const SizedBox(height: 12),
                         ],
-                        if (cleanText.isNotEmpty)
+                        if (clozeKeyAnswer != null) ...[
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                            margin: const EdgeInsets.only(bottom: 12),
+                            decoration: BoxDecoration(
+                              color: c.ok.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: c.ok.withValues(alpha: 0.35)),
+                            ),
+                            child: Text(
+                              clozeKeyAnswer,
+                              style: PPType.display(context, size: isPhone ? 18 : 20, weight: FontWeight.w600, color: c.ok),
+                            ),
+                          ),
+                        ],
+                        if (bodyText.isNotEmpty)
                           MathText(
-                            cleanText,
+                            bodyText,
                             style: flipped
-                                ? PPType.body(context, size: isPhone ? 16 : 17.5, color: c.ink, height: 1.55)
-                                : PPType.serif(context, size: isPhone ? 21 : 24),
+                                ? PPType.body(context, size: isPhone ? 15.5 : 17, color: c.ink, height: 1.55)
+                                : PPType.serif(context, size: isPhone ? 20 : 23),
                           ),
                       ],
                     ),
@@ -1093,5 +1137,86 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         ),
       );
     });
+  }
+}
+
+class _HoverSelectChoiceTile extends StatefulWidget {
+  final String letter;
+  final bool selected;
+  final double height;
+  final double fontSize;
+  final double radius;
+  final VoidCallback onTap;
+
+  const _HoverSelectChoiceTile({
+    required this.letter,
+    required this.selected,
+    required this.height,
+    required this.fontSize,
+    required this.radius,
+    required this.onTap,
+  });
+
+  @override
+  State<_HoverSelectChoiceTile> createState() => _HoverSelectChoiceTileState();
+}
+
+class _HoverSelectChoiceTileState extends State<_HoverSelectChoiceTile> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final preview = !widget.selected && (_hovered || _pressed);
+    final bg = widget.selected
+        ? c.primary
+        : preview
+            ? Color.lerp(c.surface2, c.accent, c.dark ? 0.18 : 0.12)!
+            : c.surface2;
+    final border = widget.selected ? c.primary : (preview ? c.accent : c.line2);
+    final fg = widget.selected ? c.onPrimary : (preview ? c.accent : c.ink);
+    return MouseRegion(
+      onEnter: (_) => setState(() => _hovered = true),
+      onExit: (_) => setState(() => _hovered = false),
+      child: AnimatedScale(
+        scale: _pressed ? 0.96 : (_hovered && !widget.selected ? 1.03 : 1.0),
+        duration: const Duration(milliseconds: 140),
+        curve: Curves.easeOutCubic,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          curve: Curves.easeOutCubic,
+          decoration: BoxDecoration(
+            color: bg,
+            borderRadius: BorderRadius.circular(widget.radius),
+            border: Border.all(color: border, width: preview || widget.selected ? 1.5 : 1.2),
+            boxShadow: preview
+                ? [BoxShadow(color: c.accent.withValues(alpha: 0.18), blurRadius: 8)]
+                : const [],
+          ),
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(widget.radius),
+              splashColor: c.accent.withValues(alpha: 0.14),
+              highlightColor: Colors.transparent,
+              onHighlightChanged: (v) {
+                if (_pressed != v) setState(() => _pressed = v);
+              },
+              onTap: widget.onTap,
+              child: SizedBox(
+                height: widget.height,
+                child: Center(
+                  child: Text(
+                    widget.letter,
+                    style: PPType.display(context, size: widget.fontSize, weight: FontWeight.w700, color: fg),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

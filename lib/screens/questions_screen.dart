@@ -87,6 +87,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   final _search = TextEditingController();
   final _scroll = ScrollController();
   Timer? _searchTimer;
+  Timer? _warmTimer;
+  int _warmRetries = 0;
+  int _loadGen = 0;
   bool _started = false;
 
   @override
@@ -102,10 +105,12 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     _search.dispose();
     _scroll.dispose();
     _searchTimer?.cancel();
+    _warmTimer?.cancel();
     super.dispose();
   }
 
   Future<void> _load() async {
+    final myGen = ++_loadGen;
     final s = context.read<AppState>();
     final hasMine = (s.user?.subjects ?? []).isNotEmpty;
     final query = f.query(1, pageSize, hasMine);
@@ -135,19 +140,48 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     });
     try {
       final r = asMap(await s.api.get('/api/bank', query: query));
-      unawaited(s.store.writeJson(cacheKey, r));
-      if (!mounted) return;
+      final loadedQs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+      final totalMatch = asInt(r['total_matching'], asInt(r['total'], loadedQs.length));
+      final rFacets = r['facets'] != null ? asMap(r['facets']) : null;
+      final totalGlobal = asInt(rFacets?['total_global_questions'], asInt(rFacets?['total_questions'], totalMatch));
+      final warmingUp = asBool(r['warming_up']) || (totalGlobal == 0 && f.search.isEmpty && f.count == 0);
+
+      if (warmingUp && loadedQs.isEmpty && _warmRetries < 8) {
+        _warmRetries++;
+        _warmTimer?.cancel();
+        _warmTimer = Timer(const Duration(milliseconds: 3200), () {
+          if (mounted) _load();
+        });
+        if (mounted) {
+          setState(() {
+            // Preserve previously cached questions if we have them; otherwise show gentle warming message
+            if (questions.isEmpty) {
+              error = 'Syncing question bank from cloud… retrying automatically';
+            }
+            loading = false;
+          });
+        }
+        return;
+      }
+
+      _warmRetries = 0;
+      _warmTimer?.cancel();
+      if (!asBool(r['warming_up']) && (totalGlobal > 0 || loadedQs.isNotEmpty)) {
+        unawaited(s.store.writeJson(cacheKey, r));
+      }
+      if (!mounted || myGen != _loadGen) return;
       setState(() {
-        questions = asList(r['questions']).map((e) => Question(asMap(e))).toList();
-        total = asInt(r['total_matching'], asInt(r['total'], questions.length));
+        questions = loadedQs;
+        total = totalMatch;
         totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
-        if (r['facets'] != null) facets = asMap(r['facets']);
+        if (rFacets != null) facets = rFacets;
         servingOfflineVault = false;
+        error = null;
         loading = false;
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final local = await s.store.queryOfflineBank(
           subject: f.subject,
           topics: f.topics.toList(),
@@ -196,6 +230,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   /// Appends the next page; also used by the one-at-a-time view.
   Future<List<Question>> _loadNextPage() async {
     if (loadingMore || loading || page >= totalPages) return const [];
+    final myGen = _loadGen;
     final s = context.read<AppState>();
     setState(() => loadingMore = true);
     try {
@@ -218,7 +253,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           pageSize: pageSize,
         );
         final more = asList(local['questions']).map((e) => Question(asMap(e))).toList();
-        if (mounted) {
+        if (mounted && myGen == _loadGen) {
           setState(() {
             page++;
             questions.addAll(more);
@@ -230,7 +265,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       final hasMine = (s.user?.subjects ?? []).isNotEmpty;
       final r = asMap(await s.api.get('/api/bank', query: f.query(page + 1, pageSize, hasMine)));
       final more = asList(r['questions']).map((e) => Question(asMap(e))).toList();
-      if (mounted) {
+      if (mounted && myGen == _loadGen) {
         setState(() {
           page++;
           questions.addAll(more);
@@ -239,12 +274,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       }
       return more;
     } catch (_) {
-      if (mounted) setState(() => loadingMore = false);
+      if (mounted && myGen == _loadGen) setState(() => loadingMore = false);
       return const [];
     }
   }
 
   void _applyRequest(BankRequest r) {
+    _search.clear();
     f
       ..subject = r.subject
       ..topics = r.topic.isNotEmpty ? {r.topic} : {}
@@ -252,6 +288,11 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       ..level = ''
       ..paper = ''
       ..difficulty = ''
+      ..tz = ''
+      ..yearMin = null
+      ..marksMin = null
+      ..marksMax = null
+      ..search = ''
       ..bookmarked = false;
     if (r.sort.isNotEmpty) f.sort = r.sort;
     _load();
@@ -465,14 +506,20 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       body = MessageView(
         title: 'No questions match',
         body: 'Try removing a filter or switching to All IB.',
-        actionLabel: f.count > 0 ? 'Clear filters' : null,
+        actionLabel: (f.count > 0 || f.search.isNotEmpty) ? 'Clear filters' : null,
         onAction: () {
+          _search.clear();
           f
             ..topics = {}
             ..level = ''
             ..paper = ''
             ..difficulty = ''
             ..status = ''
+            ..tz = ''
+            ..yearMin = null
+            ..marksMin = null
+            ..marksMax = null
+            ..search = ''
             ..bookmarked = false
             ..subject = '';
           _load();
@@ -485,6 +532,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         onRefresh: _load,
         child: ListView.separated(
           controller: _scroll,
+          physics: _drawingCards.isNotEmpty ? const NeverScrollableScrollPhysics() : null,
           padding: EdgeInsets.fromLTRB(hp, 8, hp, 16),
           itemCount: questions.length + 1,
           separatorBuilder: (_, __) => SizedBox(height: feed ? 28 : 10),

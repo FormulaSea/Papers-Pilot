@@ -7,14 +7,18 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 
-/// Interactive boarding-pass ticket card with pixel-by-pixel horizontal perforation tearing,
-/// realistic damped gravity pendulum swing when released midway, continuation from the exact
-/// stopped pixel, clean regeneration on refresh/tab-change, and detach navigation on full tear.
+/// Authentic airplane boarding-pass ticket card with mathematically glitch-free
+/// outer-corner perforation tearing (ZERO upward overlap into the upper pass),
+/// gliding aircraft tear-head, deterministic vector boarding barcode, subtle
+/// damped settle on mid-tear release, and clean detach navigation on full tear.
 class TearableBoardingPass extends StatefulWidget {
   final Widget topContent;
   final Widget stubContent;
   final VoidCallback onTearComplete;
   final int resetGeneration;
+  final String flightCode;
+  final String cabinClass;
+  final String gateLabel;
 
   const TearableBoardingPass({
     super.key,
@@ -22,6 +26,9 @@ class TearableBoardingPass extends StatefulWidget {
     required this.stubContent,
     required this.onTearComplete,
     this.resetGeneration = 0,
+    this.flightCode = 'PP-101',
+    this.cabinClass = 'IB',
+    this.gateLabel = 'BOARDING',
   });
 
   @override
@@ -37,16 +44,17 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
   bool _dragging = false;
   int _lastHapticStep = 0;
 
-  // Damped gravity pendulum physics around the remaining untorn hinge
+  // Restrained damped gravity hinge strictly pinned to the FAR untorn corner
+  // so every pixel of the stub always stays at y' >= 0 (never overlaps the upper pass!)
   double _angle = 0.0;
   double _angVel = 0.0;
   Duration? _lastTick;
   late final Ticker _pendulumTicker;
 
-  // Subtle ambient mica glow behind the ticket (matches web #ppNextUp)
+  // Subtle ambient mica glow behind the boarding pass
   late final AnimationController _micaCtl;
 
-  // Full tear detach-and-fall animation
+  // Full tear detach-and-drop animation
   bool _detaching = false;
   bool _detached = false;
   late final AnimationController _detachCtl;
@@ -56,7 +64,7 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
   void initState() {
     super.initState();
     _pendulumTicker = createTicker(_onPhysicsTick);
-    _micaCtl = AnimationController(vsync: this, duration: const Duration(seconds: 24))..repeat();
+    _micaCtl = AnimationController(vsync: this, duration: const Duration(seconds: 26))..repeat();
     _detachCtl = AnimationController(vsync: this, duration: const Duration(milliseconds: 280))
       ..addListener(() {
         if (mounted) setState(() {});
@@ -107,13 +115,18 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
     });
   }
 
-  /// Physical equilibrium droop angle (radians) under downward gravity for the torn fraction.
-  /// Left-to-right tear -> hinge on right -> left end drops -> negative (CCW) rotation.
-  /// Right-to-left tear -> hinge on left -> right end drops -> positive (CW) rotation.
+  /// Restrained downward peel angle (max ~8.5 deg = 0.148 rad).
+  /// Left-to-right tear -> pinned at top-right (w, 0) -> CCW angle <= 0 -> left drops cleanly DOWN.
+  /// Right-to-left tear -> pinned at top-left (0, 0) -> CW angle >= 0 -> right drops cleanly DOWN.
   double get _eqAngle {
     if (_tearProgress <= 0.005) return 0.0;
     final dir = _tearFromLeft ? -1.0 : 1.0;
-    return dir * (0.045 + 0.68 * math.pow(_tearProgress.clamp(0.0, 1.0), 1.52));
+    return dir * (0.014 + 0.132 * math.pow(_tearProgress.clamp(0.0, 1.0), 1.35));
+  }
+
+  double _clampSafeAngle(double a) {
+    // Strictly single-sign so the stub NEVER rotates upward past the perforation seam!
+    return _tearFromLeft ? a.clamp(-0.20, 0.0) : a.clamp(0.0, 0.20);
   }
 
   void _startPendulum() {
@@ -137,14 +150,13 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
     _lastTick = elapsed;
 
     final eq = _eqAngle;
-    // Shorter remaining untorn seam = lower stiffness / deeper heavier gravity sway
-    final omega0 = 6.2 + (1.0 - _tearProgress) * 4.4;
-    const damping = 2.4;
-    final accel = -(omega0 * omega0) * math.sin(_angle - eq) - damping * _angVel;
+    final omega0 = 7.8 + (1.0 - _tearProgress) * 3.5;
+    const damping = 5.2; // crisp paper card settle, no floppy wild oscillation
+    final accel = -(omega0 * omega0) * (_angle - eq) - damping * _angVel;
     _angVel += accel * dt;
-    _angle = (_angle + _angVel * dt).clamp(-1.05, 1.05);
+    _angle = _clampSafeAngle(_angle + _angVel * dt);
 
-    if (_angVel.abs() < 0.003 && (_angle - eq).abs() < 0.0025) {
+    if (_angVel.abs() < 0.002 && (_angle - eq).abs() < 0.0015) {
       _angle = eq;
       _angVel = 0.0;
       _pendulumTicker.stop();
@@ -169,25 +181,22 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
     }
     if (!_directionLocked) return;
 
-    // Monotonic pixel-by-pixel tear along the chosen seam direction
     final deltaAlong = _tearFromLeft ? dx : -dx;
     final nextPx = (_tearPx + math.max(0.0, deltaAlong)).clamp(0.0, _cardW);
     final nextProgress = (nextPx / _cardW).clamp(0.0, 1.0);
 
-    // Subtle tactile paper-tooth haptic ticks every ~10% ripped
     final step = (nextProgress * 10).floor();
     if (step > _lastHapticStep && step < 10) {
       _lastHapticStep = step;
       HapticFeedback.selectionClick();
     }
 
-    // While dragging, stub angles naturally along the tear pull + slight vertical hand pull
     final dir = _tearFromLeft ? -1.0 : 1.0;
-    final pullAngle = _eqAngle * 0.85 + dir * (d.delta.dy * 0.0035);
+    final pullAngle = _clampSafeAngle(_eqAngle + dir * (math.max(0.0, d.delta.dy) * 0.0016));
     setState(() {
       _tearPx = nextPx;
       _tearProgress = nextProgress;
-      _angle = (_angle * 0.55 + pullAngle * 0.45).clamp(-0.95, 0.95);
+      _angle = _clampSafeAngle(_angle * 0.45 + pullAngle * 0.55);
     });
 
     if (_tearProgress >= 0.94) {
@@ -201,13 +210,12 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
     final vx = d.velocity.pixelsPerSecond.dx;
     final velAlong = _tearFromLeft ? vx : -vx;
 
-    if (_tearProgress >= 0.86 || (_tearProgress >= 0.62 && velAlong > 420)) {
+    if (_tearProgress >= 0.85 || (_tearProgress >= 0.60 && velAlong > 400)) {
       _triggerDetach();
       return;
     }
 
     if (_tearProgress <= 0.025) {
-      // Tiny accidental brush — keep intact
       setState(() {
         _tearPx = 0.0;
         _tearProgress = 0.0;
@@ -218,9 +226,8 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
       return;
     }
 
-    // Released midway: preserve exact torn pixel & release into damped gravity pendulum swing!
     final dir = _tearFromLeft ? -1.0 : 1.0;
-    final kick = dir * (0.85 + (velAlong.abs() / 900.0).clamp(0.0, 2.2));
+    final kick = dir * (0.18 + (velAlong.abs() / 2200.0).clamp(0.0, 0.35));
     _angVel = kick;
     _startPendulum();
   }
@@ -251,13 +258,14 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
         }
 
         const notchR = 11.0;
-        final ripX = _tearFromLeft ? (_tearProgress * w) : ((1.0 - _tearProgress) * w);
-        final hingeX = _tearFromLeft
-            ? (ripX + (w - ripX) * 0.22).clamp(w * 0.14, w - notchR - 2)
-            : (ripX - ripX * 0.22).clamp(notchR + 2, w * 0.86);
-
+        final isTorn = _tearProgress > 0.005;
         final detachT = _detaching ? Curves.easeInCubic.transform(_detachCtl.value) : 0.0;
         final dir = _tearFromLeft ? -1.0 : 1.0;
+
+        // STRICT OUTER-CORNER PIVOT:
+        // Left-to-right tear pivots at far right seam edge (w, 0) -> dx <= 0 everywhere -> y' >= 0 ALWAYS!
+        // Right-to-left tear pivots at far left seam edge (0, 0) -> dx >= 0 everywhere -> y' >= 0 ALWAYS!
+        final hingeX = _tearFromLeft ? w : 0.0;
 
         final reducedMotion = MediaQuery.disableAnimationsOf(context);
         if (reducedMotion && _micaCtl.isAnimating) {
@@ -266,7 +274,7 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
           _micaCtl.repeat();
         }
 
-        // Top ticket body (always stays anchored; bottom seam rips pixel-by-pixel; subtle mica glow behind text)
+        // Top boarding pass body (airline header strip + route + flight info)
         final topPiece = CustomPaint(
           foregroundPainter: _TicketEdgePainter(
             isTop: true,
@@ -303,25 +311,90 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
                       ),
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: notchR),
-                    child: widget.topContent,
+                  Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // Authentic Airline Boarding Pass Header Band
+                      Container(
+                        padding: const EdgeInsets.fromLTRB(18, 10, 16, 9),
+                        decoration: BoxDecoration(
+                          color: c.accent.withValues(alpha: c.dark ? 0.13 : 0.09),
+                          border: Border(
+                            bottom: BorderSide(color: c.line.withValues(alpha: 0.75), width: 0.8),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Transform.rotate(
+                              angle: math.pi / 2,
+                              child: Icon(Icons.flight_rounded, size: 13, color: c.accent),
+                            ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                'PAPER PILOT AIR  ·  BOARDING PASS',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: PPType.mono(context, size: 9.5, color: c.accent),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: c.paper.withValues(alpha: c.dark ? 0.72 : 0.85),
+                                borderRadius: BorderRadius.circular(5),
+                                border: Border.all(color: c.line),
+                              ),
+                              child: Text(
+                                '${widget.flightCode} · ${widget.cabinClass}',
+                                style: PPType.mono(context, size: 9.5, color: c.ink),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: notchR),
+                        child: widget.topContent,
+                      ),
+                    ],
                   ),
+                  if (_detached || _detaching)
+                    Positioned(
+                      right: 16,
+                      bottom: notchR + 8,
+                      child: Transform.rotate(
+                        angle: -0.10,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(6),
+                            border: Border.all(color: c.ok.withValues(alpha: 0.85), width: 1.4),
+                            color: c.paper.withValues(alpha: 0.88),
+                          ),
+                          child: Text(
+                            'BOARDED ✈',
+                            style: PPType.mono(context, size: 9.5, color: c.ok),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
           ),
         );
 
-        // Lower detachable stub (pivots around remaining untorn hinge under gravity)
+        // Detachable lower boarding pass stub (barcode + tear cue + boarding CTA)
         Widget stubPiece;
         if (_detached) {
           stubPiece = const SizedBox(height: 8);
         } else {
-          final isTorn = _tearProgress > 0.005;
-          final activeAngle = _detaching ? (_detachStartAngle + dir * 0.45 * detachT) : _angle;
-          final fallDx = _detaching ? (-dir * 18.0 * detachT) : 0.0;
-          final fallDy = _detaching ? (105.0 * detachT * detachT) : (isTorn ? 1.5 * _tearProgress : 0.0);
+          final activeAngle = _detaching ? (_detachStartAngle + dir * 0.16 * detachT) : _angle;
+          final fallDx = _detaching ? (-dir * 12.0 * detachT) : 0.0;
+          final fallDy = _detaching ? (76.0 * detachT * detachT) : (isTorn ? 3.2 * _tearProgress : 0.0);
           final stubOpacity = _detaching ? (1.0 - detachT).clamp(0.0, 1.0) : 1.0;
 
           final m = Matrix4.identity()
@@ -339,14 +412,15 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
                 onHorizontalDragStart: _onDragStart,
                 onHorizontalDragUpdate: _onDragUpdate,
                 onHorizontalDragEnd: _onDragEnd,
+                onHorizontalDragCancel: () => _onDragEnd(DragEndDetails()),
                 child: DecoratedBox(
                   decoration: BoxDecoration(
                     boxShadow: isTorn
                         ? [
                             BoxShadow(
-                              color: Colors.black.withValues(alpha: c.dark ? 0.34 : 0.11),
-                              blurRadius: 12 * _tearProgress + 4,
-                              offset: Offset(0, 6 * _tearProgress + 2),
+                              color: Colors.black.withValues(alpha: c.dark ? 0.36 : 0.12),
+                              blurRadius: 10 * _tearProgress + 3,
+                              offset: Offset(0, 5 * _tearProgress + 2),
                             ),
                           ]
                         : const [],
@@ -369,35 +443,78 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
                         notchR: notchR,
                       ),
                       child: Container(
-                        color: c.paper,
+                        color: c.dark
+                            ? Color.lerp(c.paper, c.surface2, 0.42)
+                            : Color.lerp(c.paper, c.surface2, 0.35),
                         padding: const EdgeInsets.only(top: notchR),
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // Subtle tactile tear cue right beneath the perforation
+                            // Perforation cue & boarding gate status strip
                             Padding(
-                              padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+                              padding: const EdgeInsets.fromLTRB(18, 1, 18, 7),
                               child: Row(children: [
                                 Icon(
                                   Icons.content_cut_rounded,
                                   size: 11,
-                                  color: isTorn ? c.accent : c.muted.withValues(alpha: 0.7),
+                                  color: isTorn ? c.accent : c.muted.withValues(alpha: 0.75),
                                 ),
                                 const SizedBox(width: 5),
+                                Expanded(
+                                  child: Text(
+                                    isTorn
+                                        ? '${(_tearProgress * 100).round()}% torn · keep sliding'
+                                        : 'Slide to tear',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: PPType.mono(
+                                      context,
+                                      size: 9.5,
+                                      color: isTorn ? c.accent : c.muted.withValues(alpha: 0.85),
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
                                 Text(
-                                  isTorn
-                                      ? '${(_tearProgress * 100).round()}% torn · keep sliding'
-                                      : 'Slide to tear',
+                                  widget.gateLabel,
                                   style: PPType.mono(
                                     context,
-                                    size: 9.5,
-                                    color: isTorn ? c.accent : c.muted.withValues(alpha: 0.8),
+                                    size: 9.0,
+                                    color: isTorn ? c.accent : c.muted.withValues(alpha: 0.72),
                                   ),
                                 ),
                               ]),
                             ),
                             widget.stubContent,
+                            // Authentic vector boarding-pass barcode strip along bottom of stub
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(18, 0, 18, 13),
+                              child: Row(
+                                children: [
+                                  Expanded(
+                                    child: SizedBox(
+                                      height: 18,
+                                      child: CustomPaint(
+                                        painter: _BoardingBarcodePainter(
+                                          seed: '${widget.flightCode}:${widget.cabinClass}',
+                                          color: c.ink.withValues(alpha: c.dark ? 0.34 : 0.28),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Text(
+                                    widget.flightCode,
+                                    style: PPType.mono(
+                                      context,
+                                      size: 9.0,
+                                      color: c.muted.withValues(alpha: 0.78),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           ],
                         ),
                       ),
@@ -409,11 +526,11 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
           );
         }
 
-        // Extra bottom breathing room when stub is hanging at an angle so it never clips siblings
-        final swingPad = (!_detached && _tearProgress > 0.05) ? (28.0 * _tearProgress) : 0.0;
+        // Smooth bottom clearance proportional to outer-corner downward droop (w * sin(angle))
+        final droopPx = (!_detached && isTorn) ? (w * math.sin(_angle.abs()) + 6.0 * _tearProgress) : 0.0;
 
         return Padding(
-          padding: EdgeInsets.only(bottom: swingPad),
+          padding: EdgeInsets.only(bottom: droopPx.clamp(0.0, 56.0)),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -423,6 +540,7 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
                 onHorizontalDragStart: _onDragStart,
                 onHorizontalDragUpdate: _onDragUpdate,
                 onHorizontalDragEnd: _onDragEnd,
+                onHorizontalDragCancel: () => _onDragEnd(DragEndDetails()),
                 child: topPiece,
               ),
               stubPiece,
@@ -434,8 +552,44 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
   }
 }
 
-/// Builds exact ticket-half silhouette with rounded outer corners, side semicircle cutouts,
-/// and pixel-accurate serrated sawtooth tear edge along the ripped portion of the seam.
+/// Deterministic vector aviation barcode strip for the detachable boarding-pass stub.
+class _BoardingBarcodePainter extends CustomPainter {
+  final String seed;
+  final Color color;
+
+  const _BoardingBarcodePainter({required this.seed, required this.color});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 12 || size.height <= 4) return;
+    final paint = Paint()..color = color;
+    var hash = 2166136261;
+    for (final unit in seed.codeUnits) {
+      hash ^= unit;
+      hash = (hash * 16777619) & 0x7FFFFFFF;
+    }
+    var x = 0.0;
+    var i = 0;
+    while (x < size.width - 2) {
+      final bits = ((hash >> (i % 19)) ^ (i * 2654435761)) & 0x7;
+      final barW = (bits == 0 || bits == 7) ? 2.6 : (bits.isEven ? 1.5 : 0.9);
+      final gapW = (bits >= 5) ? 2.4 : 1.4;
+      if (x + barW > size.width) break;
+      final isTall = (i % 9 == 0) || (x < 6) || (x > size.width - 8);
+      final top = isTall ? 0.0 : 1.5;
+      canvas.drawRect(Rect.fromLTWH(x, top, barW, size.height - top), paint);
+      x += barW + gapW;
+      i++;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _BoardingBarcodePainter old) =>
+      old.seed != seed || old.color != color;
+}
+
+/// Builds exact boarding-pass silhouette with rounded outer corners, side semicircle notches,
+/// and crisp serrated tear edge strictly along the ripped portion of the perforation seam.
 Path _buildTicketHalfPath(
   Size size, {
   required bool isTop,
@@ -445,7 +599,7 @@ Path _buildTicketHalfPath(
 }) {
   final w = size.width;
   final h = size.height;
-  const r = 20.0;
+  const r = 18.0;
   final p = Path();
   final seamLeft = notchR;
   final seamRight = math.max(seamLeft, w - notchR);
@@ -454,7 +608,7 @@ Path _buildTicketHalfPath(
 
   void addSeamLeftToRight(double yBase, bool zigDown) {
     const toothW = 6.0;
-    const toothAmp = 2.3;
+    const toothAmp = 2.0;
     var x = seamLeft;
     var up = false;
     while (x < seamRight) {
@@ -462,7 +616,7 @@ Path _buildTicketHalfPath(
       final midX = (x + nx) * 0.5;
       final isTornSegment = tearProgress > 0.005 && (tearFromLeft ? (midX <= ripX) : (midX >= ripX));
       if (isTornSegment) {
-        final peakY = yBase + (zigDown ? (up ? toothAmp : -toothAmp * 0.35) : (up ? -toothAmp : toothAmp * 0.35));
+        final peakY = yBase + (zigDown ? (up ? toothAmp : -toothAmp * 0.3) : (up ? -toothAmp : toothAmp * 0.3));
         p.lineTo(midX, peakY);
         p.lineTo(nx, yBase);
         up = !up;
@@ -475,7 +629,7 @@ Path _buildTicketHalfPath(
 
   void addSeamRightToLeft(double yBase, bool zigUp) {
     const toothW = 6.0;
-    const toothAmp = 2.3;
+    const toothAmp = 2.0;
     var x = seamRight;
     var up = false;
     while (x > seamLeft) {
@@ -483,7 +637,7 @@ Path _buildTicketHalfPath(
       final midX = (x + nx) * 0.5;
       final isTornSegment = tearProgress > 0.005 && (tearFromLeft ? (midX <= ripX) : (midX >= ripX));
       if (isTornSegment) {
-        final peakY = yBase + (zigUp ? (up ? -toothAmp : toothAmp * 0.35) : (up ? toothAmp : -toothAmp * 0.35));
+        final peakY = yBase + (zigUp ? (up ? -toothAmp : toothAmp * 0.3) : (up ? toothAmp : -toothAmp * 0.3));
         p.lineTo(midX, peakY);
         p.lineTo(nx, yBase);
         up = !up;
@@ -500,35 +654,15 @@ Path _buildTicketHalfPath(
     p.lineTo(w - r, 0);
     p.quadraticBezierTo(w, 0, w, r);
     p.lineTo(w, math.max(r, h - notchR));
-    // Right semicircle cutout (upper half)
-    p.arcToPoint(
-      Offset(seamRight, h),
-      radius: Radius.circular(notchR),
-      clockwise: false,
-    );
+    p.arcToPoint(Offset(seamRight, h), radius: Radius.circular(notchR), clockwise: false);
     addSeamRightToLeft(h, true);
-    // Left semicircle cutout (upper half)
-    p.arcToPoint(
-      Offset(0, math.max(r, h - notchR)),
-      radius: Radius.circular(notchR),
-      clockwise: false,
-    );
+    p.arcToPoint(Offset(0, math.max(r, h - notchR)), radius: Radius.circular(notchR), clockwise: false);
     p.close();
   } else {
     p.moveTo(0, notchR);
-    // Left semicircle cutout (lower half)
-    p.arcToPoint(
-      Offset(seamLeft, 0),
-      radius: Radius.circular(notchR),
-      clockwise: false,
-    );
+    p.arcToPoint(Offset(seamLeft, 0), radius: Radius.circular(notchR), clockwise: false);
     addSeamLeftToRight(0, true);
-    // Right semicircle cutout (lower half)
-    p.arcToPoint(
-      Offset(w, notchR),
-      radius: Radius.circular(notchR),
-      clockwise: false,
-    );
+    p.arcToPoint(Offset(w, notchR), radius: Radius.circular(notchR), clockwise: false);
     p.lineTo(w, math.max(notchR, h - r));
     p.quadraticBezierTo(w, h, w - r, h);
     p.lineTo(r, h);
@@ -590,7 +724,7 @@ class _TicketEdgePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final w = size.width;
     final h = size.height;
-    const r = 20.0;
+    const r = 18.0;
     final seamLeft = notchR;
     final seamRight = math.max(seamLeft, w - notchR);
     final seamLen = math.max(1.0, seamRight - seamLeft);
@@ -601,7 +735,6 @@ class _TicketEdgePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.0;
 
-    // Outer perimeter border (skip the intact horizontal seam so the perforation dashes shine cleanly)
     final outer = Path();
     if (isTop) {
       outer.moveTo(seamLeft, h);
@@ -624,28 +757,33 @@ class _TicketEdgePainter extends CustomPainter {
     }
     canvas.drawPath(outer, borderPaint);
 
-    // Draw perforation dashes on the INTACT portion (only from top piece so dashes don't double-draw)
+    // Intact perforation dashes + gliding miniature plane tear-head at ripX
     if (isTop && tearProgress < 0.995) {
       final dashPaint = Paint()
         ..color = dashColor
         ..strokeWidth = 1.4
         ..strokeCap = StrokeCap.round;
-      final startX = tearFromLeft ? math.max(seamLeft + 4, ripX + 2) : (seamLeft + 4);
-      final endX = tearFromLeft ? (seamRight - 4) : math.min(seamRight - 4, ripX - 2);
-      for (double x = startX; x < endX; x += 9.0) {
-        canvas.drawLine(Offset(x, h - 0.5), Offset(math.min(x + 4.8, endX), h - 0.5), dashPaint);
+      final startX = tearFromLeft ? math.max(seamLeft + 4, ripX + 5) : (seamLeft + 4);
+      final endX = tearFromLeft ? (seamRight - 4) : math.min(seamRight - 4, ripX - 5);
+      for (double x = startX; x < endX; x += 8.5) {
+        canvas.drawLine(Offset(x, h - 0.5), Offset(math.min(x + 4.4, endX), h - 0.5), dashPaint);
       }
-      // Tiny glowing tear-front stress marker right at the active rip pixel
+
+      // Gliding directional arrow/plane chevron right at the live tear point
       if (tearProgress > 0.01 && tearProgress < 0.98) {
-        canvas.drawCircle(
-          Offset(ripX.clamp(seamLeft, seamRight), h - 0.5),
-          2.6,
-          Paint()..color = accentColor,
-        );
+        final px = ripX.clamp(seamLeft + 4, seamRight - 4);
+        final dir = tearFromLeft ? 1.0 : -1.0;
+        final planePath = Path()
+          ..moveTo(px + dir * 5.0, h - 0.5)
+          ..lineTo(px - dir * 3.2, h - 4.4)
+          ..lineTo(px - dir * 1.4, h - 0.5)
+          ..lineTo(px - dir * 3.2, h + 3.4)
+          ..close();
+        canvas.drawPath(planePath, Paint()..color = accentColor);
       }
     }
 
-    // Highlight the freshly torn sawtooth edge subtly so the physical rip reads crisp
+    // Crisp torn sawtooth edge highlight
     if (tearProgress > 0.005) {
       final tearPaint = Paint()
         ..color = borderColor
@@ -653,7 +791,7 @@ class _TicketEdgePainter extends CustomPainter {
         ..strokeWidth = 1.05;
       final yBase = isTop ? h : 0.0;
       const toothW = 6.0;
-      const toothAmp = 2.3;
+      const toothAmp = 2.0;
       final tPath = Path();
       final fromX = tearFromLeft ? seamLeft : ripX.clamp(seamLeft, seamRight);
       final toX = tearFromLeft ? ripX.clamp(seamLeft, seamRight) : seamRight;
@@ -665,8 +803,8 @@ class _TicketEdgePainter extends CustomPainter {
           final nx = math.min(toX, x + toothW);
           final midX = (x + nx) * 0.5;
           final peakY = isTop
-              ? yBase + (up ? -toothAmp : toothAmp * 0.35)
-              : yBase + (up ? toothAmp : -toothAmp * 0.35);
+              ? yBase + (up ? -toothAmp : toothAmp * 0.3)
+              : yBase + (up ? toothAmp : -toothAmp * 0.3);
           tPath.lineTo(midX, peakY);
           tPath.lineTo(nx, yBase);
           up = !up;
@@ -687,8 +825,6 @@ class _TicketEdgePainter extends CustomPainter {
       old.tearFromLeft != tearFromLeft;
 }
 
-/// Subtle drifting translucent mica blobs behind the top boarding-pass card,
-/// keeping text contrast >= 5:1 across Light, Ivory, Midnight, and Plum.
 class _TicketMicaPainter extends CustomPainter {
   final double phase;
   final Color accent;
@@ -708,10 +844,9 @@ class _TicketMicaPainter extends CustomPainter {
     final h = size.height;
     if (w <= 0 || h <= 0) return;
 
-    final alphaMain = dark ? 0.14 : 0.10;
-    final alphaAlt = dark ? 0.10 : 0.07;
+    final alphaMain = dark ? 0.12 : 0.08;
+    final alphaAlt = dark ? 0.08 : 0.055;
     final alt1 = Color.lerp(accent, const Color(0xFF7FA8FF), 0.55)!;
-    final alt2 = Color.lerp(accent, const Color(0xFFD7A6FF), 0.6)!;
 
     void blob(Offset center, double radius, Color col, double alpha) {
       canvas.drawCircle(
@@ -725,25 +860,18 @@ class _TicketMicaPainter extends CustomPainter {
     }
 
     blob(
-      Offset(w * (0.82 + 0.07 * math.sin(phase)), h * (0.24 + 0.12 * math.cos(phase))),
-      w * 0.44,
+      Offset(w * (0.84 + 0.06 * math.sin(phase)), h * (0.28 + 0.10 * math.cos(phase))),
+      w * 0.42,
       accent,
       alphaMain,
     );
     blob(
-      Offset(w * (0.64 + 0.09 * math.cos(phase * 0.8 + 1.2)), h * (0.82 + 0.10 * math.sin(phase * 0.8))),
-      w * 0.36,
+      Offset(w * (0.58 + 0.08 * math.cos(phase * 0.8 + 1.2)), h * (0.84 + 0.08 * math.sin(phase * 0.8))),
+      w * 0.34,
       alt1,
       alphaAlt,
     );
-    blob(
-      Offset(w * (0.18 + 0.06 * math.sin(phase * 0.7 + 2.4)), h * (0.16 + 0.08 * math.cos(phase * 0.7))),
-      w * 0.30,
-      alt2,
-      alphaAlt * 0.75,
-    );
 
-    // Subtle veil heavier on the left text side so typography stays razor sharp
     canvas.drawRect(
       Offset.zero & size,
       Paint()
@@ -751,8 +879,8 @@ class _TicketMicaPainter extends CustomPainter {
           begin: Alignment.centerLeft,
           end: Alignment.centerRight,
           colors: [
-            paper.withValues(alpha: dark ? 0.46 : 0.52),
-            paper.withValues(alpha: dark ? 0.14 : 0.18),
+            paper.withValues(alpha: dark ? 0.42 : 0.48),
+            paper.withValues(alpha: dark ? 0.10 : 0.14),
           ],
         ).createShader(Offset.zero & size),
     );

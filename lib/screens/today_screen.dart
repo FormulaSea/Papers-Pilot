@@ -110,7 +110,7 @@ class _TodayScreenState extends State<TodayScreen> {
       final u = h['user'];
       if (u != null) app.setUser(User.fromJson(u));
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final vq = await app.store.readVaultQuestions();
         final la = await app.store.readLocalAttempts();
         if (vq.isNotEmpty) {
@@ -204,7 +204,7 @@ class _TodayScreenState extends State<TodayScreen> {
       ));
       _refreshToday();
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final local = await s.store.queryOfflineBank(
           status: kind == 'mistakes' ? 'mistakes' : 'unseen',
           sort: kind == 'mistakes' ? 'weakest' : 'random',
@@ -569,11 +569,39 @@ class _TodayScreenState extends State<TodayScreen> {
       if (p.subject == subject) level = p.level;
     }
 
+    String subjectIata(String s) {
+      final low = s.toLowerCase();
+      if (low.contains('math')) return low.contains('ai') ? 'MAI' : 'MAA';
+      if (low.contains('chem')) return 'CHM';
+      if (low.contains('phys')) return 'PHY';
+      if (low.contains('bio')) return 'BIO';
+      if (low.contains('econ')) return 'ECN';
+      if (low.contains('psych')) return 'PSY';
+      if (low.contains('politic')) return 'GPO';
+      if (low.contains('hist')) return 'HIS';
+      if (low.contains('comp')) return 'CSC';
+      if (low.contains('geo')) return 'GEO';
+      if (low.contains('bus')) return 'BUS';
+      final clean = shortSubject(s).replaceAll(RegExp(r'[^A-Za-z]'), '').toUpperCase();
+      return clean.length >= 3 ? clean.substring(0, 3) : (clean.isEmpty ? 'IBD' : clean);
+    }
+
+    String topicDestCode(String t) {
+      final m = RegExp(r'^([A-Za-z]?\d+(?:\.\d+)?)').firstMatch(t.trim());
+      if (m != null) return m.group(1)!.toUpperCase();
+      return hasTopic ? subjectIata(subject) : 'MIX';
+    }
+
+    final originCode = hasTopic ? subjectIata(subject) : 'NOW';
+    final destCode = topicDestCode(topic);
+    final flightNum = 'PP-${(topic.hashCode.abs() % 890) + 100}';
+    final cabin = level.isNotEmpty ? level : 'IB';
+
     Widget col(String label, String value) => Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            MonoLabel(label, size: 10),
+            MonoLabel(label, size: 9.5),
             const SizedBox(height: 2),
-            Text(value, style: PPType.display(context, size: 17, weight: FontWeight.w600)),
+            Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 16, weight: FontWeight.w600)),
           ]),
         );
 
@@ -588,64 +616,141 @@ class _TodayScreenState extends State<TodayScreen> {
     return TearableBoardingPass(
       resetGeneration: _ticketGen,
       onTearComplete: launchPractice,
+      flightCode: flightNum,
+      cabinClass: cabin,
+      gateLabel: minutes > 0 ? 'GATE · ${minutes}M' : 'BOARDING',
       topContent: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+        padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Expanded(child: MonoLabel('Next up', color: c.accent)),
-            if (level.isNotEmpty) MonoLabel(level),
-          ]),
+          // Iconic airplane boarding-pass IATA route strip (ORIGIN ---✈---> DEST)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Flexible(
+                flex: 3,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(originCode, style: PPType.display(context, size: 25, weight: FontWeight.w700)),
+                  ),
+                  Text(
+                    hasTopic ? shortSubject(subject) : 'Study Mix',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.body(context, size: 11.5, color: c.muted, height: 1.15),
+                  ),
+                ]),
+              ),
+              Expanded(
+                flex: 4,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: Column(
+                    children: [
+                      Row(
+                        children: [
+                          Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: c.muted, width: 1.2))),
+                          Expanded(child: Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 3), color: c.line2)),
+                          Transform.rotate(
+                            angle: math.pi / 2,
+                            child: Icon(Icons.flight_rounded, size: 15, color: c.accent),
+                          ),
+                          Expanded(child: Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 3), color: c.line2)),
+                          Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, color: c.accent)),
+                        ],
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        minutes > 0 ? '${minutes}m flight' : 'NEXT UP',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PPType.mono(context, size: 9.0, color: c.muted),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Flexible(
+                flex: 3,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerRight,
+                    child: Text(destCode, style: PPType.display(context, size: 25, weight: FontWeight.w700, color: c.accent)),
+                  ),
+                  Text(
+                    hasTopic ? 'TARGET' : 'UNSEEN',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.mono(context, size: 9.0, color: c.muted),
+                  ),
+                ]),
+              ),
+            ],
+          ),
           const SizedBox(height: 12),
+          // Mission / Destination title block
           Row(children: [
             Container(
-              width: 48,
-              height: 48,
-              decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(14)),
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(11)),
               alignment: Alignment.center,
-              child: hasTopic ? SubjectIcon(subject, size: 26, color: c.ink) : PPIcon('shuffle', size: 24, color: c.ink),
+              child: hasTopic ? SubjectIcon(subject, size: 22, color: c.ink) : PPIcon('shuffle', size: 20, color: c.ink),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(hasTopic ? topic : 'Unseen questions', maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
-                const SizedBox(height: 3),
-                Text(hasTopic ? shortSubject(subject) : 'Fresh mix from your subjects', style: PPType.body(context, size: 14, color: c.muted, height: 1.2)),
+                Text(
+                  hasTopic ? topic : 'Unseen questions',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: PPType.display(context, size: 19, weight: FontWeight.w600),
+                ),
+                if (reason.isNotEmpty && reason != '—') ...[
+                  const SizedBox(height: 2),
+                  Text(
+                    reason,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.body(context, size: 12.5, color: c.muted, height: 1.3),
+                  ),
+                ],
               ]),
             ),
           ]),
           if (hasTopic) ...[
-            const SizedBox(height: 14),
-            Row(children: [
-              col('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
-              col('Tried', attempted > 0 ? '$attempted' : '—'),
-              col('Time', minutes > 0 ? '$minutes min' : '—'),
-            ]),
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.only(top: 10),
+              decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line.withValues(alpha: 0.75)))),
+              child: Row(children: [
+                col('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
+                col('Tried', attempted > 0 ? '$attempted' : '—'),
+                col('Flight Time', minutes > 0 ? '$minutes min' : '—'),
+              ]),
+            ),
           ],
         ]),
       ),
       stubContent: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 2, 20, 16),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          if (reason.isNotEmpty && reason != '—') ...[
-            Text(reason, style: PPType.body(context, size: 13, color: c.ink2, height: 1.4)),
-            const SizedBox(height: 10),
-          ],
-          Row(children: [
-            Expanded(
-              child: PPButton(
-                'Start Practice',
-                kind: BtnKind.primary,
-                trailingIcon: 'arrow-right',
-                expand: true,
-                height: 38,
-                onPressed: launchPractice,
-              ),
+        padding: const EdgeInsets.fromLTRB(18, 2, 18, 10),
+        child: Row(children: [
+          Expanded(
+            child: PPButton(
+              'Board & Practice',
+              kind: BtnKind.primary,
+              trailingIcon: 'arrow-right',
+              expand: true,
+              height: 38,
+              onPressed: launchPractice,
             ),
-            if (hasTopic) ...[
-              const SizedBox(width: 8),
-              PPIconButton('notes', tooltip: 'Open note', size: 38, onPressed: () => nav.openNote(subject: subject, topic: topic)),
-            ],
-          ]),
+          ),
+          if (hasTopic) ...[
+            const SizedBox(width: 8),
+            PPIconButton('notes', tooltip: 'Open note', size: 38, onPressed: () => nav.openNote(subject: subject, topic: topic)),
+          ],
         ]),
       ),
     );

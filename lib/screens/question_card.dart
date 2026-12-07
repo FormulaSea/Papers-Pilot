@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
@@ -1043,61 +1044,15 @@ class _QuestionCardState extends State<QuestionCard> {
       final isPick = pick == l;
       final isRight = (answered || msOpen) && l == official;
       final isWrong = answered && isPick && l != official;
-      final border = isRight ? c.ok : isWrong ? c.bad : isPick ? c.ink : c.line;
-      final bg = isRight
-          ? (c.dark ? const Color(0xFF143322) : c.okSoft)
-          : isWrong
-              ? (c.dark ? const Color(0xFF3B181A) : c.badSoft)
-              : c.paper;
-      final dotBg = isRight ? c.ok : isWrong ? c.bad : c.surface2;
-      final labelColor = isRight
-          ? (c.dark ? const Color(0xFFBBF7D0) : c.ok)
-          : (c.dark ? const Color(0xFFFECACA) : c.bad);
-      return Semantics(
-        button: true,
-        selected: isPick,
-        label: 'Answer $l',
-        child: Material(
-          color: bg,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: border, width: 1.5)),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(16),
-            onTap: () => _pickMcq(l),
-            child: Container(
-              height: 44,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: Row(children: [
-                Container(
-                  width: 30,
-                  height: 30,
-                  decoration: BoxDecoration(color: dotBg, shape: BoxShape.circle),
-                  alignment: Alignment.center,
-                  child: Text(
-                    l,
-                    style: PPType.body(
-                      context,
-                      size: 14,
-                      weight: FontWeight.w700,
-                      color: isRight || isWrong ? (c.dark ? const Color(0xFF111110) : Colors.white) : c.ink,
-                      height: 1,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Text(
-                    isRight ? 'Correct answer' : (isWrong ? 'Your answer' : ''),
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: PPType.body(context, size: 14, weight: FontWeight.w600, color: labelColor),
-                  ),
-                ),
-                if (isRight) PPIcon('check', size: 18, color: labelColor),
-                if (isWrong) PPIcon('close', size: 18, color: labelColor),
-              ]),
-            ),
-          ),
-        ),
+      return _InteractiveMcqOption(
+        letter: l,
+        isPick: isPick,
+        isRight: isRight,
+        isWrong: isWrong,
+        onTap: () {
+          HapticFeedback.selectionClick();
+          _pickMcq(l);
+        },
       );
     }
 
@@ -1169,4 +1124,154 @@ class _DotGrid extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant _DotGrid old) => old.color != color;
+}
+
+/// MCQ option row with subtle "selected" hover & press micro-animation (smooth accent
+/// tint, soft selection ring, letter badge pop, and tactile press-in scale).
+class _InteractiveMcqOption extends StatefulWidget {
+  final String letter;
+  final bool isPick;
+  final bool isRight;
+  final bool isWrong;
+  final VoidCallback onTap;
+
+  const _InteractiveMcqOption({
+    required this.letter,
+    required this.isPick,
+    required this.isRight,
+    required this.isWrong,
+    required this.onTap,
+  });
+
+  @override
+  State<_InteractiveMcqOption> createState() => _InteractiveMcqOptionState();
+}
+
+class _InteractiveMcqOptionState extends State<_InteractiveMcqOption> {
+  bool _hovered = false;
+  bool _pressed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final settled = widget.isRight || widget.isWrong;
+    final activePreview = !settled && (_hovered || _pressed);
+
+    final border = widget.isRight
+        ? c.ok
+        : widget.isWrong
+            ? c.bad
+            : activePreview
+                ? c.accent
+                : widget.isPick
+                    ? c.ink
+                    : c.line;
+    final bg = widget.isRight
+        ? (c.dark ? const Color(0xFF143322) : c.okSoft)
+        : widget.isWrong
+            ? (c.dark ? const Color(0xFF3B181A) : c.badSoft)
+            : activePreview
+                ? Color.lerp(c.paper, c.accent, c.dark ? 0.14 : 0.09)!
+                : c.paper;
+    final dotBg = widget.isRight
+        ? c.ok
+        : widget.isWrong
+            ? c.bad
+            : activePreview
+                ? c.accent
+                : c.surface2;
+    final dotFg = (widget.isRight || widget.isWrong)
+        ? (c.dark ? const Color(0xFF111110) : Colors.white)
+        : activePreview
+            ? c.onAccent
+            : c.ink;
+    final labelColor = widget.isRight
+        ? (c.dark ? const Color(0xFFBBF7D0) : c.ok)
+        : (c.dark ? const Color(0xFFFECACA) : c.bad);
+
+    return Semantics(
+      button: true,
+      selected: widget.isPick,
+      label: 'Answer ${widget.letter}',
+      child: MouseRegion(
+        onEnter: (_) => setState(() => _hovered = true),
+        onExit: (_) => setState(() => _hovered = false),
+        child: AnimatedScale(
+          scale: _pressed ? 0.98 : (_hovered && !settled ? 1.012 : 1.0),
+          duration: const Duration(milliseconds: 140),
+          curve: Curves.easeOutCubic,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: border, width: activePreview ? 1.7 : 1.5),
+              boxShadow: activePreview
+                  ? [
+                      BoxShadow(
+                        color: c.accent.withValues(alpha: c.dark ? 0.22 : 0.16),
+                        blurRadius: 10,
+                        spreadRadius: 0.5,
+                      ),
+                    ]
+                  : const [],
+            ),
+            child: Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                splashColor: c.accent.withValues(alpha: 0.14),
+                highlightColor: Colors.transparent,
+                onHighlightChanged: (v) {
+                  if (_pressed != v) setState(() => _pressed = v);
+                },
+                onTap: widget.onTap,
+                child: Container(
+                  height: 44,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: Row(children: [
+                    AnimatedScale(
+                      scale: activePreview ? 1.08 : 1.0,
+                      duration: const Duration(milliseconds: 150),
+                      curve: Curves.easeOutCubic,
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(color: dotBg, shape: BoxShape.circle),
+                        alignment: Alignment.center,
+                        child: Text(
+                          widget.letter,
+                          style: PPType.body(context, size: 14, weight: FontWeight.w700, color: dotFg, height: 1),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Text(
+                        widget.isRight
+                            ? 'Correct answer'
+                            : (widget.isWrong ? 'Your answer' : (activePreview ? 'Select ${widget.letter}' : '')),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PPType.body(
+                          context,
+                          size: 13.5,
+                          weight: FontWeight.w600,
+                          color: settled ? labelColor : c.accent,
+                        ),
+                      ),
+                    ),
+                    if (widget.isRight) PPIcon('check', size: 18, color: labelColor),
+                    if (widget.isWrong) PPIcon('close', size: 18, color: labelColor),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
