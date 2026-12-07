@@ -170,7 +170,12 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       if (!asBool(r['warming_up']) && (totalGlobal > 0 || loadedQs.isNotEmpty)) {
         unawaited(s.store.writeJson(cacheKey, r));
       }
+      final prevIds = questions.map((q) => q.id).join(',');
+      final nextIds = loadedQs.map((q) => q.id).join(',');
+      final sameList = prevIds.isNotEmpty && prevIds == nextIds;
+      final keepScroll = sameList && ((_scroll.hasClients && _scroll.offset > 24) || _drawingCards.isNotEmpty);
       setState(() {
+        if (!sameList) _drawingCards.clear();
         questions = loadedQs;
         total = totalMatch;
         totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
@@ -179,7 +184,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         error = null;
         loading = false;
       });
-      if (_scroll.hasClients) _scroll.jumpTo(0);
+      if (_scroll.hasClients && !keepScroll) _scroll.jumpTo(0);
     } on ApiException catch (e) {
       if (!mounted || myGen != _loadGen) return;
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {

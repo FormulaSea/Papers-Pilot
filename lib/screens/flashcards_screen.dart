@@ -62,6 +62,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   bool dueOnly = false;
   bool generating = false;
   bool bookmarkedOnly = false;
+  int _slideDir = 1; // 1 = forward, -1 = backward for directional deck slide
 
   Question? get card => (mcqIdx >= 0 && mcqIdx < mcqBatch.length) ? mcqBatch[mcqIdx] : null;
   int get _globalMcqIndex => ((batchPage - 1) * _batchSize) + mcqIdx + 1;
@@ -397,6 +398,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     _ratingBusy = false;
     if (!mounted) return;
     setState(() {
+      _slideDir = 1;
       flipped = false;
       if (cIndex < concepts.length - 1) {
         cIndex++;
@@ -552,45 +554,67 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       _started = true;
       WidgetsBinding.instance.addPostFrameCallback((_) => _loadMcq(toBatch: 1, startIdx: 0));
     }
-    final screenW = MediaQuery.sizeOf(context).width;
-    final isPhone = screenW < 600;
-    final wide = screenW >= 700;
-    final hp = wide ? 40.0 : (isPhone ? 4.0 : 12.0);
+    final mqSize = MediaQuery.sizeOf(context);
+    final screenW = mqSize.width;
+    final screenH = mqSize.height;
+    final isShortLandscape = screenH < 500 && screenW > screenH;
+    final isPhone = screenW < 600 || isShortLandscape;
+    final wide = screenW >= 700 && !isShortLandscape;
+    final hp = wide ? 36.0 : (isPhone ? 12.0 : 18.0);
     final count = deck == 'mcq'
-        ? (card == null ? '' : '$_globalMcqIndex / ${math.max(total, mcqBatch.length)}')
-        : (concepts.isEmpty ? '' : (cDone ? 'Done' : '${cIndex + 1} / ${concepts.length}'));
+        ? (card == null ? '' : '$_globalMcqIndex/${math.max(total, mcqBatch.length)}')
+        : (concepts.isEmpty ? '' : (cDone ? 'Done' : '${cIndex + 1}/${concepts.length}'));
     final fCount = _activeFilterCount;
 
     final top = Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 860),
         child: Padding(
-          padding: EdgeInsets.fromLTRB(wide ? 32 : 10, 6, wide ? 32 : 10, 4),
+          padding: EdgeInsets.fromLTRB(wide ? 32 : 10, isShortLandscape ? 3 : 6, wide ? 32 : 10, isShortLandscape ? 2 : 4),
           child: Row(children: [
             Expanded(
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(children: [
-                  Segmented<String>(
-                    dense: true,
-                    options: const [('mcq', 'Paper 1'), ('concept', 'Concepts')],
-                    value: deck,
-                    onChanged: _switchDeck,
-                  ),
-                  if (subject.isNotEmpty || count.isNotEmpty) ...[
-                    const SizedBox(width: 8),
-                    Text(
-                      subject.isNotEmpty ? shortSubject(subject) : count,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: PPType.mono(context, size: 11.5, color: c.muted),
+              child: Align(
+                alignment: Alignment.centerLeft,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Segmented<String>(
+                      dense: true,
+                      options: const [('mcq', 'Paper 1'), ('concept', 'Concepts')],
+                      value: deck,
+                      onChanged: _switchDeck,
                     ),
-                  ],
-                  if (subject.isNotEmpty && count.isNotEmpty) ...[
-                    const SizedBox(width: 6),
-                    MonoLabel(count, size: 11),
-                  ],
-                ]),
+                    if (subject.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 110),
+                        child: Text(
+                          shortSubject(subject),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: PPType.mono(context, size: 11, color: c.muted),
+                        ),
+                      ),
+                    ],
+                    if (count.isNotEmpty) ...[
+                      const SizedBox(width: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: c.surface2,
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(color: c.line),
+                        ),
+                        child: Text(
+                          count,
+                          maxLines: 1,
+                          style: PPType.mono(context, size: 10.5, weight: FontWeight.w600, color: c.ink2),
+                        ),
+                      ),
+                    ],
+                  ]),
+                ),
               ),
             ),
             if (deck == 'mcq') ...[
@@ -598,7 +622,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
               PPIconButton(
                 'shuffle',
                 tooltip: 'Shuffle',
-                size: 34,
+                size: isShortLandscape ? 30 : 34,
                 onPressed: () {
                   setState(() {
                     sort = 'random';
@@ -612,7 +636,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             PPIconButton(
               'filter',
               tooltip: 'Filters',
-              size: 34,
+              size: isShortLandscape ? 30 : 34,
               onPressed: _openFilterSheet,
               badge: fCount > 0 ? CountBadge('$fCount') : null,
             ),
@@ -681,13 +705,55 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                   : (context.read<AppState>().user?.isAdmin == true ? _generateConcepts : null),
             )
           : Column(children: [
+              // Slim deck progress indicator
+              Padding(
+                padding: EdgeInsets.symmetric(horizontal: wide ? 40 : 14, vertical: isShortLandscape ? 2 : 4),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 680),
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(99),
+                      child: LinearProgressIndicator(
+                        value: concepts.isEmpty ? 0 : (cIndex + 1) / concepts.length,
+                        minHeight: 3,
+                        color: c.accent,
+                        backgroundColor: c.line,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
               Expanded(
                 child: Padding(
-                  padding: EdgeInsets.fromLTRB(wide ? 40 : 10, 4, wide ? 40 : 10, 4),
+                  padding: EdgeInsets.fromLTRB(wide ? 40 : 14, isShortLandscape ? 4 : 8, wide ? 40 : 14, isShortLandscape ? 4 : 8),
                   child: Center(
                     child: ConstrainedBox(
                       constraints: const BoxConstraints(maxWidth: 680),
-                      child: _conceptCard(context, c, concepts[cIndex], isPhone),
+                      child: GestureDetector(
+                        onHorizontalDragEnd: (details) {
+                          final vx = details.primaryVelocity ?? 0;
+                          if (vx < -220 && cIndex < concepts.length - 1) {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _slideDir = 1;
+                              flipped = false;
+                              cIndex++;
+                            });
+                          } else if (vx > 220 && cIndex > 0) {
+                            HapticFeedback.selectionClick();
+                            setState(() {
+                              _slideDir = -1;
+                              flipped = false;
+                              cIndex--;
+                            });
+                          }
+                        },
+                        child: _DeckSlideSwitcher(
+                          cardKey: ValueKey('cc_${asStr(concepts[cIndex]['card_id'], '$cIndex')}'),
+                          direction: _slideDir,
+                          child: _conceptCard(context, c, concepts[cIndex], isPhone, isShortLandscape),
+                        ),
+                      ),
                     ),
                   ),
                 ),
@@ -701,16 +767,43 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                         ],
                       ]
                     : [
-                        PPIconButton('chev-left', tooltip: 'Previous', size: isPhone ? 36 : 40, onPressed: cIndex > 0 ? () => setState(() => cIndex--) : null),
+                        PPIconButton(
+                          'chev-left',
+                          tooltip: 'Previous',
+                          size: isPhone ? 36 : 40,
+                          onPressed: cIndex > 0
+                              ? () => setState(() {
+                                    _slideDir = -1;
+                                    flipped = false;
+                                    cIndex--;
+                                  })
+                              : null,
+                        ),
                         const SizedBox(width: 8),
                         Expanded(
                           child: PPButton(
-                            'Show answer',
+                            'Flip card',
                             kind: BtnKind.primary,
                             expand: true,
                             height: isPhone ? 36 : 40,
-                            onPressed: () => setState(() => flipped = true),
+                            onPressed: () {
+                              HapticFeedback.selectionClick();
+                              setState(() => flipped = true);
+                            },
                           ),
+                        ),
+                        const SizedBox(width: 8),
+                        PPIconButton(
+                          'chev-right',
+                          tooltip: 'Skip',
+                          size: isPhone ? 36 : 40,
+                          onPressed: cIndex < concepts.length - 1
+                              ? () => setState(() {
+                                    _slideDir = 1;
+                                    flipped = false;
+                                    cIndex++;
+                                  })
+                              : null,
                         ),
                       ],
               ),
@@ -731,32 +824,70 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final badBg = c.dark ? const Color(0xFF3B181A) : c.badSoft;
     final badFg = c.dark ? const Color(0xFFFECACA) : c.bad;
 
-    Widget cardBody;
-    if (!p1Flipped) {
-      cardBody = Column(
-        key: ValueKey('front_${q.id}'),
+    final sz = MediaQuery.sizeOf(context);
+    final isShortLandscape = sz.height < 500 && sz.width > sz.height;
+    final landscapeSplit = (sz.width >= 680 && sz.width > sz.height);
+    final cardRadius = wide ? 18.0 : 15.0;
+
+    Widget buildChoiceTile(String letter) => _HoverSelectChoiceTile(
+          letter: letter,
+          selected: p1Pick == letter,
+          height: isShortLandscape ? 36 : 38,
+          fontSize: isShortLandscape ? 14.5 : 15.5,
+          radius: 10,
+          onTap: () {
+            HapticFeedback.selectionClick();
+            _pickP1(letter);
+          },
+        );
+
+    final stemWidget = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (q.text.isNotEmpty)
+          Padding(
+            padding: EdgeInsets.fromLTRB(isPhone ? 12 : 16, 4, isPhone ? 12 : 16, 8),
+            child: MathText(q.text, style: PPType.serif(context, size: isPhone ? 18 : 19.5)),
+          ),
+        for (final u in q.questionImages)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: NetImage(u, bleed: true, smartTrim: true),
+          ),
+      ],
+    );
+
+    final frontFace = Material(
+      color: c.paper,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(cardRadius),
+        side: BorderSide(color: c.line),
+      ),
+      child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
+        mainAxisSize: MainAxisSize.min,
         children: [
           Padding(
-            padding: EdgeInsets.fromLTRB(isPhone ? 10 : 14, 8, isPhone ? 10 : 14, 2),
+            padding: EdgeInsets.fromLTRB(isPhone ? 12 : 16, isShortLandscape ? 6 : 10, isPhone ? 12 : 16, 2),
             child: Row(children: [
               Expanded(
                 child: Text(
                   sourceShort.isNotEmpty ? sourceShort : shortSubject(q.subject),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: PPType.mono(context, size: 11, color: c.muted),
+                  style: PPType.mono(context, size: 10.5, color: c.muted),
                 ),
               ),
               if (q.marks > 0) ...[
                 const SizedBox(width: 8),
-                MonoLabel('[${q.marks}m]', color: c.ink, size: 11),
+                MonoLabel('[${q.marks}m]', color: c.ink, size: 10.5),
               ],
             ]),
           ),
-          if (q.topic.isNotEmpty)
+          if (q.topic.isNotEmpty && !isShortLandscape)
             Padding(
-              padding: EdgeInsets.fromLTRB(isPhone ? 10 : 14, 0, isPhone ? 10 : 14, 6),
+              padding: EdgeInsets.fromLTRB(isPhone ? 12 : 16, 0, isPhone ? 12 : 16, 6),
               child: Text(
                 q.topic,
                 maxLines: 1,
@@ -764,98 +895,70 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 style: PPType.body(context, size: 12, color: c.muted, height: 1.2),
               ),
             ),
-          Builder(builder: (ctx) {
-            final sz = MediaQuery.sizeOf(ctx);
-            final landscapeSplit = sz.width >= 900 && sz.width > sz.height;
-            final double tileH = landscapeSplit ? 52 : (isPhone ? 36 : 44);
-            final double tileFont = landscapeSplit ? 19 : (isPhone ? 15.5 : 18);
-            final double tileRadius = isPhone ? 10 : 12;
-
-            Widget buildChoiceTile(String letter) => _HoverSelectChoiceTile(
-                  letter: letter,
-                  selected: p1Pick == letter,
-                  height: tileH,
-                  fontSize: tileFont,
-                  radius: tileRadius,
-                  onTap: () {
-                    HapticFeedback.selectionClick();
-                    _pickP1(letter);
-                  },
-                );
-
-            final stemWidget = Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (q.text.isNotEmpty)
-                  Padding(
-                    padding: EdgeInsets.fromLTRB(isPhone ? 12 : 16, 4, isPhone ? 12 : 16, 8),
-                    child: MathText(q.text, style: PPType.serif(context, size: isPhone ? 19.5 : 20)),
-                  ),
-                for (final u in q.questionImages)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 4),
-                    child: NetImage(u, bleed: true, smartTrim: true),
-                  ),
-              ],
-            );
-
-            if (landscapeSplit) {
-              return Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 16, 14),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(flex: 7, child: stemWidget),
-                    const SizedBox(width: 18),
-                    Expanded(
-                      flex: 3,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Row(children: [
-                            Expanded(child: buildChoiceTile('A')),
-                            const SizedBox(width: 8),
-                            Expanded(child: buildChoiceTile('B')),
-                          ]),
-                          const SizedBox(height: 8),
-                          Row(children: [
-                            Expanded(child: buildChoiceTile('C')),
-                            const SizedBox(width: 8),
-                            Expanded(child: buildChoiceTile('D')),
-                          ]),
-                        ],
-                      ),
+          if (landscapeSplit)
+            Padding(
+              padding: EdgeInsets.fromLTRB(12, 4, 14, isShortLandscape ? 8 : 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  Expanded(flex: 7, child: stemWidget),
+                  const SizedBox(width: 14),
+                  SizedBox(
+                    width: isShortLandscape ? 148 : 176,
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(children: [
+                          Expanded(child: buildChoiceTile('A')),
+                          const SizedBox(width: 7),
+                          Expanded(child: buildChoiceTile('B')),
+                        ]),
+                        const SizedBox(height: 7),
+                        Row(children: [
+                          Expanded(child: buildChoiceTile('C')),
+                          const SizedBox(width: 7),
+                          Expanded(child: buildChoiceTile('D')),
+                        ]),
+                      ],
                     ),
-                  ],
-                ),
-              );
-            }
-
-            return Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                stemWidget,
-                Padding(
-                  padding: EdgeInsets.fromLTRB(isPhone ? 10 : 14, 8, isPhone ? 10 : 14, isPhone ? 10 : 14),
+                  ),
+                ],
+              ),
+            )
+          else ...[
+            stemWidget,
+            Padding(
+              padding: EdgeInsets.fromLTRB(isPhone ? 12 : 16, 8, isPhone ? 12 : 16, isPhone ? 12 : 14),
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 320),
                   child: Row(children: [
                     for (final letter in const ['A', 'B', 'C', 'D']) ...[
                       Expanded(child: buildChoiceTile(letter)),
-                      if (letter != 'D') SizedBox(width: isPhone ? 6 : 8),
+                      if (letter != 'D') const SizedBox(width: 8),
                     ],
                   ]),
                 ),
-              ],
-            );
-          }),
+              ),
+            ),
+          ],
         ],
-      );
-    } else {
-      cardBody = Padding(
-        key: ValueKey('back_${q.id}'),
-        padding: EdgeInsets.fromLTRB(isPhone ? 12 : 16, 12, isPhone ? 12 : 16, 14),
+      ),
+    );
+
+    final backFace = Material(
+      color: c.paper,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(cardRadius),
+        side: BorderSide(color: isCorrect ? c.ok.withValues(alpha: 0.55) : (isWrong ? c.bad.withValues(alpha: 0.55) : c.line2)),
+      ),
+      child: Padding(
+        padding: EdgeInsets.fromLTRB(isPhone ? 12 : 16, isShortLandscape ? 8 : 12, isPhone ? 12 : 16, 14),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
           children: [
             Row(children: [
               Expanded(
@@ -863,23 +966,23 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                   sourceShort.isNotEmpty ? sourceShort : shortSubject(q.subject),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: PPType.mono(context, size: 11, color: c.muted),
+                  style: PPType.mono(context, size: 10.5, color: c.muted),
                 ),
               ),
-              if (q.marks > 0) MonoLabel('[${q.marks}m]', color: c.ink, size: 11),
+              if (q.marks > 0) MonoLabel('[${q.marks}m]', color: c.ink, size: 10.5),
             ]),
-            const SizedBox(height: 10),
+            const SizedBox(height: 8),
             Container(
-              padding: EdgeInsets.symmetric(horizontal: 12, vertical: isPhone ? 9 : 11),
+              padding: EdgeInsets.symmetric(horizontal: 12, vertical: isShortLandscape ? 7 : 9),
               decoration: BoxDecoration(
                 color: isCorrect ? okBg : (isWrong ? badBg : c.surface2),
-                borderRadius: BorderRadius.circular(12),
+                borderRadius: BorderRadius.circular(11),
                 border: Border.all(color: isCorrect ? c.ok : (isWrong ? c.bad : c.line2), width: 1.2),
               ),
               child: Row(children: [
                 PPIcon(
                   isCorrect ? 'check' : (isWrong ? 'close' : 'eye'),
-                  size: 17,
+                  size: 16,
                   color: isCorrect ? okFg : (isWrong ? badFg : c.ink),
                 ),
                 const SizedBox(width: 8),
@@ -888,11 +991,11 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                     isCorrect
                         ? 'Correct · $official'
                         : isWrong
-                            ? 'Picked $p1Pick · Answer is $official'
+                            ? 'Picked $p1Pick · Answer $official'
                             : (hasOfficial ? 'Answer: $official' : 'Markscheme'),
                     style: PPType.body(
                       context,
-                      size: isPhone ? 14 : 15,
+                      size: 14,
                       weight: FontWeight.w700,
                       color: isCorrect ? okFg : (isWrong ? badFg : c.ink),
                     ),
@@ -900,40 +1003,9 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 ),
               ]),
             ),
-            if (hasOfficial) ...[
-              const SizedBox(height: 8),
-              Row(children: [
-                for (final letter in const ['A', 'B', 'C', 'D']) ...[
-                  Expanded(
-                    child: Builder(builder: (ctx) {
-                      final rightTile = letter == official;
-                      final wrongTile = p1Pick == letter && letter != official;
-                      final tileBg = rightTile ? okBg : (wrongTile ? badBg : c.surface2);
-                      final tileBorder = rightTile ? c.ok : (wrongTile ? c.bad : c.line);
-                      final tileFg = rightTile ? okFg : (wrongTile ? badFg : c.muted);
-                      return Container(
-                        height: isPhone ? 34 : 42,
-                        decoration: BoxDecoration(
-                          color: tileBg,
-                          borderRadius: BorderRadius.circular(isPhone ? 9 : 11),
-                          border: Border.all(color: tileBorder, width: rightTile || wrongTile ? 1.6 : 1),
-                        ),
-                        child: Center(
-                          child: Text(
-                            letter,
-                            style: PPType.display(ctx, size: isPhone ? 15 : 17, weight: FontWeight.w700, color: tileFg),
-                          ),
-                        ),
-                      );
-                    }),
-                  ),
-                  if (letter != 'D') SizedBox(width: isPhone ? 6 : 8),
-                ],
-              ]),
-            ],
             if (q.answer.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              MathText(q.answer, style: PPType.body(context, size: isPhone ? 15 : 15.5, color: c.ink2, height: 1.5)),
+              const SizedBox(height: 10),
+              MathText(q.answer, style: PPType.body(context, size: isPhone ? 14.5 : 15.5, color: c.ink2, height: 1.5)),
             ],
             for (final u in q.markschemeImages) ...[
               const SizedBox(height: 8),
@@ -941,31 +1013,44 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             ],
           ],
         ),
-      );
-    }
+      ),
+    );
 
     final canPrev = mcqIdx > 0 || batchPage > 1;
     final hasNext = mcqIdx < mcqBatch.length - 1 || batchPage < totalBatches;
-    final barH = isPhone ? 36.0 : 40.0;
+    final barH = isShortLandscape ? 32.0 : (isPhone ? 36.0 : 40.0);
 
     return Column(children: [
       if (loading) LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent),
       Expanded(
-        child: SingleChildScrollView(
-          padding: EdgeInsets.fromLTRB(hp, 2, hp, 10),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 780),
-              child: Material(
-                color: c.paper,
-                clipBehavior: Clip.antiAlias,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(wide ? 18 : 12),
-                  side: BorderSide(color: c.line),
-                ),
-                child: AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 160),
-                  child: cardBody,
+        child: GestureDetector(
+          onHorizontalDragEnd: (details) {
+            final vx = details.primaryVelocity ?? 0;
+            if (vx < -240) {
+              HapticFeedback.selectionClick();
+              setState(() => _slideDir = 1);
+              _nextMcq();
+            } else if (vx > 240 && canPrev) {
+              HapticFeedback.selectionClick();
+              setState(() => _slideDir = -1);
+              _prevMcq();
+            }
+          },
+          child: SingleChildScrollView(
+            padding: EdgeInsets.fromLTRB(hp, isShortLandscape ? 4 : 8, hp, 12),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 740),
+                child: _DeckSlideSwitcher(
+                  cardKey: ValueKey('p1_${q.id}'),
+                  direction: _slideDir,
+                  child: _Flip3DCard(
+                    flipped: p1Flipped,
+                    stackDepth: math.max(total, mcqBatch.length) > 1 ? 2 : 0,
+                    radius: cardRadius,
+                    front: frontFace,
+                    back: backFace,
+                  ),
                 ),
               ),
             ),
@@ -977,16 +1062,24 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           'chev-left',
           tooltip: 'Previous',
           size: barH,
-          onPressed: canPrev ? _prevMcq : null,
+          onPressed: canPrev
+              ? () {
+                  setState(() => _slideDir = -1);
+                  _prevMcq();
+                }
+              : null,
         ),
         const SizedBox(width: 8),
         Expanded(
           child: PPButton(
-            p1Flipped ? 'Question' : 'Show answer',
+            p1Flipped ? 'Question' : 'Flip',
             kind: BtnKind.outline,
             expand: true,
             height: barH,
-            onPressed: () => setState(() => p1Flipped = !p1Flipped),
+            onPressed: () {
+              HapticFeedback.selectionClick();
+              setState(() => p1Flipped = !p1Flipped);
+            },
           ),
         ),
         const SizedBox(width: 8),
@@ -997,7 +1090,10 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             trailingIcon: 'arrow-right',
             expand: true,
             height: barH,
-            onPressed: _nextMcq,
+            onPressed: () {
+              setState(() => _slideDir = 1);
+              _nextMcq();
+            },
           ),
         ),
       ]),
@@ -1038,11 +1134,139 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     );
   }
 
-  Widget _conceptCard(BuildContext context, PPColors c, Map<String, dynamic> card, bool isPhone) {
+  Widget _conceptFace({
+    required BuildContext context,
+    required PPColors c,
+    required String meta,
+    required String badgeLabel,
+    required Color badgeColor,
+    required String rawText,
+    required bool isAnswer,
+    required bool isCloze,
+    required bool isPhone,
+    required double minH,
+    required double maxH,
+    required double radius,
+  }) {
+    final imgs = _imgTokenRe.allMatches(rawText).map((m) => (m.group(1) ?? '').trim()).where((u) => u.isNotEmpty).toList();
+    final cleanText = rawText.replaceAll(_imgTokenRe, '').trim();
+    String? clozeKeyAnswer;
+    String bodyText = cleanText;
+    if (isAnswer && isCloze && cleanText.contains('\n\n')) {
+      final splitIdx = cleanText.indexOf('\n\n');
+      final head = cleanText.substring(0, splitIdx).trim();
+      final tail = cleanText.substring(splitIdx + 2).trim();
+      if (head.isNotEmpty && head.length <= 90 && !head.startsWith('•') && tail.isNotEmpty) {
+        clozeKeyAnswer = head;
+        bodyText = tail;
+      }
+    }
+
+    return Container(
+      width: double.infinity,
+      constraints: BoxConstraints(minHeight: minH, maxHeight: maxH),
+      padding: EdgeInsets.fromLTRB(isPhone ? 16 : 24, isPhone ? 14 : 20, isPhone ? 16 : 24, isPhone ? 12 : 16),
+      decoration: BoxDecoration(
+        color: isAnswer ? Color.lerp(c.paper, c.ok, c.dark ? 0.06 : 0.03) : c.paper,
+        borderRadius: BorderRadius.circular(radius),
+        border: Border.all(color: isAnswer ? c.ok.withValues(alpha: 0.45) : c.line),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: c.dark ? 0.30 : 0.08),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(children: [
+            Expanded(
+              child: Text(
+                meta,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.mono(context, size: 11, color: c.muted),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: 0.13),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: MonoLabel(badgeLabel, size: 9.5, color: badgeColor),
+            ),
+          ]),
+          const SizedBox(height: 14),
+          Flexible(
+            child: SingleChildScrollView(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final u in imgs) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: NetImage(u, bleed: true, smartTrim: false),
+                      ),
+                      const SizedBox(height: 12),
+                    ],
+                    if (clozeKeyAnswer != null) ...[
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        margin: const EdgeInsets.only(bottom: 12),
+                        decoration: BoxDecoration(
+                          color: c.ok.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: c.ok.withValues(alpha: 0.35)),
+                        ),
+                        child: Text(
+                          clozeKeyAnswer,
+                          style: PPType.display(context, size: isPhone ? 17.5 : 19.5, weight: FontWeight.w600, color: c.ok),
+                        ),
+                      ),
+                    ],
+                    if (bodyText.isNotEmpty)
+                      MathText(
+                        bodyText,
+                        style: isAnswer
+                            ? PPType.body(context, size: isPhone ? 15.5 : 17, color: c.ink, height: 1.55)
+                            : PPType.serif(context, size: isPhone ? 19.5 : 22),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.only(top: 10),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  isAnswer ? 'Tap card to flip back' : 'Tap card to flip',
+                  style: PPType.body(context, size: 11.5, color: c.muted),
+                ),
+                Icon(Icons.flip_rounded, size: 15, color: c.muted),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _conceptCard(BuildContext context, PPColors c, Map<String, dynamic> card, bool isPhone, bool isShortLandscape) {
     final frontRaw = asStr(card['front_text']);
-    final raw = asStr(flipped ? card['back_text'] : frontRaw);
-    final imgs = _imgTokenRe.allMatches(raw).map((m) => (m.group(1) ?? '').trim()).where((u) => u.isNotEmpty).toList();
-    final cleanText = raw.replaceAll(_imgTokenRe, '').trim();
+    final backRaw = asStr(card['back_text']);
     final subj = shortSubject(asStr(card['subject_name']));
     final topic = asStr(card['topic']);
     final meta = [subj, if (topic.isNotEmpty) topic].join(' · ');
@@ -1058,108 +1282,204 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       _ => 'Knowledge Check',
     };
 
-    // Split cloze answer header ("positive · decreases\n\nFull fact...") for crisp instant verification
-    String? clozeKeyAnswer;
-    String bodyText = cleanText;
-    if (flipped && isCloze && cleanText.contains('\n\n')) {
-      final splitIdx = cleanText.indexOf('\n\n');
-      final head = cleanText.substring(0, splitIdx).trim();
-      final tail = cleanText.substring(splitIdx + 2).trim();
-      if (head.isNotEmpty && head.length <= 90 && !head.startsWith('•') && tail.isNotEmpty) {
-        clozeKeyAnswer = head;
-        bodyText = tail;
-      }
-    }
-
     return LayoutBuilder(builder: (context, cons) {
-      final availH = cons.maxHeight.isFinite ? cons.maxHeight : 540.0;
-      final minH = math.min(220.0, availH);
-      final maxH = math.max(minH, math.min(680.0, availH * 0.96));
+      final availH = cons.maxHeight.isFinite ? cons.maxHeight : 480.0;
+      final minH = math.min(isShortLandscape ? 160.0 : 210.0, availH * 0.85);
+      final maxH = math.max(minH, math.min(540.0, availH * 0.90));
+      final radius = isPhone ? 16.0 : 20.0;
       return Semantics(
         button: true,
         label: flipped ? 'Answer' : 'Knowledge Check',
         child: GestureDetector(
-          onTap: () => setState(() => flipped = !flipped),
-          child: Container(
-            width: double.infinity,
-            constraints: BoxConstraints(minHeight: minH, maxHeight: maxH),
-            padding: EdgeInsets.fromLTRB(isPhone ? 16 : 22, isPhone ? 16 : 20, isPhone ? 16 : 22, isPhone ? 14 : 18),
-            decoration: BoxDecoration(
-              color: c.paper,
-              borderRadius: BorderRadius.circular(isPhone ? 16 : 20),
-              border: Border.all(color: flipped ? c.ok.withValues(alpha: 0.45) : c.line),
+          onTap: () {
+            HapticFeedback.selectionClick();
+            setState(() => flipped = !flipped);
+          },
+          child: _Flip3DCard(
+            flipped: flipped,
+            stackDepth: concepts.length > 1 ? 2 : 0,
+            radius: radius,
+            front: _conceptFace(
+              context: context,
+              c: c,
+              meta: meta,
+              badgeLabel: typeLabel,
+              badgeColor: c.accent,
+              rawText: frontRaw,
+              isAnswer: false,
+              isCloze: isCloze,
+              isPhone: isPhone,
+              minH: minH,
+              maxH: maxH,
+              radius: radius,
             ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                Expanded(
-                  child: Text(
-                    meta,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: PPType.mono(context, size: 11, color: c.muted),
-                  ),
-                ),
-                const SizedBox(width: 8),
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: (flipped ? c.ok : c.accent).withValues(alpha: 0.12),
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: MonoLabel(
-                    flipped ? 'Answer' : typeLabel,
-                    size: 9.5,
-                    color: flipped ? c.ok : c.accent,
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 12),
-              Expanded(
-                child: Center(
-                  child: SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (final u in imgs) ...[
-                          ClipRRect(
-                            borderRadius: BorderRadius.circular(10),
-                            child: NetImage(u, bleed: true, smartTrim: false),
-                          ),
-                          const SizedBox(height: 12),
-                        ],
-                        if (clozeKeyAnswer != null) ...[
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-                            margin: const EdgeInsets.only(bottom: 12),
-                            decoration: BoxDecoration(
-                              color: c.ok.withValues(alpha: 0.12),
-                              borderRadius: BorderRadius.circular(10),
-                              border: Border.all(color: c.ok.withValues(alpha: 0.35)),
-                            ),
-                            child: Text(
-                              clozeKeyAnswer,
-                              style: PPType.display(context, size: isPhone ? 18 : 20, weight: FontWeight.w600, color: c.ok),
-                            ),
-                          ),
-                        ],
-                        if (bodyText.isNotEmpty)
-                          MathText(
-                            bodyText,
-                            style: flipped
-                                ? PPType.body(context, size: isPhone ? 15.5 : 17, color: c.ink, height: 1.55)
-                                : PPType.serif(context, size: isPhone ? 20 : 23),
-                          ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ]),
+            back: _conceptFace(
+              context: context,
+              c: c,
+              meta: meta,
+              badgeLabel: 'Answer',
+              badgeColor: c.ok,
+              rawText: backRaw,
+              isAnswer: true,
+              isCloze: isCloze,
+              isPhone: isPhone,
+              minH: minH,
+              maxH: maxH,
+              radius: radius,
+            ),
           ),
         ),
       );
     });
+  }
+}
+
+/// Directional horizontal slide + fade transition when stepping across a deck of cards.
+class _DeckSlideSwitcher extends StatelessWidget {
+  final Key cardKey;
+  final int direction;
+  final Widget child;
+  const _DeckSlideSwitcher({required this.cardKey, required this.direction, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return AnimatedSwitcher(
+      duration: Duration(milliseconds: reduceMotion ? 0 : 260),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (w, anim) {
+        if (reduceMotion) return w;
+        final isIncoming = w.key == cardKey;
+        final dx = isIncoming ? (direction >= 0 ? 0.14 : -0.14) : (direction >= 0 ? -0.10 : 0.10);
+        return FadeTransition(
+          opacity: anim,
+          child: SlideTransition(
+            position: Tween<Offset>(begin: Offset(dx, 0), end: Offset.zero).animate(anim),
+            child: w,
+          ),
+        );
+      },
+      child: KeyedSubtree(key: cardKey, child: child),
+    );
+  }
+}
+
+/// Tactile 3D physical flashcard with smooth rotateY(pi) flip and stacked deck depth beneath it.
+class _Flip3DCard extends StatefulWidget {
+  final bool flipped;
+  final int stackDepth;
+  final double radius;
+  final Widget front;
+  final Widget back;
+  const _Flip3DCard({
+    required this.flipped,
+    required this.stackDepth,
+    required this.radius,
+    required this.front,
+    required this.back,
+  });
+
+  @override
+  State<_Flip3DCard> createState() => _Flip3DCardState();
+}
+
+class _Flip3DCardState extends State<_Flip3DCard> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctl;
+
+  @override
+  void initState() {
+    super.initState();
+    _ctl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 420),
+      value: widget.flipped ? 1.0 : 0.0,
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant _Flip3DCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.flipped != widget.flipped) {
+      final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+      if (reduceMotion) {
+        _ctl.value = widget.flipped ? 1.0 : 0.0;
+      } else if (widget.flipped) {
+        _ctl.forward();
+      } else {
+        _ctl.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final hasStack = widget.stackDepth > 0;
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        if (hasStack)
+          Positioned(
+            left: 16,
+            right: 16,
+            top: 12,
+            bottom: -10,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: c.surface2,
+                  borderRadius: BorderRadius.circular(widget.radius),
+                  border: Border.all(color: c.line.withValues(alpha: 0.7)),
+                ),
+              ),
+            ),
+          ),
+        if (hasStack)
+          Positioned(
+            left: 8,
+            right: 8,
+            top: 6,
+            bottom: -5,
+            child: IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: c.bg,
+                  borderRadius: BorderRadius.circular(widget.radius),
+                  border: Border.all(color: c.line),
+                ),
+              ),
+            ),
+          ),
+        Padding(
+          padding: EdgeInsets.only(bottom: hasStack ? 10 : 0),
+          child: AnimatedBuilder(
+            animation: _ctl,
+            builder: (_, __) {
+              final t = Curves.easeInOutCubic.transform(_ctl.value);
+              final angle = t * math.pi;
+              final showBack = angle > math.pi / 2;
+              final displayAngle = showBack ? angle - math.pi : angle;
+              final lift = math.sin(angle) * 0.03;
+              return Transform(
+                alignment: Alignment.center,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.0011)
+                  ..rotateY(displayAngle)
+                  ..scale(1.0 + lift),
+                child: showBack ? widget.back : widget.front,
+              );
+            },
+          ),
+        ),
+      ],
+    );
   }
 }
 

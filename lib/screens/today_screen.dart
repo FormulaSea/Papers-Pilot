@@ -504,15 +504,18 @@ class _TodayScreenState extends State<TodayScreen> {
           label: 'Today\'s plan: $done of ${blocks.length} done',
           child: SizedBox(
             height: 80,
-            child: _AnimatedFlightPath(
-              stops: blocks.length,
-              done: [for (final b in blocks) blockDone(b)],
-              todayQuestions: asInt(asMap(home?['streak'])['today_distinct_questions']),
-              accent: c.accent,
-              ink: c.ink,
-              line: c.line2,
-              paper: c.paper,
-              onAccent: c.onAccent,
+            child: TickerMode(
+              enabled: nav.index == 0,
+              child: _AnimatedFlightPath(
+                stops: blocks.length,
+                done: [for (final b in blocks) blockDone(b)],
+                todayQuestions: asInt(asMap(home?['streak'])['today_distinct_questions']),
+                accent: c.accent,
+                ink: c.ink,
+                line: c.line2,
+                paper: c.paper,
+                onAccent: c.onAccent,
+              ),
             ),
           ),
         ),

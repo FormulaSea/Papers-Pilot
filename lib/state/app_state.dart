@@ -11,6 +11,7 @@ import '../core/offline_pack_sync.dart';
 import '../core/offline_store.dart';
 import '../core/zk_crypto.dart';
 import '../theme/tokens.dart';
+import '../widgets/ink.dart';
 
 enum AuthStatus { unknown, signedOut, signedIn }
 
@@ -63,6 +64,14 @@ class AppState extends ChangeNotifier {
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
     await api.load();
+
+    var cid = _prefs!.getString('pp_client_id_v1');
+    if (cid == null || cid.length < 6) {
+      cid = InkDoc.clientId;
+      unawaited(_prefs!.setString('pp_client_id_v1', cid));
+    } else {
+      InkDoc.clientId = cid;
+    }
 
     theme = ppThemeFromName(_prefs!.getString('ib_studio_theme'));
     for (final t in PPTheme.values) {
@@ -439,6 +448,14 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  Future<void> removeOutboxKey(String dedupeKey) async {
+    final next = await store.removeOutboxByKey(dedupeKey);
+    if (outboxCount != next) {
+      outboxCount = next;
+      notifyListeners();
+    }
+  }
+
   /// Drains queued offline mutations in FIFO order when connectivity is back.
   Future<int> drainOutbox() async {
     if (_drainingOutbox || auth != AuthStatus.signedIn) return 0;
@@ -452,40 +469,50 @@ class AppState extends ChangeNotifier {
     }
     _drainingOutbox = true;
     var synced = 0;
-    final remaining = <OutboxEntry>[];
+    final completedIds = <String>{};
     var hitOffline = false;
     try {
       for (final e in entries) {
-        if (hitOffline) {
-          remaining.add(e);
-          continue;
-        }
+        if (hitOffline) break;
         try {
           await api.request(e.method, e.path, body: e.body);
+          completedIds.add(e.id);
           synced++;
         } on ApiException catch (err) {
-          if (err.offline || err.status == 429 || err.status >= 500) {
+          if (err.offline || err.status == 408 || err.status == 429 || err.status >= 500) {
             hitOffline = true;
-            remaining.add(e);
           } else if (err.status == 409 && e.method.toUpperCase() == 'PUT' && e.body is Map) {
             // Non-destructive auto-merge for concurrent offline canvas/scratchpad edits instead of silently dropping!
             try {
-              final mergedBody = Map<String, dynamic>.from(e.body as Map)..['force_resolution'] = 'merge';
+              final mergedBody = Map<String, dynamic>.from(e.body as Map)
+                ..['force_resolution'] = 'merge'
+                ..['client_id'] = InkDoc.clientId;
               await api.request(e.method, e.path, body: mergedBody);
+              completedIds.add(e.id);
               synced++;
             } on ApiException catch (mergeErr) {
-              if (mergeErr.offline || mergeErr.status == 429 || mergeErr.status >= 500) {
+              if (mergeErr.offline || mergeErr.status == 408 || mergeErr.status == 429 || mergeErr.status >= 500) {
                 hitOffline = true;
-                remaining.add(e);
+              } else if (mergeErr.status == 400 || mergeErr.status == 404 || mergeErr.status == 413 || mergeErr.status == 422) {
+                completedIds.add(e.id);
               }
+            } catch (_) {
+              hitOffline = true;
             }
+          } else if (err.status == 400 || err.status == 404 || err.status == 413 || err.status == 422) {
+            // Permanent validation/not-found errors -> drop so queue doesn't wedge forever.
+            completedIds.add(e.id);
+          } else {
+            // Transient/unknown errors (401/403/etc.): keep safely in outbox for retry.
+            hitOffline = true;
           }
-          // Other 4xx validation errors -> drop so queue doesn't wedge forever.
+        } catch (_) {
+          hitOffline = true;
         }
       }
-      await store.replaceOutbox(remaining);
-      outboxCount = remaining.length;
-      if (remaining.isEmpty && sync != SyncState.synced) {
+      final remainingCount = await store.reconcileOutboxAfterDrain(completedIds);
+      outboxCount = remainingCount;
+      if (remainingCount == 0 && sync != SyncState.synced) {
         sync = SyncState.synced;
       } else if (hitOffline) {
         sync = SyncState.offline;

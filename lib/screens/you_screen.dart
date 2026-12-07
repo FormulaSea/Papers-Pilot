@@ -525,7 +525,7 @@ class _YouScreenState extends State<YouScreen> {
       const SizedBox(height: 10),
       LayoutBuilder(builder: (context, cons) {
         const gap = 4.0;
-        final cell = ((cons.maxWidth - gap * 11) / 12).clamp(8.0, 26.0).toDouble();
+        final cell = ((cons.maxWidth - gap * 11) / 12).clamp(8.0, 38.0).toDouble();
         final gridW = cell * 12 + gap * 11;
         return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [

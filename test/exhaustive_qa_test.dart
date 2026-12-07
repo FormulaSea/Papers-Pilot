@@ -72,6 +72,7 @@ void main() {
     final viewports = <String, Size>{
       'compact_phone_360x780': const Size(360, 780),
       'phone_412x915': const Size(412, 915),
+      'landscape_phone_844x390': const Size(844, 390),
       'tablet_portrait_800x1280': const Size(800, 1280),
       'tablet_landscape_1280x800': const Size(1280, 800),
     };

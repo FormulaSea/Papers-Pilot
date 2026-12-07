@@ -67,6 +67,8 @@ class _QuestionCardState extends State<QuestionCard> {
   InkDoc? _sp;
   final InkTools _spTools = InkTools()..tool = InkTool.pen;
   Timer? _spTimer;
+  bool _spSaving = false;
+  bool _spSaveQueued = false;
   String _spLabel = '';
   bool _conflictOpen = false;
 
@@ -114,6 +116,11 @@ class _QuestionCardState extends State<QuestionCard> {
   void initState() {
     super.initState();
     _spTools.addListener(_onToolsChanged);
+    if (asBool(q.raw['has_scratchpad'])) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_disposed) unawaited(_ensureScratchpadLoaded());
+      });
+    }
   }
 
   void _onToolsChanged() {
@@ -145,20 +152,32 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   void dispose() {
     _disposed = true;
-    if (_spTimer?.isActive ?? false) {
-      _spTimer!.cancel();
-      final doc = _sp;
-      if (doc != null && doc.dirty) {
+    final doc = _sp;
+    final hasPendingSp = (_spTimer?.isActive ?? false) || (doc != null && doc.dirty);
+    _spTimer?.cancel();
+    if (hasPendingSp && doc != null && doc.dirty) {
+      if (_spSaving) {
+        // An in-flight PUT is already running; let its completion chain flush the final state
+        // with the updated base_updated_at instead of firing a racing duplicate PUT!
+        _spSaveQueued = true;
+      } else {
         final body = doc.payload()..['clear_all'] = doc.objects.isEmpty;
+        final qId = q.id;
+        final stableK = q.stableKey;
+        final appRef = s;
         unawaited(
-          s.api.put('/api/bank/question/${q.id}/scratchpad', body).catchError((_) async {
-            await s.queueOfflineWrite(
+          appRef.api.put('/api/bank/question/$qId/scratchpad', body).then((r) {
+            final res = asMap(r);
+            final upd = asStr(res['updated_at'], doc.baseUpdatedAt);
+            unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': body['objects'], 'updated_at': upd}));
+            unawaited(appRef.removeOutboxKey('sp2:$stableK'));
+          }).catchError((_) async {
+            await appRef.queueOfflineWrite(
               method: 'PUT',
-              path: '/api/bank/question/${q.id}/scratchpad',
+              path: '/api/bank/question/$qId/scratchpad',
               body: body,
-              dedupeKey: 'sp2:${q.stableKey}',
+              dedupeKey: 'sp2:$stableK',
             );
-            return null;
           }),
         );
       }
@@ -383,27 +402,8 @@ class _QuestionCardState extends State<QuestionCard> {
     _sp = doc;
     doc.addListener(_onSpChange);
     final cacheKey = 'sp2:${q.stableKey}';
+    // 1. Pre-hydrate local cache immediately so baseUpdatedAt is available even if user draws before GET finishes!
     try {
-      final r = asMap(await s.api.get('/api/bank/question/${q.id}/scratchpad'));
-      if (_disposed) return;
-      final cloudObjs = asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
-      final cloudUpd = asStr(r['updated_at']);
-      if (doc.dirty || doc.version > 0) {
-        // User already started drawing while GET was in flight: preserve local edits & union cloud-only IDs!
-        final localIds = doc.objects.map((o) => asStr(o['id'])).toSet();
-        for (final co in cloudObjs) {
-          final id = asStr(co['id']);
-          if (id.isNotEmpty && !localIds.contains(id) && !doc.deletedIds.contains(id)) {
-            doc.objects.add(co);
-          }
-        }
-        if (doc.baseUpdatedAt.isEmpty) doc.baseUpdatedAt = cloudUpd;
-      } else {
-        doc.replaceFromCloud(cloudObjs, cloudUpd);
-      }
-      unawaited(s.store.writeJson(cacheKey, r));
-      if (mounted) setState(() {});
-    } catch (_) {
       final cached = await s.store.readJson(cacheKey);
       if (cached is Map && !_disposed && !doc.dirty && doc.version == 0) {
         final cm = asMap(cached);
@@ -413,6 +413,33 @@ class _QuestionCardState extends State<QuestionCard> {
         );
         if (mounted) setState(() {});
       }
+    } catch (_) {}
+    // 2. Fetch authoritative server version
+    try {
+      final r = asMap(await s.api.get('/api/bank/question/${q.id}/scratchpad'));
+      if (_disposed) return;
+      final cloudObjs = asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
+      final cloudUpd = asStr(r['updated_at']);
+      if (doc.dirty || doc.version > 0) {
+        // User already started drawing while GET was in flight: preserve local edits & union cloud-only IDs!
+        final localIds = doc.objects.map((o) => asStr(o['id'])).toSet();
+        var added = false;
+        for (final co in cloudObjs) {
+          final id = asStr(co['id']);
+          if (id.isNotEmpty && !localIds.contains(id) && !doc.deletedIds.contains(id)) {
+            doc.objects.add(co);
+            added = true;
+          }
+        }
+        if (doc.baseUpdatedAt.isEmpty) doc.baseUpdatedAt = cloudUpd;
+        if (added) doc.version++;
+      } else {
+        doc.replaceFromCloud(cloudObjs, cloudUpd);
+      }
+      unawaited(s.store.writeJson(cacheKey, r));
+      if (mounted) setState(() {});
+    } catch (_) {
+      // Offline: already hydrated from local cache above
     }
   }
 
@@ -454,21 +481,40 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Future<void> _saveSp({bool forceOverwrite = false}) async {
     final doc = _sp;
-    if (doc == null || _disposed) return;
+    if (doc == null) return;
+    if (_spSaving) {
+      _spSaveQueued = true;
+      return;
+    }
+    // Never flush a half-drawn stroke while the stylus/finger is still on the glass
+    if (doc.activeStroke && !_disposed) {
+      _spTimer?.cancel();
+      _spTimer = Timer(const Duration(milliseconds: 500), () => _saveSp(forceOverwrite: forceOverwrite));
+      return;
+    }
+    _spSaving = true;
+    _spSaveQueued = false;
     final sentVersion = doc.version;
     final sentDeletedIds = Set<String>.from(doc.deletedIds);
-    final body = doc.payload()
-      ..['clear_all'] = doc.objects.isEmpty;
+    final body = doc.payload()..['clear_all'] = doc.objects.isEmpty;
     if (forceOverwrite) {
       body['force_resolution'] = 'local';
       body['force_overwrite'] = true;
     }
+    final qId = q.id;
+    final stableK = q.stableKey;
+    final appRef = s;
+    var hadConflict = false;
     try {
-      final r = asMap(await s.api.put('/api/bank/question/${q.id}/scratchpad', body));
-      if (_disposed) return;
+      final r = asMap(await appRef.api.put('/api/bank/question/$qId/scratchpad', body));
       final serverUpd = asStr(r['updated_at'], doc.baseUpdatedAt);
       doc.baseUpdatedAt = serverUpd;
-      if (doc.version == sentVersion) {
+      unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
+      if (_disposed) {
+        if (doc.version == sentVersion && !_spSaveQueued) {
+          unawaited(appRef.removeOutboxKey('sp2:$stableK'));
+        }
+      } else if (doc.version == sentVersion) {
         if (asBool(r['merged']) && r['objects'] is List) {
           doc.replaceFromCloud(
             asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
@@ -478,30 +524,64 @@ class _QuestionCardState extends State<QuestionCard> {
           doc.deletedIds.clear();
           doc.dirty = false;
         }
-        unawaited(s.store.writeJson('sp2:${q.stableKey}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
+        unawaited(appRef.removeOutboxKey('sp2:$stableK'));
         if (mounted) setState(() => _spLabel = asBool(r['merged']) ? 'Merged & saved' : 'Saved');
       } else {
-        // Newer local edit arrived while PUT was in flight: keep dirty and flush next!
+        // Newer local edit arrived while PUT was in flight: advance baseUpdatedAt and flush next sequentially!
         doc.deletedIds.removeAll(sentDeletedIds);
         doc.dirty = true;
-        unawaited(s.store.writeJson('sp2:${q.stableKey}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
-        _spTimer?.cancel();
-        _spTimer = Timer(const Duration(milliseconds: 500), _saveSp);
+        _spSaveQueued = true;
       }
     } on ApiException catch (e) {
-      if (_disposed) return;
-      if (e.status == 409 && e.body != null && asBool(e.body!['conflict'])) {
+      if (_disposed) {
+        if (e.offline) {
+          unawaited(appRef.queueOfflineWrite(
+            method: 'PUT',
+            path: '/api/bank/question/$qId/scratchpad',
+            body: body,
+            dedupeKey: 'sp2:$stableK',
+          ));
+        }
+      } else if (e.status == 409 && e.body != null && asBool(e.body!['conflict'])) {
+        hadConflict = true;
         await _handleConflict(e.body!);
       } else if (e.offline) {
-        await s.queueOfflineWrite(
+        await appRef.queueOfflineWrite(
           method: 'PUT',
-          path: '/api/bank/question/${q.id}/scratchpad',
+          path: '/api/bank/question/$qId/scratchpad',
           body: body,
-          dedupeKey: 'sp2:${q.stableKey}',
+          dedupeKey: 'sp2:$stableK',
         );
         if (mounted) setState(() => _spLabel = 'Saved offline');
       } else if (mounted) {
         setState(() => _spLabel = 'Not saved');
+      }
+    } finally {
+      _spSaving = false;
+    }
+    if (!hadConflict && _spSaveQueued && doc.dirty) {
+      _spSaveQueued = false;
+      if (_disposed) {
+        // Flush final post-dispose snapshot once with the fresh baseUpdatedAt
+        final finalBody = doc.payload()..['clear_all'] = doc.objects.isEmpty;
+        unawaited(
+          appRef.api.put('/api/bank/question/$qId/scratchpad', finalBody).then((r) {
+            final res = asMap(r);
+            final upd = asStr(res['updated_at'], doc.baseUpdatedAt);
+            unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': finalBody['objects'], 'updated_at': upd}));
+            unawaited(appRef.removeOutboxKey('sp2:$stableK'));
+          }).catchError((_) async {
+            await appRef.queueOfflineWrite(
+              method: 'PUT',
+              path: '/api/bank/question/$qId/scratchpad',
+              body: finalBody,
+              dedupeKey: 'sp2:$stableK',
+            );
+          }),
+        );
+      } else {
+        _spTimer?.cancel();
+        _spTimer = Timer(const Duration(milliseconds: 350), _saveSp);
       }
     }
   }
@@ -550,6 +630,8 @@ class _QuestionCardState extends State<QuestionCard> {
       if (!mounted || _sp == null || choice == null) return;
       if (choice == 'cloud') {
         _sp!.replaceFromCloud(cloudObjs, cloudUpdated);
+        unawaited(s.store.writeJson('sp2:${q.stableKey}', {'objects': cloudObjs, 'updated_at': cloudUpdated}));
+        unawaited(s.removeOutboxKey('sp2:${q.stableKey}'));
         setState(() => _spLabel = 'Synced cloud');
       } else if (choice == 'local') {
         _sp!.baseUpdatedAt = cloudUpdated;
@@ -1022,12 +1104,17 @@ class _QuestionCardState extends State<QuestionCard> {
           onTap: () => _mark(status),
           child: SizedBox(
             height: 40,
-            child: Center(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: PPType.body(context, size: 14, weight: FontWeight.w600, color: on ? (c.dark ? c.bg : Colors.white) : col, height: 1.1),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              child: Center(
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: on ? (c.dark ? c.bg : Colors.white) : col, height: 1.1),
+                  ),
+                ),
               ),
             ),
           ),
@@ -1039,7 +1126,6 @@ class _QuestionCardState extends State<QuestionCard> {
   Widget _mcqOptions(BuildContext context, PPColors c) {
     final official = q.mcqAnswer;
     final answered = pick != null && (q.status == 'correct' || q.status == 'wrong');
-    final isWide = MediaQuery.sizeOf(context).width >= 700;
 
     Widget buildOpt(String l) {
       final isPick = pick == l;
@@ -1057,27 +1143,19 @@ class _QuestionCardState extends State<QuestionCard> {
       );
     }
 
-    final grid = isWide
-        ? Column(children: [
-            Row(children: [
-              Expanded(child: buildOpt('A')),
-              const SizedBox(width: 10),
-              Expanded(child: buildOpt('B')),
-            ]),
-            const SizedBox(height: 10),
-            Row(children: [
-              Expanded(child: buildOpt('C')),
-              const SizedBox(width: 10),
-              Expanded(child: buildOpt('D')),
-            ]),
-          ])
-        : Column(children: [
-            for (final l in const ['A', 'B', 'C', 'D'])
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: buildOpt(l),
-              ),
-          ]);
+    final grid = Column(children: [
+      Row(children: [
+        Expanded(child: buildOpt('A')),
+        const SizedBox(width: 8),
+        Expanded(child: buildOpt('B')),
+      ]),
+      const SizedBox(height: 8),
+      Row(children: [
+        Expanded(child: buildOpt('C')),
+        const SizedBox(width: 8),
+        Expanded(child: buildOpt('D')),
+      ]),
+    ]);
 
     if (q.status.isEmpty && pick == null) return grid;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

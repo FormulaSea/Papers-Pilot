@@ -303,12 +303,18 @@ class InkTools extends ChangeNotifier {
 
 /// One drawable surface's objects, in the website's JSON format (coordinates 0..1).
 class InkDoc extends ChangeNotifier {
+  /// Stable per-device client identifier so the backend never treats same-device
+  /// serialized/replayed saves as multi-device conflicts.
+  static String clientId =
+      'm_${DateTime.now().millisecondsSinceEpoch.toRadixString(36)}_${math.Random().nextInt(1 << 20).toRadixString(36)}';
+
   List<Map<String, dynamic>> objects;
   final Set<String> deletedIds = {};
   String baseUpdatedAt;
   final List<List<Map<String, dynamic>>> _undo = [];
   final List<List<Map<String, dynamic>>> _redo = [];
   bool dirty = false;
+  bool activeStroke = false;
   int version = 0;
   String? selectedId;
 
@@ -462,6 +468,8 @@ class InkDoc extends ChangeNotifier {
         'objects': objects,
         'base_updated_at': baseUpdatedAt,
         'deleted_ids': deletedIds.toList(),
+        'local_updated_at': DateTime.now().toUtc().toIso8601String(),
+        'client_id': clientId,
       };
 }
 
@@ -937,6 +945,7 @@ class _InkLayerState extends State<InkLayer> {
     _erased = false;
     _snappedShape = false;
     _emaNorm = null;
+    widget.doc.activeStroke = false;
     // Retroactively undo any stroke started within the last 280ms so two-finger scroll/zoom leaves 0 stray ink.
     if (started != null && DateTime.now().difference(started).inMilliseconds < 280) {
       widget.doc.revertLastCheckpoint();
@@ -1123,6 +1132,7 @@ class _InkLayerState extends State<InkLayer> {
                   if (widget.surface != null) 'surface': widget.surface,
                 };
               }
+              widget.doc.activeStroke = true;
               widget.doc.objects.add(_active!);
               widget.doc.liveTick();
             },
@@ -1251,6 +1261,7 @@ class _InkLayerState extends State<InkLayer> {
     _emaNorm = null;
     _snapAnchor = null;
     _snappedShape = false;
+    widget.doc.activeStroke = false;
 
     if (_dragMode != null && _dragTarget != null) {
       _dragTarget!.remove('_baseFs');

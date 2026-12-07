@@ -76,6 +76,8 @@ class _NoteReaderState extends State<NoteReader> {
   final InkTools tools = InkTools();
   final Map<int, InkDoc> _docs = {};
   final Map<int, Timer> _saveTimers = {};
+  final Set<int> _savingPages = {};
+  final Set<int> _queuedSavePages = {};
   InkDoc? _lastDoc;
   String _saveLabel = '';
   bool annotating = false;
@@ -421,6 +423,16 @@ class _NoteReaderState extends State<NoteReader> {
     if (_disposed) return;
     final d = _docs[page];
     if (d == null || !d.dirty) return;
+    if (_savingPages.contains(page)) {
+      _queuedSavePages.add(page);
+      return;
+    }
+    if (d.activeStroke) {
+      _saveTimers[page] = Timer(const Duration(milliseconds: 500), () => _savePage(page));
+      return;
+    }
+    _savingPages.add(page);
+    _queuedSavePages.remove(page);
     final sentVersion = d.version;
     final sentDeletedIds = Set<String>.from(d.deletedIds);
     final payload = d.payload();
@@ -442,6 +454,7 @@ class _NoteReaderState extends State<NoteReader> {
           d.deletedIds.clear();
         }
         unawaited(_persistLocalCanvasSnapshot());
+        unawaited(_app.removeOutboxKey('note_canvas:${note.id}:$page'));
         if (mounted) setState(() => _saveLabel = asBool(r['merged']) ? 'Merged & saved' : 'Saved');
       } else {
         // CRITICAL: User resized/edited another object while PUT was in flight!
@@ -449,9 +462,7 @@ class _NoteReaderState extends State<NoteReader> {
         d.deletedIds.removeAll(sentDeletedIds);
         d.dirty = true;
         unawaited(_persistLocalCanvasSnapshot());
-        if (!_saveTimers.containsKey(page)) {
-          _saveTimers[page] = Timer(const Duration(milliseconds: 500), () => _savePage(page));
-        }
+        _queuedSavePages.add(page);
       }
     } on ApiException catch (e) {
       if (_disposed) return;
@@ -492,16 +503,18 @@ class _NoteReaderState extends State<NoteReader> {
             'base_updated_at': cloudUpdated,
             'deleted_ids': d.deletedIds.toList(),
             'force_resolution': 'merge',
+            'client_id': InkDoc.clientId,
           }));
           if (_disposed) return;
           d.baseUpdatedAt = asStr(retry['updated_at'], cloudUpdated);
           if (d.version == mergeSentVersion) {
             d.dirty = false;
             d.deletedIds.clear();
+            unawaited(_app.removeOutboxKey('note_canvas:${note.id}:$page'));
             if (mounted) setState(() => _saveLabel = 'Merged & saved');
           } else {
             d.dirty = true;
-            _saveTimers[page] = Timer(const Duration(milliseconds: 500), () => _savePage(page));
+            _queuedSavePages.add(page);
           }
         } catch (_) {
           d.dirty = true;
@@ -514,6 +527,12 @@ class _NoteReaderState extends State<NoteReader> {
           _saveTimers[page] = Timer(const Duration(seconds: 8), () => _savePage(page));
         }
       }
+    } finally {
+      _savingPages.remove(page);
+    }
+    if (!_disposed && _queuedSavePages.remove(page) && (_docs[page]?.dirty ?? false)) {
+      _saveTimers[page]?.cancel();
+      _saveTimers[page] = Timer(const Duration(milliseconds: 350), () => _savePage(page));
     }
   }
 
@@ -1049,9 +1068,7 @@ class _NoteReaderState extends State<NoteReader> {
         final hPad = wide ? 24.0 : 8.0;
         final avail = cons.maxWidth - hPad * 2;
         _viewportW = cons.maxWidth;
-        final isLandscapeTablet = wide && cons.maxWidth > cons.maxHeight;
-        final heightFitW = isLandscapeTablet ? (cons.maxHeight * 0.78).clamp(460.0, 860.0) : 940.0;
-        _basePageW = wide ? avail.clamp(320.0, heightFitW).toDouble() : avail;
+        _basePageW = wide ? avail.clamp(320.0, 920.0).toDouble() : avail;
         final pageW = _basePageW * zoom;
         _pageW = pageW;
 
@@ -1067,7 +1084,7 @@ class _NoteReaderState extends State<NoteReader> {
             final list = ListView.builder(
               controller: _scroll,
               physics: vPhysics,
-              padding: EdgeInsets.fromLTRB(hPad, 8, hPad, annotating ? 160 : 32),
+              padding: EdgeInsets.fromLTRB(hPad, 8, hPad, annotating ? 210 : 32),
               itemCount: _pages.length,
               itemBuilder: (context, i) {
                 final p = _pages[i];
@@ -1208,10 +1225,10 @@ class _NoteReaderState extends State<NoteReader> {
                 Expanded(child: PPButton('Practise this topic', kind: BtnKind.primary, expand: true, height: 48, onPressed: _practise)),
               ]),
           ]),
-          // Subtle floating Zoom Reset pill when zoomed in
+          // Subtle floating Zoom Reset pill when zoomed in (bottom-right so it never collides with top header)
           if (_pages.isNotEmpty && zoom > 1.03)
             Positioned(
-              top: 58,
+              bottom: annotating ? 132 : 76,
               right: 12,
               child: Material(
                 color: const Color(0xDD1D1C1A),

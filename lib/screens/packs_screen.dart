@@ -402,7 +402,7 @@ class _PacksScreenState extends State<PacksScreen> {
           children: [
             Center(
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 640),
+                constraints: const BoxConstraints(maxWidth: 760),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   _steps(context, c, s),
                   const SizedBox(height: 18),

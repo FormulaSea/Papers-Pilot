@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -259,6 +260,20 @@ class OfflineStore {
     return File('${dir.path}/$_scope.json');
   }
 
+  Future<void> _outboxLock = Future.value();
+
+  Future<T> _withOutboxLock<T>(Future<T> Function() fn) {
+    final completer = Completer<T>();
+    _outboxLock = _outboxLock.then((_) async {
+      try {
+        completer.complete(await fn());
+      } catch (e, st) {
+        completer.completeError(e, st);
+      }
+    });
+    return completer.future;
+  }
+
   Future<List<OutboxEntry>> readOutbox() async {
     if (_scope == 'anon') return const [];
     try {
@@ -285,24 +300,46 @@ class OfflineStore {
     required String path,
     Map<String, dynamic>? body,
     String? dedupeKey,
-  }) async {
-    if (_scope == 'anon') return 0;
-    final list = List<OutboxEntry>.from(await readOutbox());
-    final key = dedupeKey ?? '$method:$path';
-    list.removeWhere((e) => e.dedupeKey == key);
-    list.add(OutboxEntry(
-      id: '${DateTime.now().microsecondsSinceEpoch}',
-      method: method,
-      path: path,
-      body: body,
-      dedupeKey: key,
-      createdAt: DateTime.now(),
-    ));
-    await _saveOutbox(list);
-    return list.length;
-  }
+  }) =>
+      _withOutboxLock(() async {
+        if (_scope == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox());
+        final key = dedupeKey ?? '$method:$path';
+        list.removeWhere((e) => e.dedupeKey == key);
+        list.add(OutboxEntry(
+          id: '${DateTime.now().microsecondsSinceEpoch}',
+          method: method,
+          path: path,
+          body: body,
+          dedupeKey: key,
+          createdAt: DateTime.now(),
+        ));
+        await _saveOutbox(list);
+        return list.length;
+      });
 
-  Future<void> replaceOutbox(List<OutboxEntry> remaining) => _saveOutbox(remaining);
+  Future<int> removeOutboxByKey(String dedupeKey) => _withOutboxLock(() async {
+        if (_scope == 'anon' || dedupeKey.isEmpty) return 0;
+        final list = List<OutboxEntry>.from(await readOutbox());
+        final before = list.length;
+        list.removeWhere((e) => e.dedupeKey == dedupeKey);
+        if (list.length != before) await _saveOutbox(list);
+        return list.length;
+      });
+
+  /// Removes only the exact entry IDs that succeeded or were permanently dropped,
+  /// preserving any new writes enqueued concurrently while drainOutbox() was in flight!
+  Future<int> reconcileOutboxAfterDrain(Set<String> completedIds) => _withOutboxLock(() async {
+        if (_scope == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox());
+        if (completedIds.isNotEmpty) {
+          list.removeWhere((e) => completedIds.contains(e.id));
+          await _saveOutbox(list);
+        }
+        return list.length;
+      });
+
+  Future<void> replaceOutbox(List<OutboxEntry> remaining) => _withOutboxLock(() => _saveOutbox(remaining));
 
   // ---------- Per-user On-Device Generated Pack PDFs ----------
   Future<Directory> _packsDir() async {
