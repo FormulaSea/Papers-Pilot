@@ -81,7 +81,10 @@ class _QuestionCardState extends State<QuestionCard> {
   late AppState _app;
   AppState get s => _app;
 
-  bool get _lockFingerScroll => (spOpen || drawOnQuestion) && !_spTools.stylusOnly && _spTools.tool != InkTool.read;
+  // The ink surfaces claim their own touches (eager recognizer in InkLayer), so the
+  // list around them can keep scrolling. Locking the whole feed while a scratchpad was
+  // open left students unable to scroll at all.
+  bool get _lockFingerScroll => false;
 
   void _syncDrawLock() {
     final locked = _lockFingerScroll;

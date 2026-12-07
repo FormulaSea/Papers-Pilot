@@ -46,7 +46,7 @@ class _NotesScreenState extends State<NotesScreen> {
             final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
             final subs = _subjects();
             if (subject.isEmpty || !subs.contains(subject)) {
-              subject = subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
+              subject = _pickSubject(subs, mine);
             }
           });
         }
@@ -67,7 +67,7 @@ class _NotesScreenState extends State<NotesScreen> {
         final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
         final subs = _subjects();
         if (subject.isEmpty || !subs.contains(subject)) {
-          subject = subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
+          subject = _pickSubject(subs, mine);
         }
         loading = false;
       });
@@ -81,7 +81,7 @@ class _NotesScreenState extends State<NotesScreen> {
             final mine = (s.user?.subjects ?? []).map((x) => x.subject).toSet();
             final subs = _subjects();
             if (subject.isEmpty || !subs.contains(subject)) {
-              subject = subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
+              subject = _pickSubject(subs, mine);
             }
             error = null;
             loading = false;
@@ -110,6 +110,21 @@ class _NotesScreenState extends State<NotesScreen> {
       }
       if (mounted) setState(() => offline = ids);
     } catch (_) {}
+  }
+
+  String? _wantSubject;
+
+  String _pickSubject(List<String> subs, Set<String> mine) {
+    final want = _wantSubject;
+    if (want != null) {
+      for (final x in subs) {
+        if (canonicalSubjectName(x) == canonicalSubjectName(want)) {
+          _wantSubject = null;
+          return x;
+        }
+      }
+    }
+    return subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
   }
 
   List<String> _subjects() {
@@ -276,6 +291,20 @@ class _NotesScreenState extends State<NotesScreen> {
     final c = PPColors.of(context);
     final s = context.watch<AppState>();
     final nav = context.watch<NavController>();
+    if (nav.index == 2 && nav.pendingNoteId == null && nav.pendingNoteTopic == null && nav.pendingNoteSubject != null) {
+      // "Notes for Physics" from Today: open that subject's shelf.
+      _wantSubject = nav.pendingNoteSubject;
+      nav.pendingNoteSubject = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final subs = _subjects();
+        if (subs.isEmpty) return; // _load picks it up.
+        setState(() {
+          subject = _pickSubject(subs, const {});
+          search = '';
+        });
+      });
+    }
     if (nav.index == 2) {
       if (!_started) {
         _started = true;

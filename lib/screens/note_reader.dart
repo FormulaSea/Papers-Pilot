@@ -1205,7 +1205,8 @@ class _NoteReaderState extends State<NoteReader> {
           builder: (context, _) {
             // While drawing with finger (non-stylus-only), lock 1-finger ListView drag so strokes never fight scroll;
             // 2-finger pinch & pan works seamlessly at all times via our Listener above!
-            final lockFingerScroll = annotating && !tools.stylusOnly;
+            // The hand (read) tool scrolls with one finger even while annotating.
+            final lockFingerScroll = annotating && !tools.stylusOnly && tools.tool != InkTool.read;
             final vPhysics = lockFingerScroll ? const NeverScrollableScrollPhysics() : const ClampingScrollPhysics();
             final hPhysics = lockFingerScroll ? const NeverScrollableScrollPhysics() : const ClampingScrollPhysics();
 
