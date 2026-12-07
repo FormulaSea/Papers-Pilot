@@ -426,16 +426,6 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     }
   }
 
-  void _switchDeck(String d) {
-    if (deck == d) return;
-    setState(() => deck = d);
-    if (d == 'mcq') {
-      _loadMcq(toBatch: 1, startIdx: 0);
-    } else {
-      _loadConcepts();
-    }
-  }
-
   String _ivl(Map<String, dynamic> card, String rating) {
     final m = asMap(card['next_intervals']);
     final v = asStr(m[rating]).trim();

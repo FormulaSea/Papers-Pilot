@@ -29,7 +29,6 @@ class _NotesScreenState extends State<NotesScreen> {
   String? error;
   bool loading = false;
   bool _started = false;
-  final Set<String> _open = {};
   Set<int> offline = {};
   List<Map<String, dynamic>> topics = [];
 
