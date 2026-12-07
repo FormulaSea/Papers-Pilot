@@ -550,10 +550,14 @@ class MonoLabel extends StatelessWidget {
   final String text;
   final Color? color;
   final double size;
-  const MonoLabel(this.text, {super.key, this.color, this.size = 11});
+  final int? maxLines;
+  final TextOverflow? overflow;
+  const MonoLabel(this.text, {super.key, this.color, this.size = 11, this.maxLines, this.overflow});
   @override
   Widget build(BuildContext context) {
     return Text(text.toUpperCase(),
+        maxLines: maxLines,
+        overflow: overflow,
         style: PPType.mono(context, size: size, color: color ?? PPColors.of(context).muted).copyWith(letterSpacing: 0.66));
   }
 }

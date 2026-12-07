@@ -248,7 +248,19 @@ class _TodayScreenState extends State<TodayScreen> {
   List<Map<String, dynamic>> get _blocks {
     final p = plan;
     if (p == null || !asBool(p['enabled'])) return [];
-    return asList(p['today_schedule']).map(asMap).where((b) => asStr(b['topic']).isNotEmpty).toList();
+    final raw = asList(p['today_schedule']).map(asMap).where((b) => asStr(b['topic']).isNotEmpty).toList();
+    // Always keep completed stops on the left and remaining stops in stable order on the right,
+    // so the Flight Path progresses left-to-right and NEVER flies past undone stops!
+    final completed = <Map<String, dynamic>>[];
+    final remaining = <Map<String, dynamic>>[];
+    for (final b in raw) {
+      if (blockDone(b)) {
+        completed.add(b);
+      } else {
+        remaining.add(b);
+      }
+    }
+    return [...completed, ...remaining];
   }
 
   static bool blockDone(Map<String, dynamic> b) =>
@@ -468,6 +480,37 @@ class _TodayScreenState extends State<TodayScreen> {
     );
   }
 
+  static String _shortStopCode(Map<String, dynamic> b) {
+    final subj = asStr(b['subject']).toLowerCase();
+    final topic = asStr(b['topic']).trim();
+    String iata;
+    if (subj.contains('math')) {
+      iata = subj.contains('ai') ? 'MAI' : 'MAA';
+    } else if (subj.contains('chem')) {
+      iata = 'CHM';
+    } else if (subj.contains('phys')) {
+      iata = 'PHY';
+    } else if (subj.contains('bio')) {
+      iata = 'BIO';
+    } else if (subj.contains('econ')) {
+      iata = 'ECN';
+    } else if (subj.contains('psych')) {
+      iata = 'PSY';
+    } else if (subj.contains('comp')) {
+      iata = 'CSC';
+    } else {
+      final clean = shortSubject(asStr(b['subject'])).replaceAll(RegExp(r'[^A-Za-z]'), '').toUpperCase();
+      iata = clean.length >= 3 ? clean.substring(0, 3) : (clean.isEmpty ? 'IB' : clean);
+    }
+    final codeMatch = RegExp(r'^([A-Za-z]?\d+(?:\.\d+)?)').firstMatch(topic);
+    if (codeMatch != null) {
+      return '$iata ${codeMatch.group(1)!.toUpperCase()}';
+    }
+    // No numeric prefix: show crisp 1-word topic snippet without mid-word chopping
+    final firstWord = topic.split(RegExp(r'[\s:\-]+')).firstWhere((w) => w.isNotEmpty, orElse: () => iata);
+    return firstWord.length <= 7 ? firstWord : '${firstWord.substring(0, 6)}…';
+  }
+
   // ---------- Today's flight ----------
   Widget _flight(BuildContext context, PPColors c, NavController nav) {
     final blocks = _blocks;
@@ -492,12 +535,30 @@ class _TodayScreenState extends State<TodayScreen> {
     final done = blocks.where(blockDone).length;
     final nextIndex = blocks.indexWhere((b) => !blockDone(b));
     final countdown = _countdown;
+    final compactStops = MediaQuery.sizeOf(context).width < 520 && blocks.length >= 4;
     return PPCard(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: MonoLabel('Today\'s plan · $done of ${blocks.length}')),
-          if (countdown != null) MonoLabel(countdown),
+          Expanded(
+            child: MonoLabel(
+              'Today\'s plan · $done/${blocks.length}',
+              size: 10.5,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          if (countdown != null) ...[
+            const SizedBox(width: 8),
+            Flexible(
+              child: MonoLabel(
+                countdown,
+                size: 10.5,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ],
         ]),
         const SizedBox(height: 6),
         Semantics(
@@ -527,24 +588,40 @@ class _TodayScreenState extends State<TodayScreen> {
                 borderRadius: BorderRadius.circular(8),
                 onTap: () => nav.openBank(BankRequest(subject: asStr(blocks[i]['subject']), topic: asStr(blocks[i]['topic']), sort: 'weakest')),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(vertical: 2),
+                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
                   child: Column(
                     crossAxisAlignment: i == 0
                         ? CrossAxisAlignment.start
                         : (i == blocks.length - 1 ? CrossAxisAlignment.end : CrossAxisAlignment.center),
                     children: [
-                      Text(asStr(blocks[i]['topic']),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: i == 0 ? TextAlign.left : (i == blocks.length - 1 ? TextAlign.right : TextAlign.center),
-                          style: PPType.body(context,
-                                  size: 12,
-                                  height: 1.25,
-                                  weight: i == nextIndex ? FontWeight.w600 : FontWeight.w400,
-                                  color: blockDone(blocks[i]) ? c.muted : c.ink)
-                              .copyWith(decoration: blockDone(blocks[i]) ? TextDecoration.lineThrough : null)),
-                      Text(blockDone(blocks[i]) ? 'done' : (i == nextIndex ? 'next · ${asInt(blocks[i]['allocated_minutes'])} min' : '${asInt(blocks[i]['allocated_minutes'])} min'),
-                          style: PPType.body(context, size: 11.5, color: c.muted, height: 1.3)),
+                      Text(
+                        compactStops ? _shortStopCode(blocks[i]) : asStr(blocks[i]['topic']),
+                        maxLines: compactStops ? 1 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: i == 0 ? TextAlign.left : (i == blocks.length - 1 ? TextAlign.right : TextAlign.center),
+                        style: PPType.body(context,
+                                size: compactStops ? 11.5 : 12,
+                                height: 1.25,
+                                weight: i == nextIndex ? FontWeight.w700 : FontWeight.w500,
+                                color: blockDone(blocks[i]) ? c.muted : (i == nextIndex ? c.ink : c.ink2))
+                            .copyWith(decoration: blockDone(blocks[i]) ? TextDecoration.lineThrough : null),
+                      ),
+                      Text(
+                        blockDone(blocks[i])
+                            ? 'done'
+                            : (i == nextIndex
+                                ? (compactStops ? '${asInt(blocks[i]['allocated_minutes'])}m · next' : 'next · ${asInt(blocks[i]['allocated_minutes'])}m')
+                                : '${asInt(blocks[i]['allocated_minutes'])}m'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PPType.body(
+                          context,
+                          size: 11,
+                          weight: i == nextIndex ? FontWeight.w600 : FontWeight.w400,
+                          color: i == nextIndex ? c.accent : c.muted,
+                          height: 1.3,
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -888,13 +965,18 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
       return (0.28 + (todayQ.clamp(0, 5) / 5.0) * 0.52).clamp(0.28, 0.86);
     }
     final seg = 1.0 / (n - 1);
-    final lastDone = done.lastIndexWhere((x) => x);
-    // Active intra-leg nudge based on today's live answered questions so the plane visibly advances!
-    final legBoost = (todayQ.clamp(0, 5) / 5.0) * 0.28;
-    if (lastDone < 0) {
-      return (seg * (0.26 + legBoost)).clamp(0.06, seg * 0.85);
+    // Count contiguous leading completed stops so the plane NEVER jumps over an undone stop!
+    final firstUndone = done.indexWhere((x) => !x);
+    final completedPrefix = firstUndone < 0 ? n : firstUndone;
+    final legBoost = (todayQ.clamp(0, 5) / 5.0) * 0.24;
+    if (completedPrefix <= 0) {
+      // 0 leading stops done: stay right near takeoff approaching stop 0 (never past stop 1)
+      return (seg * (0.14 + legBoost * 0.6)).clamp(0.04, seg * 0.48);
     }
-    return (seg * lastDone + seg * (0.45 + legBoost)).clamp(0.0, 0.96);
+    // k leading stops done (0..k-1): glide cleanly between stop k-1 and next stop k!
+    final legStart = (completedPrefix - 1) * seg;
+    final legEnd = (completedPrefix * seg - 0.03).clamp(legStart, 0.96);
+    return (legStart + seg * (0.36 + legBoost)).clamp(legStart, legEnd);
   }
 
   @override
@@ -1031,8 +1113,11 @@ class FlightPathPainter extends CustomPainter {
       planeAt = total;
     } else {
       final segLen = total / (pts.length - 1);
-      final lastDone = done.lastIndexWhere((x) => x);
-      planeAt = lastDone < 0 ? segLen * 0.35 : segLen * lastDone + segLen * 0.6;
+      final firstUndone = done.indexWhere((x) => !x);
+      final completedPrefix = firstUndone < 0 ? stops : firstUndone;
+      planeAt = completedPrefix <= 0
+          ? segLen * 0.20
+          : (segLen * (completedPrefix - 1) + segLen * 0.50).clamp(0.0, segLen * completedPrefix - 4.0);
     }
     // Gentle forward-glide breathing when actively en-route.
     if (doneCount < math.max(stops, 1) && total > 0) {

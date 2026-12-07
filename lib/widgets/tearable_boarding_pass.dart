@@ -332,11 +332,14 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
                             ),
                             const SizedBox(width: 7),
                             Expanded(
-                              child: Text(
-                                'PAPER PILOT AIR  ·  BOARDING PASS',
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: PPType.mono(context, size: 9.5, color: c.accent),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                alignment: Alignment.centerLeft,
+                                child: Text(
+                                  w >= 355 ? 'PAPER PILOT AIR · BOARDING PASS' : 'PAPER PILOT · BOARDING',
+                                  maxLines: 1,
+                                  style: PPType.mono(context, size: 9.5, color: c.accent),
+                                ),
                               ),
                             ),
                             const SizedBox(width: 8),
