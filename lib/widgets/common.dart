@@ -26,13 +26,15 @@ class PPButton extends StatelessWidget {
       this.icon,
       this.trailingIcon,
       this.expand = false,
-      this.height = 38,
+      this.height = 44,
       this.busy = false,
       this.color});
 
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
+    // Touch targets: never shorter than 40 (Material asks for 48 including spacing).
+    final height = this.height < 40 ? 40.0 : this.height;
     Color bg, fg, border;
     switch (kind) {
       case BtnKind.primary:
@@ -113,11 +115,12 @@ class PPIconButton extends StatelessWidget {
   final double size;
   final Widget? badge;
   const PPIconButton(this.icon,
-      {super.key, required this.tooltip, this.onPressed, this.active = false, this.size = 38, this.badge});
+      {super.key, required this.tooltip, this.onPressed, this.active = false, this.size = 44, this.badge});
 
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
+    final size = this.size < 40 ? 40.0 : this.size;
     final radius = size >= 46 ? 13.0 : (size <= 34 ? 9.0 : 10.5);
     final btn = Tooltip(
       message: tooltip,
@@ -192,7 +195,7 @@ class Segmented<T> extends StatelessWidget {
                 onTap: () => onChanged(o.$1),
                 child: AnimatedContainer(
                   duration: const Duration(milliseconds: 150),
-                  height: dense ? 30 : 34,
+                  height: dense ? 36 : 40,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
@@ -234,7 +237,7 @@ class PPChip extends StatelessWidget {
           customBorder: const StadiumBorder(),
           onTap: onTap,
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
               if (icon != null)
                 Padding(
@@ -558,7 +561,8 @@ class MonoLabel extends StatelessWidget {
     return Text(text.toUpperCase(),
         maxLines: maxLines,
         overflow: overflow,
-        style: PPType.mono(context, size: size, color: color ?? PPColors.of(context).muted).copyWith(letterSpacing: 0.66));
+        // 11 is the smallest size that stays readable on a phone.
+        style: PPType.mono(context, size: size < 11 ? 11 : size, color: color ?? PPColors.of(context).muted).copyWith(letterSpacing: 0.66));
   }
 }
 
@@ -578,8 +582,8 @@ class SectionHead extends StatelessWidget {
           onTap: onAction,
           borderRadius: BorderRadius.circular(8),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
-            child: Text(action!, style: PPType.body(context, size: 13, color: c.muted)),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
+            child: Text(action!, style: PPType.body(context, size: 14, color: c.muted)),
           ),
         ),
     ]);

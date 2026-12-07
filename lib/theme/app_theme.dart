@@ -6,6 +6,9 @@ import 'tokens.dart';
 /// Inter for body, InterTight for headings, JetBrainsMono for codes,
 /// SourceSerif4 for question and note prose.
 class PPType {
+  /// Smallest text the app draws: below this, phone text is hard to read.
+  static const double minSize = 11;
+
   static TextStyle display(
     BuildContext c, {
     double size = 32,
@@ -34,7 +37,7 @@ class PPType {
     final cs = PPColors.of(c);
     return TextStyle(
       fontFamily: 'Inter',
-      fontSize: size,
+      fontSize: size < minSize ? minSize : size,
       fontWeight: weight,
       fontStyle: fontStyle,
       color: color ?? cs.ink,
@@ -51,7 +54,7 @@ class PPType {
     final cs = PPColors.of(c);
     return TextStyle(
       fontFamily: 'JetBrainsMono',
-      fontSize: size,
+      fontSize: size < 10 ? 10 : size,
       fontWeight: weight,
       color: color ?? cs.muted,
     );

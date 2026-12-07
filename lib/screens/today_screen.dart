@@ -349,6 +349,7 @@ class _TodayScreenState extends State<TodayScreen> {
           Expanded(
             flex: 9,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (h != null) ..._gettingStarted(context, c, nav, s, h, top: false),
               _quick(context, c, nav, s),
               const SizedBox(height: 22),
               SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
@@ -370,6 +371,7 @@ class _TodayScreenState extends State<TodayScreen> {
         if (h == null && error == null) const LoadingView(),
         if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
         if (h != null) _boardingPass(context, c, nav),
+        if (h != null) ..._gettingStarted(context, c, nav, s, h),
         const SizedBox(height: 18),
         _quick(context, c, nav, s),
         const SizedBox(height: 22),
@@ -846,6 +848,84 @@ class _TodayScreenState extends State<TodayScreen> {
     );
   }
 
+  // ---------- Getting started (first visit; same four tasks as the website) ----------
+  List<Widget> _gettingStarted(BuildContext context, PPColors c, NavController nav, AppState s, Map<String, dynamic> h, {bool top = true}) {
+    final f = s.onboarding;
+    if (asBool(f['hidden'])) return const [];
+    final attempted = asInt(asMap(h['totals'])['attempted']);
+    final tasks = <(String, String, String, bool, VoidCallback)>[
+      ('Pick your subjects', 'So questions and notes match your syllabus', '1 min', (s.user?.subjects ?? []).isNotEmpty, () => showSubjectsEditor(context)),
+      ('Answer 3 questions', 'And mark them with the markscheme', '10 min', attempted >= 3, () => nav.openBank(const BankRequest())),
+      ('Read one note', 'Start with your weakest topic', '8 min', asBool(f['note']), () => nav.go(2)),
+      ('Make your first pack', 'Print it or do it on screen', '3 min', asBool(f['pack']), () => nav.openPacks()),
+    ];
+    final done = tasks.where((t) => t.$4).length;
+    if (done == tasks.length) return const [];
+    final card = PPCard(
+      radius: 18,
+      padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              MonoLabel('Getting started · $done of ${tasks.length}'),
+              const SizedBox(height: 2),
+              Text('Your first ten minutes', style: PPType.display(context, size: 18, weight: FontWeight.w600)),
+            ]),
+          ),
+          TextButton(
+            onPressed: () => s.setOnboarding({'hidden': true}),
+            style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: c.muted),
+            child: Text('Hide', style: PPType.body(context, size: 14, color: c.muted)),
+          ),
+        ]),
+        const SizedBox(height: 4),
+        for (final t in tasks)
+          Semantics(
+            button: !t.$4,
+            label: '${t.$1}, ${t.$4 ? 'done' : 'to do, about ${t.$3}'}',
+            excludeSemantics: true,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: t.$4 ? null : t.$5,
+              child: Container(
+                constraints: const BoxConstraints(minHeight: 56),
+                padding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+                decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+                child: Row(children: [
+                  Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: t.$4 ? c.ok : Colors.transparent,
+                      border: Border.all(color: t.$4 ? c.ok : c.line2, width: 1.6),
+                    ),
+                    child: t.$4 ? Icon(Icons.check_rounded, size: 16, color: c.dark ? c.bg : Colors.white) : null,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(t.$1,
+                          style: PPType.body(context,
+                              size: 15, weight: FontWeight.w600, height: 1.3, color: t.$4 ? c.muted : c.ink)),
+                      if (!t.$4) Text(t.$2, style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
+                    ]),
+                  ),
+                  if (!t.$4) ...[
+                    Text(t.$3, style: PPType.mono(context, size: 11, color: c.muted)),
+                    const SizedBox(width: 6),
+                    PPIcon('chev-right', size: 16, color: c.muted),
+                  ],
+                ]),
+              ),
+            ),
+          ),
+      ]),
+    );
+    return top ? [const SizedBox(height: 18), card] : [card, const SizedBox(height: 22)];
+  }
+
   // ---------- Quick starts ----------
   Widget _quick(BuildContext context, PPColors c, NavController nav, AppState s) {
     final last = s.lastNote;
@@ -866,7 +946,7 @@ class _TodayScreenState extends State<TodayScreen> {
     return Row(children: [
       tile('refresh', 'Mistake drill', mistakes == null ? '—' : '$mistakes to redo', () => _startPack('mistakes')),
       const SizedBox(width: 10),
-      tile('cards', 'Flashcards', dueCards == null ? 'Paper 1' : '$dueCards due', nav.openFlashcards),
+      tile('cards', 'Flashcards', dueCards == null ? 'Review' : (dueCards == 0 ? 'None due' : '$dueCards due'), nav.openFlashcards),
       const SizedBox(width: 10),
       last.isEmpty
           ? tile('notes', 'Notes', 'Browse', () => nav.go(2))

@@ -14,10 +14,14 @@ import '../theme/tokens.dart';
 import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/topic_map.dart';
+import '../core/models.dart';
+import 'note_reader.dart';
 import 'cloud_offline_settings.dart';
 import 'settings_screen.dart';
 
-/// You: profile, streak, headline numbers, exam countdown, topics to work on and activity.
+/// You (Progress): profile, overview numbers, a topic map by subject and theme,
+/// what to focus on next and activity. Mirrors the website's Progress page.
 class YouScreen extends StatefulWidget {
   const YouScreen({super.key});
   @override
@@ -31,6 +35,8 @@ class _YouScreenState extends State<YouScreen> {
   String? error;
   bool showAll = false;
   bool showBreakdown = false;
+  bool showSessions = false;
+  List<Note> _notes = [];
   int _seenVisit = -1;
 
   Future<void> _load() async {
@@ -129,18 +135,6 @@ class _YouScreenState extends State<YouScreen> {
     final topics = asList(d['analytics']).isNotEmpty ? asList(d['analytics']).map(asMap).toList() : asList(d['topics']).map(asMap).toList();
     final sessions = asList(d['sessions']).map(asMap).toList();
     final streak = asMap(home?['streak']);
-
-    Widget stat(String label, String value, {Color? color}) => Expanded(
-          child: PPCard(
-            radius: 16,
-            padding: const EdgeInsets.all(14),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(value, style: PPType.display(context, size: 22, weight: FontWeight.w600, color: color)),
-              const SizedBox(height: 2),
-              Text(label, style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
-            ]),
-          ),
-        );
 
     final children = <Widget>[
       Row(children: [
@@ -258,22 +252,16 @@ class _YouScreenState extends State<YouScreen> {
           Expanded(
             flex: 10,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
-                stat('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
-                const SizedBox(width: 10),
-                stat('Answered', '$tried'),
-                const SizedBox(width: 10),
-                stat('To redo', '$mistakes', color: mistakes > 0 ? c.bad : null),
-              ]),
+              _overview(context, c, mastery, topics, mistakes),
               const SizedBox(height: 14),
               _countdown(context, c),
               const SizedBox(height: 22),
               _activity(context, c),
               if (sessions.isNotEmpty) ...[
                 const SizedBox(height: 22),
-                const SectionHead('Recent sessions'),
-                const SizedBox(height: 8),
-                for (final se in sessions.take(5)) _sessionRow(context, c, se),
+                SectionHead('Recent timed sessions', action: showSessions ? 'Hide' : 'Show', onAction: () => setState(() => showSessions = !showSessions)),
+                if (showSessions)
+                  for (final se in sessions.take(5)) _sessionRow(context, c, se),
               ],
             ]),
           ),
@@ -281,7 +269,7 @@ class _YouScreenState extends State<YouScreen> {
           Expanded(
             flex: 10,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SectionHead('Work on next',
+              SectionHead('Focus next',
                   action: recs.length > 3 ? (showAll ? 'Show fewer' : 'All topics') : null, onAction: () => setState(() => showAll = !showAll)),
               const SizedBox(height: 10),
               if (recs.isEmpty)
@@ -294,24 +282,17 @@ class _YouScreenState extends State<YouScreen> {
                   onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
               if (topics.isNotEmpty) ...[
                 const SizedBox(height: 22),
-                SectionHead('Topic breakdown', action: showBreakdown ? 'Hide' : 'Show', onAction: () => setState(() => showBreakdown = !showBreakdown)),
-                if (showBreakdown) _breakdown(context, c, topics),
+                ..._mapSection(context, c, nav, topics),
               ],
             ]),
           ),
         ])
       else if (data != null) ...[
-        Row(children: [
-          stat('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
-          const SizedBox(width: 10),
-          stat('Answered', '$tried'),
-          const SizedBox(width: 10),
-          stat('To redo', '$mistakes', color: mistakes > 0 ? c.bad : null),
-        ]),
+        _overview(context, c, mastery, topics, mistakes),
         const SizedBox(height: 14),
         _countdown(context, c),
         const SizedBox(height: 24),
-        SectionHead('Work on next',
+        SectionHead('Focus next',
             action: recs.length > 3 ? (showAll ? 'Show fewer' : 'All topics') : null, onAction: () => setState(() => showAll = !showAll)),
         const SizedBox(height: 10),
         if (recs.isEmpty)
@@ -322,18 +303,17 @@ class _YouScreenState extends State<YouScreen> {
             expand: true,
             height: 40,
             onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
+        if (topics.isNotEmpty) ...[
+          const SizedBox(height: 26),
+          ..._mapSection(context, c, nav, topics),
+        ],
         const SizedBox(height: 26),
         _activity(context, c),
         if (sessions.isNotEmpty) ...[
-          const SizedBox(height: 26),
-          const SectionHead('Recent sessions'),
-          const SizedBox(height: 8),
-          for (final se in sessions.take(5)) _sessionRow(context, c, se),
-        ],
-        if (topics.isNotEmpty) ...[
-          const SizedBox(height: 26),
-          SectionHead('Topic breakdown', action: showBreakdown ? 'Hide' : 'Show', onAction: () => setState(() => showBreakdown = !showBreakdown)),
-          if (showBreakdown) _breakdown(context, c, topics),
+          const SizedBox(height: 22),
+          SectionHead('Recent timed sessions', action: showSessions ? 'Hide' : 'Show', onAction: () => setState(() => showSessions = !showSessions)),
+          if (showSessions)
+            for (final se in sessions.take(5)) _sessionRow(context, c, se),
         ],
       ],
     ];
@@ -347,6 +327,110 @@ class _YouScreenState extends State<YouScreen> {
         children: children,
       ),
     );
+  }
+
+  /// Overview row: mastery, this week, syllabus covered, mistakes to review.
+  Widget _overview(BuildContext context, PPColors c, double? mastery, List<Map<String, dynamic>> topics, int mistakes) {
+    final cal = asList(home?['calendar']).map(asMap).toList();
+    final last7 = cal.length >= 7 ? cal.sublist(cal.length - 7) : cal;
+    final week = [for (final d in last7) asInt(d['attempts'], asInt(d['count']))];
+    final weekTotal = week.fold<int>(0, (a, b) => a + b);
+    final covered = topics.where((t) => asInt(t['attempted']) > 0).length;
+    final coveredPct = topics.isEmpty ? null : (100 * covered / topics.length).round();
+
+    Widget cell(String label, String value, {Widget? extra, Color? color, String? semantics}) => Semantics(
+          label: semantics ?? '$label: $value',
+          excludeSemantics: true,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(0, 10, 10, 12),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.ink, width: 1.4))),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              MonoLabel(label),
+              const SizedBox(height: 6),
+              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                Text(value, style: PPType.display(context, size: 26, weight: FontWeight.w600, color: color)),
+                if (extra != null) ...[const SizedBox(width: 10), Expanded(child: extra)],
+              ]),
+            ]),
+          ),
+        );
+
+    final maxDay = week.isEmpty ? 1 : math.max(1, week.reduce(math.max));
+    final bars = SizedBox(
+      height: 26,
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        for (var i = 0; i < week.length; i++) ...[
+          if (i > 0) const SizedBox(width: 3),
+          Expanded(
+            child: Container(
+              height: week[i] == 0 ? 3 : 4 + 22 * week[i] / maxDay,
+              decoration: BoxDecoration(
+                color: week[i] == 0 ? c.line2 : (i == week.length - 1 ? c.accent : c.accent.withValues(alpha: 0.55)),
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ],
+      ]),
+    );
+    final cells = [
+      cell('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
+      cell('This week', '$weekTotal', extra: week.isEmpty ? null : bars, semantics: 'This week: $weekTotal questions'),
+      cell('Syllabus covered', coveredPct == null ? '—' : '$coveredPct%', semantics: 'Syllabus covered: $covered of ${topics.length} topics'),
+      cell('To review', '$mistakes', color: mistakes > 0 ? c.bad : null),
+    ];
+    final wide = MediaQuery.sizeOf(context).width >= 600;
+    if (wide) {
+      return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        for (var i = 0; i < cells.length; i++) ...[if (i > 0) const SizedBox(width: 14), Expanded(child: cells[i])],
+      ]);
+    }
+    return Column(children: [
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cells[0]), const SizedBox(width: 14), Expanded(child: cells[1])]),
+      const SizedBox(height: 6),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cells[2]), const SizedBox(width: 14), Expanded(child: cells[3])]),
+    ]);
+  }
+
+  List<Widget> _mapSection(BuildContext context, PPColors c, NavController nav, List<Map<String, dynamic>> topics) {
+    return [
+      const SectionHead('Topic map'),
+      Text('Colour shows mastery. Tap a topic to see where marks go and to practise it.',
+          style: PPType.body(context, size: 13, color: c.muted, height: 1.35)),
+      const SizedBox(height: 12),
+      TopicMap(topics: topics, onTap: (t) => _openTopic(context, nav, t)),
+      SectionHead('All topics as a table', action: showBreakdown ? 'Hide' : 'Show', onAction: () => setState(() => showBreakdown = !showBreakdown)),
+      if (showBreakdown) _breakdown(context, c, topics),
+    ];
+  }
+
+  Future<void> _openTopic(BuildContext context, NavController nav, Map<String, dynamic> t) async {
+    final s = context.read<AppState>();
+    if (_notes.isEmpty) {
+      final cached = await s.store.readJson('notes_library');
+      if (cached is Map) _notes = asList(asMap(cached)['notes']).map((e) => Note(asMap(e))).toList();
+    }
+    if (!context.mounted) return;
+    final code = syllabusCode(asStr(t['topic']));
+    final subject = asStr(t['subject_name'], asStr(t['subject']));
+    Note? note;
+    for (final n in _notes) {
+      if (n.subject == subject && code.isNotEmpty && syllabusCode(n.code.isNotEmpty ? n.code : n.title) == code) {
+        note = n;
+        break;
+      }
+    }
+    String? line;
+    VoidCallback? cont;
+    if (note != null) {
+      final read = s.noteReads[note.id] ?? (note.raw['read'] is Map ? asMap(note.raw['read']) : null);
+      final pc = asInt(read?['page_count'], asInt(note.raw['page_count']));
+      final lp = asInt(read?['last_page'], 1);
+      line = read == null ? 'Not opened yet' : (pc > 1 ? 'Page $lp of $pc' : 'Opened');
+      final n = note;
+      cont = () => Navigator.of(context).push(MaterialPageRoute(builder: (_) => NoteReader(note: n, startPage: read == null ? 1 : lp)));
+    }
+    await showTopicSheet(context, t, nav, notebookLine: line, onContinue: cont);
   }
 
   Widget _streakCard(BuildContext context, PPColors c, Map<String, dynamic> st) {

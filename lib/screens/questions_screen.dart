@@ -301,6 +301,25 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     _load();
   }
 
+  /// Timed practice like the website: questions from the current list that fit
+  /// the time at exam pace (about 1.2 minutes a mark).
+  void _startTimed(int minutes) {
+    if (questions.isEmpty) return;
+    final budget = (minutes / 1.2).floor();
+    final pick = <Question>[];
+    var marks = 0;
+    for (final q in questions) {
+      final m = q.marks < 1 ? 1 : q.marks;
+      if (marks + m > budget && pick.isNotEmpty) continue;
+      pick.add(q);
+      marks += m;
+      if (marks >= budget) break;
+    }
+    Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => PracticeSession(title: '$minutes-minute paper', questions: pick, timedMinutes: minutes),
+    ));
+  }
+
   void _openPager(int index) {
     if (questions.isEmpty) return;
     final title = f.topics.length == 1
@@ -457,13 +476,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               const SizedBox(width: 10),
               PPIconButton('filter',
                   tooltip: f.count > 0 ? 'Filters, ${f.count} on' : 'Filters',
-                  size: 42,
+                  size: 48,
                   onPressed: _openFilters,
                   badge: f.count > 0 ? CountBadge('${f.count}') : null),
             ]),
             const SizedBox(height: 10),
             SizedBox(
-              height: 34,
+              height: 40,
               child: Row(children: [
                 Expanded(
                   child: chips.isEmpty
@@ -502,6 +521,20 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 Text(loading ? 'Loading…' : '$total found', style: PPType.body(context, size: 13, color: c.muted)),
               ]),
             ),
+            if (questions.isNotEmpty && f.search.isEmpty) ...[
+              const SizedBox(height: 6),
+              SizedBox(
+                height: 40,
+                child: ListView(scrollDirection: Axis.horizontal, children: [
+                  Center(child: MonoLabel('Timed practice')),
+                  const SizedBox(width: 10),
+                  for (final m in const [15, 30, 60]) ...[
+                    PPChip('$m min', icon: null, onTap: () => _startTimed(m)),
+                    const SizedBox(width: 8),
+                  ],
+                ]),
+              ),
+            ],
           ]),
         ),
       ),

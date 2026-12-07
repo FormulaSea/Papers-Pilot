@@ -25,7 +25,10 @@ import 'practice_session.dart';
 /// and synced margin notes + vector annotations.
 class NoteReader extends StatefulWidget {
   final Note note;
-  const NoteReader({super.key, required this.note});
+
+  /// Page to open at (the shelf passes the saved page); otherwise the last page read.
+  final int? startPage;
+  const NoteReader({super.key, required this.note, this.startPage});
   @override
   State<NoteReader> createState() => _NoteReaderState();
 }
@@ -348,8 +351,9 @@ class _NoteReaderState extends State<NoteReader> {
     if (!mounted || _disposed) return;
     setState(() => loading = false);
     final last = _app.lastNote;
-    if (asInt(last['id']) == note.id && asInt(last['page']) > 1 && _pages.isNotEmpty) {
-      currentPage = asInt(last['page']).clamp(1, _pages.length).toInt();
+    final wanted = widget.startPage ?? (asInt(last['id']) == note.id ? asInt(last['page']) : 1);
+    if (wanted > 1 && _pages.isNotEmpty) {
+      currentPage = wanted.clamp(1, _pages.length).toInt();
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!_scroll.hasClients || _pageW <= 0) return;
         var y = 0.0;
@@ -1132,6 +1136,12 @@ class _NoteReaderState extends State<NoteReader> {
     );
   }
 
+  /// Same estimate as the website: about 1.3 minutes a page.
+  String _minutesLeft() {
+    final left = ((_pages.length - currentPage + 1) * 1.3).round().clamp(1, 999);
+    return currentPage >= _pages.length ? 'last page' : '~$left min left';
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -1142,15 +1152,16 @@ class _NoteReaderState extends State<NoteReader> {
       decoration: BoxDecoration(color: c.bg, border: Border(bottom: BorderSide(color: c.line))),
       padding: const EdgeInsets.fromLTRB(4, 4, 4, 4),
       child: Row(children: [
-        IconButton(tooltip: 'Back to notes', onPressed: () => Navigator.of(context).pop(), icon: PPIcon('arrow-left', size: 21, color: c.ink)),
+        IconButton(tooltip: 'Back to ${shortSubject(note.subject).isEmpty ? 'notes' : '${shortSubject(note.subject)} shelf'}', onPressed: () => Navigator.of(context).pop(), icon: PPIcon('arrow-left', size: 21, color: c.ink)),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(note.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14.5, weight: FontWeight.w600, height: 1.2)),
             MonoLabel(
               _pages.isNotEmpty
-                  ? 'Page $currentPage / ${_pages.length}${zoom > 1.02 ? ' · ${(zoom * 100).round()}%' : ''}'
+                  ? 'p. $currentPage of ${_pages.length} · ${_minutesLeft()}${zoom > 1.02 ? ' · ${(zoom * 100).round()}%' : ''}'
                   : shortSubject(note.subject),
-              size: 10,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ]),
         ),
@@ -1167,7 +1178,7 @@ class _NoteReaderState extends State<NoteReader> {
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => _setAnnotating(!annotating),
-                child: SizedBox(width: 42, height: 42, child: Center(child: PPIcon('pen', size: 20, color: annotating ? c.onPrimary : c.ink))),
+                child: SizedBox(width: 48, height: 48, child: Center(child: PPIcon('pen', size: 20, color: annotating ? c.onPrimary : c.ink))),
               ),
             ),
           ),
@@ -1341,6 +1352,16 @@ class _NoteReaderState extends State<NoteReader> {
         child: Stack(children: [
           Column(children: [
             bar,
+            if (_pages.length > 1)
+              Semantics(
+                label: 'Read $currentPage of ${_pages.length} pages',
+                child: LinearProgressIndicator(
+                  value: currentPage / _pages.length,
+                  minHeight: 3,
+                  color: c.accent,
+                  backgroundColor: c.line,
+                ),
+              ),
             Expanded(child: content),
             if (!annotating)
               ActionBar(border: true, children: [

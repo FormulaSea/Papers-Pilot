@@ -260,6 +260,7 @@ class _PacksScreenState extends State<PacksScreen> {
         },
       );
       await s.refreshLocalPdfs();
+      s.setOnboarding({'pack': true});
       if (!mounted) return;
       toast(context, 'Built "${savedPdf.title}" on-device');
       await _openLocalPdf(savedPdf);
@@ -313,6 +314,7 @@ class _PacksScreenState extends State<PacksScreen> {
           })));
       if (mounted) {
         setState(() => saved = asList(r['packs']).map((e) => Pack(asMap(e))).toList());
+        s.setOnboarding({'pack': true});
         toast(context, 'Saved "$name"');
       }
     } on ApiException catch (e) {

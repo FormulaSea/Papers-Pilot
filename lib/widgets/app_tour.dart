@@ -59,68 +59,68 @@ class AppTourController extends ChangeNotifier {
   static const List<MobileTourStep> steps = [
     MobileTourStep(
       id: 'today',
-      kicker: 'TODAY HUB',
-      title: 'Your Daily Flight Plan',
-      body: 'Today brings together your study streak, tearable boarding pass, exam countdowns, weak-topic priorities, and permanent daily study reminders.',
+      kicker: 'TODAY',
+      title: 'Start with Next up',
+      body: 'Next up is the topic to practise now, picked from your study plan and your weakest topics. Tap its button to begin.',
       targetTabIndex: 0,
       autoNavTab: 0,
     ),
     MobileTourStep(
       id: 'practice_tap',
-      kicker: 'PAST PAPERS & INK',
-      title: 'IB Question Bank + GoodNotes Canvas',
-      body: 'Tap the Practice tab below to open thousands of official IB past-paper questions — complete with pinch-zoom diagrams, palm-safe stylus/finger GoodNotes ink, and instant markschemes.',
+      kicker: 'PRACTICE',
+      title: 'Answer, then mark yourself',
+      body: 'After each question, open the markscheme and mark it Got it, Partly or Review again. Missed questions come back in Mistake drill.',
       actionHint: 'Tap Practice to continue',
       interactive: true,
       targetTabIndex: 1,
     ),
     MobileTourStep(
       id: 'booklet',
-      kicker: 'EXAM-DAY SUPERPOWER',
-      title: 'Rear-Edge IB Data & Formula Booklet',
-      body: 'Inside Physics, Chemistry & Math AA questions, a compact formula-booklet tab rests quietly on the right edge — tap it anytime to glide out official IB equations with section quick-jump and pinch-to-zoom.',
+      kicker: 'DATA BOOKLET',
+      title: 'The data booklet is one tap away',
+      body: 'In Physics, Chemistry and Maths AA questions, the tab on the right edge opens the official IB data and formula booklet.',
       autoNavTab: 1,
       autoPracticeSubtab: 0,
     ),
     MobileTourStep(
       id: 'flashcards',
-      kicker: 'ACTIVE RECALL',
-      title: '3D Layered Flashcard Deck',
-      body: 'Flip cards in 3D, drag with your thumb to peel cards off the layered bundle, filter 1-tap Due cards with Anki-grade FSRS spaced repetition, or speed-drill Paper 1 MCQs.',
+      kicker: 'CONCEPT CARDS',
+      title: 'Review a few cards a day',
+      body: 'Cards come from the revision notes. "Due only" shows the ones to review today.',
       autoNavTab: 1,
       autoPracticeSubtab: 1,
     ),
     MobileTourStep(
       id: 'packs',
-      kicker: 'ON-DEVICE COMPILER',
-      title: 'Offline A4 Practice Pack PDFs',
-      body: 'Build clean A4 Question & Markscheme PDF packs right on your phone — zero internet required, with classic and ink-saving dark paper themes.',
+      kicker: 'PACKS',
+      title: 'Make a practice pack',
+      body: 'Pick topics and get an A4 PDF of questions and markschemes, made on your phone. It works offline too.',
       autoNavTab: 1,
       autoPracticeSubtab: 2,
     ),
     MobileTourStep(
       id: 'notes_tap',
-      kicker: 'SYLLABUS LIBRARY',
-      title: 'Revision Notes & Vector PDFs',
-      body: 'Tap Notes to explore textbook-grade syllabus PDFs with Paper / Ivory / Night reading comfort, GoodNotes drawing on every page, margin notes, and 1-tap offline caching.',
+      kicker: 'NOTES',
+      title: 'Your notes shelf',
+      body: 'Each topic is a notebook. Its colour shows how well you know it, and a ribbon marks where you stopped reading.',
       actionHint: 'Tap Notes to continue',
       interactive: true,
       targetTabIndex: 2,
     ),
     MobileTourStep(
       id: 'you_tap',
-      kicker: 'MAKE IT YOURS',
-      title: 'Progress, Offline Vault & 4 Themes',
-      body: 'Tap You to see your mastery heatmap, download full offline vaults (with automatic Wi-Fi/hotspot warnings), switch Light/Ivory/Midnight/Plum themes, and replay this tour anytime in Settings.',
+      kicker: 'YOU',
+      title: 'Progress and settings',
+      body: 'You shows your topic map, streak and settings. You can replay this tour from Settings.',
       actionHint: 'Tap You to continue',
       interactive: true,
       targetTabIndex: 3,
     ),
     MobileTourStep(
       id: 'finale',
-      kicker: 'READY FOR TAKEOFF',
-      title: 'All Set — Sandbox Cleared',
-      body: 'Nothing you tapped during this tour was saved to your account. Your real progress, drawings, and flashcards sync automatically online & offline.',
+      kicker: 'ALL SET',
+      title: 'You\'re ready',
+      body: 'Nothing you tapped during the tour was saved. The Getting started list on Today covers your first ten minutes.',
     ),
   ];
 
@@ -150,15 +150,31 @@ class AppTourController extends ChangeNotifier {
     if (WidgetsBinding.instance.runtimeType.toString().contains('Test')) return;
     final key = _promptKey(app);
     if (key.isEmpty) return;
+    // Seen on any device (synced like the website) or on this one: never again.
+    if (asBool(app.onboarding['welcome_seen'])) return;
     try {
       final p = await SharedPreferences.getInstance();
-      if (p.getBool(key) == true) return;
+      if (p.getBool(key) == true) {
+        app.setOnboarding({'welcome_seen': true});
+        return;
+      }
     } catch (_) {
+      return;
+    }
+    // Students who used PaperPilot before never get it.
+    final created = DateTime.tryParse(asStr(app.user?.raw['created_at']));
+    final returning = app.lastNote.isNotEmpty || (created != null && DateTime.now().difference(created).inDays >= 2);
+    if (returning) {
+      app.setOnboarding({'welcome_seen': true});
+      unawaited(_markPromptSeen());
       return;
     }
     await Future<void>.delayed(const Duration(milliseconds: 650));
     if (active || welcomeVisible || _app == null || _app!.user == null) return;
     welcomeVisible = true;
+    // Marked seen as soon as it appears, everywhere.
+    app.setOnboarding({'welcome_seen': true});
+    unawaited(_markPromptSeen());
     notifyListeners();
   }
 
@@ -329,6 +345,11 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
     );
   }
 
+  String _firstName(AppTourController ctl) {
+    final n = (ctl._app?.user?.name ?? '').trim();
+    return n.isEmpty ? 'there' : n.split(RegExp(r'\s+')).first;
+  }
+
   Widget _buildWelcomePrompt(BuildContext context, AppTourController ctl) {
     final c = PPColors.of(context);
     final sz = MediaQuery.sizeOf(context);
@@ -360,7 +381,7 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                         BrandMark(size: 30, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
                         const SizedBox(width: 10),
                         Expanded(
-                          child: MonoLabel('WELCOME TO PAPERPILOT', size: 10.5, color: c.accent),
+                          child: MonoLabel('Welcome to PaperPilot', color: c.accent),
                         ),
                         IconButton(
                           tooltip: 'Close',
@@ -371,12 +392,12 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                       ]),
                       const SizedBox(height: 8),
                       Text(
-                        'Want a quick interactive tour?',
+                        'Hi ${(_firstName(ctl))}. Let\'s do your first ten minutes together.',
                         style: PPType.display(context, size: compact ? 19 : 22, weight: FontWeight.w700),
                       ),
                       const SizedBox(height: 6),
                       Text(
-                        'See GoodNotes ink, the rear-edge IB Data Booklet, 3D flashcards, and offline PDF packs in under 2 minutes.',
+                        'A short walk through Today, Practice, Notes and You. Then the Getting started list on Today takes it from there.',
                         style: PPType.body(context, size: 13.5, color: c.ink2, height: 1.45),
                       ),
                       const SizedBox(height: 12),
@@ -392,7 +413,7 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                           const SizedBox(width: 8),
                           Expanded(
                             child: Text(
-                              'Safe sandbox — nothing you tap during the tour is saved.',
+                              'Nothing you tap during the tour is saved.',
                               style: PPType.body(context, size: 12, color: c.ink2),
                             ),
                           ),
@@ -425,11 +446,11 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                               Expanded(
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text(
-                                    'Start Interactive Tour',
+                                    'Let\'s start',
                                     style: PPType.body(context, size: 14.5, weight: FontWeight.w700, color: c.onPrimary),
                                   ),
                                   Text(
-                                    'Guided spotlight walkthrough (skip anytime)',
+                                    'About a minute. Skip any time.',
                                     style: PPType.body(context, size: 12, color: c.onPrimary.withValues(alpha: 0.82)),
                                   ),
                                 ]),
@@ -467,11 +488,11 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                               Expanded(
                                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                                   Text(
-                                    'I\'ll explore on my own',
+                                    'Not now',
                                     style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.ink),
                                   ),
                                   Text(
-                                    'Replay anytime in Settings → Interactive App Tour',
+                                    'Replay it any time: Settings → First steps guide',
                                     style: PPType.body(context, size: 11.5, color: c.muted),
                                   ),
                                 ]),

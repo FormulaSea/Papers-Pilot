@@ -16,7 +16,8 @@ import '../widgets/icons.dart';
 import '../widgets/math_text.dart';
 import '../widgets/net_image.dart';
 
-/// Paper 1 MCQ and syllabus Concept flashcards with responsive phone/tablet sizing.
+/// Concept flashcards (FSRS review). The website dropped the Paper 1 MCQ deck,
+/// so the app shows concept cards only; the MCQ code stays for older links.
 class FlashcardsScreen extends StatefulWidget {
   const FlashcardsScreen({super.key});
   @override
@@ -27,7 +28,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   static const int _batchSize = 12;
   static final RegExp _imgTokenRe = RegExp(r'\[\[IMG:([^\]]+)\]\]');
 
-  String deck = 'mcq';
+  String deck = 'concept';
   bool _started = false;
 
   // Paper 1 MCQ deck (batched for instant Prev/Next switching)
@@ -637,7 +638,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final nav = context.watch<NavController>();
     if (nav.index == 1 && nav.practiceTab == 1 && !_started) {
       _started = true;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _loadMcq(toBatch: 1, startIdx: 0));
+      WidgetsBinding.instance.addPostFrameCallback((_) => _reload());
     }
     final mqSize = MediaQuery.sizeOf(context);
     final screenW = mqSize.width;
@@ -664,12 +665,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Segmented<String>(
-                      dense: true,
-                      options: const [('mcq', 'Paper 1'), ('concept', 'Concepts')],
-                      value: deck,
-                      onChanged: _switchDeck,
-                    ),
+                    Text('Concept cards', style: PPType.display(context, size: 17, weight: FontWeight.w600)),
                     if (subject.isNotEmpty) ...[
                       const SizedBox(width: 8),
                       ConstrainedBox(
@@ -708,14 +704,16 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                           _loadConcepts();
                         },
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                          constraints: const BoxConstraints(minHeight: 36),
+                          alignment: Alignment.center,
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                           decoration: BoxDecoration(
                             color: dueOnly ? c.primary : c.surface2,
                             borderRadius: BorderRadius.circular(999),
                             border: Border.all(color: dueOnly ? c.primary : c.line),
                           ),
                           child: Text(
-                            'Due',
+                            'Due only',
                             maxLines: 1,
                             style: PPType.mono(
                               context,
@@ -736,7 +734,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
               PPIconButton(
                 'shuffle',
                 tooltip: 'Shuffle',
-                size: isShortLandscape ? 30 : 34,
+                size: isShortLandscape ? 40 : 44,
                 onPressed: () {
                   setState(() {
                     sort = 'random';
@@ -750,7 +748,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             PPIconButton(
               'filter',
               tooltip: 'Filters',
-              size: isShortLandscape ? 30 : 34,
+              size: isShortLandscape ? 40 : 44,
               onPressed: _openFilterSheet,
               badge: fCount > 0 ? CountBadge('$fCount') : null,
             ),
@@ -801,23 +799,22 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         },
       );
     } else {
+      final isAdmin = context.read<AppState>().user?.isAdmin == true;
       body = concepts.isEmpty
           ? MessageView(
-              title: dueOnly ? 'Nothing due today' : 'No cards yet',
+              title: dueOnly ? 'Nothing due today' : 'No cards for this filter',
               body: dueOnly
-                  ? 'Turn off "Due today only" to review all cards.'
-                  : (context.read<AppState>().user?.isAdmin == true
-                      ? 'Build cards from your revision notes.'
-                      : 'Pick another subject or topic in filters, or check back soon.'),
-              actionLabel: dueOnly
-                  ? 'Show all cards'
-                  : (context.read<AppState>().user?.isAdmin == true ? 'Build deck' : null),
+                  ? 'You\'re up to date. Review all cards, or read a note while you wait.'
+                  : (isAdmin
+                      ? 'Build cards from the revision notes.'
+                      : 'Cards come from the revision notes. Try another subject, or read the note itself.'),
+              actionLabel: dueOnly ? 'Show all cards' : (isAdmin ? 'Build cards' : 'Open revision notes'),
               onAction: dueOnly
                   ? () {
                       setState(() => dueOnly = false);
                       _loadConcepts();
                     }
-                  : (context.read<AppState>().user?.isAdmin == true ? _generateConcepts : null),
+                  : (isAdmin ? _generateConcepts : () => context.read<NavController>().go(2)),
             )
           : Column(children: [
               // Slim deck progress indicator

@@ -116,6 +116,14 @@ class PaperPilotApp extends StatelessWidget {
             title: kAppName,
             debugShowCheckedModeBanner: false,
             theme: theme,
+            // Follow the phone's text size, within a range the layouts are built for.
+            builder: (context, child) {
+              final mq = MediaQuery.of(context);
+              return MediaQuery(
+                data: mq.copyWith(textScaler: mq.textScaler.clamp(minScaleFactor: 0.9, maxScaleFactor: 1.3)),
+                child: child!,
+              );
+            },
             home: RequiredUpdateGate(
               child: AnimatedSwitcher(
                 duration: const Duration(milliseconds: 220),

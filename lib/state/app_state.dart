@@ -58,6 +58,11 @@ class AppState extends ChangeNotifier {
   /// The note the student read last: {id, title, subject, page, pages}.
   Map<String, dynamic> lastNote = {};
   Timer? _lastNoteSyncTimer;
+
+  /// Reading progress recorded on this device since the notes list was loaded,
+  /// keyed by note id. Same shape as `read` on /api/notes.
+  final Map<int, Map<String, dynamic>> noteReads = {};
+  Timer? _noteReadTimer;
   Timer? _packDraftSyncTimer;
 
   /// Fast local-only initialization (never blocks `runApp()` on network I/O).
@@ -252,8 +257,43 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  /// First-visit flags shared with the website (ui_prefs.onboarding).
+  Map<String, dynamic> get onboarding => asMap(user?.uiPrefs['onboarding']);
+
+  void setOnboarding(Map<String, bool> patch) {
+    final cur = onboarding;
+    final changed = patch.entries.any((e) => asBool(cur[e.key]) != e.value);
+    if (!changed || user == null || tourSandboxActive) return;
+    user = user!.copyWith(uiPrefs: {...user!.uiPrefs, 'onboarding': {...cur, ...patch}});
+    _cacheUser(user);
+    notifyListeners();
+    if (auth == AuthStatus.signedIn) {
+      unawaited(api.patch('/api/auth/profile', {'ui_prefs': {'onboarding': patch}}).catchError((_) => null));
+    }
+  }
+
   void rememberNote(Map<String, dynamic> note) {
     lastNote = note;
+    final nid = asInt(note['id']);
+    final page = asInt(note['page'], 1);
+    if (nid > 0 && !tourSandboxActive) {
+      final prev = noteReads[nid] ?? const {};
+      final pages = asInt(note['pages'], asInt(prev['page_count']));
+      noteReads[nid] = {
+        'last_page': page,
+        'max_page': page > asInt(prev['max_page']) ? page : asInt(prev['max_page']),
+        'page_count': pages,
+        'opened_at': DateTime.now().toUtc().toIso8601String(),
+      };
+      if (auth == AuthStatus.signedIn) {
+        _noteReadTimer?.cancel();
+        _noteReadTimer = Timer(const Duration(milliseconds: 1500), () {
+          unawaited(api.post('/api/notes/$nid/read', {'page': page}).then((_) {
+            setOnboarding({'note': true});
+          }).catchError((_) => null));
+        });
+      }
+    }
     _prefs?.setString('pp_last_note', jsonEncode(note));
     notifyListeners();
     if (auth == AuthStatus.signedIn && asInt(note['id']) > 0) {

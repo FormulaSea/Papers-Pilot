@@ -29,7 +29,7 @@ Future<void> openSettings(BuildContext context) =>
 Future<void> openStudyPlan(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const StudyPlanPage()));
 
-/// Settings: Profile, Appearance, Study and Account.
+/// Settings in three tabs, like the website: Appearance, Study and Account.
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
   @override
@@ -38,6 +38,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   Map<String, dynamic>? plan;
+  int tab = 0;
 
   @override
   void initState() {
@@ -370,23 +371,28 @@ class _SettingsScreenState extends State<SettingsScreen> {
               ),
             ),
           ),
+          Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 560),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
+                child: WideSegmented<int>(
+                  options: const [(0, 'Appearance'), (1, 'Study'), (2, 'Account')],
+                  value: tab,
+                  onChanged: (v) => setState(() => tab = v),
+                ),
+              ),
+            ),
+          ),
           Expanded(
             child: ListView(padding: const EdgeInsets.fromLTRB(20, 8, 20, 40), children: [
               Center(
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(maxWidth: 560),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    SettingsGroup(
-                      title: 'Profile',
-                      above: _avatarGrid(context, c, s),
-                      rows: [
-                        SettingsRow('Display name', value: u?.displayName ?? '', onTap: () => _editField(s, 'display_name', 'Display name', u?.displayName ?? '')),
-                        SettingsRow('Username', value: '@${u?.username ?? ''}', onTap: () => _editField(s, 'username', 'Username', u?.username ?? '')),
-                      ],
-                    ),
-                    const SizedBox(height: 28),
+                    if (tab == 0) ...[
                     SettingsGroup(title: 'Appearance', rows: const [], above: _appearance(context, c, s)),
-                    const SizedBox(height: 28),
+                    ] else if (tab == 1) ...[
                     SettingsGroup(title: 'Study', rows: [
                       SettingsRow('Subjects',
                           value: subjects.isEmpty ? 'None' : '${subjects.length}',
@@ -428,9 +434,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       },
                     ),
                     const SizedBox(height: 28),
-                    _appGroup(context, c),
-                    const SizedBox(height: 28),
-                    SettingsGroup(title: 'Account', rows: [
+                    SettingsGroup(title: 'Your data', rows: [
                       if (s.outboxCount > 0)
                         SettingsRow(
                           'Sync offline changes',
@@ -442,17 +446,32 @@ class _SettingsScreenState extends State<SettingsScreen> {
                             }
                           },
                         ),
+                      SettingsRow('Export encrypted backup', value: '.ppenc', onTap: () => _exportBackup(s)),
+                      SettingsRow('Reset study stats', labelColor: c.warn, onTap: () => _resetStats(s)),
+                    ]),
+                    ] else ...[
+                    SettingsGroup(
+                      title: 'Profile',
+                      above: _avatarGrid(context, c, s),
+                      rows: [
+                        SettingsRow('Display name', value: u?.displayName ?? '', onTap: () => _editField(s, 'display_name', 'Display name', u?.displayName ?? '')),
+                        SettingsRow('Username', value: '@${u?.username ?? ''}', onTap: () => _editField(s, 'username', 'Username', u?.username ?? '')),
+                      ],
+                    ),
+                    const SizedBox(height: 28),
+                    SettingsGroup(title: 'Account', rows: [
                       SettingsRow(
                         'Recovery key',
                         value: ZkVaultSession.instance.isUnlocked ? 'Active' : 'Set up',
                         onTap: () => _openZkVaultSheet(s),
                       ),
                       SettingsRow('Change password', onTap: () => _changePassword(s)),
-                      SettingsRow('Export encrypted backup', value: '.ppenc', onTap: () => _exportBackup(s)),
-                      SettingsRow('Reset study stats', labelColor: c.warn, onTap: () => _resetStats(s)),
                       SettingsRow('Server', value: host, chevron: false),
                       SettingsRow('Log out', labelColor: c.bad, chevron: false, onTap: () => _logOut(s)),
                     ]),
+                    const SizedBox(height: 28),
+                    _appGroup(context, c),
+                    ],
                   ]),
                 ),
               ),
@@ -482,7 +501,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
       rows: [
         SettingsRow('Version $kAppVersion', value: status, onTap: u.canCheck ? () => u.check(force: true) : null),
         SettingsRow(
-          'Interactive App Tour',
+          'First steps guide',
           value: 'Start',
           onTap: () {
             Navigator.of(context).pop();

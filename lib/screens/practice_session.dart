@@ -10,7 +10,9 @@ class PracticeSession extends StatelessWidget {
   final int initialIndex;
   final int? total;
   final Future<List<Question>> Function()? loadMore;
-  const PracticeSession({super.key, required this.title, required this.questions, this.initialIndex = 0, this.total, this.loadMore});
+  final int? timedMinutes;
+  const PracticeSession(
+      {super.key, required this.title, required this.questions, this.initialIndex = 0, this.total, this.loadMore, this.timedMinutes});
 
   @override
   Widget build(BuildContext context) {
@@ -23,6 +25,7 @@ class PracticeSession extends StatelessWidget {
           total: total,
           title: title,
           loadMore: loadMore,
+          timedMinutes: timedMinutes,
           onClose: () => Navigator.of(context).pop(),
           onFinished: () => Navigator.of(context).pop(),
         ),

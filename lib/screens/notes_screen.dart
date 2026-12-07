@@ -12,7 +12,8 @@ import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import 'note_reader.dart';
 
-/// Revision notes library: subject tabs, then the syllabus as a ruled index.
+/// Revision notes as a notebook shelf (same as the website): one shelf per unit,
+/// cover colour = mastery, ribbon = partly read, plus "Pick up where you left off".
 class NotesScreen extends StatefulWidget {
   const NotesScreen({super.key});
   @override
@@ -30,6 +31,7 @@ class _NotesScreenState extends State<NotesScreen> {
   bool _started = false;
   final Set<String> _open = {};
   Set<int> offline = {};
+  List<Map<String, dynamic>> topics = [];
 
   Future<void> _load() async {
     final s = context.read<AppState>();
@@ -41,6 +43,7 @@ class _NotesScreenState extends State<NotesScreen> {
         if (list.isNotEmpty) {
           setState(() {
             notes = list;
+            topics = asList(asMap(cached)['topics']).map(asMap).toList();
             final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
             final subs = _subjects();
             if (subject.isEmpty || !subs.contains(subject)) {
@@ -60,6 +63,8 @@ class _NotesScreenState extends State<NotesScreen> {
       if (!mounted) return;
       setState(() {
         notes = asList(r['notes']).map((e) => Note(asMap(e))).toList();
+        topics = asList(r['topics']).map(asMap).toList();
+        s.noteReads.clear();
         final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
         final subs = _subjects();
         if (subject.isEmpty || !subs.contains(subject)) {
@@ -167,6 +172,101 @@ class _NotesScreenState extends State<NotesScreen> {
     _scanOffline();
   }
 
+  // ---------------------------------------------------------------------------
+  // Shelf data (same rules as the website's notebook shelf)
+  // ---------------------------------------------------------------------------
+
+  static final RegExp _themePrefix = RegExp(r'^\s*theme\s+[a-e]\s*[:\-–·]\s*', caseSensitive: false);
+  static final RegExp _codeRe =
+      RegExp(r'^((?:SL|AHL|HL)\s*\d+\.\d+|[A-E]\d?\.\d+|[SR]\d\.\d+|\d+\.\d+)(?=\s|$|[:\-–·])', caseSensitive: false);
+
+  static String normCode(String raw) {
+    final t = raw.replaceFirst(_themePrefix, '').trim();
+    final m = _codeRe.firstMatch(t);
+    return m == null ? '' : m.group(1)!.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+  }
+
+  static String cleanTitle(Note n, String code) {
+    final t = n.title.isNotEmpty ? n.title : n.topic;
+    if (code.isEmpty) return t;
+    final squashed = t.replaceAll(RegExp(r'\s+'), '').toUpperCase();
+    if (!squashed.startsWith(code.toUpperCase())) return t;
+    final out = t.replaceFirst(RegExp(r'^\s*\S+(?:\s+\d+\.\d+)?\s*[:\-–·]?\s*'), '').trim();
+    return out.isEmpty ? t : out;
+  }
+
+  Map<String, double> _masteryByCode() {
+    final pct = <String, double>{};
+    final att = <String, int>{};
+    for (final t in topics) {
+      final code = normCode(asStr(t['name']));
+      final m = asDoubleOrNull(t['mastery_pct']);
+      if (code.isEmpty || m == null) continue;
+      final a = asInt(t['attempted']);
+      if (!pct.containsKey(code)) {
+        pct[code] = m;
+        att[code] = a;
+      } else {
+        final tot = att[code]! + a;
+        pct[code] = tot == 0 ? pct[code]! : (pct[code]! * att[code]! + m * a) / tot;
+        att[code] = tot;
+      }
+    }
+    return pct;
+  }
+
+  List<_ShelfNote> _shelfNotes(List<Note> list, AppState s) {
+    final mastery = _masteryByCode();
+    final levelBySubject = {for (final p in s.user?.subjects ?? const <SubjectPref>[]) p.subject: p.level.toUpperCase()};
+    // One notebook per topic: HL/SL copies of the same note collapse to the student's level.
+    final picked = <String, Note>{};
+    for (final n in list) {
+      final key = '${n.subject}|${n.code.isNotEmpty ? n.code : n.title}';
+      final prev = picked[key];
+      if (prev == null) {
+        picked[key] = n;
+      } else {
+        final want = levelBySubject[n.subject] ?? '';
+        if (want.isNotEmpty && n.level.toUpperCase().contains(want) && !prev.level.toUpperCase().contains(want)) picked[key] = n;
+      }
+    }
+    return picked.values.map((n) {
+      final code = n.code.isNotEmpty ? n.code : normCode(n.title);
+      final m = mastery[normCode(code.isNotEmpty ? code : n.title)];
+      final local = s.noteReads[n.id];
+      final read = local ?? (n.raw['read'] is Map ? asMap(n.raw['read']) : null);
+      final pc = asInt(read?['page_count'], asInt(n.raw['page_count']));
+      final partial = read != null && pc > 1 && asInt(read['max_page']) < pc;
+      return _ShelfNote(n, code, cleanTitle(n, code), m, read, pc, partial, asInt(n.raw['annotation_count']));
+    }).toList();
+  }
+
+  static int? daysAgo(String iso) {
+    final t = DateTime.tryParse(iso);
+    if (t == null) return null;
+    final d = DateTime.now().difference(t.toLocal()).inHours ~/ 24;
+    return d < 0 ? 0 : d;
+  }
+
+  static String agoText(int? days) {
+    if (days == null) return '';
+    if (days == 0) return 'today';
+    if (days == 1) return 'yesterday';
+    if (days < 14) return '$days days ago';
+    if (days < 60) return '${(days / 7).round()} weeks ago';
+    return '${(days / 30).round()} months ago';
+  }
+
+  void _openAt(Note n, int page) async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NoteReader(note: n, startPage: page)));
+    if (mounted) setState(() {});
+    _scanOffline();
+  }
+
+  // ---------------------------------------------------------------------------
+  // Build
+  // ---------------------------------------------------------------------------
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -187,28 +287,28 @@ class _NotesScreenState extends State<NotesScreen> {
     final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
     final filteredSubs = myOnly && mine.isNotEmpty ? subs.where((x) => mine.contains(x)).toList() : subs;
     final activeSubs = filteredSubs.isNotEmpty ? filteredSubs : subs;
-    final shown = notes.where((n) {
+    final inSubject = notes.where((n) {
       if (subject.isNotEmpty && n.subject != subject) return false;
-      if (level.isNotEmpty && n.level.isNotEmpty && n.level.toUpperCase() != level) return false;
-      if (search.isEmpty) return true;
-      final q = search.toLowerCase();
-      return n.title.toLowerCase().contains(q) || n.topic.toLowerCase().contains(q) || n.code.toLowerCase().contains(q);
+      if (level.isNotEmpty && n.level.isNotEmpty && !n.level.toUpperCase().contains(level)) return false;
+      return true;
     }).toList();
-    final groups = <String, List<Note>>{};
-    for (final n in shown) {
-      groups.putIfAbsent(n.unit.isNotEmpty ? n.unit : 'Notes', () => []).add(n);
-    }
-    // Searching opens every unit.
-    final openAll = search.isNotEmpty;
-    final last = s.lastNote;
-    final wide = MediaQuery.of(context).size.width >= 700;
+    final shelf = _shelfNotes(inSubject, s);
+    final q = search.toLowerCase();
+    final results = q.isEmpty
+        ? const <_ShelfNote>[]
+        : shelf.where((i) => i.title.toLowerCase().contains(q) || i.code.toLowerCase().contains(q) || i.n.topic.toLowerCase().contains(q)).toList();
+    final readCount = shelf.where((i) => i.read != null).length;
+    final w = MediaQuery.sizeOf(context).width;
+    final wide = w >= 700;
 
     return PageBody(
-      maxWidth: 780,
+      maxWidth: 900,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 16, wide ? 36 : 20, 32),
       children: [
-        const PageTitle('Notes'),
+        if (shelf.isNotEmpty) MonoLabel('${shelf.length} notebooks · $readCount opened'),
+        const SizedBox(height: 4),
+        PageTitle(subject.isEmpty ? 'Notes' : '${shortSubject(subject)} shelf'),
         const SizedBox(height: 14),
         TextField(
           decoration: ppInput(context, hint: 'Search notes', prefix: Padding(padding: const EdgeInsets.all(12), child: PPIcon('search', size: 18, color: c.muted))).copyWith(
@@ -220,156 +320,496 @@ class _NotesScreenState extends State<NotesScreen> {
         ),
         const SizedBox(height: 12),
         if (activeSubs.isNotEmpty)
-          wide
-              ? Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (mine.isNotEmpty)
-                      PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
-                    for (final sj in activeSubs)
-                      PPChip(shortSubject(sj), selected: sj == subject, onTap: () => setState(() => subject = sj)),
-                    for (final lv in const ['HL', 'SL'])
-                      PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
-                  ],
-                )
-              : SizedBox(
-                  height: 38,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
-                      if (mine.isNotEmpty) ...[
-                        PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
-                        const SizedBox(width: 8),
-                      ],
-                      for (final sj in activeSubs) ...[
-                        PPChip(shortSubject(sj), selected: sj == subject, onTap: () => setState(() => subject = sj)),
-                        const SizedBox(width: 8),
-                      ],
-                      for (final lv in const ['HL', 'SL']) ...[
-                        PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
-                        const SizedBox(width: 8),
-                      ],
-                    ],
-                  ),
-                ),
-        const SizedBox(height: 16),
-        if (last.isNotEmpty && search.isEmpty) ...[
-          _continueCard(context, c, last),
-          const SizedBox(height: 14),
-        ],
+          SizedBox(
+            height: 44,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                if (mine.isNotEmpty) ...[
+                  PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
+                  const SizedBox(width: 8),
+                ],
+                for (final sj in activeSubs) ...[
+                  PPChip(shortSubject(sj), icon: null, selected: sj == subject, onTap: () => setState(() => subject = sj)),
+                  const SizedBox(width: 8),
+                ],
+                for (final lv in const ['HL', 'SL']) ...[
+                  PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
+                  const SizedBox(width: 8),
+                ],
+              ],
+            ),
+          ),
+        const SizedBox(height: 18),
         if (loading && notes.isEmpty) const LoadingView(),
         if (error != null && notes.isEmpty) MessageView(title: 'Couldn\'t load notes', body: error, actionLabel: 'Try again', onAction: _load),
-        if (!loading && error == null && shown.isEmpty) const MessageView(title: 'No notes here yet'),
-        for (final entry in groups.entries) ...[
-          _unit(context, c, nav, entry.key, entry.value, openAll || _open.contains(entry.key)),
-          const SizedBox(height: 10),
+        if (!loading && error == null && notes.isNotEmpty && shelf.isEmpty)
+          const MessageView(title: 'No notes for this subject yet', body: 'Try another subject or level.'),
+        if (q.isNotEmpty) ...[
+          if (results.isEmpty) MessageView(title: 'Nothing matches "$search"', body: 'Search by topic name or syllabus code, like A.2.'),
+          for (final i in results) _resultRow(context, c, nav, i),
+        ] else if (shelf.isNotEmpty) ...[
+          ..._top(context, c, shelf, wide),
+          _legend(context, c),
+          const SizedBox(height: 18),
+          ..._shelves(context, c, shelf, wide),
         ],
       ],
     );
   }
 
-  Widget _continueCard(BuildContext context, PPColors c, Map<String, dynamic> last) {
-    final page = asInt(last['page']);
-    final pages = asInt(last['pages']);
-    return Material(
-      color: c.surface2,
-      borderRadius: BorderRadius.circular(16),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          final raw = asMap(last['raw']);
-          if (raw.isNotEmpty) {
-            _openNote(Note(raw));
-          } else {
-            for (final n in notes) {
-              if (n.id == asInt(last['id'])) _openNote(n);
-            }
-          }
-        },
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
-          child: Row(children: [
-            Container(
-              width: 38,
-              height: 46,
-              padding: const EdgeInsets.fromLTRB(6, 8, 6, 8),
-              decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(4), boxShadow: [
-                BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 2, offset: const Offset(0, 1)),
-              ]),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Container(height: 3, width: 20, color: const Color(0xFFD4D0C7)),
-                const SizedBox(height: 3),
-                Container(height: 3, color: const Color(0xFFE7E4DD)),
-                const SizedBox(height: 3),
-                Container(height: 3, width: 16, color: c.accent.withValues(alpha: 0.6)),
+  // "Pick up where you left off" and "Read next".
+  List<Widget> _top(BuildContext context, PPColors c, List<_ShelfNote> shelf, bool wide) {
+    final started = shelf.where((i) => i.partial).toList()
+      ..sort((a, b) => asStr(b.read!['opened_at']).compareTo(asStr(a.read!['opened_at'])));
+    final hero = started.isEmpty ? null : started.first;
+    final used = <int>{if (hero != null) hero.n.id};
+    final picks = <(String, _ShelfNote)>[];
+    void take(Iterable<_ShelfNote> list, String Function(_ShelfNote) kicker) {
+      for (final i in list) {
+        if (used.contains(i.n.id)) continue;
+        used.add(i.n.id);
+        picks.add((kicker(i), i));
+        return;
+      }
+    }
+
+    final weak = shelf.where((i) => i.mastery != null && i.mastery! < 75).toList()..sort((a, b) => a.mastery!.compareTo(b.mastery!));
+    take(weak, (i) => 'Weakest · ${i.mastery!.round()}%');
+    take(shelf.where((i) => i.read == null), (_) => 'Not opened yet');
+    final stale = shelf.where((i) => i.read != null && (daysAgo(asStr(i.read!['opened_at'])) ?? 0) >= 14).toList()
+      ..sort((a, b) => asStr(a.read!['opened_at']).compareTo(asStr(b.read!['opened_at'])));
+    take(stale, (i) => 'Last read ${agoText(daysAgo(asStr(i.read!['opened_at'])))}');
+    if (picks.length < 3) take(shelf.where((i) => i.read == null), (_) => 'Not opened yet');
+
+    final out = <Widget>[];
+    if (hero != null) {
+      out
+        ..add(_PickupCard(info: hero, onOpen: () => _openAt(hero.n, asInt(hero.read!['last_page'], 1))))
+        ..add(const SizedBox(height: 18));
+    }
+    if (picks.isNotEmpty) {
+      out
+        ..add(const SectionHead('Read next'))
+        ..add(const SizedBox(height: 8));
+      final cards = [
+        for (final p in picks)
+          _ReadNextCard(kicker: p.$1, info: p.$2, onOpen: () => _openAt(p.$2.n, 1)),
+      ];
+      out.add(wide
+          ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              for (var k = 0; k < cards.length; k++) ...[
+                if (k > 0) const SizedBox(width: 10),
+                Expanded(child: cards[k]),
+              ],
+            ])
+          : SizedBox(
+              height: 112 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3) - 1) * 50,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                itemCount: cards.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 10),
+                itemBuilder: (_, k) => SizedBox(width: 220, child: cards[k]),
+              ),
+            ));
+      out.add(const SizedBox(height: 20));
+    }
+    return out;
+  }
+
+  Widget _legend(BuildContext context, PPColors c) {
+    Widget item(Color fill, String label, {bool border = false}) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 12,
+            height: 12,
+            decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(3), border: border ? Border.all(color: c.line2) : null),
+          ),
+          const SizedBox(width: 6),
+          Text(label, style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
+        ]);
+    return Semantics(
+      label: 'Cover colour shows mastery: no practice yet, weak, building, strong. A ribbon means partly read.',
+      excludeSemantics: true,
+      child: Wrap(spacing: 14, runSpacing: 8, children: [
+        item(_NotebookColors.of(c, 'none').cover, 'No practice', border: true),
+        item(_NotebookColors.of(c, 'weak').cover, 'Weak'),
+        item(_NotebookColors.of(c, 'building').cover, 'Building'),
+        item(_NotebookColors.of(c, 'strong').cover, 'Strong'),
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 6, height: 12, color: c.ink),
+          const SizedBox(width: 6),
+          Text('Partly read', style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
+        ]),
+      ]),
+    );
+  }
+
+  List<Widget> _shelves(BuildContext context, PPColors c, List<_ShelfNote> shelf, bool wide) {
+    final units = <String, List<_ShelfNote>>{};
+    final order = <String, int>{};
+    for (final i in shelf) {
+      final label = asStr(i.n.raw['unit_display'], i.n.unit.isNotEmpty ? i.n.unit : 'General');
+      units.putIfAbsent(label, () => []).add(i);
+      order.putIfAbsent(label, () => asInt(i.n.raw['unit_order'], 99 + order.length));
+    }
+    final keys = units.keys.toList()..sort((a, b) => order[a]!.compareTo(order[b]!));
+    final out = <Widget>[];
+    for (final k in keys) {
+      final items = units[k]!;
+      final opened = items.where((i) => i.read != null).length;
+      out.add(Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        Expanded(child: Text(k, style: PPType.display(context, size: 17, weight: FontWeight.w600))),
+        Text('$opened of ${items.length} opened', style: PPType.body(context, size: 12, color: c.muted)),
+      ]));
+      out.add(const SizedBox(height: 10));
+      final books = [for (final i in items) _Notebook(info: i, onOpen: () => _openAt(i.n, i.partial ? asInt(i.read!['last_page'], 1) : 1))];
+      final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
+      out.add(wide
+          ? Wrap(spacing: 12, runSpacing: 14, children: books)
+          : SizedBox(
+              height: _Notebook.totalHeight + (scale - 1) * 40,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                itemCount: books.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 12),
+                itemBuilder: (_, j) => books[j],
+              ),
+            ));
+      // The shelf plank under the books.
+      out.add(Container(height: 4, margin: const EdgeInsets.only(top: 2), decoration: BoxDecoration(color: c.line2, borderRadius: BorderRadius.circular(2))));
+      out.add(const SizedBox(height: 22));
+    }
+    return out;
+  }
+
+  Widget _resultRow(BuildContext context, PPColors c, NavController nav, _ShelfNote i) {
+    final pal = _NotebookColors.of(c, i.band);
+    return InkWell(
+      onTap: () => _openAt(i.n, i.partial ? asInt(i.read!['last_page'], 1) : 1),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 56),
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+        child: Row(children: [
+          Container(
+            width: 28,
+            height: 36,
+            decoration: BoxDecoration(color: pal.cover, borderRadius: BorderRadius.circular(4), border: Border.all(color: c.line2)),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text([i.code, i.title].where((e) => e.isNotEmpty).join(' '), style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
+              Text(i.metaLine, style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
+            ]),
+          ),
+          if (offline.contains(i.n.id)) Semantics(label: 'Saved offline', child: PPIcon('download', size: 16, color: c.accent)),
+          IconButton(
+            tooltip: 'Practise ${i.n.topic.isNotEmpty ? i.n.topic : i.title}',
+            onPressed: () => nav.openBank(BankRequest(subject: i.n.subject, topic: i.n.topic)),
+            icon: PPIcon('bank', size: 18, color: c.muted),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Shelf pieces
+// ---------------------------------------------------------------------------
+
+class _ShelfNote {
+  final Note n;
+  final String code;
+  final String title;
+  final double? mastery;
+  final Map<String, dynamic>? read;
+  final int pc;
+  final bool partial;
+  final int marginNotes;
+  _ShelfNote(this.n, this.code, this.title, this.mastery, this.read, this.pc, this.partial, this.marginNotes);
+
+  String get band {
+    final m = mastery;
+    if (m == null) return 'none';
+    if (m < 50) return 'weak';
+    if (m < 75) return 'building';
+    return 'strong';
+  }
+
+  String get bandLabel {
+    final m = mastery;
+    if (m == null) return 'No practice yet';
+    final p = m.round();
+    if (p < 50) return 'Weak $p%';
+    if (p < 75) return 'Building $p%';
+    return 'Strong $p%';
+  }
+
+  String get progress {
+    if (partial) return 'p. ${asInt(read!['last_page'], 1)} of $pc';
+    if (read != null) return 'read ${_NotesScreenState.agoText(_NotesScreenState.daysAgo(asStr(read!['opened_at'])))}';
+    return 'not opened';
+  }
+
+  String get metaLine => [
+        bandLabel,
+        progress,
+        if (marginNotes > 0) '$marginNotes margin note${marginNotes == 1 ? '' : 's'}',
+      ].join(' · ');
+}
+
+class _NotebookColors {
+  final Color cover;
+  final Color ink;
+  final Color spine;
+  const _NotebookColors(this.cover, this.ink, this.spine);
+
+  static _NotebookColors of(PPColors c, String band) {
+    switch (band) {
+      case 'weak':
+        final cover = Color.alphaBlend(c.accent.withValues(alpha: 0.2), c.paper);
+        return _NotebookColors(cover, c.ink, Color.alphaBlend(c.accent.withValues(alpha: 0.35), c.paper));
+      case 'building':
+        final cover = Color.alphaBlend(c.accent.withValues(alpha: 0.45), c.paper);
+        return _NotebookColors(cover, c.ink, Color.alphaBlend(c.accent.withValues(alpha: 0.65), c.paper));
+      case 'strong':
+        return _NotebookColors(c.accent, c.onAccent, Color.alphaBlend(Colors.black.withValues(alpha: 0.18), c.accent));
+      default:
+        return _NotebookColors(c.paper, c.ink, c.surface2);
+    }
+  }
+}
+
+/// One topic on the shelf: cover colour = mastery, ribbon = partly read.
+class _Notebook extends StatelessWidget {
+  final _ShelfNote info;
+  final VoidCallback onOpen;
+  const _Notebook({required this.info, required this.onOpen});
+
+  static const double width = 112;
+  static const double coverHeight = 150;
+  static const double totalHeight = coverHeight + 44;
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final pal = _NotebookColors.of(c, info.band);
+    return Semantics(
+      button: true,
+      label: [info.code, info.title, info.bandLabel, info.progress, if (info.marginNotes > 0) '${info.marginNotes} margin notes', if (info.partial) 'partly read']
+          .where((e) => e.isNotEmpty)
+          .join(', '),
+      excludeSemantics: true,
+      child: SizedBox(
+        width: width,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onOpen,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            SizedBox(
+              height: coverHeight,
+              child: Stack(clipBehavior: Clip.none, children: [
+                Positioned.fill(
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: pal.cover,
+                      borderRadius: const BorderRadius.only(
+                        topLeft: Radius.circular(4),
+                        bottomLeft: Radius.circular(4),
+                        topRight: Radius.circular(10),
+                        bottomRight: Radius.circular(10),
+                      ),
+                      border: Border.all(color: info.band == 'none' ? c.line2 : pal.spine),
+                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.35 : 0.10), blurRadius: 6, offset: const Offset(0, 3))],
+                    ),
+                  ),
+                ),
+                // Spine.
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  child: Container(
+                    width: 9,
+                    decoration: BoxDecoration(
+                      color: pal.spine,
+                      borderRadius: const BorderRadius.only(topLeft: Radius.circular(4), bottomLeft: Radius.circular(4)),
+                    ),
+                  ),
+                ),
+                // Code stamp.
+                if (info.code.isNotEmpty)
+                  Positioned(
+                    left: 17,
+                    top: 12,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                      decoration: BoxDecoration(
+                        color: c.paper.withValues(alpha: info.band == 'strong' ? 0.92 : 0.0),
+                        border: Border.all(color: info.band == 'strong' ? Colors.transparent : pal.ink.withValues(alpha: 0.5)),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(info.code, style: PPType.mono(context, size: 11, weight: FontWeight.w700, color: c.ink)),
+                    ),
+                  ),
+                // Title.
+                Positioned(
+                  left: 17,
+                  right: 10,
+                  bottom: 12,
+                  child: Text(
+                    info.title,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.body(context, size: 13, weight: FontWeight.w600, color: pal.ink, height: 1.25),
+                  ),
+                ),
+                if (info.partial)
+                  Positioned(
+                    right: 14,
+                    top: -3,
+                    child: CustomPaint(size: const Size(10, 30), painter: _RibbonPainter(c.dark ? c.ink : const Color(0xFF141414))),
+                  ),
               ]),
             ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const MonoLabel('Continue reading', size: 10),
-                const SizedBox(height: 2),
-                Text(asStr(last['title']), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
-                if (pages > 0) Text('Page $page of $pages', style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
-              ]),
+            const SizedBox(height: 6),
+            Text(info.progress, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.ink2, height: 1.25)),
+            Text(
+              info.marginNotes > 0 ? '${info.marginNotes} margin note${info.marginNotes == 1 ? '' : 's'}' : info.bandLabel,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PPType.body(context, size: 11, color: c.muted, height: 1.25),
             ),
-            PPIcon('chev-right', size: 20, color: c.ink),
           ]),
         ),
       ),
     );
   }
+}
 
-  Widget _unit(BuildContext context, PPColors c, NavController nav, String name, List<Note> items, bool open) {
-    final codeMatch = RegExp(r'^([A-Z]+\d+(\.\d+)?)').firstMatch(items.first.code);
-    final unitCode = codeMatch == null ? '' : codeMatch.group(1)!.split('.').first;
-    return PPCard(
-      radius: 16,
-      padding: EdgeInsets.zero,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Semantics(
-          button: true,
-          expanded: open,
-          child: InkWell(
-            onTap: () => setState(() => _open.contains(name) ? _open.remove(name) : _open.add(name)),
+class _RibbonPainter extends CustomPainter {
+  final Color color;
+  _RibbonPainter(this.color);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width, size.height)
+      ..lineTo(size.width / 2, size.height - 6)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(p, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(_RibbonPainter old) => old.color != color;
+}
+
+/// Ruled-paper card that resumes the last unfinished note.
+class _PickupCard extends StatelessWidget {
+  final _ShelfNote info;
+  final VoidCallback onOpen;
+  const _PickupCard({required this.info, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final lp = asInt(info.read!['last_page'], 1);
+    final pc = info.pc < 1 ? 1 : info.pc;
+    final left = ((pc - lp + 1) * 1.3).round().clamp(1, 999);
+    final pct = ((lp - 1).clamp(0, pc) / pc).toDouble();
+    final opened = _NotesScreenState.agoText(_NotesScreenState.daysAgo(asStr(info.read!['opened_at'])));
+    return Semantics(
+      button: true,
+      label: 'Continue reading ${info.code} ${info.title} at page $lp of $pc',
+      excludeSemantics: true,
+      child: Material(
+        color: c.paper,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: c.line)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onOpen,
+          child: CustomPaint(
+            painter: _RuledPainter(c.line, c.accent.withValues(alpha: 0.35)),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 14, 14),
-              child: Row(children: [
-                if (unitCode.isNotEmpty) SizedBox(width: 32, child: MonoLabel(unitCode)),
-                Expanded(child: Text(name, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3))),
-                Text('${items.length}', style: PPType.body(context, size: 13, color: c.muted)),
-                const SizedBox(width: 6),
-                PPIcon(open ? 'chev-down' : 'chev-right', size: 16, color: c.muted),
+              padding: const EdgeInsets.fromLTRB(40, 16, 16, 16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                MonoLabel('Pick up where you left off · page $lp of $pc', color: c.accent),
+                const SizedBox(height: 6),
+                Text([info.code, info.title].where((e) => e.isNotEmpty).join(' '),
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                const SizedBox(height: 4),
+                Text('Opened ${opened.isEmpty ? 'recently' : opened} · about $left minute${left == 1 ? '' : 's'} left',
+                    style: PPType.body(context, size: 13, color: c.muted, height: 1.35)),
+                const SizedBox(height: 12),
+                Row(children: [
+                  PPButton('Continue reading', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: onOpen),
+                  const SizedBox(width: 14),
+                  Expanded(child: AccentBar(pct)),
+                ]),
               ]),
             ),
           ),
         ),
-        if (open)
-          for (final n in items)
-            InkWell(
-              onTap: () => _openNote(n),
-              child: Container(
-                padding: EdgeInsets.fromLTRB(unitCode.isNotEmpty ? 48 : 16, 10, 4, 10),
-                decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
-                child: Row(children: [
-                  Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(n.title, style: PPType.body(context, size: 15, height: 1.3)),
-                      Text('${n.level.isNotEmpty ? '${n.level} · ' : ''}${n.hasPdf ? 'PDF' : 'Text'}',
-                          style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
-                    ]),
-                  ),
-                  if (offline.contains(n.id)) Semantics(label: 'Saved offline', child: PPIcon('download', size: 16, color: c.accent)),
-                  IconButton(
-                    tooltip: 'Practise ${n.topic}',
-                    onPressed: () => nav.openBank(BankRequest(subject: n.subject, topic: n.topic)),
-                    icon: PPIcon('bank', size: 18, color: c.muted),
-                  ),
-                ]),
-              ),
-            ),
-      ]),
+      ),
+    );
+  }
+}
+
+class _RuledPainter extends CustomPainter {
+  final Color rule;
+  final Color margin;
+  _RuledPainter(this.rule, this.margin);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = rule.withValues(alpha: 0.7)
+      ..strokeWidth = 1;
+    for (var y = 34.0; y < size.height; y += 26) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), p);
+    }
+    canvas.drawLine(const Offset(28, 0), Offset(28, size.height), Paint()
+      ..color = margin
+      ..strokeWidth = 1.2);
+    final hole = Paint()..color = rule;
+    for (final f in const [0.22, 0.5, 0.78]) {
+      canvas.drawCircle(Offset(14, size.height * f), 4.5, hole);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RuledPainter old) => old.rule != rule || old.margin != margin;
+}
+
+class _ReadNextCard extends StatelessWidget {
+  final String kicker;
+  final _ShelfNote info;
+  final VoidCallback onOpen;
+  const _ReadNextCard({required this.kicker, required this.info, required this.onOpen});
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    return PPCard(
+      radius: 14,
+      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      onTap: onOpen,
+      child: SizedBox(
+        height: 86 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3) - 1) * 50,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          MonoLabel(kicker, maxLines: 1, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 6),
+          Expanded(
+            child: Text([info.code, info.title].where((e) => e.isNotEmpty).join(' '),
+                maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
+          ),
+          Align(alignment: Alignment.bottomRight, child: PPIcon('arrow-right', size: 18, color: c.ink)),
+        ]),
+      ),
     );
   }
 }

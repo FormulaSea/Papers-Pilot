@@ -26,6 +26,10 @@ class QuestionPager extends StatefulWidget {
   final VoidCallback? onClose;
   final VoidCallback? onFinished;
 
+  /// Timed paper: the countdown starts at once with this many minutes, and the
+  /// last button reads "Hand in".
+  final int? timedMinutes;
+
   const QuestionPager({
     super.key,
     required this.questions,
@@ -35,6 +39,7 @@ class QuestionPager extends StatefulWidget {
     this.loadMore,
     this.onClose,
     this.onFinished,
+    this.timedMinutes,
   });
 
   @override
@@ -47,13 +52,14 @@ class QuestionPagerState extends State<QuestionPager> {
   bool _loading = false;
 
   // Compact optional session timer (off -> stopwatch -> countdown at 1.2 min/mark).
-  int _timerMode = 0; // 0 hidden/tap-to-start, 1 stopwatch, 2 countdown
+  late int _timerMode = widget.timedMinutes != null ? 2 : 0; // 0 hidden/tap-to-start, 1 stopwatch, 2 countdown
   int _elapsedSec = 0;
   Timer? _ticker;
   bool _sessionLogged = false;
   late final DateTime _startedAt = DateTime.now();
 
   int get _budgetSec {
+    if (widget.timedMinutes != null) return widget.timedMinutes! * 60;
     final marks = _qs.fold<int>(0, (sum, q) => sum + math.max(1, q.marks));
     return math.max(300, (marks * 72).round());
   }
@@ -233,7 +239,7 @@ class QuestionPagerState extends State<QuestionPager> {
             key: ValueKey('pq${q.id}'),
             q: q,
             paged: true,
-            nextLabel: last ? (widget.onFinished != null ? 'Finish' : 'Done') : 'Next question',
+            nextLabel: last ? (widget.timedMinutes != null ? 'Hand in' : (widget.onFinished != null ? 'Finish' : 'Done')) : 'Next question',
             onNext: () => go(1),
           ),
         ),

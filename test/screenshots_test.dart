@@ -174,12 +174,37 @@ Object? _route(String path, Map<String, String> q) {
     case '/api/notes':
       final notes = <Map<String, dynamic>>[];
       var id = 1;
+      final units = {'Physics': 'Theme A: Space, time and motion', 'Chemistry': 'Structure 1: Models of the particulate nature of matter', 'Mathematics: Analysis and Approaches': 'Topic 5: Calculus'};
+      final now = DateTime.now();
       _topics.forEach((s, ts) {
         for (final t in ts) {
-          notes.add({'id': id++, 'subject_name': s, 'level': 'HL', 'unit_name': t.split(' ').first, 'syllabus_code': t.split(' ').first, 'title': t, 'topic': t, 'has_pdf': false});
+          final code = t.split(' ').first;
+          final read = id % 3 == 1
+              ? {'last_page': 4, 'max_page': 4, 'page_count': 11, 'opened_at': now.subtract(Duration(hours: id)).toIso8601String()}
+              : (id % 3 == 2 ? {'last_page': 9, 'max_page': 9, 'page_count': 9, 'opened_at': now.subtract(const Duration(days: 20)).toIso8601String()} : null);
+          notes.add({
+            'id': id,
+            'note_key': 'n$id',
+            'subject_name': s,
+            'level': 'HL',
+            'unit_name': units[s],
+            'syllabus_code': code.startsWith('Structure') || code.startsWith('Reactivity') ? '${code[0]}${t.split(' ')[1]}' : code,
+            'title': t,
+            'topic': t,
+            'has_pdf': true,
+            'page_count': 11,
+            'annotation_count': id % 4 == 0 ? 2 : 0,
+            'read': read,
+          });
+          id++;
         }
       });
-      return {'notes': notes};
+      final topics = (asList(analytics['analytics'])).map((e) => {
+            'name': (e as Map)['topic'],
+            'mastery_pct': e['mastery_pct'],
+            'attempted': e['attempted'],
+          }).toList();
+      return {'notes': notes, 'topics': topics};
     case '/api/bootstrap':
       return {
         'facets': _facets(),
@@ -283,13 +308,15 @@ void main() {
       ..testClient = _mock();
   });
 
-  for (final theme in [PPTheme.light, PPTheme.midnight]) {
-    final t = theme.name;
+  for (final (theme, scale) in [(PPTheme.light, 1.0), (PPTheme.plum, 1.0), (PPTheme.light, 1.3)]) {
+    final t = scale == 1.0 ? theme.name : '${theme.name}-big';
     testWidgets('screens · $t', (tester) async {
       debugDisableShadows = false;
-      tester.view.physicalSize = const Size(412 * 2.0, 915 * 2.0);
+      tester.view.physicalSize = Size(412 * 2.0, (scale == 1.0 ? 915 : 915) * 2.0);
       tester.view.devicePixelRatio = 2.0;
+      tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.view.reset);
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
 
       final s = _state();
 
@@ -314,8 +341,20 @@ void main() {
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -700), warnIfMissed: false);
       await _shot(tester, '${t}_09_you_scrolled');
 
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -700), warnIfMissed: false);
+      await _shot(tester, '${t}_09b_you_map');
+      final cell = find.textContaining('%');
+      if (cell.evaluate().isNotEmpty) {
+        await tester.tap(cell.first, warnIfMissed: false);
+        await _shot(tester, '${t}_09c_topic_sheet');
+      }
+
       await tester.pumpWidget(_wrap(const SettingsScreen(), s, theme));
       await _shot(tester, '${t}_10_settings');
+      await _tapText(tester, 'Study');
+      await _shot(tester, '${t}_10b_settings_study');
+      await _tapText(tester, 'Account');
+      await _shot(tester, '${t}_10c_settings_account');
       await tester.pumpWidget(_wrap(const OfflineVaultPage(), s, theme));
       await _shot(tester, '${t}_11_offline');
       await tester.pumpWidget(_wrap(const NotificationsSettingsPage(), s, theme));
