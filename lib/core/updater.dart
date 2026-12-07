@@ -150,6 +150,32 @@ enum UpdatePhase { idle, checking, downloading, installing, failed }
 /// checksum (with automatic universal fallback), and hands it to Android's installer.
 class Updater extends ChangeNotifier {
   static const MethodChannel _deviceChannel = MethodChannel('org.paperpilot/device_power');
+  static const Duration autoCheckInterval = Duration(minutes: 15);
+
+  final http.Client Function() _clientFactory;
+  final DateTime Function() _now;
+  final String? _feedUrlOverride;
+  final bool? _isAndroidOverride;
+  final int _currentBuild;
+  final Future<Directory> Function() _tempDirProvider;
+  final Future<OpenResult> Function(String path) _openInstaller;
+
+  Updater({
+    @visibleForTesting http.Client Function()? clientFactory,
+    @visibleForTesting DateTime Function()? now,
+    @visibleForTesting String? feedUrlOverride,
+    @visibleForTesting bool? isAndroidOverride,
+    @visibleForTesting int? currentBuildOverride,
+    @visibleForTesting Future<Directory> Function()? tempDirProvider,
+    @visibleForTesting Future<OpenResult> Function(String path)? openInstaller,
+  })  : _clientFactory = clientFactory ?? http.Client.new,
+        _now = now ?? DateTime.now,
+        _feedUrlOverride = feedUrlOverride,
+        _isAndroidOverride = isAndroidOverride,
+        _currentBuild = currentBuildOverride ?? kAppBuild,
+        _tempDirProvider = tempDirProvider ?? getTemporaryDirectory,
+        _openInstaller = openInstaller ??
+            ((path) => OpenFilex.open(path, type: 'application/vnd.android.package-archive'));
 
   UpdateInfo? latest;
   UpdatePhase phase = UpdatePhase.idle;
@@ -163,14 +189,17 @@ class Updater extends ChangeNotifier {
 
   static const _kDismissed = 'pp_update_dismissed_build';
 
+  bool get _isAndroid => _isAndroidOverride ?? (!kIsWeb && Platform.isAndroid);
+
   String get feedUrl {
+    if (_feedUrlOverride != null) return _feedUrlOverride;
     if (kUpdateFeedUrl.isNotEmpty) return kUpdateFeedUrl;
     if (kReleaseRepo.isNotEmpty) return 'https://github.com/$kReleaseRepo/releases/latest/download/latest.json';
     final base = Api.instance.baseUrl.isNotEmpty ? Api.instance.baseUrl : kDefaultServer;
     return base.isNotEmpty ? '$base/api/app/version' : '';
   }
 
-  bool get canCheck => feedUrl.isNotEmpty && !kIsWeb && Platform.isAndroid;
+  bool get canCheck => feedUrl.isNotEmpty && _isAndroid;
 
   /// The exact APK artifact this device will download (ABI-specific if matched, else universal).
   ApkArtifact? get resolvedArtifact => latest?.resolveForAbis(supportedAbis);
@@ -178,13 +207,13 @@ class Updater extends ChangeNotifier {
   /// A newer build than this app.
   bool get available {
     final l = latest;
-    if (l == null || l.build <= kAppBuild) return false;
+    if (l == null || l.build <= _currentBuild) return false;
     final art = resolvedArtifact;
     return (art != null && art.isValid) || l.apkUrl.isNotEmpty;
   }
 
   /// This app is older than the newest release's minimum: it must update.
-  bool get required => available && latest!.minBuild > kAppBuild;
+  bool get required => available && latest!.minBuild > _currentBuild;
 
   /// Show the card on Today (an optional update the student hasn't dismissed).
   bool get showCard => available && (required || latest!.build > _dismissedBuild);
@@ -207,7 +236,7 @@ class Updater extends ChangeNotifier {
   }
 
   Future<void> _detectSupportedAbis() async {
-    if (kIsWeb || !Platform.isAndroid) return;
+    if (!_isAndroid) return;
     try {
       final raw = await _deviceChannel.invokeMethod<dynamic>('supportedAbis');
       if (raw is List) {
@@ -218,27 +247,49 @@ class Updater extends ChangeNotifier {
     }
   }
 
+  Uri _cacheBustedFeedUri() {
+    final base = Uri.parse(feedUrl);
+    final qp = Map<String, String>.from(base.queryParameters);
+    qp['_t'] = '${_now().millisecondsSinceEpoch}';
+    return base.replace(queryParameters: qp);
+  }
+
+  Future<UpdateInfo?> _fetchLatest(http.Client client, {Duration timeout = const Duration(seconds: 20)}) async {
+    final r = await client.get(
+      _cacheBustedFeedUri(),
+      headers: const {
+        'Accept': 'application/json',
+        'Cache-Control': 'no-cache, no-store',
+        'Pragma': 'no-cache',
+      },
+    ).timeout(timeout);
+    if (r.statusCode == 404) return null; // no release published yet
+    if (r.statusCode != 200) throw HttpException('HTTP ${r.statusCode}');
+    return UpdateInfo.fromJson(jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>);
+  }
+
   Future<void> check({bool force = false}) async {
-    if (!canCheck || phase == UpdatePhase.checking || phase == UpdatePhase.downloading) return;
-    if (!force && lastChecked != null && DateTime.now().difference(lastChecked!) < const Duration(hours: 6)) return;
+    if (!canCheck ||
+        phase == UpdatePhase.checking ||
+        phase == UpdatePhase.downloading ||
+        phase == UpdatePhase.installing) {
+      return;
+    }
+    if (!force && lastChecked != null && _now().difference(lastChecked!) < autoCheckInterval) return;
     if (supportedAbis.isEmpty) await _detectSupportedAbis();
     phase = UpdatePhase.checking;
     error = null;
     notifyListeners();
+    final client = _clientFactory();
     try {
-      final r = await http.get(Uri.parse(feedUrl), headers: {'Accept': 'application/json'}).timeout(const Duration(seconds: 20));
-      if (r.statusCode == 404) {
-        latest = null; // no release published yet
-      } else if (r.statusCode != 200) {
-        throw HttpException('HTTP ${r.statusCode}');
-      } else {
-        latest = UpdateInfo.fromJson(jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>);
-      }
-      lastChecked = DateTime.now();
+      latest = await _fetchLatest(client);
+      lastChecked = _now();
       phase = UpdatePhase.idle;
     } catch (e) {
       phase = UpdatePhase.idle;
       if (force) error = 'Couldn\'t check for updates. Check your internet and try again.';
+    } finally {
+      client.close();
     }
     notifyListeners();
   }
@@ -305,22 +356,52 @@ class Updater extends ChangeNotifier {
 
   /// Downloads the device-matched APK (automatically falling back to universal if needed),
   /// verifies its SHA-256 checksum, and opens Android's package installer.
+  /// Always refreshes `latest.json` right before downloading so a stale in-memory update card
+  /// jumps straight to the newest release instead of downloading an intermediate version.
   Future<void> install() async {
-    final l = latest;
-    if (l == null || phase == UpdatePhase.downloading || phase == UpdatePhase.installing) return;
+    final initial = latest;
+    if (initial == null || phase == UpdatePhase.downloading || phase == UpdatePhase.installing) return;
+    var l = initial;
     if (supportedAbis.isEmpty) await _detectSupportedAbis();
-    final primary = l.resolveForAbis(supportedAbis);
-    final fallback = l.universalArtifact;
 
     phase = UpdatePhase.downloading;
     progress = 0;
     downloadedBytes = 0;
-    totalBytes = primary.size;
+    totalBytes = l.resolveForAbis(supportedAbis).size;
     error = null;
     notifyListeners();
-    final client = http.Client();
+    final client = _clientFactory();
     try {
-      final dir = await getTemporaryDirectory();
+      // Quick pre-download freshness check: never waste bandwidth on a superseded release
+      // if a newer version published while the update card was cached in memory.
+      if (canCheck) {
+        try {
+          final fresh = await _fetchLatest(client, timeout: const Duration(seconds: 10));
+          if (fresh != null) {
+            lastChecked = _now();
+            if (fresh.build <= _currentBuild) {
+              latest = fresh;
+              phase = UpdatePhase.idle;
+              return;
+            }
+            if (fresh.build >= l.build) {
+              latest = fresh;
+              l = fresh;
+              totalBytes = l.resolveForAbis(supportedAbis).size;
+              notifyListeners();
+            }
+          }
+        } catch (_) {
+          // Offline / transient check hiccup: fall back gracefully to the already-known release.
+        }
+      }
+
+      final primary = l.resolveForAbis(supportedAbis);
+      final fallback = l.universalArtifact;
+      totalBytes = primary.size;
+      notifyListeners();
+
+      final dir = await _tempDirProvider();
       File file;
       try {
         file = await _downloadAndVerify(client, dir, l.version, primary);
@@ -339,7 +420,7 @@ class Updater extends ChangeNotifier {
       }
       phase = UpdatePhase.installing;
       notifyListeners();
-      final res = await OpenFilex.open(file.path, type: 'application/vnd.android.package-archive');
+      final res = await _openInstaller(file.path);
       if (res.type != ResultType.done) {
         throw HttpException(res.type == ResultType.permissionDenied
             ? 'Allow PaperPilot to install apps (Android will ask), then tap Update again.'

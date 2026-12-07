@@ -48,8 +48,13 @@ jobs:
           if [ "${{ github.event_name }}" = "push" ]; then
             VERSION="${GITHUB_REF_NAME#v}"
             NOTES=""
+            # actions/checkout@v4 can leave annotated tag objects unfetched; ensure the tag ref is present
+            git fetch --no-recurse-submodules --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}" 2>/dev/null || true
             if [ "$(git cat-file -t "refs/tags/${GITHUB_REF_NAME}" 2>/dev/null || true)" = "tag" ]; then
-              NOTES="$(git tag -l --format='%(contents)' "${GITHUB_REF_NAME}" 2>/dev/null | sed -e 's/[[:space:]]*$//')"
+              NOTES="$(git for-each-ref --format='%(contents)' "refs/tags/${GITHUB_REF_NAME}" 2>/dev/null | sed -e 's/[[:space:]]*$//')"
+            fi
+            if [ -z "$NOTES" ]; then
+              NOTES="$(git log -1 --format=%s 2>/dev/null | sed -e 's/[[:space:]]*$//')"
             fi
             REQUIRED="false"
           else
