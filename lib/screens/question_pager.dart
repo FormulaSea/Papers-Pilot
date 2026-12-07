@@ -81,6 +81,8 @@ class QuestionPagerState extends State<QuestionPager> {
     final attempted = _qs.where((q) => q.status.isNotEmpty).toList();
     if (attempted.isEmpty) return;
     final correct = attempted.where((q) => q.status == 'correct').length;
+    final partial = attempted.where((q) => q.status == 'partial').length;
+    final wrong = attempted.where((q) => q.status == 'wrong').length;
     final marksPoss = attempted.fold<int>(0, (a, q) => a + math.max(1, q.marks));
     final marksEarn = attempted.fold<int>(
       0,
