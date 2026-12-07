@@ -182,21 +182,25 @@ class AppState extends ChangeNotifier {
   void setTheme(PPTheme t) {
     if (theme == t) return;
     theme = t;
-    _prefs?.setString('ib_studio_theme', t.name);
+    if (!tourSandboxActive) {
+      _prefs?.setString('ib_studio_theme', t.name);
+      _syncUiPrefs();
+    }
     notifyListeners();
-    _syncUiPrefs();
   }
 
   void setAccent(String id) {
     if (_accentIds[theme] == id) return;
     _accentIds[theme] = id;
-    _prefs?.setString('pp_accent_${theme.name}', id);
+    if (!tourSandboxActive) {
+      _prefs?.setString('pp_accent_${theme.name}', id);
+      _syncUiPrefs();
+    }
     notifyListeners();
-    _syncUiPrefs();
   }
 
   void _syncUiPrefs() {
-    if (auth != AuthStatus.signedIn) return;
+    if (auth != AuthStatus.signedIn || tourSandboxActive) return;
     final accMap = <String, String>{
       for (final t in PPTheme.values) t.name: accentFor(t, _accentIds[t]).id,
     };
@@ -211,7 +215,9 @@ class AppState extends ChangeNotifier {
   void setBankView(String v) {
     if (bankView == v) return;
     bankView = v;
-    _prefs?.setString('pp_bank_view', v);
+    if (!tourSandboxActive) {
+      _prefs?.setString('pp_bank_view', v);
+    }
     notifyListeners();
   }
 
@@ -226,6 +232,7 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> setAvatar(String? id) async {
+    if (tourSandboxActive) return;
     _localAvatar = id ?? '';
     await _prefs?.setString(_avatarKey, id ?? '');
     if (user != null) {
@@ -423,6 +430,15 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  bool tourSandboxActive = false;
+
+  void setTourSandbox(bool on) {
+    if (tourSandboxActive == on) return;
+    tourSandboxActive = on;
+    Api.tourSandboxActive = on;
+    notifyListeners();
+  }
+
   /// Enqueues an offline mutation so marks/notes/reviews survive Airplane mode.
   Future<void> queueOfflineWrite({
     required String method,
@@ -430,6 +446,7 @@ class AppState extends ChangeNotifier {
     Map<String, dynamic>? body,
     String? dedupeKey,
   }) async {
+    if (tourSandboxActive || Api.tourSandboxActive) return;
     outboxCount = await store.enqueueWrite(
       method: method,
       path: path,

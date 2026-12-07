@@ -6,6 +6,8 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'api.dart';
+
 /// Metadata for a Practice Pack PDF generated on-device.
 class LocalPackPdf {
   final String id;
@@ -489,6 +491,7 @@ class OfflineStore {
   /// Updates a single question inside the local Offline Vault immediately so offline
   /// progress, bookmarks, notes, error tags, and deterministic reports stay in sync.
   Future<void> updateOfflineQuestion(int qid, Map<String, dynamic> patch) async {
+    if (Api.tourSandboxActive) return;
     if (_scope == 'anon' || qid <= 0) return;
     final list = List<Map<String, dynamic>>.from(await readVaultQuestions());
     if (list.isEmpty) return;
@@ -526,6 +529,7 @@ class OfflineStore {
 
   /// Deterministic offline FSRS-like review scheduler when reviewing concept cards offline.
   Future<void> updateOfflineConceptReview(String cardId, int rating) async {
+    if (Api.tourSandboxActive) return;
     if (_scope == 'anon' || cardId.trim().isEmpty) return;
     final list = List<Map<String, dynamic>>.from(await readVaultConcepts());
     if (list.isEmpty) return;
@@ -603,6 +607,7 @@ class OfflineStore {
     int? marksAwarded,
     int? maxMarks,
   }) async {
+    if (Api.tourSandboxActive) return;
     if (_scope == 'anon' || qid <= 0) return;
     final list = List<Map<String, dynamic>>.from(await readLocalAttempts());
     list.add({

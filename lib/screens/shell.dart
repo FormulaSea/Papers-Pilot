@@ -5,6 +5,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import 'notes_screen.dart';
@@ -22,9 +23,22 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   final nav = NavController();
+  final List<GlobalKey> _tabKeys = List.generate(4, (_) => GlobalKey());
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final app = context.read<AppState>();
+      AppTourController.instance.attach(app, nav);
+      AppTourController.instance.maybePromptFirstLogin(app);
+    });
+  }
 
   @override
   void dispose() {
+    AppTourController.instance.detach(nav);
     nav.dispose();
     super.dispose();
   }
@@ -140,13 +154,17 @@ class _AppShellState extends State<AppShell> {
           final on = n.index == i;
           final semantic = i == 1 && pdfReady ? 'Practice, PDF ready' : labels[i];
           return Semantics(
+            key: _tabKeys[i],
             button: true,
             selected: on,
             label: semantic,
             excludeSemantics: true,
             child: InkWell(
               borderRadius: BorderRadius.circular(14),
-              onTap: () => n.go(i),
+              onTap: () {
+                n.go(i);
+                AppTourController.instance.notifyTabTapped(i);
+              },
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 6),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
@@ -167,8 +185,9 @@ class _AppShellState extends State<AppShell> {
           );
         }
 
+        final Widget shellScaffold;
         if (wide) {
-          return Scaffold(
+          shellScaffold = Scaffold(
             body: Row(children: [
               Container(
                 width: railWidth,
@@ -188,20 +207,22 @@ class _AppShellState extends State<AppShell> {
               Expanded(child: SafeArea(left: false, child: body)),
             ]),
           );
-        }
-        return Scaffold(
-          body: SafeArea(bottom: false, child: body),
-          bottomNavigationBar: Container(
-            decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.line))),
-            child: SafeArea(
-              top: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                child: Row(children: [for (var i = 0; i < 4; i++) Expanded(child: item(i))]),
+        } else {
+          shellScaffold = Scaffold(
+            body: SafeArea(bottom: false, child: body),
+            bottomNavigationBar: Container(
+              decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.line))),
+              child: SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
+                  child: Row(children: [for (var i = 0; i < 4; i++) Expanded(child: item(i))]),
+                ),
               ),
             ),
-          ),
-        );
+          );
+        }
+        return AppTourOverlay(tabKeys: _tabKeys, child: shellScaffold);
       }),
     );
   }

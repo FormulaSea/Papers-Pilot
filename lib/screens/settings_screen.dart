@@ -16,6 +16,7 @@ import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/update_ui.dart';
@@ -459,6 +460,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
       title: 'App',
       rows: [
         SettingsRow('Version $kAppVersion', value: status, onTap: u.canCheck ? () => u.check(force: true) : null),
+        SettingsRow(
+          'Interactive App Tour',
+          value: 'Start',
+          onTap: () {
+            Navigator.of(context).pop();
+            AppTourController.instance.start();
+          },
+        ),
       ],
       above: u.available
           ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

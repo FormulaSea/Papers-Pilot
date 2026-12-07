@@ -186,6 +186,10 @@ class Api {
   Future<dynamic> request(String method, String path, {Map<String, String>? query, Object? body}) =>
       _send(method, path, query: query, body: body);
 
+  /// When true (Interactive App Tour sandbox), all mutating HTTP requests return a synthetic
+  /// 200 OK without touching the server or user account.
+  static bool tourSandboxActive = false;
+
   Future<dynamic> _send(
     String method,
     String path, {
@@ -193,6 +197,15 @@ class Api {
     Object? body,
     Duration timeout = const Duration(seconds: 75),
   }) async {
+    if (tourSandboxActive && method.toUpperCase() != 'GET') {
+      return <String, dynamic>{
+        'ok': true,
+        'sandbox': true,
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+        'objects': const <dynamic>[],
+        'annotations': const <dynamic>[],
+      };
+    }
     if (baseUrl.isEmpty) baseUrl = kDefaultServer;
     final req = http.Request(method, uri(path, query));
     req.headers.addAll(authHeaders);
