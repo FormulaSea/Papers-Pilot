@@ -185,9 +185,13 @@ class _TodayScreenState extends State<TodayScreen> {
   }
 
   Future<void> _startPack(String kind) async {
+    void resetTicket() {
+      if (mounted) setState(() => _ticketGen++);
+    }
     final s = context.read<AppState>();
     if ((s.user?.subjects ?? []).isEmpty) {
       toast(context, 'Pick your IB subjects (SL/HL) first so packs match your syllabus.');
+      resetTicket();
       return;
     }
     try {
@@ -197,6 +201,7 @@ class _TodayScreenState extends State<TodayScreen> {
       if (!mounted) return;
       if (qs.isEmpty) {
         toast(context, kind == 'mistakes' ? 'No mistakes left in your subjects — try unseen questions!' : 'No unseen questions left in your subjects.');
+        resetTicket();
         return;
       }
       await Navigator.of(context).push(MaterialPageRoute(
@@ -215,6 +220,7 @@ class _TodayScreenState extends State<TodayScreen> {
         if (!mounted) return;
         if (qs.isEmpty) {
           toast(context, 'No downloaded questions match — open Offline downloads in Settings.');
+          resetTicket();
           return;
         }
         await Navigator.of(context).push(MaterialPageRoute(
@@ -227,6 +233,7 @@ class _TodayScreenState extends State<TodayScreen> {
         return;
       }
       if (mounted) toast(context, e.message);
+      resetTicket();
     }
   }
 
@@ -432,14 +439,17 @@ class _TodayScreenState extends State<TodayScreen> {
                 ? null
                 : () => showModalBottomSheet(
                       context: context,
+                      isScrollControlled: true,
                       showDragHandle: true,
-                      builder: (ctx) => Padding(
-                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
-                        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                          Text(asStr(a['title']), style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
-                          const SizedBox(height: 8),
-                          Text(body, style: PPType.body(ctx, size: 15)),
-                        ]),
+                      builder: (ctx) => SafeArea(
+                        child: SingleChildScrollView(
+                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
+                          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                            Text(asStr(a['title']), style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+                            const SizedBox(height: 8),
+                            Text(body, style: PPType.body(ctx, size: 15)),
+                          ]),
+                        ),
                       ),
                     ),
             child: Text(asStr(a['title']), maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, color: c.ink2, height: 1.3)),
@@ -797,6 +807,7 @@ class _TodayScreenState extends State<TodayScreen> {
     final level = asStr(s['level']);
     return SizedBox(
       width: 118,
+      height: 128,
       child: PPCard(
         radius: 16,
         padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),

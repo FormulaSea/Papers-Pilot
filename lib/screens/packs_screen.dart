@@ -594,7 +594,7 @@ class _PacksScreenState extends State<PacksScreen> {
                   IconButton(
                     tooltip: 'Fewer questions',
                     onPressed: count > 1 ? () => setState(() => count--) : null,
-                    icon: Text('−', style: PPType.body(context, size: 20)),
+                    icon: Text('−', style: PPType.body(context, size: 20, color: count > 1 ? c.ink : c.muted)),
                   ),
                   SizedBox(
                     width: 28,
@@ -603,7 +603,7 @@ class _PacksScreenState extends State<PacksScreen> {
                   IconButton(
                     tooltip: 'More questions',
                     onPressed: count < 40 ? () => setState(() => count++) : null,
-                    icon: Text('+', style: PPType.body(context, size: 20)),
+                    icon: Text('+', style: PPType.body(context, size: 20, color: count < 40 ? c.ink : c.muted)),
                   ),
                 ]),
               ),
@@ -680,7 +680,7 @@ class _PacksScreenState extends State<PacksScreen> {
               context,
               size: 10,
               weight: FontWeight.w700,
-              color: pal.isDark ? Colors.white : c.accent,
+              color: pal.isDark ? Colors.white : const Color(0xFF1F1D1A),
               height: 1,
             ),
           ),

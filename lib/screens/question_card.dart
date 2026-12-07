@@ -777,6 +777,7 @@ class _QuestionCardState extends State<QuestionCard> {
             doc: _sp!,
             tools: drawOnQuestion ? _spTools : (InkTools()..tool = InkTool.read),
             surface: 'q',
+            nightInvert: c.dark && !hasOnlyImages,
             textScaleBase: 760,
             onTwoFingerScroll: _scrollBy,
             child: questionSheet,

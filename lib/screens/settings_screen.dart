@@ -270,13 +270,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         username: s.user?.username ?? '',
                         currentPassword: pwCtl.text,
                       );
-                      setSt(() => generatedKey = out.recoveryKey);
+                      if (ctx.mounted) setSt(() => generatedKey = out.recoveryKey);
                     } on ApiException catch (e) {
-                      setSt(() => err = e.message);
+                      if (ctx.mounted) setSt(() => err = e.message);
                     } catch (e) {
-                      setSt(() => err = '$e');
+                      if (ctx.mounted) setSt(() => err = '$e');
                     } finally {
-                      setSt(() => busy = false);
+                      if (ctx.mounted) setSt(() => busy = false);
                     }
                   },
                 ),

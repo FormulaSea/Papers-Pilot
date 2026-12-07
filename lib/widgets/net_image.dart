@@ -258,9 +258,9 @@ class _NetImageState extends State<NetImage> {
         cacheWidth: cw,
         filterQuality: FilterQuality.medium,
         gaplessPlayback: true,
-        errorBuilder: (_, __, ___) => Padding(
-          padding: const EdgeInsets.all(16),
-          child: Text('Image could not decode', style: TextStyle(fontFamily: 'Inter', color: c.muted)),
+        errorBuilder: (_, __, ___) => const Padding(
+          padding: EdgeInsets.all(16),
+          child: Text('Image could not decode', style: TextStyle(fontFamily: 'Inter', color: Color(0xFF555550))),
         ),
       );
       if (!fullRes && isTablet) {
@@ -322,6 +322,10 @@ class _NetImageState extends State<NetImage> {
               child: SafeArea(
                 child: IconButton.filled(
                   onPressed: () => Navigator.of(ctx).pop(),
+                  style: IconButton.styleFrom(
+                    backgroundColor: const Color(0xFF181817),
+                    foregroundColor: Colors.white,
+                  ),
                   icon: const Icon(Icons.close),
                   tooltip: 'Close',
                 ),

@@ -134,11 +134,11 @@ class _LoginScreenState extends State<LoginScreen> {
                       toast(context, 'Password updated. Tap Sign in.');
                     }
                   } on ApiException catch (e) {
-                    setSt(() => err = e.message);
+                    if (ctx.mounted) setSt(() => err = e.message);
                   } catch (e) {
-                    setSt(() => err = '$e');
+                    if (ctx.mounted) setSt(() => err = '$e');
                   } finally {
-                    setSt(() => saving = false);
+                    if (ctx.mounted) setSt(() => saving = false);
                   }
                 },
               ),

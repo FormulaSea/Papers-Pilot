@@ -100,6 +100,8 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
     onError: c.dark ? c.bg : Colors.white,
     surface: c.bg,
     onSurface: c.ink,
+    surfaceContainerHigh: c.paper,
+    surfaceContainerHighest: c.surface2,
   );
   final built = base.copyWith(
     colorScheme: scheme,
@@ -128,8 +130,11 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
       side: BorderSide(color: c.line2, width: 1.4),
     ),
     switchTheme: SwitchThemeData(
-      thumbColor: WidgetStatePropertyAll(c.bg),
-      trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? c.ink : c.line2),
+      thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.disabled) ? c.bg.withValues(alpha: 0.55) : c.bg),
+      trackColor: WidgetStateProperty.resolveWith((s) {
+        final baseCol = s.contains(WidgetState.selected) ? c.ink : c.line2;
+        return s.contains(WidgetState.disabled) ? baseCol.withValues(alpha: 0.4) : baseCol;
+      }),
     ),
   );
   _themeCache[key] = built;

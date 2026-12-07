@@ -917,15 +917,16 @@ class _NoteReaderState extends State<NoteReader> {
   void _showOptions() {
     showModalBottomSheet(
       context: context,
+      isScrollControlled: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         void both(VoidCallback fn) {
           setState(fn);
-          setSt(() {});
+          if (ctx.mounted) setSt(() {});
         }
 
         final c = PPColors.of(ctx);
         return SafeArea(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const SheetHandle(),
@@ -950,7 +951,7 @@ class _NoteReaderState extends State<NoteReader> {
                               setSt(() {});
                             }
                           : null,
-                      icon: PPIcon('zoom-out', size: 18, color: c.ink),
+                      icon: PPIcon('zoom-out', size: 18, color: zoom > _kMinZoom ? c.ink : c.muted),
                     ),
                     SizedBox(
                       width: 48,
@@ -964,7 +965,7 @@ class _NoteReaderState extends State<NoteReader> {
                               setSt(() {});
                             }
                           : null,
-                      icon: PPIcon('zoom-in', size: 18, color: c.ink),
+                      icon: PPIcon('zoom-in', size: 18, color: zoom < _kMaxZoom ? c.ink : c.muted),
                     ),
                   ]),
                 ),
