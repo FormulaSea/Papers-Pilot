@@ -104,12 +104,12 @@ void main() {
         AppTourController.instance.welcomeVisible = true;
         AppTourController.instance.notifyListeners();
         await tester.pumpAndSettle();
-        expect(find.text('Start Interactive Tour'), findsOneWidget);
-        expect(find.text('I\'ll explore on my own'), findsOneWidget);
+        expect(find.text('Let\'s start'), findsOneWidget);
+        expect(find.text('Not now'), findsOneWidget);
         expect(tester.takeException(), isNull);
 
-        // 2. Tap Start Interactive Tour -> verify Step 0, then Step 1 interactive hit barrier!
-        await tester.tap(find.text('Start Interactive Tour'));
+        // 2. Tap Let's start -> verify Step 0, then Step 1 interactive hit barrier!
+        await tester.tap(find.text('Let\'s start'));
         await tester.pumpAndSettle();
         expect(AppTourController.instance.active, isTrue);
         expect(AppTourController.instance.stepIndex, 0);
