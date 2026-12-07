@@ -100,8 +100,18 @@ class Question {
   Question(this.raw);
 
   int get id => asInt(raw['db_id'], asInt(raw['id']));
+  String get source => asStr(raw['source']);
   String get sourceId => asStr(raw['source_id']);
+  String get contentHash => asStr(raw['content_hash']);
   String get title => asStr(raw['title']);
+
+  /// Stable question identity across catalog rebuilds (matches backend `question_key`).
+  String get stableKey {
+    if (source.isNotEmpty && sourceId.isNotEmpty) return '$source::$sourceId';
+    if (contentHash.isNotEmpty) return 'hash::$contentHash';
+    if (title.isNotEmpty) return 'title::$title';
+    return 'qid:$id';
+  }
   String get subject => asStr(raw['subject_name']);
   String get level => asStr(raw['level']);
   String get paper => asStr(raw['paper']);

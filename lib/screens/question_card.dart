@@ -156,7 +156,7 @@ class _QuestionCardState extends State<QuestionCard> {
               method: 'PUT',
               path: '/api/bank/question/${q.id}/scratchpad',
               body: body,
-              dedupeKey: 'sp:${q.id}',
+              dedupeKey: 'sp2:${q.stableKey}',
             );
             return null;
           }),
@@ -382,7 +382,7 @@ class _QuestionCardState extends State<QuestionCard> {
     final doc = InkDoc();
     _sp = doc;
     doc.addListener(_onSpChange);
-    final cacheKey = 'sp:${q.id}';
+    final cacheKey = 'sp2:${q.stableKey}';
     try {
       final r = asMap(await s.api.get('/api/bank/question/${q.id}/scratchpad'));
       if (_disposed) return;
@@ -478,13 +478,13 @@ class _QuestionCardState extends State<QuestionCard> {
           doc.deletedIds.clear();
           doc.dirty = false;
         }
-        unawaited(s.store.writeJson('sp:${q.id}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
+        unawaited(s.store.writeJson('sp2:${q.stableKey}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
         if (mounted) setState(() => _spLabel = asBool(r['merged']) ? 'Merged & saved' : 'Saved');
       } else {
         // Newer local edit arrived while PUT was in flight: keep dirty and flush next!
         doc.deletedIds.removeAll(sentDeletedIds);
         doc.dirty = true;
-        unawaited(s.store.writeJson('sp:${q.id}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
+        unawaited(s.store.writeJson('sp2:${q.stableKey}', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
         _spTimer?.cancel();
         _spTimer = Timer(const Duration(milliseconds: 500), _saveSp);
       }
@@ -497,7 +497,7 @@ class _QuestionCardState extends State<QuestionCard> {
           method: 'PUT',
           path: '/api/bank/question/${q.id}/scratchpad',
           body: body,
-          dedupeKey: 'sp:${q.id}',
+          dedupeKey: 'sp2:${q.stableKey}',
         );
         if (mounted) setState(() => _spLabel = 'Saved offline');
       } else if (mounted) {

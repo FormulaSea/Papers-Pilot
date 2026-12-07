@@ -94,6 +94,7 @@ class AppState extends ChangeNotifier {
         auth = AuthStatus.signedOut;
         user = null;
         store.setUserScope(null);
+        unawaited(api.clearSession());
         notifyListeners();
       }
     };
@@ -313,11 +314,23 @@ class AppState extends ChangeNotifier {
       rethrow;
     }
     final d = asMap(r);
-    user = d['user'] != null ? User.fromJson(d['user']) : null;
-    if (user == null) {
+    final nextUser = d['user'] != null ? User.fromJson(d['user']) : null;
+    if (nextUser == null) {
       await refreshMe();
       return;
     }
+    // Cross-user privacy guard: if a different account signs in (e.g. after a 401 session expiry),
+    // wipe the previous user's local downloads & caches before attaching the new scope.
+    final prevCachedRaw = (_prefs ?? await SharedPreferences.getInstance()).getString(_kCachedUser);
+    if (prevCachedRaw != null && prevCachedRaw.isNotEmpty) {
+      try {
+        final prevU = User.fromJson(jsonDecode(prevCachedRaw));
+        if (prevU.id != 0 && prevU.id != nextUser.id) {
+          await store.purgeAllUserData();
+        }
+      } catch (_) {}
+    }
+    user = nextUser;
     store.setUserScope(user!.id);
     _cacheUser(user);
     _applyUiPrefsFromUser(user);

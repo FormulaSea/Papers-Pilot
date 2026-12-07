@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
@@ -111,6 +112,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   Future<void> _load() async {
     final myGen = ++_loadGen;
+    _warmTimer?.cancel();
     final s = context.read<AppState>();
     final hasMine = (s.user?.subjects ?? []).isNotEmpty;
     final query = f.query(1, pageSize, hasMine);
@@ -140,27 +142,26 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     });
     try {
       final r = asMap(await s.api.get('/api/bank', query: query));
+      if (!mounted || myGen != _loadGen) return;
       final loadedQs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       final totalMatch = asInt(r['total_matching'], asInt(r['total'], loadedQs.length));
       final rFacets = r['facets'] != null ? asMap(r['facets']) : null;
       final totalGlobal = asInt(rFacets?['total_global_questions'], asInt(rFacets?['total_questions'], totalMatch));
-      final warmingUp = asBool(r['warming_up']) || (totalGlobal == 0 && f.search.isEmpty && f.count == 0);
+      final warmingUp = asBool(r['warming_up']) || (totalGlobal == 0 && f.search.isEmpty && f.count == 0 && !f.myOnly);
 
       if (warmingUp && loadedQs.isEmpty && _warmRetries < 8) {
         _warmRetries++;
         _warmTimer?.cancel();
         _warmTimer = Timer(const Duration(milliseconds: 3200), () {
-          if (mounted) _load();
+          if (mounted && myGen == _loadGen) _load();
         });
-        if (mounted) {
-          setState(() {
-            // Preserve previously cached questions if we have them; otherwise show gentle warming message
-            if (questions.isEmpty) {
-              error = 'Syncing question bank from cloud… retrying automatically';
-            }
-            loading = false;
-          });
-        }
+        setState(() {
+          // Preserve previously cached questions if we have them; otherwise show gentle warming message
+          if (questions.isEmpty) {
+            error = 'Syncing question bank from cloud… retrying automatically';
+          }
+          loading = false;
+        });
         return;
       }
 
@@ -169,7 +170,6 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       if (!asBool(r['warming_up']) && (totalGlobal > 0 || loadedQs.isNotEmpty)) {
         unawaited(s.store.writeJson(cacheKey, r));
       }
-      if (!mounted || myGen != _loadGen) return;
       setState(() {
         questions = loadedQs;
         total = totalMatch;
@@ -181,6 +181,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       });
       if (_scroll.hasClients) _scroll.jumpTo(0);
     } on ApiException catch (e) {
+      if (!mounted || myGen != _loadGen) return;
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final local = await s.store.queryOfflineBank(
           subject: f.subject,
@@ -201,29 +202,26 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         );
         final localQs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
         final hasVault = (await s.store.readVaultMeta()).hasData;
-        if (mounted) {
-          setState(() {
-            if (localQs.isNotEmpty || hasVault) {
-              questions = localQs;
-              total = asInt(local['total_matching'], localQs.length);
-              totalPages = asInt(local['total_pages'], 1).clamp(1, 100000).toInt();
-              if (local['facets'] != null) facets = asMap(local['facets']);
-              servingOfflineVault = true;
-              error = null;
-            } else if (questions.isEmpty) {
-              error = '${e.message}. Use Offline downloads in Settings to browse offline.';
-            }
-            loading = false;
-          });
-        }
-        return;
-      }
-      if (mounted) {
+        if (!mounted || myGen != _loadGen) return;
         setState(() {
-          if (questions.isEmpty) error = e.message;
+          if (localQs.isNotEmpty || hasVault) {
+            questions = localQs;
+            total = asInt(local['total_matching'], localQs.length);
+            totalPages = asInt(local['total_pages'], 1).clamp(1, 100000).toInt();
+            if (local['facets'] != null) facets = asMap(local['facets']);
+            servingOfflineVault = true;
+            error = null;
+          } else if (questions.isEmpty) {
+            error = '${e.message}. Use Offline downloads in Settings to browse offline.';
+          }
           loading = false;
         });
+        return;
       }
+      setState(() {
+        if (questions.isEmpty) error = e.message;
+        loading = false;
+      });
     }
   }
 
@@ -388,7 +386,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   void _onFeedDrawToggle(int qid, bool active) {
     final changed = active ? _drawingCards.add(qid) : _drawingCards.remove(qid);
-    if (changed && mounted) setState(() {});
+    if (!changed || !mounted) return;
+    if (WidgetsBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) setState(() {});
+      });
+    } else {
+      setState(() {});
+    }
   }
 
   void _scrollFeedBy(double dy) {

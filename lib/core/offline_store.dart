@@ -817,19 +817,18 @@ class OfflineStore {
   }
 
   Future<Directory> _imgCacheDir() async {
-    final dir = Directory('${(await _temp()).path}/pp_img_cache');
+    final dir = Directory('${(await _temp()).path}/pp_img_cache/$_scope');
     if (!await dir.exists()) await dir.create(recursive: true);
     return dir;
   }
 
   Future<Uint8List?> readCachedImage(String url) async {
+    if (_scope == 'anon') return null;
     try {
       // 1) Check persistent Full Offline Vault media first (never auto-evicted).
-      if (_scope != 'anon') {
-        final vf = File('${(await _vaultMediaDir()).path}/${_hashKey(url)}.bin');
-        if (await vf.exists()) return await vf.readAsBytes();
-      }
-      // 2) Fall back to bounded temporary image cache.
+      final vf = File('${(await _vaultMediaDir()).path}/${_hashKey(url)}.bin');
+      if (await vf.exists()) return await vf.readAsBytes();
+      // 2) Fall back to bounded user-scoped temporary image cache.
       final f = File('${(await _imgCacheDir()).path}/${_hashKey(url)}.bin');
       if (!await f.exists()) return null;
       return await f.readAsBytes();
@@ -839,7 +838,7 @@ class OfflineStore {
   }
 
   Future<void> writeCachedImage(String url, Uint8List bytes) async {
-    if (bytes.isEmpty || bytes.length > 8 * 1024 * 1024) return;
+    if (_scope == 'anon' || bytes.isEmpty || bytes.length > 8 * 1024 * 1024) return;
     try {
       final dir = await _imgCacheDir();
       final f = File('${dir.path}/${_hashKey(url)}.bin');
