@@ -274,7 +274,7 @@ class _YouScreenState extends State<YouScreen> {
               const SizedBox(height: 10),
               if (recs.isEmpty)
                 Text(tried > 0 ? 'Nothing flagged — nice.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
-              for (final r in (showAll ? recs : recs.take(3))) ...[_topicCard(context, c, nav, r), const SizedBox(height: 10)],
+              if (recs.isNotEmpty) ...[_focusList(context, c, nav, (showAll ? recs : recs.take(3)).toList()), const SizedBox(height: 10)],
               PPButton('Mistake drill · $mistakes',
                   icon: 'refresh',
                   expand: true,
@@ -297,7 +297,7 @@ class _YouScreenState extends State<YouScreen> {
         const SizedBox(height: 10),
         if (recs.isEmpty)
           Text(tried > 0 ? 'Nothing flagged — nice.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
-        for (final r in (showAll ? recs : recs.take(3))) ...[_topicCard(context, c, nav, r), const SizedBox(height: 10)],
+        if (recs.isNotEmpty) ...[_focusList(context, c, nav, (showAll ? recs : recs.take(3)).toList()), const SizedBox(height: 10)],
         PPButton('Mistake drill · $mistakes',
             icon: 'refresh',
             expand: true,
@@ -552,37 +552,56 @@ class _YouScreenState extends State<YouScreen> {
     );
   }
 
-  Widget _topicCard(BuildContext context, PPColors c, NavController nav, Map<String, dynamic> r) {
+  /// Topics to focus on as one compact list: tap a row to practise, book icon to revise.
+  Widget _focusList(BuildContext context, PPColors c, NavController nav, List<Map<String, dynamic>> recs) {
+    return PPCard(
+      radius: 16,
+      padding: EdgeInsets.zero,
+      child: Column(children: [
+        for (var i = 0; i < recs.length; i++) _focusRow(context, c, nav, recs[i], first: i == 0),
+      ]),
+    );
+  }
+
+  Widget _focusRow(BuildContext context, PPColors c, NavController nav, Map<String, dynamic> r, {bool first = false}) {
     final pctN = asDoubleOrNull(r['mastery_pct']);
     final seen = pctN != null && asInt(r['attempted'], asInt(r['attempts'])) > 0;
     final double pct = pctN ?? 0.0;
     final subject = asStr(r['subject_name'], asStr(r['subject']));
     final topic = asStr(r['topic']);
-    return PPCard(
-      radius: 16,
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(topic, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
-              Text(shortSubject(subject), style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
-            ]),
-          ),
-          Text(seen ? '${pct.round()}%' : 'Unseen', style: PPType.display(context, size: 15, weight: FontWeight.w600, color: seen ? c.ink : c.muted)),
-        ]),
-        const SizedBox(height: 10),
-        AccentBar(seen ? pct / 100 : 0),
-        const SizedBox(height: 10),
-        Row(children: [
-          Expanded(child: PPButton('Revise', expand: true, height: 40, onPressed: () => nav.openNote(subject: subject, topic: topic))),
-          const SizedBox(width: 8),
-          Expanded(
-            child: PPButton('Practise',
-                kind: BtnKind.primary, expand: true, height: 40, onPressed: () => nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest'))),
-          ),
-        ]),
-      ]),
+    return Semantics(
+      button: true,
+      label: '$topic, ${shortSubject(subject)}, ${seen ? '${pct.round()}% mastery' : 'not started'}. Practise.',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest')),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 64),
+          padding: const EdgeInsets.fromLTRB(16, 10, 4, 10),
+          decoration: BoxDecoration(border: first ? null : Border(top: BorderSide(color: c.line))),
+          child: Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(
+                    child: Text(topic, maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(seen ? '${pct.round()}%' : 'New', style: PPType.body(context, size: 14, weight: FontWeight.w600, color: seen ? c.ink : c.muted)),
+                ]),
+                Text(shortSubject(subject), style: PPType.body(context, size: 12.5, color: c.muted, height: 1.3)),
+                const SizedBox(height: 6),
+                AccentBar(seen ? pct / 100 : 0),
+              ]),
+            ),
+            IconButton(
+              tooltip: 'Revise $topic',
+              onPressed: () => nav.openNote(subject: subject, topic: topic),
+              icon: PPIcon('notes', size: 19, color: c.muted),
+            ),
+          ]),
+        ),
+      ),
     );
   }
 

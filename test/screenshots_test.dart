@@ -7,6 +7,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'dart:typed_data';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -282,6 +283,52 @@ Future<void> _settle(WidgetTester tester) async {
 Future<void> _shot(WidgetTester tester, String name) async {
   await _settle(tester);
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('shots/$name.png'));
+  await _scrollAudit(tester, name);
+}
+
+/// Drags the main vertical list from several points and reports any spot where
+/// a one-finger drag does not scroll (a gesture swallowing the scroll).
+Future<void> _scrollAudit(WidgetTester tester, String name) async {
+  ScrollableState? main;
+  for (final e in find.byType(Scrollable).hitTestable().evaluate()) {
+    final st = (e as StatefulElement).state as ScrollableState;
+    if (st.axisDirection != AxisDirection.down || !st.position.hasContentDimensions) continue;
+    if (st.position.maxScrollExtent < 60) continue;
+    if (main == null || st.position.viewportDimension > main.position.viewportDimension) main = st;
+  }
+  if (main == null) {
+    debugPrint('SCROLL-AUDIT $name: no scrollable content');
+    return;
+  }
+  final box = main.context.findRenderObject() as RenderBox;
+  final rect = box.localToGlobal(Offset.zero) & box.size;
+  final pos = main.position;
+  for (final fy in const [0.2, 0.4, 0.6, 0.8]) {
+    for (final fx in const [0.2, 0.5, 0.85]) {
+      final start = pos.pixels;
+      if (start > pos.maxScrollExtent - 40) pos.jumpTo(0);
+      final before = pos.pixels;
+      final p = Offset(rect.left + rect.width * fx, rect.top + rect.height * fy);
+      await tester.dragFrom(p, const Offset(0, -180));
+      await tester.pump(const Duration(milliseconds: 400));
+      final moved = pos.pixels - before;
+      if (moved < 40) {
+        final hit = HitTestResult();
+        WidgetsBinding.instance.hitTestInView(hit, p, tester.view.viewId);
+        final path = hit.path
+            .map((e) => e.target)
+            .whereType<RenderObject>()
+            .map((r) => r.debugCreator?.toString().split('←').first.trim() ?? r.runtimeType.toString())
+            .take(6)
+            .join(' < ');
+        debugPrint('SCROLL-BLOCK $name @(${fx.toStringAsFixed(2)},${fy.toStringAsFixed(2)}) moved=${moved.toStringAsFixed(0)} hit: $path');
+      }
+      pos.jumpTo(before);
+      await tester.pump();
+    }
+  }
+  pos.jumpTo(0);
+  await tester.pump();
 }
 
 Future<void> _tapText(WidgetTester tester, String text) async {

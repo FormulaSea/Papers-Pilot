@@ -15,6 +15,7 @@ import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/tearable_boarding_pass.dart';
+import '../widgets/topic_map.dart' show MasteryRingPainter;
 import '../widgets/update_ui.dart';
 import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
@@ -356,12 +357,7 @@ class _TodayScreenState extends State<TodayScreen> {
               const SizedBox(height: 10),
               if (h != null && cards.isEmpty)
                 Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
-              if (cards.isNotEmpty)
-                Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [for (final card in cards) _subjectTile(context, c, nav, card)],
-                ),
+              if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards),
             ]),
           ),
         ])
@@ -379,23 +375,7 @@ class _TodayScreenState extends State<TodayScreen> {
         const SizedBox(height: 10),
         if (h != null && cards.isEmpty)
           Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
-        if (cards.isNotEmpty)
-          (MediaQuery.sizeOf(context).width >= 700
-              ? Wrap(
-                  spacing: 10,
-                  runSpacing: 10,
-                  children: [for (final card in cards) _subjectTile(context, c, nav, card)],
-                )
-              : SizedBox(
-                  height: 128,
-                  child: ListView.separated(
-                    scrollDirection: Axis.horizontal,
-                    clipBehavior: Clip.none,
-                    itemCount: cards.length,
-                    separatorBuilder: (_, __) => const SizedBox(width: 10),
-                    itemBuilder: (context, i) => _subjectTile(context, c, nav, cards[i]),
-                  ),
-                )),
+        if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards),
       ],
     ];
     final screenW = MediaQuery.of(context).size.width;
@@ -961,45 +941,71 @@ class _TodayScreenState extends State<TodayScreen> {
     ]);
   }
 
-  Widget _subjectTile(BuildContext context, PPColors c, NavController nav, Map<String, dynamic> s) {
-    final subject = asStr(s['subject']);
-    final pct = asDoubleOrNull(s['mastery_pct']);
-    final level = asStr(s['level']);
-    return SizedBox(
-      width: 118,
-      height: 128,
-      child: PPCard(
-        radius: 16,
-        padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
-        onTap: () => nav.openBank(BankRequest(subject: subject)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SubjectIcon(subject, size: 22, color: c.ink),
-          const SizedBox(height: 10),
-          Expanded(
-            child: Text('${shortSubject(subject)}${level.isNotEmpty ? ' $level' : ''}',
-                maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, weight: FontWeight.w600, height: 1.2)),
-          ),
-          Row(children: [
-            Expanded(
-              child: Text(
-                'Mastery',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: PPType.body(context, size: 11, color: c.muted, height: 1.2),
+  /// Your subjects as one compact list: ring, progress in words, today's focus,
+  /// tap to practise, notes button. Uses far less space than the old tiles.
+  Widget _subjectsPanel(BuildContext context, PPColors c, NavController nav, List<Map<String, dynamic>> cards) {
+    final focus = <String, String>{};
+    for (final b in _blocks) {
+      if (blockDone(b)) continue;
+      focus.putIfAbsent(asStr(b['subject']), () => asStr(b['topic']));
+    }
+    final rows = <Widget>[];
+    for (var i = 0; i < cards.length; i++) {
+      final card = cards[i];
+      final subject = asStr(card['subject'], asStr(card['subject_name']));
+      final level = asStr(card['level']);
+      final att = asInt(card['attempted']);
+      final tot = asInt(card['total_questions']);
+      final mis = asInt(card['mistakes']);
+      final pct = att > 0 ? asDoubleOrNull(card['mastery_pct']) : null;
+      final f = focus[subject] ?? '';
+      final name = '${shortSubject(subject)}${level.isNotEmpty ? ' $level' : ''}';
+      final line = att == 0
+          ? (tot > 0 ? 'Not started · $tot questions' : 'Not started')
+          : '$att${tot > 0 ? ' of $tot' : ''} tried${mis > 0 ? ' · $mis to redo' : ''}';
+      rows.add(Semantics(
+        button: true,
+        label: '$name, ${pct == null ? 'not started' : '${pct.round()}% mastery'}, $line${f.isNotEmpty ? ', today: $f' : ''}. Practise.',
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: () => nav.openBank(BankRequest(subject: subject)),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 64),
+            padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
+            decoration: BoxDecoration(border: i == 0 ? null : Border(top: BorderSide(color: c.line))),
+            child: Row(children: [
+              SizedBox(
+                width: 44,
+                height: 44,
+                child: Stack(alignment: Alignment.center, children: [
+                  CustomPaint(size: const Size(44, 44), painter: MasteryRingPainter(pct == null ? 0 : pct / 100, c.accent, c.line, label: false)),
+                  SubjectIcon(subject, size: 18, color: c.ink),
+                ]),
               ),
-            ),
-            const SizedBox(width: 4),
-            Text(
-              pct == null ? '—' : '${pct.round()}%',
-              maxLines: 1,
-              style: PPType.body(context, size: 11, color: c.muted, height: 1.2),
-            ),
-          ]),
-          const SizedBox(height: 6),
-          AccentBar((pct ?? 0) / 100),
-        ]),
-      ),
-    );
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.25))),
+                    const SizedBox(width: 8),
+                    Text(pct == null ? '—' : '${pct.round()}%', style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.accent, height: 1.25)),
+                  ]),
+                  Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, color: c.muted, height: 1.3)),
+                  if (f.isNotEmpty)
+                    Text('Today: $f', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, color: c.ink2, height: 1.3)),
+                ]),
+              ),
+              IconButton(
+                tooltip: 'Notes for ${shortSubject(subject)}',
+                onPressed: () => nav.openNote(subject: subject),
+                icon: PPIcon('notes', size: 19, color: c.muted),
+              ),
+            ]),
+          ),
+        ),
+      ));
+    }
+    return PPCard(radius: 16, padding: EdgeInsets.zero, child: Column(children: rows));
   }
 }
 

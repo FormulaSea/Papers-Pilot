@@ -171,7 +171,7 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
     backgroundColor: c.bg,
     shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
     builder: (ctx) => SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           const SheetHandle(),
@@ -271,15 +271,17 @@ class MasteryRingPainter extends CustomPainter {
   final double value;
   final Color color;
   final Color track;
-  MasteryRingPainter(this.value, this.color, this.track);
+  final bool label;
+  MasteryRingPainter(this.value, this.color, this.track, {this.label = true});
   @override
   void paint(Canvas canvas, Size size) {
-    final r = math.min(size.width, size.height) / 2 - 4;
+    final stroke = size.shortestSide < 50 ? 3.5 : 6.0;
+    final r = math.min(size.width, size.height) / 2 - stroke / 2 - 1;
     final center = size.center(Offset.zero);
     final base = Paint()
       ..color = track
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 6;
+      ..strokeWidth = stroke;
     canvas.drawCircle(center, r, base);
     if (value > 0) {
       canvas.drawArc(Rect.fromCircle(center: center, radius: r), -math.pi / 2, 2 * math.pi * value.clamp(0, 1), false,
@@ -287,6 +289,7 @@ class MasteryRingPainter extends CustomPainter {
             ..color = color
             ..strokeCap = StrokeCap.round);
     }
+    if (!label) return;
     final tp = TextPainter(
       text: TextSpan(text: value > 0 ? '${(value * 100).round()}%' : '—', style: TextStyle(fontFamily: 'InterTight', fontSize: 14, fontWeight: FontWeight.w700, color: color)),
       textDirection: TextDirection.ltr,

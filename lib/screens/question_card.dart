@@ -610,10 +610,12 @@ class _QuestionCardState extends State<QuestionCard> {
       final choice = await showModalBottomSheet<String>(
         context: context,
         showDragHandle: true,
+        isScrollControlled: true,
         builder: (ctx) {
           final c = PPColors.of(ctx);
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
+              child: Padding(
               padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 Text('Scratchpad changed on another device', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
@@ -627,7 +629,7 @@ class _QuestionCardState extends State<QuestionCard> {
                   'Merge both${mergedCount > 0 ? ' ($mergedCount strokes)' : ''}',
                   kind: BtnKind.primary,
                   expand: true,
-                  height: 40,
+                  height: 46,
                   onPressed: () => Navigator.pop(ctx, 'merge'),
                 ),
                 const SizedBox(height: 8),
@@ -635,6 +637,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 const SizedBox(height: 8),
                 PPButton('Keep my device version', kind: BtnKind.outline, expand: true, height: 46, onPressed: () => Navigator.pop(ctx, 'local')),
               ]),
+            ),
             ),
           );
         },
@@ -693,7 +696,7 @@ class _QuestionCardState extends State<QuestionCard> {
               ),
             );
         return SafeArea(
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
+          child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, children: [
             const SheetHandle(),
             row('pack', inPack ? 'Remove from pack' : 'Add to pack', '${app.packItems.length} in pack', () => app.togglePack(q)),
             row('star', q.bookmarked ? 'Unsave question' : 'Save question', '', () {
@@ -710,7 +713,7 @@ class _QuestionCardState extends State<QuestionCard> {
             }),
             row('note', q.userNotes.isNotEmpty ? 'Edit your note' : 'Add a note', '', () => setState(() => notesOpen = true)),
             const SizedBox(height: 10),
-          ]),
+          ])),
         );
       },
     );
