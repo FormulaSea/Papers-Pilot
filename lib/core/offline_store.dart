@@ -691,18 +691,32 @@ class OfflineStore {
       final mTz = '${m['tz'] ?? ''}'.trim().toUpperCase();
       final mBm = m['is_bookmarked'] == true || m['is_bookmarked'] == 1;
 
+      String canonSubj(String raw) {
+        var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+        s = s.replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '').trim();
+        s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
+        final l = s.toLowerCase();
+        if (l == 'ib mathematics' || l == 'mathematics' || l == 'ib mathematics aa' || l == 'ib math aa') {
+          return 'ib mathematics: analysis & approaches';
+        }
+        if (l == 'ib mathematics ai' || l == 'ib math ai') {
+          return 'ib mathematics: applications & interpretation';
+        }
+        return l;
+      }
+
       if (mSubj.isNotEmpty) {
         subjectCounts[mSubj] = (subjectCounts[mSubj] ?? 0) + 1;
       }
 
-      if (subjLow.isNotEmpty && mSubj.toLowerCase() != subjLow) continue;
+      if (subjLow.isNotEmpty && canonSubj(mSubj) != canonSubj(subjLow)) continue;
 
       if (mTopic.isNotEmpty) topicCounts[mTopic] = (topicCounts[mTopic] ?? 0) + 1;
       statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] = (statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] ?? 0) + 1;
       if (mPaper.isNotEmpty) paperSet.add(mPaper);
 
       if (topicSet.isNotEmpty && !topicSet.contains(mTopic.toLowerCase())) continue;
-      if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp) continue;
+      if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp && !mLevel.contains(lvlUp)) continue;
       if (paperLow.isNotEmpty && !mPaper.toLowerCase().contains(paperLow)) continue;
       if (diffLow.isNotEmpty && mDiff != diffLow) continue;
       if (statusLow.isNotEmpty) {

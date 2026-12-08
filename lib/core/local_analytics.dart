@@ -231,16 +231,36 @@ class LocalAnalytics {
     if (todayDone && currentStreak == 0) currentStreak = 1;
     final bestStreak = math.max(asInt(cachedStreak['best']), currentStreak);
 
-    // Subject mastery cards from local vault.
+    String canonSubj(String raw) {
+      var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+      s = s.replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '').trim();
+      s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
+      final l = s.toLowerCase();
+      if (l == 'ib mathematics' || l == 'mathematics' || l == 'ib mathematics aa' || l == 'ib math aa') {
+        return 'IB Mathematics: Analysis & Approaches';
+      }
+      if (l == 'ib mathematics ai' || l == 'ib math ai') {
+        return 'IB Mathematics: Applications & Interpretation';
+      }
+      return s;
+    }
+
+    // Subject mastery cards from local vault (canonicalized & scoped to enrolled subjects when set).
     final bySubj = <String, _TopicAgg>{};
     final levelBySubj = <String, String>{};
+    final enrolled = <String>{};
     for (final sp in user?.subjects ?? const <SubjectPref>[]) {
-      levelBySubj[sp.subject] = sp.level;
-      bySubj.putIfAbsent(sp.subject, () => _TopicAgg(subject: sp.subject, topic: ''));
+      final cs = canonSubj(sp.subject);
+      if (cs.isEmpty) continue;
+      enrolled.add(cs);
+      levelBySubj[cs] = sp.level;
+      bySubj.putIfAbsent(cs, () => _TopicAgg(subject: cs, topic: ''));
     }
     for (final m in vaultQuestions) {
-      final subj = '${m['subject_name'] ?? ''}'.trim();
+      final rawSubj = '${m['subject_name'] ?? ''}'.trim();
+      final subj = canonSubj(rawSubj);
       if (subj.isEmpty) continue;
+      if (enrolled.isNotEmpty && !enrolled.contains(subj)) continue;
       final agg = bySubj.putIfAbsent(subj, () => _TopicAgg(subject: subj, topic: ''));
       agg.total++;
       final st = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();

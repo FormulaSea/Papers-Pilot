@@ -41,7 +41,7 @@ String masteryBandLabel(double? pct) {
 
 final RegExp _themePrefix = RegExp(r'^\s*theme\s+[a-e]\s*[:\-–·]\s*', caseSensitive: false);
 final RegExp _codeRe =
-    RegExp(r'^((?:SL|AHL|HL)\s*\d+\.\d+|[A-E]\d?\.\d+|[SR]\d\.\d+|\d+\.\d+)(?=\s|$|[:\-–·])', caseSensitive: false);
+    RegExp(r'^((?:SL|AHL|HL)\s*\d+\.\d+|[A-E]\d?\.\d+|[SR]\d\.\d+|T\.\d+|\d+\.\d+)(?=\s|$|[:\-–·])', caseSensitive: false);
 
 /// "A.2 Forces and momentum" → "A.2".
 String syllabusCode(String raw) {
@@ -106,6 +106,7 @@ const List<(String, String, String)> _chemSubtopics = [
   ('introduction to the particulate', 'S1', 'S1.1'),
   ('nuclear atom', 'S1', 'S1.2'),
   ('electronic configurations', 'S1', 'S1.3'),
+  ('electron configurations', 'S1', 'S1.3'),
   ('counting particles by mass', 'S1', 'S1.4'),
   ('ideal gases', 'S1', 'S1.5'),
   ('ionic model', 'S2', 'S2.1'),
@@ -158,6 +159,46 @@ const List<(String, String, String)> _physSubtopics = [
 ];
 
 String _normAlphaNum(String s) => s.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+String _normMatchWords(String s) => _normAlphaNum(s).replaceAll(RegExp(r'\band\b'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+
+/// Natural syllabus code comparator: umbrella/unit (0) before leaf .1, .2, ..., .10; SL before HL/AHL.
+int compareSyllabusCode(String rawA, String rawB) {
+  (int, String, int, int, int) parse(String raw) {
+    final up = raw.trim().toUpperCase();
+    if (up.isEmpty) return (0, '', 0, 0, 0);
+    var lvl = 0;
+    var s = up;
+    if (s.startsWith('AHL')) {
+      lvl = 2;
+      s = s.substring(3).trim();
+    } else if (s.startsWith('HL')) {
+      lvl = 2;
+      s = s.substring(2).trim();
+    } else if (s.startsWith('SL')) {
+      lvl = 1;
+      s = s.substring(2).trim();
+    }
+    final m = RegExp(r'^([A-Z]*)(\d*)(?:\.(\d+))?').firstMatch(s);
+    if (m == null) return (2, s, 999, 999, lvl);
+    final prefix = m.group(1) ?? '';
+    final maj = (m.group(2) ?? '').isEmpty ? 0 : int.parse(m.group(2)!);
+    final hasMinor = m.group(3) != null;
+    final minor = hasMinor ? int.parse(m.group(3)!) : 0;
+    return (hasMinor ? 1 : 0, prefix, maj, minor, lvl);
+  }
+
+  final ka = parse(rawA);
+  final kb = parse(rawB);
+  var c = ka.$1.compareTo(kb.$1);
+  if (c != 0) return c;
+  c = ka.$2.compareTo(kb.$2);
+  if (c != 0) return c;
+  c = ka.$3.compareTo(kb.$3);
+  if (c != 0) return c;
+  c = ka.$4.compareTo(kb.$4);
+  if (c != 0) return c;
+  return ka.$5.compareTo(kb.$5);
+}
 
 /// Resolve a topic (from backend analytics row or offline local analytics) to its
 /// canonical IB syllabus unit, display label, sort order, and syllabus code.
@@ -179,6 +220,7 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
   final sl = subject.toLowerCase();
   final raw = topic.trim();
   final tnorm = _normAlphaNum(raw);
+  final tmatch = _normMatchWords(raw);
 
   final family = sl.contains('chem')
       ? 'chemistry'
@@ -186,47 +228,25 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
           ? 'physics'
           : sl.contains('biolog')
               ? 'biology'
-              : sl.contains('math')
-                  ? 'math'
-                  : sl.contains('econ')
-                      ? 'economics'
-                      : sl.contains('politic')
-                          ? 'politics'
-                          : sl.contains('psych')
-                              ? 'psychology'
-                              : '';
+              : sl.contains('further math')
+                  ? 'further_math'
+                  : (sl.contains('mathematical studies') || sl.contains('math studies'))
+                      ? 'math_studies'
+                      : sl.contains('math')
+                          ? 'math'
+                          : sl.contains('econ')
+                              ? 'economics'
+                              : sl.contains('politic')
+                                  ? 'politics'
+                                  : sl.contains('psych')
+                                      ? 'psychology'
+                                      : sl.contains('philosoph')
+                                          ? 'philosophy'
+                                          : sl.contains('religion')
+                                              ? 'world_religions'
+                                              : '';
 
-  // 1. Exact IB 2025 unnumbered subtopic match (e.g. "Electron-pair Sharing Reactions" -> R3.4).
-  if (family == 'chemistry' && tnorm.isNotEmpty) {
-    (String, String)? best;
-    var bestLen = 0;
-    for (final (pat, uk, code) in _chemSubtopics) {
-      if (tnorm.contains(pat) && pat.length > bestLen) {
-        bestLen = pat.length;
-        best = (uk, code);
-      }
-    }
-    if (best != null) {
-      final meta = _chemThemes[best.$1]!;
-      return ResolvedTopicUnit(best.$1, meta.$2, meta.$1, best.$2);
-    }
-  }
-  if (family == 'physics' && tnorm.isNotEmpty) {
-    (String, String)? best;
-    var bestLen = 0;
-    for (final (pat, uk, code) in _physSubtopics) {
-      if (tnorm.contains(pat) && pat.length > bestLen) {
-        bestLen = pat.length;
-        best = (uk, code);
-      }
-    }
-    if (best != null) {
-      final meta = _physicsThemes[best.$1]!;
-      return ResolvedTopicUnit(best.$1, meta.$2, meta.$1, best.$2);
-    }
-  }
-
-  // 2. Explicit 2-part syllabus code (A.2, A1.1, S1.4, R3.2, 1.2, SL 1.1, HL 5.3).
+  // 1. Explicit 2-part syllabus code (A.2, A1.1, S1.4, R3.2, 1.2, SL 1.1, HL 5.3, T.1).
   final code = syllabusCode(raw);
   if (code.isNotEmpty) {
     RegExpMatch? m;
@@ -241,10 +261,18 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
       final meta = table[uk] ?? (uk.codeUnitAt(0) - 64, 'Theme $uk');
       return ResolvedTopicUnit(uk, meta.$2, meta.$1, code);
     }
+    if (code.startsWith('T.')) {
+      final tMeta = family == 'chemistry'
+          ? _chemThemes['T']!
+          : family == 'biology'
+              ? _bioThemes['T']!
+              : _physicsThemes['T']!;
+      return ResolvedTopicUnit('T', tMeta.$2, tMeta.$1, code);
+    }
     if ((m = RegExp(r'^(?:SL|AHL|HL)?(\d+)\.').firstMatch(code)) != null) {
       var n = int.parse(m!.group(1)!);
-      if (family == 'math') {
-        if (n == 6 && RegExp(r'calc|diff|integ|kinematic|limit|maclaurin|series').hasMatch(tnorm)) n = 5;
+      if (family == 'math' || family == 'further_math' || family == 'math_studies') {
+        if (family == 'math' && n == 6 && RegExp(r'calc|diff|integ|kinematic|limit|maclaurin|series').hasMatch(tnorm)) n = 5;
         final uk = 'T$n';
         final meta = _mathThemes[uk] ?? (n, 'Topic $n');
         return ResolvedTopicUnit(uk, meta.$2, meta.$1, code);
@@ -253,127 +281,199 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
     }
   }
 
-  // 3. Subject keyword / syllabus rules (handles "1. Space, time & motion", "1. Structure: ...",
-  //    "1. Algebra", "Quadratics", "Complex Numbers", "Differentiation", "Energetics", etc.).
-  if (family == 'chemistry' && tnorm.isNotEmpty) {
-    if (RegExp(r'reactivity 3|proton transfer|acid|base|\bph\b|titration|buffer|electron transfer|redox|electrochem|voltaic|electrolyt|electron pair sharing|electron sharing|radical|nucleophil|electrophil|substitution|addition|elimination|mechanism').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('R3', 'Reactivity 3 · Mechanisms of Change', 6, '');
+  final ms = _singleNumRe.firstMatch(raw);
+  final isCoarseUmbrella = ms != null;
+
+  if (isCoarseUmbrella && (family == 'further_math' || family == 'math_studies')) {
+    final n = int.parse(ms.group(1)!);
+    return ResolvedTopicUnit('T$n', '$n · ${ms.group(2)!.trim()}', n, '$n');
+  }
+
+  // 2. Exact IB 2025 unnumbered subtopic match (never stamp leaf codes onto coarse umbrella chapters!).
+  if (!isCoarseUmbrella && family == 'chemistry' && tmatch.isNotEmpty) {
+    (String, String)? best;
+    var bestLen = 0;
+    for (final (pat, uk, c) in _chemSubtopics) {
+      final pNorm = _normMatchWords(pat);
+      if (pNorm.isNotEmpty && tmatch.contains(pNorm) && pNorm.length > bestLen) {
+        bestLen = pNorm.length;
+        best = (uk, c);
+      }
     }
-    if (RegExp(r'reactivity 2|how much|how fast|how far|\brate\b|rates|kinetic|activation|arrhenius|catalyst|equilibri|le chatelier|\bkc\b|\bkp\b|yield|atom economy').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('R2', 'Reactivity 2 · Kinetics & Equilibrium', 5, '');
+    if (best != null) {
+      final meta = _chemThemes[best.$1]!;
+      return ResolvedTopicUnit(best.$1, meta.$2, meta.$1, best.$2);
     }
-    if (RegExp(r'reactivity 1|what drives|enthalpy|energetic|thermochem|hess|bond energy|fuel|combustion|entropy|spontaneit|gibbs|calorimetr').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('R1', 'Reactivity 1 · Energetics & Entropy', 4, '');
+  }
+  if (!isCoarseUmbrella && family == 'physics' && tmatch.isNotEmpty) {
+    (String, String)? best;
+    var bestLen = 0;
+    for (final (pat, uk, c) in _physSubtopics) {
+      final pNorm = _normMatchWords(pat);
+      if (pNorm.isNotEmpty && tmatch.contains(pNorm) && pNorm.length > bestLen) {
+        bestLen = pNorm.length;
+        best = (uk, c);
+      }
     }
-    if (RegExp(r'structure 3|periodic|classification|functional group|organic|isomer|iupac|spectroscop|\bnmr\b|infrared|alkane|alkene|alcohol|carbonyl|polymer').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('S3', 'Structure 3 · Classification of Matter', 3, '');
-    }
-    if (RegExp(r'structure 1|particulate|stoichiometr|\bmole\b|moles|nuclear atom|atomic|electronic config|electron config|mass spec|ideal gas|gas law|avogadro|empirical|counting particles').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('S1', 'Structure 1 · Particulate Nature', 1, '');
-    }
-    if (RegExp(r'structure 2|bonding|ionic|covalent|metallic|vsepr|hybridiz|intermolecular|materials|lewis|polarity|resonance|allotrope').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('S2', 'Structure 2 · Bonding & Structure', 2, '');
-    }
-    if (RegExp(r'\btool\b|measurement|uncertaint|data processing|error|graphing').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T', 'Tools · Experimental Skills', 7, '');
-    }
-  } else if (family == 'physics' && tnorm.isNotEmpty) {
-    if (RegExp(r'space|kinematic|force|momentum|impulse|\bwork\b|energy|power|mechanic|circular|projectile|newton|rigid body|torque|rotational|relativit|lorentz').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('A', 'A · Space, Time & Motion', 1, '');
-    }
-    if (RegExp(r'particulate|thermal|heat|temperature|greenhouse|climate|gas law|ideal gas|thermodynamic|entropy|current|circuit|electricit|resistor|ohm|kirchhoff').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('B', 'B · Particulate Nature of Matter', 2, '');
-    }
-    if (RegExp(r'wave|\bshm\b|harmonic|oscillat|standing|resonance|doppler|diffract|interferenc|optic|imaging|refract|sound|\blight\b|polariz').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('C', 'C · Wave Behaviour', 3, '');
-    }
-    if (RegExp(r'field|gravitat|orbit|kepler|coulomb|electrostatic|magnet|electromagnetic|induction|faraday|lenz|transformer|capacit').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('D', 'D · Fields', 4, '');
-    }
-    if (RegExp(r'nuclear|quantum|\batom\b|photoelectric|radioactiv|decay|half life|fission|fusion|star|astrophys|bohr|de broglie|heisenberg|particle phys').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('E', 'E · Nuclear & Quantum Physics', 5, '');
-    }
-    if (RegExp(r'\btool\b|measurement|uncertaint|vector|scalar|data|error').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T', 'Tools · Experimental Skills', 6, '');
-    }
-  } else if (family == 'biology' && tnorm.isNotEmpty) {
-    if (RegExp(r'unity|diversity|\bwater\b|nucleic|origins of cells|cell structure|virus|classification|cladist|evolu|speciat|biodivers').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('A', 'A · Unity & Diversity', 1, '');
-    }
-    if (RegExp(r'form|function|carbohydr|lipid|protein(?! synth)|membrane|organelle|specialisat|gas exchange|transport|muscle|motility|adaptat|niche|physiol').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('B', 'B · Form & Function', 2, '');
-    }
-    if (RegExp(r'interaction|interdepend|enzyme|metabol|respirat|photosynth|signal|neural|body system|defence|immune|disease|populat|communit|ecolog').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('C', 'C · Interaction & Interdependence', 3, '');
-    }
-    if (RegExp(r'continuity|change|\bdna\b|protein synth|mutat|gene edit|nuclear division|mitosis|meiosis|gene express|water potential|reproduct|inherit|genetic|homeostas|natural selection|stability|climate').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('D', 'D · Continuity & Change', 4, '');
-    }
-    if (RegExp(r'\btool\b|measurement|microscop|practical').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T', 'Tools · Practical Skills', 5, '');
-    }
-  } else if (family == 'math' && tnorm.isNotEmpty) {
-    if (RegExp(r'calculus|differentiat|integrat|derivative|tangent|normal|extrema|concav|optimiz|related rate|implicit|\blimit\b|limits|maclaurin|taylor|kinematic|differential equation|euler|\barea\b|volume|slope field|relative velocity').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T5', '5 · Calculus', 5, '');
-    }
-    if (RegExp(r'statist|probabil|distribut|normal dist|binomial dist|poisson|chi sq|correlat|regress|bivariate|bayes|markov|hypothesis|variance|standard dev|mean|median|data').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T4', '4 · Statistics & Probability', 4, '');
-    }
-    if (RegExp(r'geometr|trig|radian|circular|vector|\bline\b|lines|\bplane\b|planes|triangle|sine|cosine|voronoi|bearing|circle|3d').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T3', '3 · Geometry & Trigonometry', 3, '');
-    }
-    if (RegExp(r'function|quadratic|polynomial|graph|transform|rational|modelling|modeling|asymptote|inverse|composite|equation|inequalit|\broot\b|roots|remainder|factor theorem').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T2', '2 · Functions', 2, '');
-    }
-    if (RegExp(r'algebra|number|sequence|series|\blog\b|logarithm|exponent|binomial|permut|combinat|complex|induct|proof|matric|matrix|linear algebra|financial|surd|set|logic').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T1', '1 · Number & Algebra', 1, '');
-    }
-    if (RegExp(r'option|discrete|relation|group|graph theory').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('T6', 'Options & Discrete', 6, '');
-    }
-  } else if (family == 'economics' && tnorm.isNotEmpty) {
-    if (RegExp(r'micro|demand|supply|elasticit|market failure|firm|monopoly|oligopoly').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('E1', '1 · Microeconomics', 1, '');
-    }
-    if (RegExp(r'macro|\bgdp\b|inflation|unemployment|fiscal|monetary|aggregate').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('E2', '2 · Macroeconomics', 2, '');
-    }
-    if (RegExp(r'global|trade|tariff|exchange rate|balance of payments|development|poverty').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('E3', '3 · Global Economy', 3, '');
-    }
-  } else if (family == 'politics' && tnorm.isNotEmpty) {
-    if (RegExp(r'power|sovereign|international|state|legitimacy').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('P1', '1 · Power & Sovereignty', 1, '');
-    }
-    if (RegExp(r'human right|justice|liberty|equality').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('P2', '2 · Human Rights', 2, '');
-    }
-    if (RegExp(r'develop|inequalit|sustainab|globaliz').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('P3', '3 · Development', 3, '');
-    }
-    if (RegExp(r'peace|conflict|violence|war|security').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('P4', '4 · Peace & Conflict', 4, '');
-    }
-  } else if (family == 'psychology' && tnorm.isNotEmpty) {
-    if (RegExp(r'biolog|brain|neuro|hormone|pheromone|genetic|evolution').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('PS1', '1 · Biological Approach', 1, '');
-    }
-    if (RegExp(r'cognit|memory|schema|thinking|decision|emotion').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('PS2', '2 · Cognitive Approach', 2, '');
-    }
-    if (RegExp(r'sociocult|social|cultur|group|identity|stereotype').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('PS3', '3 · Sociocultural Approach', 3, '');
-    }
-    if (RegExp(r'abnormal|disorder|health|developmental|relationship|treatment|diagnos').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('PS4', '4 · Applied & Options', 4, '');
-    }
-    if (RegExp(r'research|method|ethic|experiment|qualitative|quantitative').hasMatch(tnorm)) {
-      return const ResolvedTopicUnit('PS5', '5 · Research Methodology', 5, '');
+    if (best != null) {
+      final meta = _physicsThemes[best.$1]!;
+      return ResolvedTopicUnit(best.$1, meta.$2, meta.$1, best.$2);
     }
   }
 
+  String uCode(String k, int ord) => isCoarseUmbrella ? (k.isNotEmpty ? k : '$ord') : '';
+
+  // 3. Subject keyword / syllabus rules (1:1 parity with packcore/ib_curriculum.py).
+  if (family == 'chemistry' && tnorm.isNotEmpty) {
+    if (RegExp(r'\bstructure 1\b').hasMatch(tnorm)) return ResolvedTopicUnit('S1', 'Structure 1 · Particulate Nature', 1, uCode('S1', 1));
+    if (RegExp(r'\bstructure 2\b').hasMatch(tnorm)) return ResolvedTopicUnit('S2', 'Structure 2 · Bonding & Structure', 2, uCode('S2', 2));
+    if (RegExp(r'\bstructure 3\b').hasMatch(tnorm)) return ResolvedTopicUnit('S3', 'Structure 3 · Classification of Matter', 3, uCode('S3', 3));
+    if (RegExp(r'\breactivity 1\b').hasMatch(tnorm)) return ResolvedTopicUnit('R1', 'Reactivity 1 · Energetics & Entropy', 4, uCode('R1', 4));
+    if (RegExp(r'\breactivity 2\b').hasMatch(tnorm)) return ResolvedTopicUnit('R2', 'Reactivity 2 · Kinetics & Equilibrium', 5, uCode('R2', 5));
+    if (RegExp(r'\breactivity 3\b').hasMatch(tnorm)) return ResolvedTopicUnit('R3', 'Reactivity 3 · Mechanisms of Change', 6, uCode('R3', 6));
+    if (RegExp(r'proton transfer|acid|base|\bph\b|titration|buffer|electron transfer|redox|electrochem|voltaic|electrolyt|electron pair sharing|electron sharing|radical|nucleophil|electrophil|mechanism').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('R3', 'Reactivity 3 · Mechanisms of Change', 6, uCode('R3', 6));
+    }
+    if (RegExp(r'what drives|enthalpy|energetic|thermochem|hess|bond energy|fuel|combustion|entropy|spontaneit|gibbs|calorimetr|\benergy\b').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('R1', 'Reactivity 1 · Energetics & Entropy', 4, uCode('R1', 4));
+    }
+    if (RegExp(r'how much|how fast|how far|\brate\b|rates|kinetic|activation|arrhenius|catalyst|equilibri|le chatelier|\bkc\b|\bkp\b|yield|atom economy').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('R2', 'Reactivity 2 · Kinetics & Equilibrium', 5, uCode('R2', 5));
+    }
+    if (RegExp(r'periodic|classification|functional group|organic|isomer|iupac|spectroscop|\bnmr\b|infrared|alkane|alkene|alcohol|carbonyl|polymer|biochem|medicinal').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('S3', 'Structure 3 · Classification of Matter', 3, uCode('S3', 3));
+    }
+    if (RegExp(r'particulate|stoichiometr|\bmole\b|moles|nuclear atom|atomic|electronic config|electron config|mass spec|ideal gas|gas law|avogadro|empirical|counting particles').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('S1', 'Structure 1 · Particulate Nature', 1, uCode('S1', 1));
+    }
+    if (RegExp(r'bonding|ionic|covalent|metallic|vsepr|hybridiz|intermolecular|materials|lewis|polarity|resonance|allotrope').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('S2', 'Structure 2 · Bonding & Structure', 2, uCode('S2', 2));
+    }
+    if (RegExp(r'\btool\b|measurement|uncertaint|data processing|error|graphing|experimental|nature of science').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T', 'Tools · Experimental Skills', 7, uCode('T', 7));
+    }
+  } else if (family == 'physics' && tnorm.isNotEmpty) {
+    if (RegExp(r'electricity and magnetism|circular motion and gravitat|field|gravitat|orbit|kepler|coulomb|electrostatic|magnet|electromagnetic|induction|faraday|lenz|transformer|capacit').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('D', 'D · Fields', 4, uCode('D', 4));
+    }
+    if (RegExp(r'energy production|particulate|thermal|heat|temperature|greenhouse|climate|gas law|ideal gas|thermodynamic|entropy|current|circuit|electricit|resistor|ohm|kirchhoff').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('B', 'B · Particulate Nature of Matter', 2, uCode('B', 2));
+    }
+    if (RegExp(r'space|kinematic|force|momentum|impulse|\bwork\b|energy|power|mechanic|circular|projectile|newton|rigid body|torque|rotational|relativit|lorentz|engineering').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('A', 'A · Space, Time & Motion', 1, uCode('A', 1));
+    }
+    if (RegExp(r'wave|\bshm\b|harmonic|oscillat|standing|resonance|doppler|diffract|interferenc|optic|imaging|refract|sound|\blight\b|polariz').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('C', 'C · Wave Behaviour', 3, uCode('C', 3));
+    }
+    if (RegExp(r'nuclear|quantum|\batom\b|photoelectric|radioactiv|decay|half life|fission|fusion|star|astrophys|bohr|de broglie|heisenberg|particle phys').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('E', 'E · Nuclear & Quantum Physics', 5, uCode('E', 5));
+    }
+    if (RegExp(r'\btool\b|measurement|uncertaint|vector|scalar|data|error|experimental|nature of science').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T', 'Tools · Experimental Skills', 6, uCode('T', 6));
+    }
+  } else if (family == 'biology' && tnorm.isNotEmpty) {
+    if (RegExp(r'continuity|change|\bdna\b|protein synth|mutat|gene edit|nuclear division|mitosis|meiosis|gene express|water potential|reproduct|inherit|genetic|homeostas|natural selection|stability|climate').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('D', 'D · Continuity & Change', 4, uCode('D', 4));
+    }
+    if (RegExp(r'unity|diversity|\bwater\b|nucleic|origins of cells|cell structure|cell biolog|molecular biolog|virus|classification|cladist|evolu|speciat|biodivers').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('A', 'A · Unity & Diversity', 1, uCode('A', 1));
+    }
+    if (RegExp(r'form|function|carbohydr|lipid|protein(?! synth)|membrane|organelle|specialisat|gas exchange|transport|muscle|motility|adaptat|niche|physiol|plant biolog').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('B', 'B · Form & Function', 2, uCode('B', 2));
+    }
+    if (RegExp(r'interaction|interdepend|enzyme|metabol|respirat|photosynth|signal|neural|body system|defence|immune|disease|populat|communit|ecolog').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('C', 'C · Interaction & Interdependence', 3, uCode('C', 3));
+    }
+    if (RegExp(r'\btool\b|measurement|microscop|practical|experimental|nature of science').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T', 'Tools · Practical Skills', 5, uCode('T', 5));
+    }
+  } else if ((family == 'math' || family == 'further_math' || family == 'math_studies') && tnorm.isNotEmpty) {
+    if (RegExp(r'option|discrete|relation|group|graph theory').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T6', 'Options & Discrete', 6, uCode('', 6));
+    }
+    if (RegExp(r'calculus|differentiat|integrat|derivative|tangent|normal|extrema|concav|optimi[sz]|related rate|implicit|\blimit\b|limits|maclaurin|taylor|kinematic|differential equation|euler|\barea\b|volume|slope field|relative velocity|stationary|inflexion|inflection').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T5', '5 · Calculus', 5, uCode('', 5));
+    }
+    if (RegExp(r'statist|probabil|distribut|normal dist|binomial dist|poisson|chi sq|correlat|regress|bivariate|bayes|markov|hypothesis|variance|standard dev|mean|median|data').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T4', '4 · Statistics & Probability', 4, uCode('', 4));
+    }
+    if (RegExp(r'geometr|trig|radian|circular|vector|\bline\b|lines|\bplane\b|planes|triangle|sine|cosine|voronoi|bearing|circle|3d').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T3', '3 · Geometry & Trigonometry', 3, uCode('', 3));
+    }
+    if (RegExp(r'function|quadratic|polynomial|graph|transform|rational|modelling|modeling|asymptote|inverse|composite|equation|inequalit|\broot\b|roots').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T2', '2 · Functions', 2, uCode('', 2));
+    }
+    if (RegExp(r'algebra|number|sequence|series|\blog\b|logarithm|exponent|binomial|permut|combinat|complex|induct|proof|matric|matrix|linear algebra|financial|surd|remainder|factor theorem|set|logic').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T1', '1 · Number & Algebra', 1, uCode('', 1));
+    }
+  } else if (family == 'economics' && tnorm.isNotEmpty) {
+    if (RegExp(r'introduction to econ|micro|demand|supply|elasticit|market failure|firm|monopoly|oligopoly').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('E1', '1 · Microeconomics', 1, uCode('', 1));
+    }
+    if (RegExp(r'macro|\bgdp\b|inflation|unemployment|fiscal|monetary|aggregate').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('E2', '2 · Macroeconomics', 2, uCode('', 2));
+    }
+    if (RegExp(r'global|trade|tariff|exchange rate|balance of payments|development|poverty').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('E3', '3 · Global Economy', 3, uCode('', 3));
+    }
+  } else if (family == 'politics' && tnorm.isNotEmpty) {
+    if (RegExp(r'develop|inequalit|sustainab|globaliz').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('P3', '3 · Development', 3, uCode('', 3));
+    }
+    if (RegExp(r'power|sovereign|international|state|legitimacy').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('P1', '1 · Power & Sovereignty', 1, uCode('', 1));
+    }
+    if (RegExp(r'human right|justice|liberty|\bequality\b').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('P2', '2 · Human Rights', 2, uCode('', 2));
+    }
+    if (RegExp(r'peace|conflict|violence|war|security').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('P4', '4 · Peace & Conflict', 4, uCode('', 4));
+    }
+  } else if (family == 'psychology' && tnorm.isNotEmpty) {
+    if (RegExp(r'biolog|brain|neuro|hormone|pheromone|genetic|evolution').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS1', '1 · Biological Approach', 1, uCode('', 1));
+    }
+    if (RegExp(r'cognit|memory|schema|thinking|decision|emotion').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS2', '2 · Cognitive Approach', 2, uCode('', 2));
+    }
+    if (RegExp(r'sociocult|social|cultur|group|identity|stereotype').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS3', '3 · Sociocultural Approach', 3, uCode('', 3));
+    }
+    if (RegExp(r'abnormal|disorder|diagnos|treatment|etiolog').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS4', '4 · Abnormal Psychology', 4, uCode('', 4));
+    }
+    if (RegExp(r'developmental|attachment|childhood|adolescen').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS5', '5 · Developmental Psychology', 5, uCode('', 5));
+    }
+    if (RegExp(r'health|stress|obesity|addiction|coping').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS6', '6 · Health Psychology', 6, uCode('', 6));
+    }
+    if (RegExp(r'relationship|altruism|bystander|interpersonal').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS7', '7 · Human Relationships', 7, uCode('', 7));
+    }
+    if (RegExp(r'research|method|ethic|experiment|qualitative|quantitative').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS8', '8 · Research Methodology', 8, uCode('', 8));
+    }
+  } else if (family == 'philosophy' && tnorm.isNotEmpty) {
+    if (RegExp(r'being human|human nature|mind|personhood|free will|consciousness').hasMatch(tnorm)) return ResolvedTopicUnit('PH1', '1 · Being Human', 1, uCode('', 1));
+    if (RegExp(r'aesthetic|beauty|\bart\b|taste').hasMatch(tnorm)) return ResolvedTopicUnit('PH2', '2 · Aesthetics', 2, uCode('', 2));
+    if (RegExp(r'epistemolog|knowledge|empiric|rational|skeptic').hasMatch(tnorm)) return ResolvedTopicUnit('PH3', '3 · Epistemology', 3, uCode('', 3));
+    if (RegExp(r'ethic|moral|utilitarian|deontolog|virtue').hasMatch(tnorm)) return ResolvedTopicUnit('PH4', '4 · Ethics', 4, uCode('', 4));
+    if (RegExp(r'contemporary|society|technolog|environment|media').hasMatch(tnorm)) return ResolvedTopicUnit('PH5', '5 · Contemporary Society', 5, uCode('', 5));
+    if (RegExp(r'religion|theism|ontological|cosmological|evil').hasMatch(tnorm)) return ResolvedTopicUnit('PH6', '6 · Philosophy of Religion', 6, uCode('', 6));
+    if (RegExp(r'political|justice|liberty|social contract|state').hasMatch(tnorm)) return ResolvedTopicUnit('PH7', '7 · Political Philosophy', 7, uCode('', 7));
+    if (RegExp(r'prescribed|text|plato|republic|nietzsche|meditation').hasMatch(tnorm)) return ResolvedTopicUnit('PH8', '8 · Prescribed Text', 8, uCode('', 8));
+  } else if (family == 'world_religions' && tnorm.isNotEmpty) {
+    if (RegExp(r'buddhis').hasMatch(tnorm)) return ResolvedTopicUnit('WR1', '1 · Buddhism', 1, uCode('', 1));
+    if (RegExp(r'christian').hasMatch(tnorm)) return ResolvedTopicUnit('WR2', '2 · Christianity', 2, uCode('', 2));
+    if (RegExp(r'hindu').hasMatch(tnorm)) return ResolvedTopicUnit('WR3', '3 · Hinduism', 3, uCode('', 3));
+    if (RegExp(r'islam|muslim|quran').hasMatch(tnorm)) return ResolvedTopicUnit('WR4', '4 · Islam', 4, uCode('', 4));
+    if (RegExp(r'judais|jewish|torah').hasMatch(tnorm)) return ResolvedTopicUnit('WR5', '5 · Judaism', 5, uCode('', 5));
+    if (RegExp(r'sikh').hasMatch(tnorm)) return ResolvedTopicUnit('WR6', '6 · Sikhism', 6, uCode('', 6));
+    if (RegExp(r'taois|daois|jain').hasMatch(tnorm)) return ResolvedTopicUnit('WR7', '7 · Taoism & Jainism', 7, uCode('', 7));
+  }
+
   // 4. Single-integer numbered syllabus topics ("1. Being human", "2. Aesthetics", etc.).
-  final ms = _singleNumRe.firstMatch(raw);
   if (ms != null) {
     final n = int.parse(ms.group(1)!);
     if (family == 'physics' && n >= 1 && n <= 5) {
@@ -391,7 +491,7 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
       final meta = _mathThemes[uk] ?? (n, 'Topic $n');
       return ResolvedTopicUnit(uk, meta.$2, meta.$1, '$n');
     }
-    return ResolvedTopicUnit('T$n', 'Topic $n', n, '');
+    return ResolvedTopicUnit('T$n', 'Topic $n', n, '$n');
   }
 
   return const ResolvedTopicUnit('zz', 'Other topics', 99, '');
@@ -409,7 +509,8 @@ String topicTitle(String topic) {
   if (code.isEmpty) return topic;
   final t = topic.replaceFirst(_themePrefix, '').trim();
   final long = RegExp(r'^(?:Structure|Reactivity)\s+\d\.\d+\s*[:\-–·]?\s*', caseSensitive: false);
-  final out = (long.hasMatch(t) ? t.replaceFirst(long, '') : t.replaceFirst(RegExp(r'^\S+\s*[:\-–·]?\s*'), '')).trim();
+  final lead = RegExp(r'^(?:(?:SL|AHL|HL)\s*\d+\.\d+|[A-E]\d?\.\d+|[SR]\d\.\d+|T\.\d+|\d+\.\d+)\s*[:\-–·]?\s*', caseSensitive: false);
+  final out = (long.hasMatch(t) ? t.replaceFirst(long, '') : t.replaceFirst(lead, '')).trim();
   return out.isEmpty ? topic : out;
 }
 
@@ -431,13 +532,31 @@ class _TopicMapState extends State<TopicMap> {
   bool _initializedExpansion = false;
 
   Map<String, List<Map<String, dynamic>>> _groupBySubject(List<Map<String, dynamic>> list) {
-    final map = <String, List<Map<String, dynamic>>>{};
+    final map = <String, Map<String, Map<String, dynamic>>>{};
     for (final t in list) {
       final rawSubj = asStr(t['subject_name'], asStr(t['subject'], 'Other'));
       final canon = canonicalSubjectName(rawSubj);
-      map.putIfAbsent(canon.isEmpty ? rawSubj : canon, () => []).add(t);
+      final sKey = canon.isEmpty ? rawSubj : canon;
+      final tName = asStr(t['topic']).trim();
+      final byTopic = map.putIfAbsent(sKey, () => <String, Map<String, dynamic>>{});
+      final prev = byTopic[tName];
+      if (prev == null) {
+        byTopic[tName] = Map<String, dynamic>.of(t);
+      } else {
+        // Merge duplicate rows from split subject variants (e.g. legacy + First Assessment 2025)
+        final c = asInt(prev['correct']) + asInt(t['correct']);
+        final p = asInt(prev['partial']) + asInt(t['partial']);
+        final w = asInt(prev['wrong']) + asInt(t['wrong']);
+        final att = c + p + w;
+        prev['total_questions'] = asInt(prev['total_questions']) + asInt(t['total_questions']);
+        prev['correct'] = c;
+        prev['partial'] = p;
+        prev['wrong'] = w;
+        prev['attempted'] = att;
+        prev['mastery_pct'] = att > 0 ? double.parse((100.0 * (c + 0.5 * p) / att).toStringAsFixed(1)) : null;
+      }
     }
-    return map;
+    return {for (final e in map.entries) e.key: e.value.values.toList()};
   }
 
   void _syncSelection(Map<String, List<Map<String, dynamic>>> bySubject) {
@@ -656,9 +775,9 @@ class _TopicMapState extends State<TopicMap> {
         final ub = resolveTopicUnit(b);
         final oc = ua.order.compareTo(ub.order);
         if (oc != 0) return oc;
-        final ca = ua.code.isNotEmpty ? ua.code : asStr(a['topic']);
-        final cb = ub.code.isNotEmpty ? ub.code : asStr(b['topic']);
-        return _natCompare(ca, cb);
+        final cc = compareSyllabusCode(ua.code, ub.code);
+        if (cc != 0) return cc;
+        return _natCompare(asStr(a['topic']), asStr(b['topic']));
       });
     }
     return items;
@@ -890,7 +1009,7 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                MonoLabel('${shortSubject(subject)} · ${topicGroup(topic).$2}'),
+                MonoLabel('${shortSubject(subject)} · ${resolveTopicUnit(t).label}'),
                 const SizedBox(height: 2),
                 Text(topic, style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
                 Text(masteryBandLabel(pct), style: PPType.body(ctx, size: 13, color: c.muted)),

@@ -50,7 +50,7 @@ class _NotesScreenState extends State<NotesScreen> {
           setState(() {
             notes = list;
             topics = asList(asMap(cached)['topics']).map(asMap).toList();
-            final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
+            final mine = (s.user?.subjects ?? []).map((e) => canonicalNoteSubjectName(e.subject)).where((e) => e.isNotEmpty).toSet();
             final subs = _subjects();
             if (subject.isEmpty || !subs.contains(subject)) {
               subject = _pickSubject(subs, mine);
@@ -87,7 +87,7 @@ class _NotesScreenState extends State<NotesScreen> {
         if (vn.isNotEmpty && mounted) {
           setState(() {
             notes = vn.map((m) => Note(m)).toList();
-            final mine = (s.user?.subjects ?? []).map((x) => x.subject).toSet();
+            final mine = (s.user?.subjects ?? []).map((x) => canonicalNoteSubjectName(x.subject)).where((e) => e.isNotEmpty).toSet();
             final subs = _subjects();
             if (subject.isEmpty || !subs.contains(subject)) {
               subject = _pickSubject(subs, mine);
@@ -141,25 +141,35 @@ class _NotesScreenState extends State<NotesScreen> {
 
   String? _wantSubject;
 
-  String _pickSubject(List<String> subs, Set<String> mine) {
+  String _pickSubject(List<String> subs, Set<String> mineNorm) {
     final want = _wantSubject;
     if (want != null) {
+      final wantN = canonicalNoteSubjectName(want);
       for (final x in subs) {
-        if (canonicalSubjectName(x) == canonicalSubjectName(want)) {
+        if (canonicalNoteSubjectName(x) == wantN) {
           _wantSubject = null;
           return x;
         }
       }
     }
-    return subs.firstWhere((x) => mine.contains(x), orElse: () => subs.isEmpty ? '' : subs.first);
+    if (mineNorm.isNotEmpty) {
+      for (final x in subs) {
+        if (mineNorm.contains(canonicalNoteSubjectName(x))) return x;
+      }
+      if (myOnly) return '';
+    }
+    return subs.isEmpty ? '' : subs.first;
   }
 
   List<String> _subjects() {
     final seen = <String>{};
+    final out = <String>[];
     for (final n in notes) {
-      if (n.subject.isNotEmpty) seen.add(n.subject);
+      final norm = canonicalNoteSubjectName(n.subject);
+      if (norm.isNotEmpty && seen.add(norm)) out.add(norm);
     }
-    return seen.toList();
+    out.sort();
+    return out;
   }
 
   Future<void> _handlePending(NavController nav) async {
@@ -277,16 +287,23 @@ class _NotesScreenState extends State<NotesScreen> {
 
   List<_ShelfNote> _shelfNotes(List<Note> list, AppState s) {
     final mastery = _masteryByCode();
-    final levelBySubject = {for (final p in s.user?.subjects ?? const <SubjectPref>[]) p.subject: p.level.toUpperCase()};
+    final levelBySubject = <String, String>{};
+    for (final p in s.user?.subjects ?? const <SubjectPref>[]) {
+      final nk = canonicalNoteSubjectName(p.subject);
+      if (nk.isNotEmpty) levelBySubject[nk] = p.level.toUpperCase();
+    }
     // One notebook per topic: HL/SL copies of the same note collapse to the student's level.
     final picked = <String, Note>{};
     for (final n in list) {
-      final key = '${n.subject}|${n.code.isNotEmpty ? n.code : n.title}';
+      final nk = canonicalNoteSubjectName(n.subject);
+      final want = levelBySubject[nk] ?? '';
+      // Hide HL-only notes for SL students when browsing their own level without explicit HL override
+      if (myOnly && level.isEmpty && want == 'SL' && n.level.toUpperCase() == 'HL') continue;
+      final key = '$nk|${n.code.isNotEmpty ? n.code : n.title}';
       final prev = picked[key];
       if (prev == null) {
         picked[key] = n;
       } else {
-        final want = levelBySubject[n.subject] ?? '';
         if (want.isNotEmpty && n.level.toUpperCase().contains(want) && !prev.level.toUpperCase().contains(want)) picked[key] = n;
       }
     }
@@ -373,14 +390,18 @@ class _NotesScreenState extends State<NotesScreen> {
       }
     }
     final subs = _subjects();
-    final mine = (s.user?.subjects ?? []).map((e) => e.subject).toSet();
-    final filteredSubs = myOnly && mine.isNotEmpty ? subs.where((x) => mine.contains(x)).toList() : subs;
-    final activeSubs = filteredSubs.isNotEmpty ? filteredSubs : subs;
-    final inSubject = notes.where((n) {
-      if (subject.isNotEmpty && n.subject != subject) return false;
-      if (level.isNotEmpty && n.level.isNotEmpty && !n.level.toUpperCase().contains(level)) return false;
-      return true;
-    }).toList();
+    final mineNorm = (s.user?.subjects ?? []).map((e) => canonicalNoteSubjectName(e.subject)).where((e) => e.isNotEmpty).toSet();
+    final activeSubs = (myOnly && mineNorm.isNotEmpty) ? subs.where((x) => mineNorm.contains(x)).toList() : subs;
+    final effectiveSubj = (subject.isNotEmpty && activeSubs.contains(subject))
+        ? subject
+        : (activeSubs.isNotEmpty ? activeSubs.first : '');
+    final inSubject = effectiveSubj.isEmpty
+        ? const <Note>[]
+        : notes.where((n) {
+            if (canonicalNoteSubjectName(n.subject) != effectiveSubj) return false;
+            if (level.isNotEmpty && n.level.isNotEmpty && !n.level.toUpperCase().contains(level)) return false;
+            return true;
+          }).toList();
     final shelf = _shelfNotes(inSubject, s);
     final q = search.toLowerCase();
     final results = q.isEmpty
@@ -398,7 +419,7 @@ class _NotesScreenState extends State<NotesScreen> {
         Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
           Expanded(
             child: Text(
-              subject.isEmpty ? 'Notes' : '${shortSubject(subject)} shelf',
+              effectiveSubj.isEmpty ? 'Notes' : '${shortSubject(effectiveSubj)} shelf',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: PPType.display(context, size: wide ? 28 : 23, weight: FontWeight.w600),
@@ -421,18 +442,28 @@ class _NotesScreenState extends State<NotesScreen> {
           onChanged: (v) => setState(() => search = v.trim()),
         ),
         const SizedBox(height: 8),
-        if (activeSubs.isNotEmpty)
+        if (activeSubs.isNotEmpty || mineNorm.isNotEmpty)
           SizedBox(
             height: 40 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 32,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
-                if (mine.isNotEmpty) ...[
-                  PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
+                if (mineNorm.isNotEmpty) ...[
+                  PPChip(
+                    myOnly ? 'My subjects' : 'All IB',
+                    selected: !myOnly,
+                    onTap: () => setState(() {
+                      myOnly = !myOnly;
+                      final nextSubs = myOnly ? subs.where((x) => mineNorm.contains(x)).toList() : subs;
+                      if (!nextSubs.contains(subject)) {
+                        subject = nextSubs.isNotEmpty ? nextSubs.first : '';
+                      }
+                    }),
+                  ),
                   const SizedBox(width: 6),
                 ],
                 for (final sj in activeSubs) ...[
-                  PPChip(shortSubject(sj), icon: null, selected: sj == subject, onTap: () => setState(() => subject = sj)),
+                  PPChip(shortSubject(sj), icon: null, selected: sj == effectiveSubj, onTap: () => setState(() => subject = sj)),
                   const SizedBox(width: 6),
                 ],
                 for (final lv in const ['HL', 'SL']) ...[
@@ -442,6 +473,27 @@ class _NotesScreenState extends State<NotesScreen> {
               ],
             ),
           ),
+        if (myOnly && mineNorm.isNotEmpty && activeSubs.isEmpty && notes.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: c.paper,
+              border: Border.all(color: c.line),
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text('No notes for your selected subjects yet', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              Text('Switch to All IB to browse the full revision library.', style: PPType.body(context, size: 13, color: c.muted)),
+              const SizedBox(height: 12),
+              PPButton('Show All IB', kind: BtnKind.primary, height: 38, onPressed: () => setState(() {
+                myOnly = false;
+                if (subs.isNotEmpty) subject = subs.first;
+              })),
+            ]),
+          ),
+        ],
         const SizedBox(height: 12),
         if (loading && notes.isEmpty) const LoadingView(),
         if (error != null && notes.isEmpty) MessageView(title: 'Couldn\'t load notes', body: error, actionLabel: 'Try again', onAction: _load),

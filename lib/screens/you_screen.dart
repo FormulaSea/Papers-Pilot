@@ -38,6 +38,7 @@ class _YouScreenState extends State<YouScreen> {
   bool showSessions = false;
   List<Note> _notes = [];
   int _seenVisit = -1;
+  int _seenSubjectsVer = -1;
 
   Future<void> _load() async {
     final s = context.read<AppState>();
@@ -121,6 +122,10 @@ class _YouScreenState extends State<YouScreen> {
     final nav = context.watch<NavController>();
     if (nav.index == 3 && nav.visit != _seenVisit) {
       _seenVisit = nav.visit;
+      _seenSubjectsVer = s.subjectsVersion;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    } else if (_seenSubjectsVer != -1 && s.subjectsVersion != _seenSubjectsVer) {
+      _seenSubjectsVer = s.subjectsVersion;
       WidgetsBinding.instance.addPostFrameCallback((_) => _load());
     }
     final u = s.user;
@@ -414,13 +419,24 @@ class _YouScreenState extends State<YouScreen> {
       if (cached is Map) _notes = asList(asMap(cached)['notes']).map((e) => Note(asMap(e))).toList();
     }
     if (!context.mounted) return;
-    final code = syllabusCode(asStr(t['topic']));
+    final unit = resolveTopicUnit(t);
+    final code = unit.code.isNotEmpty ? unit.code : syllabusCode(asStr(t['topic']));
     final subject = asStr(t['subject_name'], asStr(t['subject']));
+    final subjNorm = canonicalNoteSubjectName(subject);
+    final wantLvl = (s.user?.subjects ?? const <SubjectPref>[])
+        .where((p) => canonicalNoteSubjectName(p.subject) == subjNorm)
+        .map((p) => p.level.toUpperCase())
+        .firstWhere((l) => l == 'HL' || l == 'SL', orElse: () => '');
     Note? note;
     for (final n in _notes) {
-      if (n.subject == subject && code.isNotEmpty && syllabusCode(n.code.isNotEmpty ? n.code : n.title) == code) {
-        note = n;
-        break;
+      if (canonicalNoteSubjectName(n.subject) == subjNorm &&
+          code.isNotEmpty &&
+          syllabusCode(n.code.isNotEmpty ? n.code : n.title) == code) {
+        if (note == null) {
+          note = n;
+        } else if (wantLvl.isNotEmpty && n.level.toUpperCase().contains(wantLvl) && !note.level.toUpperCase().contains(wantLvl)) {
+          note = n;
+        }
       }
     }
     String? line;

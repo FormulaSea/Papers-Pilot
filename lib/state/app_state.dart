@@ -498,7 +498,16 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  int subjectsVersion = 0;
+
   void setUser(User u) {
+    final prevSig = (user?.subjects ?? const <SubjectPref>[])
+        .map((e) => '${e.subject}|${e.level}')
+        .join(',');
+    final nextSig = u.subjects.map((e) => '${e.subject}|${e.level}').join(',');
+    if (user != null && prevSig != nextSig) {
+      subjectsVersion++;
+    }
     user = u;
     store.setUserScope(u.id);
     _cacheUser(u);

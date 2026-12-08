@@ -65,6 +65,7 @@ class _TodayScreenState extends State<TodayScreen> {
   Set<String> dismissed = {};
   String? error;
   int _seenVisit = -1;
+  int _seenSubjectsVer = -1;
   int _lastNavIndex = 0;
   int _ticketGen = 0;
 
@@ -309,7 +310,11 @@ class _TodayScreenState extends State<TodayScreen> {
     if (nav.index == 0 && nav.visit != _seenVisit) {
       final first = _seenVisit == -1;
       _seenVisit = nav.visit;
+      _seenSubjectsVer = s.subjectsVersion;
       if (!first) WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToday());
+    } else if (_seenSubjectsVer != -1 && s.subjectsVersion != _seenSubjectsVer) {
+      _seenSubjectsVer = s.subjectsVersion;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToday());
     }
     final h = home;
     final streak = asMap(h?['streak']);
@@ -661,8 +666,12 @@ class _TodayScreenState extends State<TodayScreen> {
     final mastery = asDoubleOrNull(sameRec['mastery_pct']);
     final attempted = asInt(sameRec['attempted'], asInt(sameRec['attempts']));
     var level = '';
+    final canonSubj = canonicalSubjectName(subject).toLowerCase();
     for (final p in context.read<AppState>().user?.subjects ?? <SubjectPref>[]) {
-      if (p.subject == subject) level = p.level;
+      if (canonicalSubjectName(p.subject).toLowerCase() == canonSubj) {
+        level = p.level;
+        break;
+      }
     }
 
     String subjectIata(String s) {
@@ -972,7 +981,8 @@ class _TodayScreenState extends State<TodayScreen> {
     final focus = <String, String>{};
     for (final b in _blocks) {
       if (blockDone(b)) continue;
-      focus.putIfAbsent(asStr(b['subject']), () => asStr(b['topic']));
+      final cs = canonicalSubjectName(asStr(b['subject'])).toLowerCase();
+      if (cs.isNotEmpty) focus.putIfAbsent(cs, () => asStr(b['topic']));
     }
     final rows = <Widget>[];
     for (var i = 0; i < cards.length; i++) {
@@ -983,7 +993,7 @@ class _TodayScreenState extends State<TodayScreen> {
       final tot = asInt(card['total_questions']);
       final mis = asInt(card['mistakes']);
       final pct = att > 0 ? asDoubleOrNull(card['mastery_pct']) : null;
-      final f = focus[subject] ?? '';
+      final f = focus[canonicalSubjectName(subject).toLowerCase()] ?? '';
       final name = '${shortSubject(subject)}${level.isNotEmpty ? ' $level' : ''}';
       final line = att == 0
           ? (tot > 0 ? 'Not started · $tot questions' : 'Not started')
@@ -1364,18 +1374,28 @@ class _PlaneMark extends CustomPainter {
   bool shouldRepaint(covariant _PlaneMark old) => old.ink != ink || old.accent != accent;
 }
 
-/// Edit "My IB subjects" with SL/HL per subject (PATCH /api/auth/subjects).
+/// Edit "My IB subjects" with SL/HL per canonical subject (PATCH /api/auth/subjects).
 Future<void> showSubjectsEditor(BuildContext context) async {
   final s = context.read<AppState>();
-  List<String> choices = [];
+  final rawChoices = <String>[];
   try {
     final b = asMap(await s.api.get('/api/bootstrap'));
-    choices = asList(b['subject_choices']).map((e) => '$e').toList();
+    rawChoices.addAll(asList(b['subject_choices']).map((e) => '$e'));
   } catch (_) {}
-  final draft = <String, String>{for (final p in s.user?.subjects ?? <SubjectPref>[]) p.subject: p.level};
-  for (final k in draft.keys) {
-    if (!choices.contains(k)) choices.add(k);
+  // Deduplicate legacy / "(First Assessment 2025)" / trailing HL-SL duplicates into clean canonical IB subjects.
+  final draft = <String, String>{};
+  for (final p in s.user?.subjects ?? <SubjectPref>[]) {
+    final canon = canonicalSubjectName(p.subject);
+    if (canon.isEmpty) continue;
+    var lvl = p.level.trim().toUpperCase();
+    if (lvl != 'HL' && lvl != 'SL') {
+      final m = RegExp(r'\s+(HL|SL)\s*$', caseSensitive: false).firstMatch(p.subject.trim());
+      lvl = m != null ? m.group(1)!.toUpperCase() : 'HL';
+    }
+    draft[canon] = lvl;
   }
+  final choices = dedupeCanonicalSubjects([...rawChoices, ...draft.keys])
+    ..sort((a, b) => a.replaceFirst(RegExp(r'^IB\s+'), '').compareTo(b.replaceFirst(RegExp(r'^IB\s+'), '')));
   if (!context.mounted) return;
   await showModalBottomSheet(
     context: context,

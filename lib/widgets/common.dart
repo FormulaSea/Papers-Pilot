@@ -826,18 +826,48 @@ class AccentBar extends StatelessWidget {
 /// Collapses legacy / "(First Assessment 2025)" / trailing HL/SL variants into the
 /// exact canonical IB subject name that the backend's `expand_subject_aliases()` queries.
 String canonicalSubjectName(String raw) {
-  var s = raw.trim();
+  var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
   if (s.isEmpty) return '';
+  s = s.replaceAll(RegExp(r'\bAnalysis\s+and\s+Approaches\b', caseSensitive: false), 'Analysis & Approaches');
+  s = s.replaceAll(RegExp(r'\bApplications\s+and\s+Interpretation\b', caseSensitive: false), 'Applications & Interpretation');
   s = s.replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '').trim();
   s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
   final low = s.toLowerCase();
-  if (low == 'ib mathematics' || low == 'mathematics' || low == 'ib mathematics aa' || low == 'ib math aa') {
+  if (low == 'ib mathematics' || low == 'mathematics' || low == 'ib mathematics aa' || low == 'ib math aa' || low == 'math aa') {
     return 'IB Mathematics: Analysis & Approaches';
   }
-  if (low == 'ib mathematics ai' || low == 'ib math ai') {
+  if (low == 'ib mathematics ai' || low == 'ib math ai' || low == 'math ai') {
     return 'IB Mathematics: Applications & Interpretation';
   }
-  return s;
+  const bare = {
+    'physics': 'IB Physics',
+    'chemistry': 'IB Chemistry',
+    'biology': 'IB Biology',
+    'economics': 'IB Economics',
+    'psychology': 'IB Psychology',
+    'global politics': 'IB Global Politics',
+    'philosophy': 'IB Philosophy',
+    'world religions': 'IB World Religions',
+    'further mathematics': 'IB Further Mathematics',
+    'mathematical studies': 'IB Mathematical Studies',
+  };
+  return bare[low] ?? s;
+}
+
+/// Maps any IB subject name to its Revision Notes shelf family (e.g. Math AA/AI -> IB Mathematics).
+String canonicalNoteSubjectName(String raw) {
+  final c = canonicalSubjectName(raw);
+  final low = c.toLowerCase();
+  if (low.contains('physics')) return 'IB Physics';
+  if (low.contains('chemistry')) return 'IB Chemistry';
+  if (low.contains('biology')) return 'IB Biology';
+  if (low.contains('math')) return 'IB Mathematics';
+  if (low.contains('psycholog')) return 'IB Psychology';
+  if (low.contains('econom')) return 'IB Economics';
+  if (low.contains('global politic')) return 'IB Global Politics';
+  if (low.contains('philosoph')) return 'IB Philosophy';
+  if (low.contains('world religion')) return 'IB World Religions';
+  return c;
 }
 
 /// Deduplicates raw subject names into canonical IB subjects (preserving `preferred` order first).
@@ -864,6 +894,7 @@ String shortSubject(String s) {
   final clean = s
       .replaceFirst(RegExp(r'^IB\s+', caseSensitive: false), '')
       .replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '')
+      .replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '')
       .trim();
   final low = clean.toLowerCase();
   if (low.startsWith('mathematics: analysis')) return 'Math AA';
