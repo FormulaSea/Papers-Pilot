@@ -116,6 +116,9 @@ class _LoginScreenState extends State<LoginScreen> {
                 height: 40,
                 busy: saving,
                 onPressed: () async {
+                  final u = uCtl.text.trim();
+                  final rk = rkCtl.text.trim();
+                  final pw = pwCtl.text;
                   setSt(() {
                     saving = true;
                     err = null;
@@ -123,14 +126,14 @@ class _LoginScreenState extends State<LoginScreen> {
                   try {
                     await ZkVaultSession.instance.resetPasswordWithRecoveryKey(
                       api: context.read<AppState>().api,
-                      username: uCtl.text.trim(),
-                      recoveryKey: rkCtl.text.trim(),
-                      newPassword: pwCtl.text,
+                      username: u,
+                      recoveryKey: rk,
+                      newPassword: pw,
                     );
                     if (ctx.mounted) Navigator.pop(ctx);
                     if (mounted) {
-                      _user.text = uCtl.text.trim();
-                      _pass.text = pwCtl.text;
+                      _user.text = u;
+                      _pass.text = pw;
                       toast(context, 'Password updated. Tap Sign in.');
                     }
                   } on ApiException catch (e) {
@@ -278,16 +281,16 @@ class _LoginScreenState extends State<LoginScreen> {
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.4 : 0.08), blurRadius: 30, offset: const Offset(0, 12))],
       ),
       child: wide
-          ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(flex: 6, child: pass),
-              Expanded(
-                flex: 5,
-                child: Stack(children: [
-                  Padding(padding: const EdgeInsets.only(left: 14, top: 12), child: stub),
-                  Positioned(left: 0, top: 0, bottom: 0, child: Perforation(notch: c.bg, vertical: true)),
-                ]),
-              ),
-            ])
+          ? IntrinsicHeight(
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(flex: 6, child: pass),
+                Perforation(notch: c.bg, vertical: true),
+                Expanded(
+                  flex: 5,
+                  child: Padding(padding: const EdgeInsets.only(top: 12), child: stub),
+                ),
+              ]),
+            )
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [pass, Perforation(notch: c.bg), stub]),
     );
 

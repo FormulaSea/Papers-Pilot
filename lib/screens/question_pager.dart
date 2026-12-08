@@ -58,11 +58,18 @@ class QuestionPagerState extends State<QuestionPager> {
   Timer? _ticker;
   bool _sessionLogged = false;
   late final DateTime _startedAt = DateTime.now();
+  AppState? _app;
 
   int get _budgetSec {
-    if (widget.timedMinutes != null) return widget.timedMinutes! * 60;
+    if (widget.timedMinutes != null && widget.timedMinutes! > 0) return widget.timedMinutes! * 60;
     final marks = _qs.fold<int>(0, (sum, q) => sum + math.max(1, q.marks));
     return math.max(300, (marks * 72).round());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _app = Provider.of<AppState>(context, listen: false);
   }
 
   @override
@@ -111,7 +118,8 @@ class QuestionPagerState extends State<QuestionPager> {
       'started_at': _startedAt.toUtc().toIso8601String(),
     };
     try {
-      final app = Provider.of<AppState>(context, listen: false);
+      final app = _app;
+      if (app == null) return;
       unawaited(app.api.post('/api/sessions', payload).catchError((_) async {
         await app.queueOfflineWrite(
           method: 'POST',

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -229,7 +230,7 @@ class _ArcPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ArcPainter old) => old.t != t || old.line != line || old.accent != accent;
+  bool shouldRepaint(_ArcPainter old) => old.t != t || old.line != line || old.accent != accent || old.plane != plane;
 }
 
 /// Decorative barcode, stable for a given seed.
@@ -355,42 +356,55 @@ class _Flap extends StatefulWidget {
 class _FlapState extends State<_Flap> with SingleTickerProviderStateMixin {
   late final AnimationController _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
   String _shown = ' ';
+  Timer? _delayTimer;
 
   @override
   void initState() {
     super.initState();
-    _flipTo(widget.char);
+    if (widget.reduce) {
+      _shown = widget.char;
+      _a.value = 1;
+    } else {
+      _scheduleFlip(widget.char);
+    }
   }
 
   @override
   void didUpdateWidget(_Flap old) {
     super.didUpdateWidget(old);
-    if (old.char != widget.char) _flipTo(widget.char);
+    if (old.char != widget.char || old.reduce != widget.reduce) {
+      _delayTimer?.cancel();
+      if (widget.reduce) {
+        _shown = widget.char;
+        _a.value = 1;
+      } else {
+        _scheduleFlip(widget.char);
+      }
+    }
   }
 
-  Future<void> _flipTo(String ch) async {
-    if (widget.reduce) {
+  void _scheduleFlip(String ch) {
+    _delayTimer?.cancel();
+    _delayTimer = Timer(Duration(milliseconds: widget.delay), () {
+      if (!mounted) return;
+      _a.value = 0;
       setState(() => _shown = ch);
-      _a.value = 1;
-      return;
-    }
-    await Future<void>.delayed(Duration(milliseconds: widget.delay));
-    if (!mounted) return;
-    _a.value = 0;
-    setState(() => _shown = ch);
-    await _a.forward();
+      _a.forward();
+    });
   }
 
   @override
   void dispose() {
+    _delayTimer?.cancel();
     _a.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    final w = widget.size * 0.95;
-    final h = widget.size * 1.45;
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+    final w = widget.size * 0.95 * scale;
+    final h = widget.size * 1.45 * scale;
     return AnimatedBuilder(
       animation: _a,
       builder: (_, __) {
@@ -405,7 +419,10 @@ class _FlapState extends State<_Flap> with SingleTickerProviderStateMixin {
               transform: Matrix4.identity()
                 ..setEntry(3, 2, 0.004)
                 ..rotateX((1 - t) * math.pi / 2),
-              child: Text(_shown, style: PPType.mono(context, size: widget.size, weight: FontWeight.w700, color: widget.ink).copyWith(height: 1)),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(_shown, style: PPType.mono(context, size: widget.size, weight: FontWeight.w700, color: widget.ink).copyWith(height: 1)),
+              ),
             ),
             Positioned(left: 0, right: 0, top: h / 2 - 0.5, child: Container(height: 1, color: widget.line.withValues(alpha: 0.7))),
           ]),
@@ -427,7 +444,7 @@ class RunwayProgress extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final t = total == 0 ? 0.0 : done / total;
+    final t = total <= 0 ? 0.0 : (done / total).clamp(0.0, 1.0);
     return Semantics(
       label: '$done of $total done',
       excludeSemantics: true,
@@ -451,6 +468,7 @@ class _RunwayPainter extends CustomPainter {
   _RunwayPainter(this.t, this.stops, this.c);
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.width < 28 || size.height <= 12) return;
     final strip = RRect.fromRectAndRadius(Rect.fromLTWH(0, 6, size.width, size.height - 12), const Radius.circular(4));
     canvas.drawRRect(strip, Paint()..color = c.surface2);
     final y = size.height / 2;
@@ -546,6 +564,7 @@ class _ClockLinePainter extends CustomPainter {
   _ClockLinePainter(this.t, this.line, this.fill, this.plane);
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.width < 12 || size.height <= 0) return;
     final y = size.height / 2;
     final p = Paint()
       ..color = line
@@ -553,12 +572,12 @@ class _ClockLinePainter extends CustomPainter {
     for (var x = 0.0; x < size.width; x += 8) {
       canvas.drawLine(Offset(x, y), Offset(math.min(size.width, x + 4), y), p);
     }
-    final px = size.width * t;
+    final px = size.width * t.clamp(0.0, 1.0);
     canvas.drawLine(Offset(0, y), Offset(px, y), Paint()
       ..color = fill
       ..strokeWidth = 2.4);
     canvas.save();
-    canvas.translate(px.clamp(8, size.width - 2).toDouble(), y);
+    canvas.translate(px.clamp(8.0, math.max(8.0, size.width - 2)).toDouble(), y);
     final body = Path()
       ..moveTo(8, 0)
       ..lineTo(-6, -5)
@@ -575,7 +594,7 @@ class _ClockLinePainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_ClockLinePainter old) => old.t != t || old.fill != fill;
+  bool shouldRepaint(_ClockLinePainter old) => old.t != t || old.fill != fill || old.line != line || old.plane != plane;
 }
 
 // ---------------------------------------------------------------------------
@@ -634,12 +653,14 @@ class _HoldingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.width < 20 || size.height < 20) return;
     // A racetrack (two straights, two half circles) centred in the box.
     final w = math.min(size.width * 0.7, 260.0);
-    final r = math.min(size.height * 0.32, 34.0);
+    final r = math.min(math.min(size.height * 0.32, 34.0), w / 2 - 1);
+    if (r <= 1) return;
     final cx = size.width / 2;
     final cy = size.height / 2;
-    final straight = w - 2 * r;
+    final straight = math.max(0.0, w - 2 * r);
     final track = Path()
       ..moveTo(cx - straight / 2, cy - r)
       ..lineTo(cx + straight / 2, cy - r)
@@ -650,13 +671,16 @@ class _HoldingPainter extends CustomPainter {
       ..color = line
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6;
-    final metric = track.computeMetrics().first;
+    final metrics = track.computeMetrics().toList();
+    if (metrics.isEmpty || metrics.first.length <= 0) return;
+    final metric = metrics.first;
     for (var d = 0.0; d < metric.length; d += 12) {
       canvas.drawPath(metric.extractPath(d, math.min(d + 6, metric.length)), dash);
     }
     // Holding fix.
     canvas.drawCircle(Offset(cx + straight / 2, cy + r), 4, Paint()..color = accent);
-    final pos = metric.getTangentForOffset(metric.length * t)!;
+    final pos = metric.getTangentForOffset(metric.length * t.clamp(0.0, 1.0));
+    if (pos == null) return;
     canvas.save();
     canvas.translate(pos.position.dx, pos.position.dy);
     canvas.rotate(-pos.angle);
@@ -676,7 +700,7 @@ class _HoldingPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_HoldingPainter old) => old.t != t || old.line != line;
+  bool shouldRepaint(_HoldingPainter old) => old.t != t || old.line != line || old.accent != accent || old.plane != plane;
 }
 
 // ---------------------------------------------------------------------------

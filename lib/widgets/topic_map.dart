@@ -114,7 +114,7 @@ class TopicMap extends StatelessWidget {
           out.add(Padding(
             padding: const EdgeInsets.only(bottom: 8),
             child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              SizedBox(width: 82, child: Padding(padding: const EdgeInsets.only(top: 12), child: MonoLabel(label, maxLines: 2))),
+              SizedBox(width: 82, child: Padding(padding: const EdgeInsets.only(top: 12), child: MonoLabel(label, maxLines: 2, overflow: TextOverflow.ellipsis))),
               Expanded(child: Wrap(spacing: 6, runSpacing: 6, children: [for (final t in items) _chip(context, c, t)])),
             ]),
           ));
@@ -149,7 +149,14 @@ class TopicMap extends StatelessWidget {
             constraints: const BoxConstraints(minHeight: 40),
             padding: const EdgeInsets.symmetric(horizontal: 9),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(code.isEmpty ? _shortLabel(topic) : code, style: PPType.mono(context, size: 12, weight: FontWeight.w700, color: ink)),
+              Flexible(
+                child: Text(
+                  code.isEmpty ? _shortLabel(topic) : code,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: PPType.mono(context, size: 12, weight: FontWeight.w700, color: ink),
+                ),
+              ),
               const SizedBox(width: 5),
               Text(pct == null ? '—' : '${pct.round()}%', style: PPType.body(context, size: 12, color: ink, height: 1.2)),
             ]),

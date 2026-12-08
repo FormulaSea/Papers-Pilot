@@ -39,10 +39,10 @@ class PracticeScreen extends StatelessWidget {
         ),
       ),
       Expanded(
-        child: IndexedStack(index: nav.practiceTab, children: const [
-          QuestionsScreen(),
-          FlashcardsScreen(),
-          PacksScreen(),
+        child: IndexedStack(index: nav.practiceTab, children: [
+          TickerMode(enabled: nav.index == 1 && nav.practiceTab == 0, child: const QuestionsScreen()),
+          TickerMode(enabled: nav.index == 1 && nav.practiceTab == 1, child: const FlashcardsScreen()),
+          TickerMode(enabled: nav.index == 1 && nav.practiceTab == 2, child: const PacksScreen()),
         ]),
       ),
     ]);

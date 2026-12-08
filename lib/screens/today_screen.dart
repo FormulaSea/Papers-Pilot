@@ -270,18 +270,9 @@ class _TodayScreenState extends State<TodayScreen> {
 
   /// "IB Mocks in 46 days" from the plan's exam dates.
   String? get _countdown {
-    final p = plan;
-    if (p == null || !asBool(p['enabled'])) return null;
-    final today = DateTime.now();
-    DateTime? first;
-    for (final e in asList(p['exam_calendar']).map(asMap)) {
-      final d = DateTime.tryParse(asStr(e['exam_date']));
-      if (d == null || d.isBefore(DateTime(today.year, today.month, today.day))) continue;
-      if (first == null || d.isBefore(first)) first = d;
-    }
-    if (first == null) return null;
-    final days = first.difference(DateTime(today.year, today.month, today.day)).inDays;
-    final label = asStr(p['curriculum_mode']) == 'meb_ib' ? 'IB Mocks' : 'IB Exams';
+    final days = _examDays;
+    if (days == null) return null;
+    final label = asStr(plan?['curriculum_mode']) == 'meb_ib' ? 'IB Mocks' : 'IB Exams';
     return days == 0 ? '$label today' : '$label in $days day${days == 1 ? '' : 's'}';
   }
 
@@ -294,8 +285,9 @@ class _TodayScreenState extends State<TodayScreen> {
     int? best;
     for (final e in asList(p['exam_calendar']).map(asMap)) {
       final d = DateTime.tryParse(asStr(e['exam_date']));
-      if (d == null || d.isBefore(t0)) continue;
+      if (d == null) continue;
       final n = DateTime(d.year, d.month, d.day).difference(t0).inDays;
+      if (n < 0) continue;
       if (best == null || n < best) best = n;
     }
     return best;
@@ -397,12 +389,15 @@ class _TodayScreenState extends State<TodayScreen> {
     ];
     final screenW = MediaQuery.of(context).size.width;
     final wide = screenW >= 700;
-    return AtmosphericBackdrop(
-      child: PageBody(
-        maxWidth: screenW >= 960 ? 960 : 680,
-        onRefresh: _refreshToday,
-        padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
-        children: children,
+    return TickerMode(
+      enabled: nav.index == 0,
+      child: AtmosphericBackdrop(
+        child: PageBody(
+          maxWidth: screenW >= 960 ? 960 : 680,
+          onRefresh: _refreshToday,
+          padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
+          children: children,
+        ),
       ),
     );
   }
@@ -555,9 +550,13 @@ class _TodayScreenState extends State<TodayScreen> {
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 MonoLabel(asStr(plan?['curriculum_mode']) == 'meb_ib' ? 'Mocks' : 'Exams'),
                 const SizedBox(width: 6),
-                SplitFlap(_examDays!.toString().padLeft(3, ' '), size: 13),
-                const SizedBox(width: 4),
-                const MonoLabel('days'),
+                if (_examDays == 0)
+                  const MonoLabel('today')
+                else ...[
+                  SplitFlap(_examDays!.toString().padLeft(3, ' '), size: 13),
+                  const SizedBox(width: 4),
+                  MonoLabel(_examDays == 1 ? 'day' : 'days'),
+                ],
               ]),
             ),
           ],
@@ -1081,8 +1080,8 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
       return (seg * (0.14 + legBoost * 0.6)).clamp(0.04, seg * 0.48);
     }
     // k leading stops done (0..k-1): glide cleanly between stop k-1 and next stop k!
-    final legStart = (completedPrefix - 1) * seg;
-    final legEnd = (completedPrefix * seg - 0.03).clamp(legStart, 0.96);
+    final legStart = ((completedPrefix - 1) * seg).clamp(0.0, 0.96);
+    final legEnd = math.max(legStart, math.min(0.96, completedPrefix * seg - 0.03));
     return (legStart + seg * (0.36 + legBoost)).clamp(legStart, legEnd);
   }
 
@@ -1193,10 +1192,13 @@ class FlightPathPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.width <= 28 || size.height <= 0) return;
     final pts = _points(size);
     if (pts.length < 2) return;
     final path = _smooth(pts);
-    final metric = path.computeMetrics().first;
+    final metrics = path.computeMetrics().toList();
+    if (metrics.isEmpty || metrics.first.length <= 0) return;
+    final metric = metrics.first;
     final total = metric.length;
 
     // Animated flowing dotted route (glides gently forward along the flight path).
@@ -1224,7 +1226,7 @@ class FlightPathPainter extends CustomPainter {
       final completedPrefix = firstUndone < 0 ? stops : firstUndone;
       planeAt = completedPrefix <= 0
           ? segLen * 0.20
-          : (segLen * (completedPrefix - 1) + segLen * 0.50).clamp(0.0, segLen * completedPrefix - 4.0);
+          : (segLen * (completedPrefix - 1) + segLen * 0.50).clamp(0.0, math.max(0.0, segLen * completedPrefix - 4.0));
     }
     // Gentle forward-glide breathing when actively en-route.
     if (doneCount < math.max(stops, 1) && total > 0) {
@@ -1329,6 +1331,8 @@ class FlightPathPainter extends CustomPainter {
       old.progressFraction != progressFraction ||
       old.phase != phase ||
       old.accent != accent ||
+      old.line != line ||
+      old.onAccent != onAccent ||
       old.ink != ink ||
       old.paper != paper;
 }

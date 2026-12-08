@@ -27,7 +27,15 @@ class _AtmosphericBackdropState extends State<AtmosphericBackdrop> with SingleTi
       vsync: this,
       duration: const Duration(seconds: 16),
     );
-    if (widget.animate) {
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    if (!widget.animate || reduce) {
+      if (_ctrl.isAnimating) _ctrl.stop();
+    } else if (!_ctrl.isAnimating) {
       _ctrl.repeat();
     }
   }

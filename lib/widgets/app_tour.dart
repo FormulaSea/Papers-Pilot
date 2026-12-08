@@ -789,18 +789,22 @@ class _TourRouteBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final steps = AppTourController.steps;
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+    final barH = 20.0 + 14.0 * scale;
     return Semantics(
       label: 'Stop ${index + 1} of ${steps.length}',
       excludeSemantics: true,
       child: SizedBox(
-        height: 34,
+        height: barH,
         child: LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth;
           final n = steps.length;
+          if (w < 16 || n < 2) return const SizedBox.shrink();
           double xOf(int i) => 8 + (w - 16) * i / (n - 1);
+          final clampedIdx = index.clamp(0, n - 1);
           return Stack(clipBehavior: Clip.none, children: [
             Positioned(left: 8, right: 8, top: 7, child: Container(height: 2, color: c.line)),
-            Positioned(left: 8, top: 7, width: xOf(index) - 8, child: Container(height: 2, color: c.accent)),
+            Positioned(left: 8, top: 7, width: math.max(0.0, xOf(clampedIdx) - 8), child: Container(height: 2, color: c.accent)),
             for (var i = 0; i < n; i++) ...[
               Positioned(
                 left: xOf(i) - 4,
@@ -808,16 +812,21 @@ class _TourRouteBar extends StatelessWidget {
                 child: Container(
                   width: 8,
                   height: 8,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: i <= index ? c.accent : c.paper, border: Border.all(color: i <= index ? c.accent : c.line2, width: 1.5)),
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: i <= clampedIdx ? c.accent : c.paper, border: Border.all(color: i <= clampedIdx ? c.accent : c.line2, width: 1.5)),
                 ),
               ),
               Positioned(
                 left: xOf(i) - 16,
                 width: 32,
                 top: 17,
-                child: Text(_codes[steps[i].id] ?? '',
-                    textAlign: TextAlign.center,
-                    style: PPType.mono(context, size: 10, weight: i == index ? FontWeight.w700 : FontWeight.w500, color: i == index ? c.ink : c.muted)),
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Text(_codes[steps[i].id] ?? '',
+                      maxLines: 1,
+                      softWrap: false,
+                      textAlign: TextAlign.center,
+                      style: PPType.mono(context, size: 10, weight: i == clampedIdx ? FontWeight.w700 : FontWeight.w500, color: i == clampedIdx ? c.ink : c.muted)),
+                ),
               ),
             ],
           ]);

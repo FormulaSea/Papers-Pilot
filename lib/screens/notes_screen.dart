@@ -59,6 +59,7 @@ class _NotesScreenState extends State<NotesScreen> {
         }
       }
     }
+    if (!mounted) return;
     setState(() {
       loading = true;
       error = null;
@@ -317,16 +318,24 @@ class _NotesScreenState extends State<NotesScreen> {
     return '${(days / 30).round()} months ago';
   }
 
+  bool _openingNote = false;
+
   void _openAt(Note n, int page, {Rect? from, Color? cover}) async {
-    final c = PPColors.of(context);
-    await Navigator.of(context).push(notebookOpenRoute(
-      builder: (_) => NoteReader(note: n, startPage: page),
-      from: from,
-      cover: cover ?? c.accent,
-      page: c.paper,
-    ));
-    if (mounted) setState(() {});
-    _scanOffline();
+    if (_openingNote) return;
+    _openingNote = true;
+    try {
+      final c = PPColors.of(context);
+      await Navigator.of(context).push(notebookOpenRoute(
+        builder: (_) => NoteReader(note: n, startPage: page),
+        from: from,
+        cover: cover ?? c.accent,
+        page: c.paper,
+      ));
+      if (mounted) setState(() {});
+      _scanOffline();
+    } finally {
+      _openingNote = false;
+    }
   }
 
   // ---------------------------------------------------------------------------
@@ -698,7 +707,7 @@ class _Notebook extends StatelessWidget {
           behavior: HitTestBehavior.opaque,
           onTap: () {
             final box = context.findRenderObject() as RenderBox?;
-            final rect = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
+            final rect = box == null || !box.attached || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
             onOpen(rect, pal.cover);
           },
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [

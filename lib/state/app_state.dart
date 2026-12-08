@@ -12,6 +12,7 @@ import '../core/offline_store.dart';
 import '../core/zk_crypto.dart';
 import '../theme/tokens.dart';
 import '../widgets/ink.dart';
+import '../widgets/net_image.dart';
 
 enum AuthStatus { unknown, signedOut, signedIn }
 
@@ -266,6 +267,7 @@ class AppState extends ChangeNotifier {
     _noteReadTimer = null;
     _lastNoteSyncTimer?.cancel();
     _lastNoteSyncTimer = null;
+    NetImage.clearCache();
   }
 
   /// First-visit flags shared with the website (ui_prefs.onboarding).

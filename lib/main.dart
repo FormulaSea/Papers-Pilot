@@ -14,6 +14,7 @@ import 'state/app_state.dart';
 import 'theme/app_theme.dart';
 import 'theme/tokens.dart';
 import 'widgets/icons.dart';
+import 'widgets/net_image.dart';
 import 'widgets/update_ui.dart';
 
 Future<void> main() async {
@@ -63,6 +64,11 @@ class _ResumeCheck extends WidgetsBindingObserver {
         unawaited(NotificationService.instance.checkCloudCoachNudges(state.api));
       }
     }
+  }
+
+  @override
+  void didHaveMemoryPressure() {
+    NetImage.clearCache();
   }
 }
 

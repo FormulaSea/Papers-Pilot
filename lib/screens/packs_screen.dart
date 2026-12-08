@@ -480,25 +480,28 @@ class _PacksScreenState extends State<PacksScreen> {
     final labels = ['Pick', 'Review ${s.packItems.length}', 'Print'];
     final codes = ['PCK', 'REV', 'PRT'];
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final railH = 64 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 50;
+    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.2);
+    final railH = 34.0 + 30.0 * scale;
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Expanded(
         child: LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth;
-          double xOf(int i) => 12 + (w - 24) * i / 2;
+          if (w < 48) return const SizedBox.shrink();
+          final slotW = w / 3;
+          double xOf(int i) => slotW * (i + 0.5);
           return SizedBox(
             height: railH,
             child: Stack(clipBehavior: Clip.none, children: [
               Positioned(
-                left: 12,
-                right: 12,
+                left: slotW / 2,
+                right: slotW / 2,
                 top: 15,
                 child: CustomPaint(size: const Size(double.infinity, 2), painter: _RailPainter(c.line2, c.ink, (step - 1) / 2)),
               ),
               for (var i = 0; i < 3; i++)
                 Positioned(
-                  left: (xOf(i) - 44).clamp(-12.0, w - 76),
-                  width: 88,
+                  left: slotW * i,
+                  width: slotW,
                   top: 0,
                   child: Semantics(
                     button: true,
@@ -522,7 +525,7 @@ class _PacksScreenState extends State<PacksScreen> {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          Text(codes[i], style: PPType.mono(context, size: 10, color: c.muted)),
+                          Text(codes[i], maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.mono(context, size: 10, color: c.muted)),
                           Text(labels[i],
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,

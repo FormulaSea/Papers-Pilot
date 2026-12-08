@@ -68,7 +68,8 @@ Uint8List smartTrimExamImageBytes(Uint8List raw) {
     if (cropW >= (w * 0.93) && cropH >= (h * 0.92)) return raw;
 
     final cropped = img.copyCrop(decoded, x: left, y: top, width: cropW, height: cropH);
-    return Uint8List.fromList(img.encodePng(cropped, level: 3));
+    final encoded = Uint8List.fromList(img.encodePng(cropped, level: 3));
+    return encoded.length > raw.length * 2 ? raw : encoded;
   } catch (_) {
     return raw;
   }
@@ -95,6 +96,9 @@ class NetImage extends StatefulWidget {
     this.smartTrim = true,
   });
 
+  /// Evicts in-memory image bytes and aspect ratios (called on sign-out, account switch, or memory pressure).
+  static void clearCache() => _NetImageState._clearStaticCache();
+
   @override
   State<NetImage> createState() => _NetImageState();
 }
@@ -111,29 +115,48 @@ class _NetImageState extends State<NetImage> {
   // aspect ratio in memory.
   static final Map<String, Uint8List> _memBytes = <String, Uint8List>{};
   static final Map<String, double> _aspect = <String, double>{};
-  static const int _memLimit = 80;
+  static const int _memLimit = 64;
+  static const int _memMaxBytes = 24 * 1024 * 1024;
+  static int _memTotalBytes = 0;
+  int _gen = 0;
+
+  static void _clearStaticCache() {
+    _memBytes.clear();
+    _aspect.clear();
+    _memTotalBytes = 0;
+  }
 
   String get _key => '${widget.url.trim()}#${widget.smartTrim}';
 
   void _remember(Uint8List bytes) {
     final k = _key;
-    _memBytes.remove(k);
-    _memBytes[k] = bytes;
-    while (_memBytes.length > _memLimit) {
-      _memBytes.remove(_memBytes.keys.first);
+    final prev = _memBytes.remove(k);
+    if (prev != null) _memTotalBytes -= prev.length;
+    if (bytes.length <= _memMaxBytes ~/ 2) {
+      _memBytes[k] = bytes;
+      _memTotalBytes += bytes.length;
+      while (_memBytes.length > _memLimit || _memTotalBytes > _memMaxBytes) {
+        final oldestKey = _memBytes.keys.first;
+        final removed = _memBytes.remove(oldestKey);
+        if (removed != null) _memTotalBytes -= removed.length;
+      }
     }
     if (!_aspect.containsKey(k)) unawaited(_measure(k, bytes));
   }
 
   Future<void> _measure(String k, Uint8List bytes) async {
+    ui.ImmutableBuffer? buf;
+    ui.ImageDescriptor? desc;
     try {
-      final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
-      final desc = await ui.ImageDescriptor.encoded(buf);
+      buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+      desc = await ui.ImageDescriptor.encoded(buf);
       if (desc.width > 0 && desc.height > 0) _aspect[k] = desc.width / desc.height;
-      desc.dispose();
-      buf.dispose();
       if (mounted && k == _key) setState(() {});
-    } catch (_) {}
+    } catch (_) {
+    } finally {
+      desc?.dispose();
+      buf?.dispose();
+    }
   }
 
   @override
@@ -151,14 +174,22 @@ class _NetImageState extends State<NetImage> {
   void didUpdateWidget(covariant NetImage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.url != widget.url || oldWidget.smartTrim != widget.smartTrim) {
-      _bytes = null;
+      _gen++;
       _svgText = null;
       _failed = false;
-      _resolve();
+      final hit = _memBytes[_key];
+      if (hit != null) {
+        _bytes = hit;
+        _loading = false;
+      } else {
+        _bytes = null;
+        _resolve();
+      }
     }
   }
 
   Future<void> _resolve() async {
+    final myGen = ++_gen;
     final url = widget.url.trim();
     if (url.isEmpty) {
       setState(() => _failed = true);
@@ -173,16 +204,16 @@ class _NetImageState extends State<NetImage> {
         final data = url.substring(comma + 1);
         if (meta.contains('svg')) {
           final txt = meta.contains('base64') ? utf8.decode(base64Decode(data)) : Uri.decodeComponent(data);
-          if (mounted) setState(() => _svgText = txt);
+          if (mounted && myGen == _gen) setState(() => _svgText = txt);
         } else {
           var decoded = base64Decode(data);
           if (widget.smartTrim) {
             decoded = await compute(smartTrimExamImageBytes, decoded);
           }
-          if (mounted) setState(() => _bytes = decoded);
+          if (mounted && myGen == _gen) setState(() => _bytes = decoded);
         }
       } catch (_) {
-        if (mounted) setState(() => _failed = true);
+        if (mounted && myGen == _gen) setState(() => _failed = true);
       }
       return;
     }
@@ -196,7 +227,7 @@ class _NetImageState extends State<NetImage> {
       if (widget.smartTrim) {
         final trimmedCached = await store.readCachedImage(trimKey);
         if (trimmedCached != null && trimmedCached.isNotEmpty) {
-          if (!mounted) return;
+          if (!mounted || myGen != _gen) return;
           setState(() {
             _bytes = trimmedCached;
             _loading = false;
@@ -210,7 +241,7 @@ class _NetImageState extends State<NetImage> {
         raw = await api.bytes(url, withAuth: api.isSameOrigin(url));
         unawaited(store.writeCachedImage(url, raw));
       }
-      if (!mounted) return;
+      if (!mounted || myGen != _gen) return;
 
       final isSvg = lower.split('?').first.endsWith('.svg') ||
           (raw.length > 5 && utf8.decode(raw.take(64).toList(), allowMalformed: true).contains('<svg'));
@@ -227,13 +258,13 @@ class _NetImageState extends State<NetImage> {
         displayBytes = await compute(smartTrimExamImageBytes, raw);
         unawaited(store.writeCachedImage(trimKey, displayBytes));
       }
-      if (!mounted) return;
+      if (!mounted || myGen != _gen) return;
       setState(() {
         _bytes = displayBytes;
         _loading = false;
       });
     } catch (_) {
-      if (mounted) {
+      if (mounted && myGen == _gen) {
         setState(() {
           _loading = false;
           _failed = true;
@@ -315,7 +346,17 @@ class _NetImageState extends State<NetImage> {
     }
     if (_loading) {
       final a = _aspect[_key];
-      if (a != null && a > 0) return AspectRatio(aspectRatio: a, child: const SizedBox.shrink());
+      if (a != null && a > 0) {
+        final sz = MediaQuery.sizeOf(context);
+        if (!fullRes && sz.width >= 680) {
+          final maxH = (sz.height * 0.54).clamp(260.0, 560.0);
+          return ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: maxH),
+            child: AspectRatio(aspectRatio: a, child: const SizedBox.shrink()),
+          );
+        }
+        return AspectRatio(aspectRatio: a, child: const SizedBox.shrink());
+      }
       return const SizedBox(
         height: 110,
         child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
