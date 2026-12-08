@@ -138,22 +138,22 @@ class _YouScreenState extends State<YouScreen> {
 
     final children = <Widget>[
       Row(children: [
-        AvatarCircle(avatarId: s.avatar, initial: u?.initial ?? 'U', size: 56, dot: syncColor(c, _syncIndex(s.sync))),
-        const SizedBox(width: 14),
+        AvatarCircle(avatarId: s.avatar, initial: u?.initial ?? 'U', size: 46, dot: syncColor(c, _syncIndex(s.sync))),
+        const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(u?.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
+            Text(u?.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 22, weight: FontWeight.w600)),
             Text(
               '@${u?.username ?? ''} · ${_syncText(s.sync)}${s.outboxCount > 0 ? ' (${s.outboxCount} queued)' : ''}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: PPType.body(context, size: 13, color: c.muted, height: 1.3),
+              style: PPType.body(context, size: 12.5, color: c.muted, height: 1.25),
             ),
           ]),
         ),
         PPIconButton('settings', tooltip: 'Settings', size: 40, onPressed: () => openSettings(context)),
       ]),
-      const SizedBox(height: 14),
+      const SizedBox(height: 10),
       ListenableBuilder(
         listenable: Listenable.merge([OfflineVaultSync.instance, NotificationService.instance]),
         builder: (context, _) {
@@ -165,18 +165,18 @@ class _YouScreenState extends State<YouScreen> {
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => openOfflineVaultSettings(context),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   decoration: BoxDecoration(
                     color: c.paper,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: c.line),
                   ),
                   child: Row(children: [
-                    Icon(s.sync == SyncState.offline ? Icons.cloud_off_rounded : Icons.cloud_done_rounded, size: 17, color: c.accent),
-                    const SizedBox(width: 8),
+                    Icon(s.sync == SyncState.offline ? Icons.cloud_off_rounded : Icons.cloud_done_rounded, size: 16, color: c.accent),
+                    const SizedBox(width: 7),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('Offline downloads', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text('Offline downloads', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, weight: FontWeight.w600)),
                         Text(
                           vm.hasData ? '${vm.questionCount} Qs · ${vm.pdfCount} PDFs' : 'Not downloaded',
                           maxLines: 1,
@@ -189,24 +189,24 @@ class _YouScreenState extends State<YouScreen> {
                 ),
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             Expanded(
               child: InkWell(
                 borderRadius: BorderRadius.circular(12),
                 onTap: () => openNotificationsSettings(context),
                 child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                   decoration: BoxDecoration(
                     color: c.paper,
                     borderRadius: BorderRadius.circular(12),
                     border: Border.all(color: c.line),
                   ),
                   child: Row(children: [
-                    Icon(np.enabled ? Icons.notifications_active_rounded : Icons.notifications_off_outlined, size: 17, color: np.enabled ? c.accent : c.muted),
-                    const SizedBox(width: 8),
+                    Icon(np.enabled ? Icons.notifications_active_rounded : Icons.notifications_off_outlined, size: 16, color: np.enabled ? c.accent : c.muted),
+                    const SizedBox(width: 7),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('Notifications', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600)),
+                        Text('Notifications', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, weight: FontWeight.w600)),
                         Text(
                           np.enabled ? 'Daily · ${np.formattedTime}' : 'Off',
                           maxLines: 1,
@@ -223,9 +223,9 @@ class _YouScreenState extends State<YouScreen> {
         },
       ),
       if (asBool(d['is_offline_deterministic'])) ...[
-        const SizedBox(height: 12),
+        const SizedBox(height: 10),
         Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: c.surface2,
             borderRadius: BorderRadius.circular(12),
@@ -243,8 +243,8 @@ class _YouScreenState extends State<YouScreen> {
           ]),
         ),
       ],
-      const SizedBox(height: 18),
-      if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 14)],
+      const SizedBox(height: 12),
+      if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 10)],
       if (data == null && error == null) const LoadingView(),
       if (error != null && data == null) MessageView(title: 'Couldn\'t load your progress', body: error, actionLabel: 'Try again', onAction: _load),
       if (data != null && MediaQuery.sizeOf(context).width >= 960)
@@ -289,28 +289,28 @@ class _YouScreenState extends State<YouScreen> {
         ])
       else if (data != null) ...[
         _overview(context, c, mastery, topics, mistakes),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
         _countdown(context, c),
-        const SizedBox(height: 24),
+        const SizedBox(height: 18),
         SectionHead('Focus next',
             action: recs.length > 3 ? (showAll ? 'Show fewer' : 'All topics') : null, onAction: () => setState(() => showAll = !showAll)),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         if (recs.isEmpty)
           Text(tried > 0 ? 'Nothing flagged — nice.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
-        if (recs.isNotEmpty) ...[_focusList(context, c, nav, (showAll ? recs : recs.take(3)).toList()), const SizedBox(height: 10)],
+        if (recs.isNotEmpty) ...[_focusList(context, c, nav, (showAll ? recs : recs.take(3)).toList()), const SizedBox(height: 8)],
         PPButton('Mistake drill · $mistakes',
             icon: 'refresh',
             expand: true,
             height: 40,
             onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
         if (topics.isNotEmpty) ...[
-          const SizedBox(height: 26),
+          const SizedBox(height: 18),
           ..._mapSection(context, c, nav, topics),
         ],
-        const SizedBox(height: 26),
+        const SizedBox(height: 20),
         _activity(context, c),
         if (sessions.isNotEmpty) ...[
-          const SizedBox(height: 22),
+          const SizedBox(height: 18),
           SectionHead('Recent timed sessions', action: showSessions ? 'Hide' : 'Show', onAction: () => setState(() => showSessions = !showSessions)),
           if (showSessions)
             for (final se in sessions.take(5)) _sessionRow(context, c, se),
@@ -319,12 +319,15 @@ class _YouScreenState extends State<YouScreen> {
     ];
     final screenW = MediaQuery.of(context).size.width;
     final wide = screenW >= 700;
-    return AtmosphericBackdrop(
-      child: PageBody(
-        maxWidth: screenW >= 960 ? 960 : 680,
-        onRefresh: _load,
-        padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
-        children: children,
+    return TickerMode(
+      enabled: nav.index == 3,
+      child: AtmosphericBackdrop(
+        child: PageBody(
+          maxWidth: screenW >= 960 ? 960 : 680,
+          onRefresh: _load,
+          padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 14, wide ? 36 : 16, 28),
+          children: children,
+        ),
       ),
     );
   }
@@ -342,14 +345,14 @@ class _YouScreenState extends State<YouScreen> {
           label: semantics ?? '$label: $value',
           excludeSemantics: true,
           child: Container(
-            padding: const EdgeInsets.fromLTRB(0, 10, 10, 12),
-            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.ink, width: 1.4))),
+            padding: const EdgeInsets.fromLTRB(0, 7, 8, 8),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.ink, width: 1.3))),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              MonoLabel(label),
-              const SizedBox(height: 6),
+              MonoLabel(label, size: 10),
+              const SizedBox(height: 4),
               Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text(value, style: PPType.display(context, size: 26, weight: FontWeight.w600, color: color)),
-                if (extra != null) ...[const SizedBox(width: 10), Expanded(child: extra)],
+                Text(value, style: PPType.display(context, size: 22, weight: FontWeight.w600, color: color)),
+                if (extra != null) ...[const SizedBox(width: 8), Expanded(child: extra)],
               ]),
             ]),
           ),
@@ -445,17 +448,17 @@ class _YouScreenState extends State<YouScreen> {
     final last7 = cal.length >= 7 ? cal.sublist(cal.length - 7) : cal;
     const letters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
     return PPCard(
-      radius: 20,
-      padding: const EdgeInsets.all(18),
+      radius: 18,
+      padding: const EdgeInsets.all(14),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          StreakFlame(state: flame, progress: progress, accent: c.accent, off: c.line2, size: 46),
-          const SizedBox(width: 14),
+          StreakFlame(state: flame, progress: progress, accent: c.accent, off: c.line2, size: 38),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
                 Flexible(
-                  child: Text('${asInt(st['current'])}-day streak', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                  child: Text('${asInt(st['current'])}-day streak', style: PPType.display(context, size: 18, weight: FontWeight.w600)),
                 ),
                 if (!done && today > 0) ...[
                   const SizedBox(width: 8),
@@ -467,12 +470,12 @@ class _YouScreenState extends State<YouScreen> {
                 ],
               ]),
               Text(done ? 'Today counts · best ${asInt(st['best'])}' : '$today of $goal today${left > 0 ? ' · $left more to keep it alive' : ''}',
-                  style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
+                  style: PPType.body(context, size: 12.5, color: c.muted, height: 1.25)),
             ]),
           ),
         ]),
         if (last7.isNotEmpty) ...[
-          const SizedBox(height: 14),
+          const SizedBox(height: 10),
           Row(children: [
             for (var i = 0; i < last7.length; i++)
               Expanded(
@@ -482,16 +485,16 @@ class _YouScreenState extends State<YouScreen> {
                   final isToday = i == last7.length - 1;
                   return Column(children: [
                     Container(
-                      width: 28,
-                      height: 28,
+                      width: 22,
+                      height: 22,
                       decoration: BoxDecoration(
                         color: active ? c.accent : c.paper,
                         shape: BoxShape.circle,
                         border: Border.all(color: active ? c.accent : (isToday ? c.ink : c.line2), width: 1.5),
                       ),
                     ),
-                    const SizedBox(height: 6),
-                    Text(date == null ? '' : letters[date.weekday - 1], style: PPType.body(context, size: 11, color: c.muted, height: 1)),
+                    const SizedBox(height: 4),
+                    Text(date == null ? '' : letters[date.weekday - 1], style: PPType.body(context, size: 10.5, color: c.muted, height: 1)),
                   ]);
                 }),
               ),
@@ -525,17 +528,17 @@ class _YouScreenState extends State<YouScreen> {
         borderRadius: BorderRadius.circular(18),
         onTap: () => openStudyPlan(context).then((_) => _load()),
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(children: [
             if (first != null) ...[
               SizedBox(
-                width: 58,
+                width: 52,
                 child: Column(children: [
-                  Text('${first.difference(today).inDays}', style: PPType.display(context, size: 30, weight: FontWeight.w600, color: c.dark ? c.ink : c.bg)),
-                  Text('days', style: PPType.body(context, size: 11, color: dark.muted, height: 1.2)),
+                  Text('${first.difference(today).inDays}', style: PPType.display(context, size: 26, weight: FontWeight.w600, color: c.dark ? c.ink : c.bg)),
+                  Text('days', style: PPType.body(context, size: 11, color: dark.muted, height: 1.15)),
                 ]),
               ),
-              Container(width: 1, height: 40, color: dark.line2, margin: const EdgeInsets.symmetric(horizontal: 12)),
+              Container(width: 1, height: 34, color: dark.line2, margin: const EdgeInsets.symmetric(horizontal: 10)),
             ],
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -320,30 +320,37 @@ class _TodayScreenState extends State<TodayScreen> {
     final moodLabel = isOffline ? 'Offline' : 'Online';
     final moodDot = isOffline ? c.warn : c.ok;
 
+    final screenW = MediaQuery.sizeOf(context).width;
+    final wide = screenW >= 700;
     final children = <Widget>[
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
               MonoLabel(_dateLine()),
               GestureDetector(
                 onTap: isOffline ? () => openOfflineVaultSettings(context) : null,
                 child: FlightMoodPill(label: moodLabel, dotColor: moodDot),
               ),
             ]),
-            const SizedBox(height: 8),
-            Text(_greeting(s.user?.name ?? ''), style: PPType.display(context, size: 28, weight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            Text(
+              _greeting(s.user?.name ?? ''),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PPType.display(context, size: wide ? 28 : 23, weight: FontWeight.w600),
+            ),
           ]),
         ),
         if (streak.isNotEmpty) _streakChip(context, c, nav, streak),
       ]),
       const UpdateCard(),
       if (ann.isNotEmpty) ...[
-        const SizedBox(height: 18),
+        const SizedBox(height: 12),
         _announcement(context, c, ann.first),
       ],
-      const SizedBox(height: 18),
-      if (MediaQuery.sizeOf(context).width >= 960)
+      const SizedBox(height: 12),
+      if (screenW >= 960)
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             flex: 11,
@@ -372,30 +379,28 @@ class _TodayScreenState extends State<TodayScreen> {
         ])
       else ...[
         _flight(context, c, nav),
-        const SizedBox(height: 18),
+        const SizedBox(height: 12),
         if (h == null && error == null) const LoadingView(),
         if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
         if (h != null) _boardingPass(context, c, nav),
         if (h != null) ..._gettingStarted(context, c, nav, s, h),
-        const SizedBox(height: 18),
+        const SizedBox(height: 14),
         _quick(context, c, nav, s),
-        const SizedBox(height: 22),
+        const SizedBox(height: 18),
         SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
-        const SizedBox(height: 10),
+        const SizedBox(height: 8),
         if (h != null && cards.isEmpty)
           Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
         if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards),
       ],
     ];
-    final screenW = MediaQuery.of(context).size.width;
-    final wide = screenW >= 700;
     return TickerMode(
       enabled: nav.index == 0,
       child: AtmosphericBackdrop(
         child: PageBody(
           maxWidth: screenW >= 960 ? 960 : 680,
           onRefresh: _refreshToday,
-          padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 18, wide ? 36 : 20, 32),
+          padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 14, wide ? 36 : 16, 28),
           children: children,
         ),
       ),
@@ -531,7 +536,7 @@ class _TodayScreenState extends State<TodayScreen> {
     final countdown = _countdown;
     final compactStops = MediaQuery.sizeOf(context).width < 520 && blocks.length >= 4;
     return PPCard(
-      padding: const EdgeInsets.fromLTRB(16, 16, 16, 14),
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
           Expanded(
@@ -561,11 +566,11 @@ class _TodayScreenState extends State<TodayScreen> {
             ),
           ],
         ]),
-        const SizedBox(height: 6),
+        const SizedBox(height: 4),
         Semantics(
           label: 'Today\'s plan: $done of ${blocks.length} done',
           child: SizedBox(
-            height: 80,
+            height: 64,
             child: TickerMode(
               enabled: nav.index == 0,
               child: _AnimatedFlightPath(

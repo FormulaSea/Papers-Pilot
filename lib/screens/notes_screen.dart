@@ -393,43 +393,56 @@ class _NotesScreenState extends State<NotesScreen> {
     return PageBody(
       maxWidth: 900,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 36 : 20, wide ? 28 : 16, wide ? 36 : 20, 32),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 12, wide ? 36 : 16, 28),
       children: [
-        if (shelf.isNotEmpty) MonoLabel('${shelf.length} notebooks · $readCount opened'),
-        const SizedBox(height: 4),
-        PageTitle(subject.isEmpty ? 'Notes' : '${shortSubject(subject)} shelf'),
-        const SizedBox(height: 14),
+        Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+          Expanded(
+            child: Text(
+              subject.isEmpty ? 'Notes' : '${shortSubject(subject)} shelf',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PPType.display(context, size: wide ? 28 : 23, weight: FontWeight.w600),
+            ),
+          ),
+          if (shelf.isNotEmpty) ...[
+            const SizedBox(width: 8),
+            MonoLabel('${shelf.length} · $readCount read', size: 10.5),
+          ],
+        ]),
+        const SizedBox(height: 10),
         TextField(
-          decoration: ppInput(context, hint: 'Search notes', prefix: Padding(padding: const EdgeInsets.all(12), child: PPIcon('search', size: 18, color: c.muted))).copyWith(
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.ink, width: 1.4)),
+          decoration: ppInput(context, hint: 'Search notes', prefix: Padding(padding: const EdgeInsets.all(10), child: PPIcon('search', size: 17, color: c.muted))).copyWith(
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.ink, width: 1.4)),
           ),
           onChanged: (v) => setState(() => search = v.trim()),
         ),
-        const SizedBox(height: 12),
+        const SizedBox(height: 8),
         if (activeSubs.isNotEmpty)
           SizedBox(
-            height: 44 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 40,
+            height: 40 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 32,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
                 if (mine.isNotEmpty) ...[
                   PPChip(myOnly ? 'My subjects' : 'All IB', selected: !myOnly, onTap: () => setState(() => myOnly = !myOnly)),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                 ],
                 for (final sj in activeSubs) ...[
                   PPChip(shortSubject(sj), icon: null, selected: sj == subject, onTap: () => setState(() => subject = sj)),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                 ],
                 for (final lv in const ['HL', 'SL']) ...[
                   PPChip(lv, selected: level == lv, onTap: () => setState(() => level = level == lv ? '' : lv)),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                 ],
               ],
             ),
           ),
-        const SizedBox(height: 18),
+        const SizedBox(height: 12),
         if (loading && notes.isEmpty) const LoadingView(),
         if (error != null && notes.isEmpty) MessageView(title: 'Couldn\'t load notes', body: error, actionLabel: 'Try again', onAction: _load),
         if (!loading && error == null && notes.isNotEmpty && shelf.isEmpty)
@@ -440,7 +453,7 @@ class _NotesScreenState extends State<NotesScreen> {
         ] else if (shelf.isNotEmpty) ...[
           ..._top(context, c, shelf, wide),
           _legend(context, c),
-          const SizedBox(height: 18),
+          const SizedBox(height: 12),
           ..._shelves(context, c, shelf, wide),
         ],
       ],
@@ -475,12 +488,12 @@ class _NotesScreenState extends State<NotesScreen> {
     if (hero != null) {
       out
         ..add(_PickupCard(info: hero, onOpen: () => _openAt(hero.n, asInt(hero.read!['last_page'], 1))))
-        ..add(const SizedBox(height: 18));
+        ..add(const SizedBox(height: 12));
     }
     if (picks.isNotEmpty) {
       out
         ..add(const SectionHead('Read next'))
-        ..add(const SizedBox(height: 8));
+        ..add(const SizedBox(height: 6));
       final cards = [
         for (final p in picks)
           _ReadNextCard(kicker: p.$1, info: p.$2, onOpen: () => _openAt(p.$2.n, 1)),
@@ -493,16 +506,16 @@ class _NotesScreenState extends State<NotesScreen> {
               ],
             ])
           : SizedBox(
-              height: 112 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3) - 1) * 50,
+              height: 82 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4) - 1) * 44,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 clipBehavior: Clip.none,
                 itemCount: cards.length,
-                separatorBuilder: (_, __) => const SizedBox(width: 10),
-                itemBuilder: (_, k) => SizedBox(width: 220, child: cards[k]),
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, k) => SizedBox(width: 210, child: cards[k]),
               ),
             ));
-      out.add(const SizedBox(height: 20));
+      out.add(const SizedBox(height: 12));
     }
     return out;
   }
@@ -510,25 +523,25 @@ class _NotesScreenState extends State<NotesScreen> {
   Widget _legend(BuildContext context, PPColors c) {
     Widget item(Color fill, String label, {bool border = false}) => Row(mainAxisSize: MainAxisSize.min, children: [
           Container(
-            width: 12,
-            height: 12,
-            decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(3), border: border ? Border.all(color: c.line2) : null),
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(color: fill, borderRadius: BorderRadius.circular(2.5), border: border ? Border.all(color: c.line2) : null),
           ),
-          const SizedBox(width: 6),
-          Text(label, style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
+          const SizedBox(width: 4),
+          Text(label, style: PPType.body(context, size: 11, color: c.muted, height: 1.15)),
         ]);
     return Semantics(
       label: 'Cover colour shows mastery: no practice yet, weak, building, strong. A ribbon means partly read.',
       excludeSemantics: true,
-      child: Wrap(spacing: 14, runSpacing: 8, children: [
-        item(_NotebookColors.of(c, 'none').cover, 'No practice', border: true),
+      child: Wrap(spacing: 10, runSpacing: 5, children: [
+        item(_NotebookColors.of(c, 'none').cover, 'New', border: true),
         item(_NotebookColors.of(c, 'weak').cover, 'Weak'),
         item(_NotebookColors.of(c, 'building').cover, 'Building'),
         item(_NotebookColors.of(c, 'strong').cover, 'Strong'),
         Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(width: 6, height: 12, color: c.ink),
-          const SizedBox(width: 6),
-          Text('Partly read', style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
+          Container(width: 5, height: 10, color: c.ink),
+          const SizedBox(width: 4),
+          Text('Reading', style: PPType.body(context, size: 11, color: c.muted, height: 1.15)),
         ]),
       ]),
     );
@@ -829,7 +842,6 @@ class _PickupCard extends StatelessWidget {
     final pc = info.pc < 1 ? 1 : info.pc;
     final left = ((pc - lp + 1) * 1.3).round().clamp(1, 999);
     final pct = ((lp - 1).clamp(0, pc) / pc).toDouble();
-    final opened = _NotesScreenState.agoText(_NotesScreenState.daysAgo(asStr(info.read!['opened_at'])));
     return Semantics(
       button: true,
       label: 'Continue reading ${info.code} ${info.title} at page $lp of $pc',
@@ -843,21 +855,34 @@ class _PickupCard extends StatelessWidget {
           child: CustomPaint(
             painter: _RuledPainter(c.line, c.accent.withValues(alpha: 0.35)),
             child: Padding(
-              padding: const EdgeInsets.fromLTRB(40, 16, 16, 16),
+              padding: const EdgeInsets.fromLTRB(36, 11, 12, 11),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                MonoLabel('Pick up where you left off · page $lp of $pc', color: c.accent),
-                const SizedBox(height: 6),
-                Text([info.code, info.title].where((e) => e.isNotEmpty).join(' '),
-                    maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 20, weight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                Text('Opened ${opened.isEmpty ? 'recently' : opened} · about $left minute${left == 1 ? '' : 's'} left',
-                    style: PPType.body(context, size: 13, color: c.muted, height: 1.35)),
-                const SizedBox(height: 12),
                 Row(children: [
-                  PPButton('Continue reading', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: onOpen),
-                  const SizedBox(width: 14),
-                  Expanded(child: AccentBar(pct)),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      MonoLabel('Continue · p.$lp/$pc · ~${left}m left', color: c.accent, size: 10, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      const SizedBox(height: 3),
+                      Text(
+                        [info.code, info.title].where((e) => e.isNotEmpty).join(' '),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.25),
+                      ),
+                    ]),
+                  ),
+                  const SizedBox(width: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                    decoration: BoxDecoration(color: c.ink, borderRadius: BorderRadius.circular(10)),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      Text('Resume', style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: c.bg, height: 1)),
+                      const SizedBox(width: 4),
+                      PPIcon('arrow-right', size: 14, color: c.bg),
+                    ]),
+                  ),
                 ]),
+                const SizedBox(height: 8),
+                AccentBar(pct),
               ]),
             ),
           ),
@@ -901,19 +926,24 @@ class _ReadNextCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     return PPCard(
-      radius: 14,
-      padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+      radius: 13,
+      padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
       onTap: onOpen,
       child: SizedBox(
-        height: 86 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3) - 1) * 50,
+        height: 62 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4) - 1) * 40,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          MonoLabel(kicker, maxLines: 1, overflow: TextOverflow.ellipsis),
-          const SizedBox(height: 6),
+          MonoLabel(kicker, size: 10, maxLines: 1, overflow: TextOverflow.ellipsis),
+          const SizedBox(height: 4),
           Expanded(
-            child: Text([info.code, info.title].where((e) => e.isNotEmpty).join(' '),
-                maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.3)),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
+              Expanded(
+                child: Text([info.code, info.title].where((e) => e.isNotEmpty).join(' '),
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, weight: FontWeight.w600, height: 1.25)),
+              ),
+              const SizedBox(width: 6),
+              PPIcon('arrow-right', size: 16, color: c.ink),
+            ]),
           ),
-          Align(alignment: Alignment.bottomRight, child: PPIcon('arrow-right', size: 18, color: c.ink)),
         ]),
       ),
     );

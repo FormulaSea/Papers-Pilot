@@ -767,46 +767,57 @@ class _QuestionCardState extends State<QuestionCard> {
           ],
         ),
       ),
-      if (anyDrawing)
-        Container(
-          decoration: BoxDecoration(color: c.paper, border: Border(top: BorderSide(color: c.line))),
-          padding: EdgeInsets.fromLTRB(wide ? 40 : 12, 8, wide ? 40 : 12, 8),
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: _dockedToolbar(context, c),
-            ),
-          ),
-        ),
-      Container(
-        decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.line))),
-        padding: EdgeInsets.fromLTRB(wide ? 40 : 16, 12, wide ? 40 : 16, 12),
-        child: SafeArea(
-          top: false,
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 760),
-              child: Row(children: [
-                Expanded(
-                  child: _markedHere && widget.onNext != null
-                      ? PPButton(widget.nextLabel, kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 40, onPressed: widget.onNext)
-                      : PPButton(
-                          msOpen ? 'Hide markscheme' : 'Markscheme',
-                          icon: 'eye',
-                          kind: msOpen ? BtnKind.outline : BtnKind.primary,
-                          expand: true,
-                          height: 40,
-                          onPressed: () => setState(() => msOpen = !msOpen),
-                        ),
+      AnimatedSwitcher(
+        duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? Duration.zero : const Duration(milliseconds: 180),
+        switchInCurve: Curves.easeOutCubic,
+        switchOutCurve: Curves.easeInCubic,
+        transitionBuilder: (child, anim) => SizeTransition(sizeFactor: anim, alignment: Alignment.topCenter, child: FadeTransition(opacity: anim, child: child)),
+        child: anyDrawing
+            ? Container(
+                key: const ValueKey('draw-dock'),
+                decoration: BoxDecoration(color: c.paper, border: Border(top: BorderSide(color: c.line))),
+                padding: EdgeInsets.fromLTRB(wide ? 40 : 10, 6, wide ? 40 : 10, 8),
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 760),
+                      child: _dockedToolbar(context, c),
+                    ),
+                  ),
                 ),
-                const SizedBox(width: 8),
-                PPIconButton('pen', tooltip: 'Draw & Scratchpad', size: 40, active: anyDrawing, onPressed: _toggleDrawing),
-                const SizedBox(width: 8),
-                PPIconButton('more', tooltip: 'More actions', size: 40, onPressed: () => _openMore(app)),
-              ]),
-            ),
-          ),
-        ),
+              )
+            : Container(
+                key: const ValueKey('action-dock'),
+                decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.line))),
+                padding: EdgeInsets.fromLTRB(wide ? 40 : 16, 10, wide ? 40 : 16, 10),
+                child: SafeArea(
+                  top: false,
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 760),
+                      child: Row(children: [
+                        Expanded(
+                          child: _markedHere && widget.onNext != null
+                              ? PPButton(widget.nextLabel, kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 40, onPressed: widget.onNext)
+                              : PPButton(
+                                  msOpen ? 'Hide markscheme' : 'Markscheme',
+                                  icon: 'eye',
+                                  kind: msOpen ? BtnKind.outline : BtnKind.primary,
+                                  expand: true,
+                                  height: 40,
+                                  onPressed: () => setState(() => msOpen = !msOpen),
+                                ),
+                        ),
+                        const SizedBox(width: 8),
+                        PPIconButton('pen', tooltip: 'Draw & Scratchpad', size: 40, active: anyDrawing, onPressed: _toggleDrawing),
+                        const SizedBox(width: 8),
+                        PPIconButton('more', tooltip: 'More actions', size: 40, onPressed: () => _openMore(app)),
+                      ]),
+                    ),
+                  ),
+                ),
+              ),
       ),
     ]);
   }
@@ -977,35 +988,76 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Widget _dockedToolbar(BuildContext context, PPColors c) {
     final doc = _sp;
+    Widget surfacePill(bool onQ, String lbl) {
+      final active = drawOnQuestion == onQ;
+      return Expanded(
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () async {
+            if (drawOnQuestion == onQ) return;
+            setState(() {
+              drawOnQuestion = onQ;
+              spOpen = !onQ;
+              if (_spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
+            });
+            _syncDrawLock();
+            await _ensureScratchpadLoaded();
+            if (!onQ) _scrollToScratchpad();
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
+            decoration: BoxDecoration(
+              color: active ? c.ink : Colors.transparent,
+              borderRadius: BorderRadius.circular(8),
+            ),
+            alignment: Alignment.center,
+            child: Text(
+              lbl,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: PPType.body(context, size: 12, weight: FontWeight.w600, color: active ? c.bg : c.muted, height: 1.1),
+            ),
+          ),
+        ),
+      );
+    }
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, mainAxisSize: MainAxisSize.min, children: [
       Row(children: [
         Expanded(
-          child: WideSegmented<bool>(
-            options: const [(true, 'On question'), (false, 'Scratchpad')],
-            value: drawOnQuestion,
-            onChanged: (onQ) async {
-              setState(() {
-                drawOnQuestion = onQ;
-                spOpen = !onQ;
-                if (_spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
-              });
-              _syncDrawLock();
-              await _ensureScratchpadLoaded();
-              if (!onQ) _scrollToScratchpad();
-            },
+          child: Container(
+            padding: const EdgeInsets.all(2),
+            decoration: BoxDecoration(
+              color: c.surface2,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: c.line),
+            ),
+            child: Row(children: [
+              surfacePill(true, 'On question'),
+              surfacePill(false, 'Scratchpad'),
+            ]),
           ),
         ),
+        const SizedBox(width: 6),
+        PPIconButton(
+          'eye',
+          tooltip: msOpen ? 'Hide markscheme' : 'Peek markscheme',
+          size: 40,
+          active: msOpen,
+          onPressed: () => setState(() => msOpen = !msOpen),
+        ),
         if (!drawOnQuestion) ...[
-          const SizedBox(width: 8),
+          const SizedBox(width: 4),
           PPIconButton(
             spExpanded ? 'collapse' : 'expand',
             tooltip: spExpanded ? 'Compact scratchpad' : 'Expand scratchpad',
-            size: 36,
+            size: 40,
             onPressed: () => setState(() => spExpanded = !spExpanded),
           ),
         ],
       ]),
-      const SizedBox(height: 6),
+      const SizedBox(height: 5),
       InkToolbar(
         tools: _spTools,
         doc: doc,

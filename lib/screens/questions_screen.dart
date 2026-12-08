@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
@@ -92,6 +93,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   int _warmRetries = 0;
   int _loadGen = 0;
   bool _started = false;
+  bool _showBottomBar = true;
 
   @override
   void initState() {
@@ -301,10 +303,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     _load();
   }
 
-  /// Timed practice like the website: questions from the current list that fit
-  /// the time at exam pace (about 1.2 minutes a mark).
-  void _startTimed(int minutes) {
-    if (questions.isEmpty) return;
+  List<Question> _pickTimedQuestions(int minutes) {
     final budget = (minutes / 1.2).floor();
     final pick = <Question>[];
     var marks = 0;
@@ -315,9 +314,93 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       marks += m;
       if (marks >= budget) break;
     }
+    return pick;
+  }
+
+  /// Timed practice like the website: questions from the current list that fit
+  /// the time at exam pace (about 1.2 minutes a mark).
+  void _startTimed(int minutes) {
+    if (questions.isEmpty) return;
+    final pick = _pickTimedQuestions(minutes);
+    if (pick.isEmpty) return;
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => PracticeSession(title: '$minutes-minute paper', questions: pick, timedMinutes: minutes),
     ));
+  }
+
+  void _openTimedSheet() {
+    if (questions.isEmpty) return;
+    final c = PPColors.of(context);
+    final scope = f.subject.isNotEmpty ? shortSubject(f.subject) : (f.myOnly ? 'My subjects' : 'All IB');
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: c.paper,
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
+      builder: (ctx) {
+        final cc = PPColors.of(ctx);
+        return SafeArea(
+          top: false,
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: cc.line2, borderRadius: BorderRadius.circular(2)))),
+              const SizedBox(height: 14),
+              Row(children: [
+                PPIcon('timer', size: 18, color: cc.accent),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Timed paper', style: PPType.display(ctx, size: 20, weight: FontWeight.w600))),
+              ]),
+              const SizedBox(height: 4),
+              Text('$scope · exam pace (~1.2 min / mark)', style: PPType.body(ctx, size: 13, color: cc.muted)),
+              const SizedBox(height: 14),
+              for (final m in const [15, 30, 60]) ...[
+                Builder(builder: (_) {
+                  final pick = _pickTimedQuestions(m);
+                  final totalM = pick.fold<int>(0, (sum, q) => sum + (q.marks < 1 ? 1 : q.marks));
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Material(
+                      color: cc.surface2,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: cc.line)),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(14),
+                        onTap: () {
+                          Navigator.pop(ctx);
+                          _startTimed(m);
+                        },
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                          child: Row(children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                              decoration: BoxDecoration(color: m == 60 ? cc.accent : cc.paper, borderRadius: BorderRadius.circular(9)),
+                              child: Text('$m min',
+                                  style: PPType.mono(ctx, size: 12, weight: FontWeight.w700, color: m == 60 ? cc.onAccent : cc.ink)),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text('${pick.length} question${pick.length == 1 ? '' : 's'} · $totalM mark${totalM == 1 ? '' : 's'}',
+                                    style: PPType.body(ctx, size: 14, weight: FontWeight.w600)),
+                                Text(
+                                  m == 15 ? 'Quick sprint' : (m == 30 ? 'Half-paper drill' : 'Full exam block'),
+                                  style: PPType.body(ctx, size: 12, color: cc.muted),
+                                ),
+                              ]),
+                            ),
+                            PPIcon('arrow-right', size: 17, color: cc.ink),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ],
+            ]),
+          ),
+        );
+      },
+    );
   }
 
   void _openPager(int index) {
@@ -442,27 +525,45 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       }
     }
     final wide = MediaQuery.of(context).size.width >= 700;
-    final hp = wide ? 40.0 : 20.0;
+    final hp = wide ? 40.0 : 16.0;
     final chips = _activeChips();
+    final feed = s.bankView == 'feed';
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
+    final barH = 56.0 + (textScale - 1.0) * 16.0;
 
-    final header = Center(
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 840),
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(hp, 14, hp, 4),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
+    final searchSliver = SliverAppBar(
+      floating: true,
+      snap: true,
+      pinned: false,
+      automaticallyImplyLeading: false,
+      backgroundColor: c.bg,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      elevation: 0,
+      toolbarHeight: barH,
+      titleSpacing: 0,
+      title: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 840),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(hp, 8, hp, 4),
+            child: Row(children: [
               Expanded(
                 child: TextField(
                   controller: _search,
                   textInputAction: TextInputAction.search,
-                  decoration: ppInput(context, hint: 'Search Questions', prefix: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: PPIcon('search', size: 18, color: c.muted),
-                  )).copyWith(
-                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
-                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.line)),
-                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide(color: c.ink, width: 1.4)),
+                  decoration: ppInput(context,
+                      hint: 'Search questions',
+                      prefix: Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: PPIcon('search', size: 17, color: c.muted),
+                      )).copyWith(
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.ink, width: 1.4)),
                   ),
                   onChanged: (v) {
                     _searchTimer?.cancel();
@@ -473,114 +574,152 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   },
                 ),
               ),
-              const SizedBox(width: 10),
+              const SizedBox(width: 8),
+              PPIconButton(
+                'timer',
+                tooltip: 'Timed paper',
+                size: 44,
+                onPressed: questions.isEmpty ? null : _openTimedSheet,
+              ),
+              const SizedBox(width: 6),
               PPIconButton('filter',
                   tooltip: f.count > 0 ? 'Filters, ${f.count} on' : 'Filters',
-                  size: 48,
+                  size: 44,
                   onPressed: _openFilters,
                   badge: f.count > 0 ? CountBadge('${f.count}') : null),
             ]),
-            const SizedBox(height: 10),
-            SizedBox(
-              height: 40 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 40,
-              child: Row(children: [
-                Expanded(
-                  child: chips.isEmpty
-                      ? Align(
-                          alignment: Alignment.centerLeft,
-                          child: Text(f.myOnly ? 'My subjects' : 'All IB', style: PPType.body(context, size: 13, color: c.muted)),
-                        )
-                      : ListView.separated(
-                          scrollDirection: Axis.horizontal,
-                          itemCount: chips.length,
-                          separatorBuilder: (_, __) => const SizedBox(width: 6),
-                          itemBuilder: (context, i) => Semantics(
-                            button: true,
-                            label: 'Remove filter ${chips[i].$1}',
-                            excludeSemantics: true,
-                            child: Material(
-                              color: c.surface2,
-                              shape: const StadiumBorder(),
-                              child: InkWell(
-                                customBorder: const StadiumBorder(),
-                                onTap: chips[i].$2,
-                                child: Padding(
-                                  padding: const EdgeInsets.fromLTRB(12, 0, 8, 0),
-                                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                    Text(chips[i].$1, style: PPType.body(context, size: 13, weight: FontWeight.w500, height: 1)),
-                                    const SizedBox(width: 4),
-                                    PPIcon('close', size: 14, color: c.ink),
-                                  ]),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                ),
-                const SizedBox(width: 8),
-                Text(loading ? 'Loading…' : '$total found', style: PPType.body(context, size: 13, color: c.muted)),
-              ]),
-            ),
-            if (questions.isNotEmpty && f.search.isEmpty) ...[
-              const SizedBox(height: 6),
-              SizedBox(
-                height: 44 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 40,
-                child: ListView(scrollDirection: Axis.horizontal, children: [
-                  Center(child: MonoLabel('Timed practice')),
-                  const SizedBox(width: 10),
-                  for (final m in const [15, 30, 60]) ...[
-                    PPChip('$m min', icon: null, onTap: () => _startTimed(m)),
-                    const SizedBox(width: 8),
-                  ],
-                ]),
-              ),
-            ],
-          ]),
+          ),
         ),
       ),
     );
 
-    Widget body;
+    final statusSliver = SliverToBoxAdapter(
+      child: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 840),
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(hp, 2, hp, 6),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SizedBox(
+                height: (chips.isEmpty ? 32.0 : 36.0) + (textScale - 1.0) * 18.0,
+                child: Row(children: [
+                  Expanded(
+                    child: chips.isEmpty
+                        ? Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '${f.myOnly ? 'My subjects' : 'All IB'} · ${loading ? 'Loading…' : '$total found'}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PPType.body(context, size: 12.5, color: c.muted),
+                            ),
+                          )
+                        : ListView.separated(
+                            scrollDirection: Axis.horizontal,
+                            itemCount: chips.length,
+                            separatorBuilder: (_, __) => const SizedBox(width: 6),
+                            itemBuilder: (context, i) => Semantics(
+                              button: true,
+                              label: 'Remove filter ${chips[i].$1}',
+                              excludeSemantics: true,
+                              child: Material(
+                                color: c.surface2,
+                                shape: const StadiumBorder(),
+                                child: InkWell(
+                                  customBorder: const StadiumBorder(),
+                                  onTap: chips[i].$2,
+                                  child: Padding(
+                                    padding: const EdgeInsets.fromLTRB(10, 0, 7, 0),
+                                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                                      Text(chips[i].$1, style: PPType.body(context, size: 12.5, weight: FontWeight.w500, height: 1)),
+                                      const SizedBox(width: 4),
+                                      PPIcon('close', size: 13, color: c.ink),
+                                    ]),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                  if (chips.isNotEmpty) ...[
+                    const SizedBox(width: 6),
+                    Text(loading ? '…' : '$total', style: PPType.mono(context, size: 11.5, color: c.muted)),
+                  ],
+                  const SizedBox(width: 8),
+                  Semantics(
+                    button: true,
+                    label: feed ? 'Switch to compact list' : 'Switch to scroll feed',
+                    excludeSemantics: true,
+                    child: Material(
+                      color: c.surface2,
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10), side: BorderSide(color: c.line)),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () => s.setBankView(feed ? 'list' : 'feed'),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            PPIcon(feed ? 'list' : 'bank', size: 13, color: c.ink),
+                            const SizedBox(width: 4),
+                            Text(feed ? 'Feed' : 'List', style: PPType.mono(context, size: 10.5, weight: FontWeight.w600, color: c.ink)),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ]),
+              ),
+              if (loading && questions.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent),
+                ),
+            ]),
+          ),
+        ),
+      ),
+    );
+
+    Widget contentSliver;
     if (loading && questions.isEmpty) {
-      body = const LoadingView(label: 'Loading questions');
+      contentSliver = const SliverFillRemaining(hasScrollBody: false, child: LoadingView(label: 'Loading questions'));
     } else if (error != null && questions.isEmpty) {
-      body = MessageView(title: 'Couldn\'t load questions', body: error, actionLabel: 'Try again', onAction: _load);
+      contentSliver = SliverFillRemaining(
+        hasScrollBody: false,
+        child: MessageView(title: 'Couldn\'t load questions', body: error, actionLabel: 'Try again', onAction: _load),
+      );
     } else if (questions.isEmpty) {
-      body = MessageView(
-        title: 'No questions match',
-        body: 'Try removing a filter or switching to All IB.',
-        actionLabel: (f.count > 0 || f.search.isNotEmpty) ? 'Clear filters' : null,
-        onAction: () {
-          _search.clear();
-          f
-            ..topics = {}
-            ..level = ''
-            ..paper = ''
-            ..difficulty = ''
-            ..status = ''
-            ..tz = ''
-            ..yearMin = null
-            ..marksMin = null
-            ..marksMax = null
-            ..search = ''
-            ..bookmarked = false
-            ..subject = '';
-          _load();
-        },
+      contentSliver = SliverFillRemaining(
+        hasScrollBody: false,
+        child: MessageView(
+          title: 'No questions match',
+          body: 'Try removing a filter or switching to All IB.',
+          actionLabel: (f.count > 0 || f.search.isNotEmpty) ? 'Clear filters' : null,
+          onAction: () {
+            _search.clear();
+            f
+              ..topics = {}
+              ..level = ''
+              ..paper = ''
+              ..difficulty = ''
+              ..status = ''
+              ..tz = ''
+              ..yearMin = null
+              ..marksMin = null
+              ..marksMax = null
+              ..search = ''
+              ..bookmarked = false
+              ..subject = '';
+            _load();
+          },
+        ),
       );
     } else {
-      final feed = s.bankView == 'feed';
-      body = RefreshIndicator(
-        color: c.accent,
-        onRefresh: _load,
-        child: ListView.separated(
-          controller: _scroll,
-          physics: _drawingCards.isNotEmpty ? const NeverScrollableScrollPhysics() : null,
-          // Keep nearby cards built so scrolling back up doesn't rebuild (and resize) them.
-          cacheExtent: feed ? 2400 : 800,
-          padding: EdgeInsets.fromLTRB(hp, 8, hp, 16),
+      contentSliver = SliverPadding(
+        padding: EdgeInsets.fromLTRB(hp, 4, hp, 18),
+        sliver: SliverList.separated(
           itemCount: questions.length + 1,
-          separatorBuilder: (_, __) => SizedBox(height: feed ? 28 : 10),
+          separatorBuilder: (_, __) => SizedBox(height: feed ? 24 : 10),
           itemBuilder: (context, i) {
             if (i == questions.length) {
               return Padding(
@@ -607,18 +746,65 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       );
     }
 
+    final barVisible = _showBottomBar || questions.isEmpty;
+
     return Column(children: [
-      header,
-      if (loading && questions.isNotEmpty) LinearProgressIndicator(minHeight: 2, color: c.accent, backgroundColor: Colors.transparent),
-      Expanded(child: body),
-      ActionBar(children: [
-        _packButton(context, c, s, nav),
-        const SizedBox(width: 10),
-        Expanded(
-          child: PPButton('Start one at a time',
-              kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
+      Expanded(
+        child: NotificationListener<UserScrollNotification>(
+          onNotification: (n) {
+            if (n.metrics.axis != Axis.vertical) return false;
+            if (n.direction == ScrollDirection.reverse && n.metrics.pixels > 48 && _showBottomBar) {
+              setState(() => _showBottomBar = false);
+            } else if ((n.direction == ScrollDirection.forward || n.metrics.pixels <= 32) && !_showBottomBar) {
+              setState(() => _showBottomBar = true);
+            }
+            return false;
+          },
+          child: RefreshIndicator(
+            color: c.accent,
+            onRefresh: _load,
+            child: CustomScrollView(
+              controller: _scroll,
+              physics: _drawingCards.isNotEmpty ? const NeverScrollableScrollPhysics() : const AlwaysScrollableScrollPhysics(),
+              // Keep nearby cards built so scrolling back up doesn't rebuild (and resize) them.
+              cacheExtent: feed ? 2400 : 800,
+              slivers: [
+                searchSliver,
+                statusSliver,
+                contentSliver,
+              ],
+            ),
+          ),
         ),
-      ]),
+      ),
+      if (reduce)
+        if (barVisible)
+          ActionBar(children: [
+            _packButton(context, c, s, nav),
+            const SizedBox(width: 10),
+            Expanded(
+              child: PPButton('Start one at a time',
+                  kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
+            ),
+          ])
+        else
+          const SizedBox.shrink()
+      else
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.bottomCenter,
+          child: barVisible
+              ? ActionBar(children: [
+                  _packButton(context, c, s, nav),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: PPButton('Start one at a time',
+                        kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
+                  ),
+                ])
+              : const SizedBox.shrink(),
+        ),
     ]);
   }
 
