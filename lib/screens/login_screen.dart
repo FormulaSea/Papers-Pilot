@@ -319,11 +319,11 @@ class _LoginScreenState extends State<LoginScreen> {
       padding: const EdgeInsets.only(top: 12),
       decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
       child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        f('Gate', 'Real papers', 'past IB questions with markschemes'),
+        f('Gate', 'Real papers', 'with markschemes'),
         const SizedBox(width: 12),
-        f('Seat', 'Your notes', 'syllabus notes you can write on'),
+        f('Seat', 'Your notes', 'write on them'),
         const SizedBox(width: 12),
-        f('Class', 'Offline', 'works without internet'),
+        f('Class', 'Offline', 'no signal needed'),
       ]),
     );
   }

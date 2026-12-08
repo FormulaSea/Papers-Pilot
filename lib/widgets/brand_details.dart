@@ -146,7 +146,11 @@ class _RouteArcState extends State<RouteArc> with SingleTickerProviderStateMixin
     final c = PPColors.of(context);
     Widget port(String small, String big, String sub, CrossAxisAlignment al) => Column(crossAxisAlignment: al, children: [
           Text(small.toUpperCase(), style: PPType.mono(context, size: 10.5, color: c.muted)),
-          Text(big, style: PPType.display(context, size: 30, weight: FontWeight.w700)),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: al == CrossAxisAlignment.end ? Alignment.centerRight : Alignment.centerLeft,
+            child: Text(big, maxLines: 1, style: PPType.display(context, size: 30, weight: FontWeight.w700)),
+          ),
           Text(sub, textAlign: al == CrossAxisAlignment.end ? TextAlign.right : TextAlign.left, style: PPType.body(context, size: 12, color: c.muted, height: 1.25)),
         ]);
     return Semantics(

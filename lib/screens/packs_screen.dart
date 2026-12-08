@@ -477,7 +477,7 @@ class _PacksScreenState extends State<PacksScreen> {
   /// Route rail: three waypoints, a plane at the current step, and a
   /// "Ready to print" stamp once the pack has questions.
   Widget _steps(BuildContext context, PPColors c, AppState s) {
-    final labels = ['Pick', 'Review (${s.packItems.length})', 'Print'];
+    final labels = ['Pick', 'Review ${s.packItems.length}', 'Print'];
     final codes = ['PCK', 'REV', 'PRT'];
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final railH = 64 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 50;
@@ -497,8 +497,8 @@ class _PacksScreenState extends State<PacksScreen> {
               ),
               for (var i = 0; i < 3; i++)
                 Positioned(
-                  left: xOf(i) - 30,
-                  width: 60,
+                  left: (xOf(i) - 44).clamp(-12.0, w - 76),
+                  width: 88,
                   top: 0,
                   child: Semantics(
                     button: true,
