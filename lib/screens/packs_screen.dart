@@ -480,13 +480,14 @@ class _PacksScreenState extends State<PacksScreen> {
     final labels = ['Pick', 'Review (${s.packItems.length})', 'Print'];
     final codes = ['PCK', 'REV', 'PRT'];
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final railH = 64 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 50;
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Expanded(
         child: LayoutBuilder(builder: (context, box) {
           final w = box.maxWidth;
           double xOf(int i) => 12 + (w - 24) * i / 2;
           return SizedBox(
-            height: 64,
+            height: railH,
             child: Stack(clipBehavior: Clip.none, children: [
               Positioned(
                 left: 12,
@@ -508,7 +509,7 @@ class _PacksScreenState extends State<PacksScreen> {
                       borderRadius: BorderRadius.circular(10),
                       onTap: () => _goStep(i + 1),
                       child: SizedBox(
-                        height: 64,
+                        height: railH,
                         child: Column(children: [
                           const SizedBox(height: 10),
                           Container(
