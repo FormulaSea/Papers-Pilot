@@ -108,4 +108,33 @@ void main() {
     expect(find.text('Forces and momentum'), findsOneWidget);
     await tester.binding.setSurfaceSize(null);
   });
+
+  test('resolveTopicUnitByName categorizes IB 2025 unnumbered, single-number, and ExamMate topics with zero Other topics', () {
+    // Chemistry FA2025 & legacy (the exact bug from user screenshot!)
+    final r34 = resolveTopicUnitByName('IB Chemistry', 'Electron-pair Sharing Reactions');
+    expect(r34.key, 'R3');
+    expect(r34.code, 'R3.4');
+    expect(resolveTopicUnitByName('IB Chemistry', '1. Structure: Models of particulate matter & bonding').key, 'S1');
+    expect(resolveTopicUnitByName('IB Chemistry', 'Measuring Enthalpy Changes').key, 'R1');
+    expect(resolveTopicUnitByName('IB Chemistry', 'The Covalent Model').key, 'S2');
+    expect(resolveTopicUnitByName('IB Chemistry', 'Periodic Table').key, 'S3');
+    expect(resolveTopicUnitByName('IB Chemistry', 'How Fast? The Rate of Chemical Change').key, 'R2');
+
+    // Physics FA2025 & single-number
+    expect(resolveTopicUnitByName('IB Physics', '1. Space, time & motion (Kinematics & Mechanics)').key, 'A');
+    expect(resolveTopicUnitByName('IB Physics', '2. The particulate nature of matter (Thermal & Gas Laws)').key, 'B');
+    expect(resolveTopicUnitByName('IB Physics', '3. Wave behaviour & Imaging').key, 'C');
+    expect(resolveTopicUnitByName('IB Physics', '4. Fields (Gravitational, Electric & Magnetic)').key, 'D');
+    expect(resolveTopicUnitByName('IB Physics', '5. Nuclear & quantum physics').key, 'E');
+    expect(resolveTopicUnitByName('IB Physics', 'Simple Harmonic Motion').code, 'C.1');
+
+    // Math AA: 1.1, single-number, legacy 6.1 Calculus, and ExamMate chapter names -> Units 1..5
+    expect(resolveTopicUnitByName('IB Mathematics: Analysis & Approaches', '1. Algebra').key, 'T1');
+    expect(resolveTopicUnitByName('IB Mathematics: Analysis & Approaches', 'Quadratics').key, 'T2');
+    expect(resolveTopicUnitByName('IB Mathematics: Analysis & Approaches', 'Vectors - Lines - Planes').key, 'T3');
+    expect(resolveTopicUnitByName('IB Mathematics: Analysis & Approaches', 'Probability').key, 'T4');
+    expect(resolveTopicUnitByName('IB Mathematics: Analysis & Approaches', '6.1 Differentiation').key, 'T5');
+    expect(resolveTopicUnitByName('IB Mathematics: Analysis & Approaches', 'Differential Equations').key, 'T5');
+    expect(resolveTopicUnitByName('IB Mathematics: Analysis & Approaches', 'Complex Numbers').key, 'T1');
+  });
 }
