@@ -8,6 +8,7 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/brand_details.dart';
 import '../widgets/common.dart';
 import '../widgets/data_booklet_edge.dart';
 import '../widgets/icons.dart';
@@ -194,7 +195,10 @@ class QuestionPagerState extends State<QuestionPager> {
                   // Tap to cycle timer: Off -> Stopwatch -> Exam Countdown
                   GestureDetector(
                     onTap: () => setState(() => _timerMode = (_timerMode + 1) % 3),
+                    behavior: HitTestBehavior.opaque,
                     child: Container(
+                      constraints: const BoxConstraints(minHeight: 36, minWidth: 48),
+                      alignment: Alignment.center,
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       margin: const EdgeInsets.only(right: 4),
                       decoration: BoxDecoration(
@@ -230,6 +234,15 @@ class QuestionPagerState extends State<QuestionPager> {
                   ),
                 ]),
               ),
+              if (widget.timedMinutes != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
+                  child: FlightClock(
+                    departed: _startedAt,
+                    length: Duration(seconds: _budgetSec),
+                    elapsed: Duration(seconds: _elapsedSec),
+                  ),
+                ),
               Padding(padding: const EdgeInsets.fromLTRB(20, 2, 20, 0), child: _Progress(count: _total, index: index)),
             ]),
           ),

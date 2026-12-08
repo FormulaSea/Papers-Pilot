@@ -416,6 +416,9 @@ void main() {
       await _tapText(tester, 'Markscheme');
       await _shot(tester, '${t}_15_question_answer');
 
+      await tester.pumpWidget(_wrap(PracticeSession(title: '30-minute paper', questions: qs, timedMinutes: 30), s, theme));
+      await _shot(tester, '${t}_16_timed');
+
       await tester.pumpWidget(const SizedBox());
       await _settle(tester);
       debugDisableShadows = true;

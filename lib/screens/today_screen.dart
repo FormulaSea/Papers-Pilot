@@ -16,6 +16,7 @@ import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/tearable_boarding_pass.dart';
 import '../widgets/topic_map.dart' show MasteryRingPainter;
+import '../widgets/brand_details.dart';
 import '../widgets/update_ui.dart';
 import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
@@ -284,6 +285,22 @@ class _TodayScreenState extends State<TodayScreen> {
     return days == 0 ? '$label today' : '$label in $days day${days == 1 ? '' : 's'}';
   }
 
+  /// Days to the first exam, for the split-flap board.
+  int? get _examDays {
+    final p = plan;
+    if (p == null || !asBool(p['enabled'])) return null;
+    final today = DateTime.now();
+    final t0 = DateTime(today.year, today.month, today.day);
+    int? best;
+    for (final e in asList(p['exam_calendar']).map(asMap)) {
+      final d = DateTime.tryParse(asStr(e['exam_date']));
+      if (d == null || d.isBefore(t0)) continue;
+      final n = DateTime(d.year, d.month, d.day).difference(t0).inDays;
+      if (best == null || n < best) best = n;
+    }
+    return best;
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -530,15 +547,18 @@ class _TodayScreenState extends State<TodayScreen> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (countdown != null) ...[
+          if (countdown != null && _examDays != null) ...[
             const SizedBox(width: 8),
-            Flexible(
-              child: MonoLabel(
-                countdown,
-                size: 10.5,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
+            Semantics(
+              label: countdown,
+              excludeSemantics: true,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                MonoLabel(asStr(plan?['curriculum_mode']) == 'meb_ib' ? 'Mocks' : 'Exams'),
+                const SizedBox(width: 6),
+                SplitFlap(_examDays!.toString().padLeft(3, ' '), size: 13),
+                const SizedBox(width: 4),
+                const MonoLabel('days'),
+              ]),
             ),
           ],
         ]),
@@ -860,6 +880,7 @@ class _TodayScreenState extends State<TodayScreen> {
           ),
         ]),
         const SizedBox(height: 4),
+        Padding(padding: const EdgeInsets.only(right: 8, bottom: 8), child: RunwayProgress(done: done, total: tasks.length)),
         for (final t in tasks)
           Semantics(
             button: !t.$4,

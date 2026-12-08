@@ -576,6 +576,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         child: ListView.separated(
           controller: _scroll,
           physics: _drawingCards.isNotEmpty ? const NeverScrollableScrollPhysics() : null,
+          // Keep nearby cards built so scrolling back up doesn't rebuild (and resize) them.
+          cacheExtent: feed ? 2400 : 800,
           padding: EdgeInsets.fromLTRB(hp, 8, hp, 16),
           itemCount: questions.length + 1,
           separatorBuilder: (_, __) => SizedBox(height: feed ? 28 : 10),

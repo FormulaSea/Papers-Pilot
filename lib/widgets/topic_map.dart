@@ -105,16 +105,58 @@ class TopicMap extends StatelessWidget {
           Expanded(child: Text(shortSubject(e.key), style: PPType.body(context, size: 15, weight: FontWeight.w600))),
         ]),
       ));
+      final phone = MediaQuery.sizeOf(context).width < 600;
       for (final k in keys) {
         final (label, items) = groups[k]!;
         items.sort((a, b) => syllabusCode(asStr(a['topic'])).compareTo(syllabusCode(asStr(b['topic']))));
-        out.add(MonoLabel(label));
-        out.add(const SizedBox(height: 6));
-        out.add(Wrap(spacing: 6, runSpacing: 6, children: [for (final t in items) _cell(context, c, t)]));
-        out.add(const SizedBox(height: 12));
+        if (phone) {
+          // One row per theme: label on the left, one-line code + % chips on the right.
+          out.add(Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(width: 82, child: Padding(padding: const EdgeInsets.only(top: 12), child: MonoLabel(label, maxLines: 2))),
+              Expanded(child: Wrap(spacing: 6, runSpacing: 6, children: [for (final t in items) _chip(context, c, t)])),
+            ]),
+          ));
+        } else {
+          out.add(MonoLabel(label));
+          out.add(const SizedBox(height: 6));
+          out.add(Wrap(spacing: 6, runSpacing: 6, children: [for (final t in items) _cell(context, c, t)]));
+          out.add(const SizedBox(height: 12));
+        }
       }
     }
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: out);
+  }
+
+  Widget _chip(BuildContext context, PPColors c, Map<String, dynamic> t) {
+    final topic = asStr(t['topic']);
+    final pct = asInt(t['attempted']) > 0 ? asDoubleOrNull(t['mastery_pct']) : null;
+    final band = masteryBand(pct);
+    final (fill, ink) = bandColors(c, band);
+    final code = syllabusCode(topic);
+    return Semantics(
+      button: true,
+      label: '$topic, ${masteryBandLabel(pct)}',
+      excludeSemantics: true,
+      child: Material(
+        color: fill,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(9), side: BorderSide(color: band == 'none' ? c.line2 : Colors.transparent)),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(9),
+          onTap: () => onTap(t),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 40),
+            padding: const EdgeInsets.symmetric(horizontal: 9),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Text(code.isEmpty ? _shortLabel(topic) : code, style: PPType.mono(context, size: 12, weight: FontWeight.w700, color: ink)),
+              const SizedBox(width: 5),
+              Text(pct == null ? '—' : '${pct.round()}%', style: PPType.body(context, size: 12, color: ink, height: 1.2)),
+            ]),
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _cell(BuildContext context, PPColors c, Map<String, dynamic> t) {

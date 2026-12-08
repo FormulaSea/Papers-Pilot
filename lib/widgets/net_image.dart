@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -104,10 +105,46 @@ class _NetImageState extends State<NetImage> {
   bool _loading = false;
   bool _failed = false;
 
+  // Images that scroll back into view must come back at their full height at once.
+  // Otherwise a card above the viewport reloads small, then grows, and pushes the
+  // list down: scrolling up feels stuck. So keep recent bytes and each image's
+  // aspect ratio in memory.
+  static final Map<String, Uint8List> _memBytes = <String, Uint8List>{};
+  static final Map<String, double> _aspect = <String, double>{};
+  static const int _memLimit = 80;
+
+  String get _key => '${widget.url.trim()}#${widget.smartTrim}';
+
+  void _remember(Uint8List bytes) {
+    final k = _key;
+    _memBytes.remove(k);
+    _memBytes[k] = bytes;
+    while (_memBytes.length > _memLimit) {
+      _memBytes.remove(_memBytes.keys.first);
+    }
+    if (!_aspect.containsKey(k)) unawaited(_measure(k, bytes));
+  }
+
+  Future<void> _measure(String k, Uint8List bytes) async {
+    try {
+      final buf = await ui.ImmutableBuffer.fromUint8List(bytes);
+      final desc = await ui.ImageDescriptor.encoded(buf);
+      if (desc.width > 0 && desc.height > 0) _aspect[k] = desc.width / desc.height;
+      desc.dispose();
+      buf.dispose();
+      if (mounted && k == _key) setState(() {});
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
-    _resolve();
+    final hit = _memBytes[_key];
+    if (hit != null) {
+      _bytes = hit;
+    } else {
+      _resolve();
+    }
   }
 
   @override
@@ -247,6 +284,7 @@ class _NetImageState extends State<NetImage> {
       return SvgPicture.string(_svgText!, fit: BoxFit.contain);
     }
     if (_bytes != null) {
+      if (!identical(_memBytes[_key], _bytes)) _remember(_bytes!);
       final sz = MediaQuery.sizeOf(context);
       final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0;
       final isTablet = sz.width >= 680;
@@ -270,9 +308,14 @@ class _NetImageState extends State<NetImage> {
           child: Center(child: image),
         );
       }
+      final a = _aspect[_key];
+      // Known shape: reserve the final height before the picture decodes.
+      if (!fullRes && a != null && a > 0) return AspectRatio(aspectRatio: a, child: image);
       return image;
     }
     if (_loading) {
+      final a = _aspect[_key];
+      if (a != null && a > 0) return AspectRatio(aspectRatio: a, child: const SizedBox.shrink());
       return const SizedBox(
         height: 110,
         child: Center(child: CircularProgressIndicator(strokeWidth: 2)),

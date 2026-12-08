@@ -26,6 +26,7 @@ class PacksScreen extends StatefulWidget {
 
 class _PacksScreenState extends State<PacksScreen> {
   int step = 1;
+  int _prevStep = 1;
   int _seenVisit = -1;
 
   // Step 1: Smart Auto-Fill + live preview
@@ -183,7 +184,7 @@ class _PacksScreenState extends State<PacksScreen> {
         toast(context, 'No questions match — try fewer filters.');
       } else {
         s.setPack(qs);
-        setState(() => step = 2);
+        _goStep(2);
       }
     } on ApiException catch (e) {
       if (e.offline) {
@@ -210,7 +211,7 @@ class _PacksScreenState extends State<PacksScreen> {
             toast(context, 'No downloaded questions match — download subjects in Settings.');
           } else {
             s.setPack(picked);
-            setState(() => step = 2);
+            _goStep(2);
             toast(context, 'Added ${picked.length} offline questions');
           }
         }
@@ -339,6 +340,7 @@ class _PacksScreenState extends State<PacksScreen> {
         if (ds.isNotEmpty) dotStyle = ds == 'lined' ? 'lined_7mm' : ds;
         if (meta['include_working_space'] != null) workingSpace = asBool(meta['include_working_space']);
         if (meta['link_continuation_pages'] != null) links = asBool(meta['link_continuation_pages']);
+        _prevStep = step;
         step = 2;
       });
     } on ApiException catch (e) {
@@ -381,7 +383,7 @@ class _PacksScreenState extends State<PacksScreen> {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         nav.packStep = 0;
         if (first) _loadBasics();
-        if (mounted && requested > 0) setState(() => step = requested);
+        if (mounted && requested > 0) _goStep(requested);
       });
     }
     final wide = MediaQuery.of(context).size.width >= 700;
@@ -394,10 +396,10 @@ class _PacksScreenState extends State<PacksScreen> {
       ctaLabel = s.packItems.isEmpty
           ? 'Pack is empty'
           : 'Review ${s.packItems.length} question${s.packItems.length == 1 ? '' : 's'}';
-      cta = s.packItems.isEmpty ? null : () => setState(() => step = 2);
+      cta = s.packItems.isEmpty ? null : () => _goStep(2);
     } else if (step == 2) {
       ctaLabel = 'Make the PDF';
-      cta = s.packItems.isEmpty ? null : () => setState(() => step = 3);
+      cta = s.packItems.isEmpty ? null : () => _goStep(3);
     } else {
       ctaLabel = building ? 'Building… ${(buildProgress * 100).round()}%' : 'Build PDF on device';
       busy = building;
@@ -415,9 +417,29 @@ class _PacksScreenState extends State<PacksScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   _steps(context, c, s),
                   const SizedBox(height: 18),
-                  if (step == 1) ..._step1(context, c, s),
-                  if (step == 2) ..._step2(context, c, s),
-                  if (step == 3) ..._step3(context, c, s),
+                  // Steps slide in from the direction of travel.
+                  AnimatedSwitcher(
+                    duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? Duration.zero : const Duration(milliseconds: 260),
+                    transitionBuilder: (child, anim) {
+                      final forward = step >= _prevStep;
+                      final isIn = child.key == ValueKey(step);
+                      final dx = (isIn ? 1 : -1) * (forward ? 1 : -1) * 0.12;
+                      return FadeTransition(
+                        opacity: anim,
+                        child: SlideTransition(position: Tween(begin: Offset(dx, 0), end: Offset.zero).animate(anim), child: child),
+                      );
+                    },
+                    layoutBuilder: (current, previous) => Stack(alignment: Alignment.topCenter, children: [...previous, if (current != null) current]),
+                    child: Column(
+                      key: ValueKey(step),
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (step == 1) ..._step1(context, c, s),
+                        if (step == 2) ..._step2(context, c, s),
+                        if (step == 3) ..._step3(context, c, s),
+                      ],
+                    ),
+                  ),
                 ]),
               ),
             ),
@@ -426,7 +448,7 @@ class _PacksScreenState extends State<PacksScreen> {
       ),
       ActionBar(children: [
         if (step > 1) ...[
-          PPIconButton('chev-left', tooltip: 'Back a step', size: 40, onPressed: () => setState(() => step--)),
+          PPIconButton('chev-left', tooltip: 'Back a step', size: 44, onPressed: () => _goStep(step - 1)),
           const SizedBox(width: 8),
         ],
         Expanded(
@@ -435,7 +457,7 @@ class _PacksScreenState extends State<PacksScreen> {
             kind: BtnKind.primary,
             trailingIcon: step < 3 ? 'arrow-right' : null,
             expand: true,
-            height: 40,
+            height: 44,
             busy: busy,
             onPressed: cta,
           ),
@@ -444,42 +466,96 @@ class _PacksScreenState extends State<PacksScreen> {
     ]);
   }
 
+  void _goStep(int to) {
+    if (to == step) return;
+    setState(() {
+      _prevStep = step;
+      step = to;
+    });
+  }
+
+  /// Route rail: three waypoints, a plane at the current step, and a
+  /// "Ready to print" stamp once the pack has questions.
   Widget _steps(BuildContext context, PPColors c, AppState s) {
-    const labels = ['1 · Pick', '2 · Review', '3 · Make PDF'];
-    return Row(children: [
-      for (var i = 0; i < 3; i++) ...[
-        Expanded(
-          child: Semantics(
-            button: true,
-            selected: step == i + 1,
-            child: InkWell(
-              onTap: () => setState(() => step = i + 1),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Container(
-                    height: 4,
-                    decoration: BoxDecoration(color: i + 1 <= step ? c.ink : c.line, borderRadius: BorderRadius.circular(2)),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    i == 1 ? '2 · Review (${s.packItems.length})' : labels[i],
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: PPType.body(
-                      context,
-                      size: 12,
-                      weight: step == i + 1 ? FontWeight.w600 : FontWeight.w400,
-                      color: i + 1 <= step ? c.ink : c.muted,
-                      height: 1.2,
+    final labels = ['Pick', 'Review (${s.packItems.length})', 'Print'];
+    final codes = ['PCK', 'REV', 'PRT'];
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(
+        child: LayoutBuilder(builder: (context, box) {
+          final w = box.maxWidth;
+          double xOf(int i) => 12 + (w - 24) * i / 2;
+          return SizedBox(
+            height: 64,
+            child: Stack(clipBehavior: Clip.none, children: [
+              Positioned(
+                left: 12,
+                right: 12,
+                top: 15,
+                child: CustomPaint(size: const Size(double.infinity, 2), painter: _RailPainter(c.line2, c.ink, (step - 1) / 2)),
+              ),
+              for (var i = 0; i < 3; i++)
+                Positioned(
+                  left: xOf(i) - 30,
+                  width: 60,
+                  top: 0,
+                  child: Semantics(
+                    button: true,
+                    selected: step == i + 1,
+                    label: 'Step ${i + 1}: ${labels[i]}',
+                    excludeSemantics: true,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: () => _goStep(i + 1),
+                      child: SizedBox(
+                        height: 64,
+                        child: Column(children: [
+                          const SizedBox(height: 10),
+                          Container(
+                            width: 12,
+                            height: 12,
+                            decoration: BoxDecoration(
+                              shape: BoxShape.circle,
+                              color: i + 1 <= step ? c.ink : c.paper,
+                              border: Border.all(color: i + 1 <= step ? c.ink : c.line2, width: 2),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(codes[i], style: PPType.mono(context, size: 10, color: c.muted)),
+                          Text(labels[i],
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: PPType.body(context, size: 12, weight: step == i + 1 ? FontWeight.w600 : FontWeight.w400, color: i + 1 <= step ? c.ink : c.muted, height: 1.2)),
+                        ]),
+                      ),
                     ),
                   ),
-                ]),
+                ),
+              TweenAnimationBuilder<double>(
+                tween: Tween(end: xOf(step - 1)),
+                duration: reduce ? Duration.zero : const Duration(milliseconds: 520),
+                curve: Curves.easeInOutCubic,
+                builder: (_, x, __) => Positioned(
+                  left: x - 9,
+                  top: -6,
+                  child: IgnorePointer(child: CustomPaint(size: const Size(18, 14), painter: _PlanePainter(c.ink, c.accent))),
+                ),
               ),
-            ),
+            ]),
+          );
+        }),
+      ),
+      if (s.packItems.isNotEmpty) ...[
+        const SizedBox(width: 10),
+        Transform.rotate(
+          angle: -0.12,
+          child: Container(
+            margin: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
+            decoration: BoxDecoration(border: Border.all(color: c.accent, width: 1.6), borderRadius: BorderRadius.circular(5)),
+            child: Text('READY TO\nPRINT', textAlign: TextAlign.center, style: PPType.mono(context, size: 10, weight: FontWeight.w700, color: c.accent)),
           ),
         ),
-        if (i < 2) const SizedBox(width: 6),
       ],
     ]);
   }
@@ -1081,4 +1157,53 @@ class _LocalPdfViewerScreenState extends State<_LocalPdfViewerScreen> {
       ),
     );
   }
+}
+
+class _RailPainter extends CustomPainter {
+  final Color line;
+  final Color done;
+  final double t;
+  _RailPainter(this.line, this.done, this.t);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = line
+      ..strokeWidth = 1.6;
+    for (var x = 0.0; x < size.width; x += 9) {
+      canvas.drawLine(Offset(x, 1), Offset(x + 5 > size.width ? size.width : x + 5, 1), p);
+    }
+    canvas.drawLine(const Offset(0, 1), Offset(size.width * t, 1), Paint()
+      ..color = done
+      ..strokeWidth = 2);
+  }
+
+  @override
+  bool shouldRepaint(_RailPainter old) => old.t != t || old.line != line || old.done != done;
+}
+
+class _PlanePainter extends CustomPainter {
+  final Color body;
+  final Color wing;
+  _PlanePainter(this.body, this.wing);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cy = size.height / 2;
+    canvas.drawPath(
+        Path()
+          ..moveTo(size.width, cy)
+          ..lineTo(0, 0)
+          ..lineTo(size.width * 0.3, cy)
+          ..close(),
+        Paint()..color = body);
+    canvas.drawPath(
+        Path()
+          ..moveTo(size.width, cy)
+          ..lineTo(size.width * 0.3, cy)
+          ..lineTo(0, size.height)
+          ..close(),
+        Paint()..color = wing);
+  }
+
+  @override
+  bool shouldRepaint(_PlanePainter old) => old.body != body || old.wing != wing;
 }

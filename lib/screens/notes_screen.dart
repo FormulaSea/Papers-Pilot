@@ -10,6 +10,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/brand_details.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import 'note_reader.dart';
@@ -316,8 +317,14 @@ class _NotesScreenState extends State<NotesScreen> {
     return '${(days / 30).round()} months ago';
   }
 
-  void _openAt(Note n, int page) async {
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => NoteReader(note: n, startPage: page)));
+  void _openAt(Note n, int page, {Rect? from, Color? cover}) async {
+    final c = PPColors.of(context);
+    await Navigator.of(context).push(notebookOpenRoute(
+      builder: (_) => NoteReader(note: n, startPage: page),
+      from: from,
+      cover: cover ?? c.accent,
+      page: c.paper,
+    ));
     if (mounted) setState(() {});
     _scanOffline();
   }
@@ -538,7 +545,11 @@ class _NotesScreenState extends State<NotesScreen> {
       out.add(const SizedBox(height: 10));
       final books = [
         for (final i in items)
-          _Notebook(info: i, saved: offline.contains(i.n.id), onOpen: () => _openAt(i.n, i.partial ? asInt(i.read!['last_page'], 1) : 1)),
+          _Notebook(
+            info: i,
+            saved: offline.contains(i.n.id),
+            onOpen: (rect, cover) => _openAt(i.n, i.partial ? asInt(i.read!['last_page'], 1) : 1, from: rect, cover: cover),
+          ),
       ];
       final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
       out.add(wide
@@ -663,7 +674,7 @@ class _NotebookColors {
 /// One topic on the shelf: cover colour = mastery, ribbon = partly read.
 class _Notebook extends StatelessWidget {
   final _ShelfNote info;
-  final VoidCallback onOpen;
+  final void Function(Rect? cover, Color color) onOpen;
   final bool saved;
   const _Notebook({required this.info, required this.onOpen, this.saved = false});
 
@@ -685,7 +696,11 @@ class _Notebook extends StatelessWidget {
         width: width,
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
-          onTap: onOpen,
+          onTap: () {
+            final box = context.findRenderObject() as RenderBox?;
+            final rect = box == null || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
+            onOpen(rect, pal.cover);
+          },
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
               height: coverHeight,

@@ -605,21 +605,13 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
                             tooltip: 'End tour',
                             visualDensity: VisualDensity.compact,
                             padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints.tightFor(width: 28, height: 28),
+                            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
                             onPressed: () => ctl.stop(completed: false),
                             icon: Icon(Icons.close_rounded, size: 17, color: c.muted),
                           ),
                         ]),
                         const SizedBox(height: 6),
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(99),
-                          child: LinearProgressIndicator(
-                            value: (ctl.stepIndex + 1) / AppTourController.steps.length,
-                            minHeight: 3,
-                            color: c.accent,
-                            backgroundColor: c.line,
-                          ),
-                        ),
+                        _TourRouteBar(index: ctl.stepIndex),
                         SizedBox(height: shortLandscape ? 8 : 11),
                         Flexible(
                           child: SingleChildScrollView(
@@ -772,5 +764,65 @@ class _RenderSpotlightHitBarrier extends RenderProxyBox {
       return true; // Absorb all taps outside the spotlight!
     }
     return false;
+  }
+}
+
+
+/// Flight plan for the tour: one waypoint per stop with its tab code, the plane
+/// sitting on the current one (same idea as the website's route bar).
+class _TourRouteBar extends StatelessWidget {
+  final int index;
+  const _TourRouteBar({required this.index});
+
+  static const Map<String, String> _codes = {
+    'today': 'TDY',
+    'practice_tap': 'QST',
+    'booklet': 'BKL',
+    'flashcards': 'CRD',
+    'packs': 'PCK',
+    'notes_tap': 'NTS',
+    'you_tap': 'YOU',
+    'finale': 'ARR',
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final steps = AppTourController.steps;
+    return Semantics(
+      label: 'Stop ${index + 1} of ${steps.length}',
+      excludeSemantics: true,
+      child: SizedBox(
+        height: 34,
+        child: LayoutBuilder(builder: (context, box) {
+          final w = box.maxWidth;
+          final n = steps.length;
+          double xOf(int i) => 8 + (w - 16) * i / (n - 1);
+          return Stack(clipBehavior: Clip.none, children: [
+            Positioned(left: 8, right: 8, top: 7, child: Container(height: 2, color: c.line)),
+            Positioned(left: 8, top: 7, width: xOf(index) - 8, child: Container(height: 2, color: c.accent)),
+            for (var i = 0; i < n; i++) ...[
+              Positioned(
+                left: xOf(i) - 4,
+                top: 4,
+                child: Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(shape: BoxShape.circle, color: i <= index ? c.accent : c.paper, border: Border.all(color: i <= index ? c.accent : c.line2, width: 1.5)),
+                ),
+              ),
+              Positioned(
+                left: xOf(i) - 16,
+                width: 32,
+                top: 17,
+                child: Text(_codes[steps[i].id] ?? '',
+                    textAlign: TextAlign.center,
+                    style: PPType.mono(context, size: 10, weight: i == index ? FontWeight.w700 : FontWeight.w500, color: i == index ? c.ink : c.muted)),
+              ),
+            ],
+          ]);
+        }),
+      ),
+    );
   }
 }

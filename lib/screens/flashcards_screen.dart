@@ -11,6 +11,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/brand_details.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/math_text.dart';
@@ -426,6 +427,18 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     }
   }
 
+  /// Nothing due: the plane circles a holding pattern above the message.
+  Widget _emptyConcepts(bool isAdmin, Widget message) {
+    if (!dueOnly) return message;
+    return SingleChildScrollView(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        const SizedBox(height: 12),
+        const HoldingPattern(height: 120),
+        message,
+      ]),
+    );
+  }
+
   String _ivl(Map<String, dynamic> card, String rating) {
     final m = asMap(card['next_intervals']);
     final v = asStr(m[rating]).trim();
@@ -791,7 +804,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     } else {
       final isAdmin = context.read<AppState>().user?.isAdmin == true;
       body = concepts.isEmpty
-          ? MessageView(
+          ? _emptyConcepts(isAdmin, MessageView(
               title: dueOnly ? 'Nothing due today' : 'No cards for this filter',
               body: dueOnly
                   ? 'You\'re up to date. Review all cards, or read a note while you wait.'
@@ -805,7 +818,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                       _loadConcepts();
                     }
                   : (isAdmin ? _generateConcepts : () => context.read<NavController>().go(2)),
-            )
+            ))
           : Column(children: [
               // Slim deck progress indicator
               Padding(
