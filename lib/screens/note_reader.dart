@@ -15,6 +15,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
+import '../widgets/data_booklet_edge.dart';
 import '../widgets/html_view.dart';
 import '../widgets/icons.dart';
 import '../widgets/ink.dart';
@@ -351,7 +352,9 @@ class _NoteReaderState extends State<NoteReader> {
     if (!mounted || _disposed) return;
     setState(() => loading = false);
     final last = _app.lastNote;
-    final wanted = widget.startPage ?? (asInt(last['id']) == note.id ? asInt(last['page']) : 1);
+    final serverReadPage = asInt(asMap(note.raw['read'])['last_page']);
+    final wanted = widget.startPage ??
+        (asInt(last['id']) == note.id ? asInt(last['page']) : (serverReadPage > 1 ? serverReadPage : 1));
     if (wanted > 1 && _pages.isNotEmpty) {
       currentPage = wanted.clamp(1, _pages.length).toInt();
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -710,6 +713,23 @@ class _NoteReaderState extends State<NoteReader> {
       }
       Navigator.of(context).push(MaterialPageRoute(builder: (_) => PracticeSession(title: note.topic, questions: qs)));
     } on ApiException catch (e) {
+      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
+        final local = await _app.store.queryOfflineBank(
+          subject: note.subject,
+          topics: [note.topic],
+          sort: 'weakest',
+          page: 1,
+          pageSize: 6,
+        );
+        final qs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        if (!mounted) return;
+        if (qs.isEmpty) {
+          toast(context, 'No downloaded questions for ${note.topic}.');
+          return;
+        }
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => PracticeSession(title: '${note.topic} (Offline)', questions: qs)));
+        return;
+      }
       if (mounted) toast(context, e.message);
     }
   }
@@ -1397,6 +1417,8 @@ class _NoteReaderState extends State<NoteReader> {
                 ),
               ),
             ),
+          if (!annotating)
+            DataBookletEdge(subject: note.subject, paper: 'Paper 2', year: 2025),
           if (annotating)
             Positioned(
               left: 10,

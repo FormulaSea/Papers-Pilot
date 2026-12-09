@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import 'config.dart';
 import 'core/notification_service.dart';
+import 'core/offline_pack_sync.dart';
 import 'core/updater.dart';
 import 'screens/login_screen.dart';
 import 'screens/shell.dart';
@@ -55,6 +56,10 @@ class _ResumeCheck extends WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState appState) {
+    final inBg = appState == AppLifecycleState.paused ||
+        appState == AppLifecycleState.hidden ||
+        appState == AppLifecycleState.inactive;
+    OfflineVaultSync.instance.setAppInBackground(inBg);
     if (appState == AppLifecycleState.resumed) {
       unawaited(updater.check());
       if (state.auth == AuthStatus.signedIn) {

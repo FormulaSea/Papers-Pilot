@@ -5,8 +5,9 @@ class BankRequest {
   final String subject;
   final String topic;
   final String status; // '', 'unseen', 'mistakes', 'bookmarked'
+  final String paper;
   final String sort;
-  const BankRequest({this.subject = '', this.topic = '', this.status = '', this.sort = ''});
+  const BankRequest({this.subject = '', this.topic = '', this.status = '', this.paper = '', this.sort = ''});
 }
 
 /// Tabs: 0 Today, 1 Practice, 2 Notes, 3 You.

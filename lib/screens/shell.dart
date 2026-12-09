@@ -106,7 +106,7 @@ class _AppShellState extends State<AppShell> {
                   onPressed: () async {
                     final synced = await s.drainOutbox();
                     if (context.mounted) {
-                      toast(context, synced > 0 ? 'Synced $synced change${synced == 1 ? '' : 's'}' : 'Still offline — kept safely queued');
+                      toast(context, synced > 0 ? 'Synced $synced change${synced == 1 ? '' : 's'}' : 'Still offline. Changes stay queued.');
                     }
                   },
                   child: Text('Sync now', style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: c.accent)),

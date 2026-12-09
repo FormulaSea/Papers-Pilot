@@ -57,6 +57,7 @@ class QuestionPagerState extends State<QuestionPager> {
   int _elapsedSec = 0;
   Timer? _ticker;
   bool _sessionLogged = false;
+  final Set<int> _sessionGradedIds = <int>{};
   late final DateTime _startedAt = DateTime.now();
   AppState? _app;
 
@@ -90,9 +91,9 @@ class QuestionPagerState extends State<QuestionPager> {
   }
 
   void _logSessionIfMeaningful() {
-    if (_sessionLogged || _elapsedSec < 15 || _qs.isEmpty) return;
+    if (_sessionLogged || _elapsedSec < 15 || _qs.isEmpty || _sessionGradedIds.isEmpty) return;
     _sessionLogged = true;
-    final attempted = _qs.where((q) => q.status.isNotEmpty).toList();
+    final attempted = _qs.where((q) => _sessionGradedIds.contains(q.id) && q.status.isNotEmpty).toList();
     if (attempted.isEmpty) return;
     final correct = attempted.where((q) => q.status == 'correct').length;
     final partial = attempted.where((q) => q.status == 'partial').length;
@@ -260,6 +261,7 @@ class QuestionPagerState extends State<QuestionPager> {
             key: ValueKey('pq${q.id}'),
             q: q,
             paged: true,
+            onChanged: () => _sessionGradedIds.add(q.id),
             nextLabel: last ? (widget.timedMinutes != null ? 'Hand in' : (widget.onFinished != null ? 'Finish' : 'Done')) : 'Next question',
             onNext: () => go(1),
           ),

@@ -12,6 +12,7 @@ import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/brand_details.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/math_text.dart';
@@ -294,6 +295,13 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       setState(() {
         concepts = asList(r['cards']).map(asMap).toList();
         if (r['deck_sources'] != null) deckSources = asList(r['deck_sources']).map(asMap).toList();
+        final avail = asList(r['available_subjects']).map((e) => '$e'.trim()).where((e) => e.isNotEmpty).toList();
+        if (avail.isNotEmpty) {
+          subjects = avail;
+        } else if (subjects.isEmpty) {
+          final fromCards = concepts.map((c) => asStr(c['subject_name'])).where((e) => e.isNotEmpty).toSet().toList()..sort();
+          if (fromCards.isNotEmpty) subjects = fromCards;
+        }
         cIndex = 0;
         flipped = false;
         cDone = false;
@@ -311,8 +319,10 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         final hasVault = (await s.store.readVaultMeta()).hasData;
         if (!mounted || mySeq != _loadSeq || deck != 'concept') return;
         if (localCards.isNotEmpty || hasVault) {
+          final fromLocal = localCards.map((c) => asStr(c['subject_name'])).where((e) => e.isNotEmpty).toSet().toList()..sort();
           setState(() {
             concepts = localCards;
+            if (subjects.isEmpty && fromLocal.isNotEmpty) subjects = fromLocal;
             cIndex = 0;
             flipped = false;
             cDone = false;
@@ -770,7 +780,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       body = card == null
           ? MessageView(
               title: 'No matching cards',
-              body: 'Adjust your filters to see more questions.',
+              body: 'Try clearing a filter or turning off "Due today only".',
               actionLabel: fCount > 0 ? 'Reset' : null,
               onAction: () {
                 setState(() {
@@ -918,7 +928,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
               ),
             ]);
     }
-    return Column(children: [top, Expanded(child: body)]);
+    return Column(key: AppTourTargets.flashcardsDeck, children: [top, Expanded(child: body)]);
   }
 
   Widget _paper1Deck(BuildContext context, PPColors c, double hp, bool isPhone, bool wide, Question q) {

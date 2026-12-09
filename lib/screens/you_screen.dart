@@ -11,6 +11,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
@@ -36,6 +37,7 @@ class _YouScreenState extends State<YouScreen> {
   bool showAll = false;
   bool showBreakdown = false;
   bool showSessions = false;
+  bool mySubjectsOnly = true;
   List<Note> _notes = [];
   int _seenVisit = -1;
   int _seenSubjectsVer = -1;
@@ -57,9 +59,9 @@ class _YouScreenState extends State<YouScreen> {
     }
     try {
       final q = <String, String>{};
-      if ((s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
+      if (mySubjectsOnly && (s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
       final d = asMap(await api.get('/api/analytics', query: q));
-      s.store.writeJson('analytics_my', d);
+      if (mySubjectsOnly) s.store.writeJson('analytics_my', d);
       if (mounted) {
         setState(() {
           data = d;
@@ -71,7 +73,12 @@ class _YouScreenState extends State<YouScreen> {
         final vq = await s.store.readVaultQuestions();
         final la = await s.store.readLocalAttempts();
         if (vq.isNotEmpty) {
-          final offAn = LocalAnalytics.buildOfflineAnalytics(vq, cachedAnalytics: data);
+          final offAn = LocalAnalytics.buildOfflineAnalytics(
+            vq,
+            user: s.user,
+            mySubjectsOnly: mySubjectsOnly,
+            cachedAnalytics: data,
+          );
           final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: s.user, cachedHome: home);
           final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
           if (mounted) {
@@ -138,6 +145,9 @@ class _YouScreenState extends State<YouScreen> {
     final mastery = asDoubleOrNull(f['overall_mastery_pct']) ?? asDoubleOrNull(k['mastery_pct']);
     final recs = asList(d['recommendations']).map(asMap).toList();
     final topics = asList(d['analytics']).isNotEmpty ? asList(d['analytics']).map(asMap).toList() : asList(d['topics']).map(asMap).toList();
+    final errTags = asList(d['top_error_tags']).isNotEmpty
+        ? asList(d['top_error_tags']).map(asMap).toList()
+        : asList(f['error_tags']).map(asMap).toList();
     final sessions = asList(d['sessions']).map(asMap).toList();
     final streak = asMap(home?['streak']);
 
@@ -162,8 +172,14 @@ class _YouScreenState extends State<YouScreen> {
       ListenableBuilder(
         listenable: Listenable.merge([OfflineVaultSync.instance, NotificationService.instance]),
         builder: (context, _) {
-          final vm = OfflineVaultSync.instance.meta;
+          final vault = OfflineVaultSync.instance;
+          final vm = vault.meta;
           final np = NotificationService.instance.prefs;
+          final dlSub = vault.running
+              ? (vault.formattedSizeProgress.isNotEmpty
+                  ? '${vault.formattedSizeProgress} · ${(vault.progress * 100).round()}%'
+                  : 'Downloading ${(vault.progress * 100).round()}%')
+              : (vm.hasData ? '${vm.questionCount} Qs · ${vm.pdfCount} PDFs' : 'Not downloaded');
           return Row(children: [
             Expanded(
               child: InkWell(
@@ -177,13 +193,19 @@ class _YouScreenState extends State<YouScreen> {
                     border: Border.all(color: c.line),
                   ),
                   child: Row(children: [
-                    Icon(s.sync == SyncState.offline ? Icons.cloud_off_rounded : Icons.cloud_done_rounded, size: 16, color: c.accent),
+                    Icon(
+                      vault.running
+                          ? Icons.downloading_rounded
+                          : (s.sync == SyncState.offline ? Icons.cloud_off_rounded : Icons.cloud_done_rounded),
+                      size: 16,
+                      color: c.accent,
+                    ),
                     const SizedBox(width: 7),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Text('Offline downloads', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, weight: FontWeight.w600)),
                         Text(
-                          vm.hasData ? '${vm.questionCount} Qs · ${vm.pdfCount} PDFs' : 'Not downloaded',
+                          dlSub,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: PPType.body(context, size: 11, color: c.muted),
@@ -249,6 +271,21 @@ class _YouScreenState extends State<YouScreen> {
         ),
       ],
       const SizedBox(height: 12),
+      if ((u?.subjects ?? []).isNotEmpty) ...[
+        Wrap(spacing: 6, runSpacing: 6, children: [
+          PPChip('My subjects', selected: mySubjectsOnly, onTap: () {
+            if (mySubjectsOnly) return;
+            setState(() => mySubjectsOnly = true);
+            _load();
+          }),
+          PPChip('All IB', selected: !mySubjectsOnly, onTap: () {
+            if (!mySubjectsOnly) return;
+            setState(() => mySubjectsOnly = false);
+            _load();
+          }),
+        ]),
+        const SizedBox(height: 10),
+      ],
       if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 10)],
       if (data == null && error == null) const LoadingView(),
       if (error != null && data == null) MessageView(title: 'Couldn\'t load your progress', body: error, actionLabel: 'Try again', onAction: _load),
@@ -278,13 +315,17 @@ class _YouScreenState extends State<YouScreen> {
                   action: recs.length > 3 ? (showAll ? 'Show fewer' : 'All topics') : null, onAction: () => setState(() => showAll = !showAll)),
               const SizedBox(height: 10),
               if (recs.isEmpty)
-                Text(tried > 0 ? 'Nothing flagged — nice.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
+                Text(tried > 0 ? 'No weak spots flagged.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
               if (recs.isNotEmpty) ...[_focusList(context, c, nav, (showAll ? recs : recs.take(3)).toList()), const SizedBox(height: 10)],
               PPButton('Mistake drill · $mistakes',
                   icon: 'refresh',
                   expand: true,
                   height: 40,
                   onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
+              if (errTags.isNotEmpty) ...[
+                const SizedBox(height: 16),
+                _mistakePatterns(context, c, errTags),
+              ],
               if (topics.isNotEmpty) ...[
                 const SizedBox(height: 22),
                 ..._mapSection(context, c, nav, topics),
@@ -301,13 +342,17 @@ class _YouScreenState extends State<YouScreen> {
             action: recs.length > 3 ? (showAll ? 'Show fewer' : 'All topics') : null, onAction: () => setState(() => showAll = !showAll)),
         const SizedBox(height: 8),
         if (recs.isEmpty)
-          Text(tried > 0 ? 'Nothing flagged — nice.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
+          Text(tried > 0 ? 'No weak spots flagged.' : 'Practise a few questions to see where to focus.', style: PPType.body(context, size: 14, color: c.muted)),
         if (recs.isNotEmpty) ...[_focusList(context, c, nav, (showAll ? recs : recs.take(3)).toList()), const SizedBox(height: 8)],
         PPButton('Mistake drill · $mistakes',
             icon: 'refresh',
             expand: true,
             height: 40,
             onPressed: mistakes > 0 ? () => nav.openBank(const BankRequest(status: 'mistakes')) : null),
+        if (errTags.isNotEmpty) ...[
+          const SizedBox(height: 16),
+          _mistakePatterns(context, c, errTags),
+        ],
         if (topics.isNotEmpty) ...[
           const SizedBox(height: 18),
           ..._mapSection(context, c, nav, topics),
@@ -400,10 +445,43 @@ class _YouScreenState extends State<YouScreen> {
     ]);
   }
 
+  Widget _mistakePatterns(BuildContext context, PPColors c, List<Map<String, dynamic>> tags) {
+    final rows = tags
+        .map((m) => (asStr(m['tag'], asStr(m['name'])), asInt(m['count'])))
+        .where((e) => e.$1.isNotEmpty && e.$2 > 0)
+        .take(6)
+        .toList();
+    if (rows.isEmpty) return const SizedBox.shrink();
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const SectionHead('Mistake patterns'),
+      const SizedBox(height: 8),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          for (final r in rows)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: c.paper,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: c.line),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(child: Text(r.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w500))),
+                const SizedBox(width: 6),
+                Text('${r.$2}', style: PPType.mono(context, size: 11, color: c.bad, weight: FontWeight.w700)),
+              ]),
+            ),
+        ],
+      ),
+    ]);
+  }
+
   List<Widget> _mapSection(BuildContext context, PPColors c, NavController nav, List<Map<String, dynamic>> topics) {
     return [
-      const SectionHead('Topic map'),
-      Text('Colour shows mastery. Tap a topic to see where marks go and to practise it.',
+      SectionHead('Topic map', key: AppTourTargets.youTopicMap),
+      Text('Colour shows mastery. Tap a topic to practise or open its notes.',
           style: PPType.body(context, size: 13, color: c.muted, height: 1.35)),
       const SizedBox(height: 12),
       TopicMap(topics: topics, onTap: (t) => _openTopic(context, nav, t)),

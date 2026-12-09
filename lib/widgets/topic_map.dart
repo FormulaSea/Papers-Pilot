@@ -244,10 +244,21 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
                                           ? 'philosophy'
                                           : sl.contains('religion')
                                               ? 'world_religions'
-                                              : '';
+                                              : sl.contains('business')
+                                                  ? 'business'
+                                                  : sl.contains('computer')
+                                                      ? 'cs'
+                                                      : sl.contains('geograph')
+                                                          ? 'geography'
+                                                          : sl.contains('history')
+                                                              ? 'history'
+                                                              : (sl.contains('environmental') || RegExp(r'\bess\b').hasMatch(sl))
+                                                                  ? 'ess'
+                                                                  : '';
 
   // 1. Explicit 2-part syllabus code (A.2, A1.1, S1.4, R3.2, 1.2, SL 1.1, HL 5.3, T.1).
   final code = syllabusCode(raw);
+  (int, String)? fallbackNumCode;
   if (code.isNotEmpty) {
     RegExpMatch? m;
     if ((m = RegExp(r'^([SR])(\d)\.').firstMatch(code)) != null) {
@@ -271,13 +282,26 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
     }
     if ((m = RegExp(r'^(?:SL|AHL|HL)?(\d+)\.').firstMatch(code)) != null) {
       var n = int.parse(m!.group(1)!);
-      if (family == 'math' || family == 'further_math' || family == 'math_studies') {
-        if (family == 'math' && n == 6 && RegExp(r'calc|diff|integ|kinematic|limit|maclaurin|series').hasMatch(tnorm)) n = 5;
+      if (family == 'math') {
+        if (n == 6 && RegExp(r'calc|diff|integ|kinematic|limit|maclaurin|series').hasMatch(tnorm)) n = 5;
         final uk = 'T$n';
         final meta = _mathThemes[uk] ?? (n, 'Topic $n');
         return ResolvedTopicUnit(uk, meta.$2, meta.$1, code);
       }
-      return ResolvedTopicUnit('T$n', 'Topic $n', n, code);
+      if (family == 'further_math' || family == 'math_studies') {
+        return ResolvedTopicUnit('T$n', 'Topic $n', n, code);
+      }
+      fallbackNumCode = (n, code);
+    }
+  }
+  if (family == 'math') {
+    final emb = RegExp(r'[·:\-–]\s*(?:(?:SL|AHL|HL)\s*)?(\d+)\.(\d+)(?=\s|$)', caseSensitive: false).firstMatch(raw);
+    if (emb != null) {
+      var n = int.parse(emb.group(1)!);
+      if (n == 6 && RegExp(r'calc|diff|integ|kinematic|limit|maclaurin|series').hasMatch(tnorm)) n = 5;
+      final uk = 'T$n';
+      final meta = _mathThemes[uk] ?? (n, 'Topic $n');
+      return ResolvedTopicUnit(uk, meta.$2, meta.$1, '${emb.group(1)}.${emb.group(2)}');
     }
   }
 
@@ -321,7 +345,7 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
     }
   }
 
-  String uCode(String k, int ord) => isCoarseUmbrella ? (k.isNotEmpty ? k : '$ord') : '';
+  String uCode(String k, int ord) => fallbackNumCode != null ? fallbackNumCode.$2 : (isCoarseUmbrella ? (k.isNotEmpty ? k : '$ord') : '');
 
   // 3. Subject keyword / syllabus rules (1:1 parity with packcore/ib_curriculum.py).
   if (family == 'chemistry' && tnorm.isNotEmpty) {
@@ -331,30 +355,48 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
     if (RegExp(r'\breactivity 1\b').hasMatch(tnorm)) return ResolvedTopicUnit('R1', 'Reactivity 1 · Energetics & Entropy', 4, uCode('R1', 4));
     if (RegExp(r'\breactivity 2\b').hasMatch(tnorm)) return ResolvedTopicUnit('R2', 'Reactivity 2 · Kinetics & Equilibrium', 5, uCode('R2', 5));
     if (RegExp(r'\breactivity 3\b').hasMatch(tnorm)) return ResolvedTopicUnit('R3', 'Reactivity 3 · Mechanisms of Change', 6, uCode('R3', 6));
-    if (RegExp(r'proton transfer|acid|base|\bph\b|titration|buffer|electron transfer|redox|electrochem|voltaic|electrolyt|electron pair sharing|electron sharing|radical|nucleophil|electrophil|mechanism').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('R3', 'Reactivity 3 · Mechanisms of Change', 6, uCode('R3', 6));
-    }
-    if (RegExp(r'what drives|enthalpy|energetic|thermochem|hess|bond energy|fuel|combustion|entropy|spontaneit|gibbs|calorimetr|\benergy\b').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('R1', 'Reactivity 1 · Energetics & Entropy', 4, uCode('R1', 4));
-    }
-    if (RegExp(r'how much|how fast|how far|\brate\b|rates|kinetic|activation|arrhenius|catalyst|equilibri|le chatelier|\bkc\b|\bkp\b|yield|atom economy').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('R2', 'Reactivity 2 · Kinetics & Equilibrium', 5, uCode('R2', 5));
-    }
-    if (RegExp(r'periodic|classification|functional group|organic|isomer|iupac|spectroscop|\bnmr\b|infrared|alkane|alkene|alcohol|carbonyl|polymer|biochem|medicinal').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('S3', 'Structure 3 · Classification of Matter', 3, uCode('S3', 3));
-    }
-    if (RegExp(r'particulate|stoichiometr|\bmole\b|moles|nuclear atom|atomic|electronic config|electron config|mass spec|ideal gas|gas law|avogadro|empirical|counting particles').hasMatch(tnorm)) {
+    if (RegExp(r'ionization energy|ionisation energy|energy level|emission spectr').hasMatch(tnorm)) {
       return ResolvedTopicUnit('S1', 'Structure 1 · Particulate Nature', 1, uCode('S1', 1));
     }
-    if (RegExp(r'bonding|ionic|covalent|metallic|vsepr|hybridiz|intermolecular|materials|lewis|polarity|resonance|allotrope').hasMatch(tnorm)) {
+    if (RegExp(r'lattice energ|lattice enthalp').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('S2', 'Structure 2 · Bonding & Structure', 2, uCode('S2', 2));
+    }
+    if (RegExp(r'activation energ|potential energy profile|maxwell boltzmann').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('R2', 'Reactivity 2 · Kinetics & Equilibrium', 5, uCode('R2', 5));
+    }
+    if (RegExp(r'carboxylic acid|amino acid|fatty acid|nucleic acid').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('S3', 'Structure 3 · Classification of Matter', 3, uCode('S3', 3));
+    }
+    if (RegExp(r'proton transfer|\bacid|\bbase|\bph\b|\bpka\b|titration|buffer|electron transfer|redox|electrochem|voltaic|galvanic|electrolyt|electrolysis|electron pair sharing|electron sharing|radical|nucleophil|electrophil|\bsn[12]\b|mechanism').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('R3', 'Reactivity 3 · Mechanisms of Change', 6, uCode('R3', 6));
+    }
+    if (RegExp(r'what drives|enthalpy|energetic|thermochem|hess|bond energy|bond enthalp|fuel|combustion|entropy|spontaneit|gibbs|free energy|calorimetr|born haber').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('R1', 'Reactivity 1 · Energetics & Entropy', 4, uCode('R1', 4));
+    }
+    if (RegExp(r'how much|how fast|how far|\brate\b|rates|kinetic|collision theory|arrhenius|catalyst|equilibri|le chatelier|\bkc\b|\bkp\b|yield|atom economy').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('R2', 'Reactivity 2 · Kinetics & Equilibrium', 5, uCode('R2', 5));
+    }
+    if (RegExp(r'periodic|transition metal|transition element|d block|ligand|complex ion|classification|functional group|organic|homologous|hydrocarbon|alkane|alkene|alkyne|alcohol|halogenoalkane|haloalkane|aldehyde|ketone|ester|amine|amide|arene|benzene|carboxylic|isomer|stereoisomer|iupac|spectroscop|\bnmr\b|infrared|carbonyl|polymer|biochem|medicinal').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('S3', 'Structure 3 · Classification of Matter', 3, uCode('S3', 3));
+    }
+    if (RegExp(r'particulate|stoichiometr|\bmole\b|moles|molar|nuclear atom|atomic|isotope|electronic config|electron config|mass spec|ideal gas|gas law|avogadro|empirical|counting particles').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('S1', 'Structure 1 · Particulate Nature', 1, uCode('S1', 1));
+    }
+    if (RegExp(r'bonding|ionic|covalent|metallic|vsepr|shapes of molecules|molecular geometry|bond angle|hybridi[sz]|intermolecular|hydrogen bond|dipole|london|dispersion|van der waals|giant covalent|macromolecular|alloy|silicate|electronegativ|materials|lewis|polarity|resonance|allotrope|crystal').hasMatch(tnorm)) {
       return ResolvedTopicUnit('S2', 'Structure 2 · Bonding & Structure', 2, uCode('S2', 2));
     }
     if (RegExp(r'\btool\b|measurement|uncertaint|data processing|error|graphing|experimental|nature of science').hasMatch(tnorm)) {
       return ResolvedTopicUnit('T', 'Tools · Experimental Skills', 7, uCode('T', 7));
     }
   } else if (family == 'physics' && tnorm.isNotEmpty) {
+    if (RegExp(r'nuclear|quantum|atom(?:ic|s)?\b|photoelectric|work function|binding energy|radioactiv|decay|half life|fission|fusion|star|stellar|astrophys|cosmolog|hertzsprung|bohr|de broglie|heisenberg|particle phys').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('E', 'E · Nuclear & Quantum Physics', 5, uCode('E', 5));
+    }
     if (RegExp(r'electricity and magnetism|circular motion and gravitat|field|gravitat|orbit|kepler|coulomb|electrostatic|magnet|electromagnetic|induction|faraday|lenz|transformer|capacit').hasMatch(tnorm)) {
       return ResolvedTopicUnit('D', 'D · Fields', 4, uCode('D', 4));
+    }
+    if (RegExp(r'wave|\bshm\b|harmonic|oscillat|standing|resonance|doppler|diffract|interferenc|optic|imaging|refract|sound|\blight\b|polariz').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('C', 'C · Wave Behaviour', 3, uCode('C', 3));
     }
     if (RegExp(r'energy production|particulate|thermal|heat|temperature|greenhouse|climate|gas law|ideal gas|thermodynamic|entropy|current|circuit|electricit|resistor|ohm|kirchhoff').hasMatch(tnorm)) {
       return ResolvedTopicUnit('B', 'B · Particulate Nature of Matter', 2, uCode('B', 2));
@@ -362,48 +404,52 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
     if (RegExp(r'space|kinematic|force|momentum|impulse|\bwork\b|energy|power|mechanic|circular|projectile|newton|rigid body|torque|rotational|relativit|lorentz|engineering').hasMatch(tnorm)) {
       return ResolvedTopicUnit('A', 'A · Space, Time & Motion', 1, uCode('A', 1));
     }
-    if (RegExp(r'wave|\bshm\b|harmonic|oscillat|standing|resonance|doppler|diffract|interferenc|optic|imaging|refract|sound|\blight\b|polariz').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('C', 'C · Wave Behaviour', 3, uCode('C', 3));
-    }
-    if (RegExp(r'nuclear|quantum|\batom\b|photoelectric|radioactiv|decay|half life|fission|fusion|star|astrophys|bohr|de broglie|heisenberg|particle phys').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('E', 'E · Nuclear & Quantum Physics', 5, uCode('E', 5));
-    }
     if (RegExp(r'\btool\b|measurement|uncertaint|vector|scalar|data|error|experimental|nature of science').hasMatch(tnorm)) {
       return ResolvedTopicUnit('T', 'Tools · Experimental Skills', 6, uCode('T', 6));
     }
   } else if (family == 'biology' && tnorm.isNotEmpty) {
-    if (RegExp(r'continuity|change|\bdna\b|protein synth|mutat|gene edit|nuclear division|mitosis|meiosis|gene express|water potential|reproduct|inherit|genetic|homeostas|natural selection|stability|climate').hasMatch(tnorm)) {
+    if (RegExp(r'\btheme a\b|unity.*diversity').hasMatch(tnorm)) return ResolvedTopicUnit('A', 'A · Unity & Diversity', 1, uCode('A', 1));
+    if (RegExp(r'\btheme b\b|form.*function').hasMatch(tnorm)) return ResolvedTopicUnit('B', 'B · Form & Function', 2, uCode('B', 2));
+    if (RegExp(r'\btheme c\b|interaction.*interdepend').hasMatch(tnorm)) return ResolvedTopicUnit('C', 'C · Interaction & Interdependence', 3, uCode('C', 3));
+    if (RegExp(r'\btheme d\b|continuity.*change').hasMatch(tnorm)) return ResolvedTopicUnit('D', 'D · Continuity & Change', 4, uCode('D', 4));
+    if (RegExp(r'enzyme|metabol|respirat|photosynth|signal|neural|neuron|synapse|hormone|body system|defence|immune|disease|populat|communit|ecolog|trophic').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('C', 'C · Interaction & Interdependence', 3, uCode('C', 3));
+    }
+    if (RegExp(r'\bdna\b|protein synth|transcription|translation|mutat|gene edit|nuclear division|mitosis|meiosis|gene express|water potential|reproduct|inherit|genetic|homeostas|natural selection|stability|climate change').hasMatch(tnorm)) {
       return ResolvedTopicUnit('D', 'D · Continuity & Change', 4, uCode('D', 4));
     }
-    if (RegExp(r'unity|diversity|\bwater\b|nucleic|origins of cells|cell structure|cell biolog|molecular biolog|virus|classification|cladist|evolu|speciat|biodivers').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('A', 'A · Unity & Diversity', 1, uCode('A', 1));
-    }
-    if (RegExp(r'form|function|carbohydr|lipid|protein(?! synth)|membrane|organelle|specialisat|gas exchange|transport|muscle|motility|adaptat|niche|physiol|plant biolog').hasMatch(tnorm)) {
+    if (RegExp(r'carbohydr|lipid|protein(?! synth)|membrane|osmosis|organelle|specialisat|gas exchange|transport|xylem|phloem|muscle|motility|adaptat|niche|physiol|plant biolog').hasMatch(tnorm)) {
       return ResolvedTopicUnit('B', 'B · Form & Function', 2, uCode('B', 2));
     }
-    if (RegExp(r'interaction|interdepend|enzyme|metabol|respirat|photosynth|signal|neural|body system|defence|immune|disease|populat|communit|ecolog').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('C', 'C · Interaction & Interdependence', 3, uCode('C', 3));
+    if (RegExp(r'\bwater\b|nucleic|origins of cells|cell structure|cell biolog|molecular biolog|virus|classification|cladist|evolu|speciat|biodivers').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('A', 'A · Unity & Diversity', 1, uCode('A', 1));
     }
     if (RegExp(r'\btool\b|measurement|microscop|practical|experimental|nature of science').hasMatch(tnorm)) {
       return ResolvedTopicUnit('T', 'Tools · Practical Skills', 5, uCode('T', 5));
     }
   } else if ((family == 'math' || family == 'further_math' || family == 'math_studies') && tnorm.isNotEmpty) {
-    if (RegExp(r'option|discrete|relation|group|graph theory').hasMatch(tnorm)) {
+    if (RegExp(r'option|discrete|\brelations?\b|\bgroups?\b|graph theory').hasMatch(tnorm)) {
       return ResolvedTopicUnit('T6', 'Options & Discrete', 6, uCode('', 6));
     }
-    if (RegExp(r'calculus|differentiat|integrat|derivative|tangent|normal|extrema|concav|optimi[sz]|related rate|implicit|\blimit\b|limits|maclaurin|taylor|kinematic|differential equation|euler|\barea\b|volume|slope field|relative velocity|stationary|inflexion|inflection').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('T5', '5 · Calculus', 5, uCode('', 5));
-    }
-    if (RegExp(r'statist|probabil|distribut|normal dist|binomial dist|poisson|chi sq|correlat|regress|bivariate|bayes|markov|hypothesis|variance|standard dev|mean|median|data').hasMatch(tnorm)) {
+    if (RegExp(r'statist|probabil|distribut|normal dist|binomial dist|poisson|chi sq|correlat|regress|bivariate|bayes|markov|hypothesis|variance|standard dev|mean|median').hasMatch(tnorm)) {
       return ResolvedTopicUnit('T4', '4 · Statistics & Probability', 4, uCode('', 4));
     }
-    if (RegExp(r'geometr|trig|radian|circular|vector|\bline\b|lines|\bplane\b|planes|triangle|sine|cosine|voronoi|bearing|circle|3d').hasMatch(tnorm)) {
+    if (RegExp(r'complex plane|argand|roots? of unity|systems? of linear|simultaneous equation|number.*algebra').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T1', '1 · Number & Algebra', 1, uCode('', 1));
+    }
+    if (RegExp(r'surface area|area of a (?:triangle|sector)|geometr|trig|radian|circular|vector|triangle|sine|cosine|voronoi|bearing|circle|\b3d\b').hasMatch(tnorm)) {
       return ResolvedTopicUnit('T3', '3 · Geometry & Trigonometry', 3, uCode('', 3));
     }
-    if (RegExp(r'function|quadratic|polynomial|graph|transform|rational|modelling|modeling|asymptote|inverse|composite|equation|inequalit|\broot\b|roots').hasMatch(tnorm)) {
+    if (RegExp(r'calculus|differentiat|integrat|derivative|tangent|normal to|extrema|concav|optimi[sz]|related rate|implicit|\blimit\b|limits|maclaurin|taylor|kinematic|differential equation|euler|area (?:bounded|enclosed|under|between)|volume of revolution|slope field|relative velocity|stationary|inflexion|inflection').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T5', '5 · Calculus', 5, uCode('', 5));
+    }
+    if (RegExp(r'equation of a line|straight line|function|quadratic|polynomial|graph|transform|rational|modelling|modeling|asymptote|inverse|composite|equation|inequalit|\broot\b|roots').hasMatch(tnorm)) {
       return ResolvedTopicUnit('T2', '2 · Functions', 2, uCode('', 2));
     }
-    if (RegExp(r'algebra|number|sequence|series|\blog\b|logarithm|exponent|binomial|permut|combinat|complex|induct|proof|matric|matrix|linear algebra|financial|surd|remainder|factor theorem|set|logic').hasMatch(tnorm)) {
+    if (RegExp(r'\bline\b|lines|\bplane\b|planes').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('T3', '3 · Geometry & Trigonometry', 3, uCode('', 3));
+    }
+    if (RegExp(r'algebra|number|sequence|series|\blog\b|logarithm|exponent|binomial|permut|combinat|complex|induct|proof|matric|matrix|linear algebra|financial|surd|remainder|factor theorem|\bset\b|sets|logic').hasMatch(tnorm)) {
       return ResolvedTopicUnit('T1', '1 · Number & Algebra', 1, uCode('', 1));
     }
   } else if (family == 'economics' && tnorm.isNotEmpty) {
@@ -430,6 +476,21 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
       return ResolvedTopicUnit('P4', '4 · Peace & Conflict', 4, uCode('', 4));
     }
   } else if (family == 'psychology' && tnorm.isNotEmpty) {
+    if (RegExp(r'research method|methodology|ethic|sampling|experiment|qualitative|quantitative|triangulat').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS8', '8 · Research Methodology', 8, uCode('', 8));
+    }
+    if (RegExp(r'abnormal|disorder|diagnos|treatment|etiolog|clinical|depression|ptsd|phobia|therapy').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS4', '4 · Abnormal Psychology', 4, uCode('', 4));
+    }
+    if (RegExp(r'developmental|cognitive development|attachment|childhood|adolescen|piaget|bowlby').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS5', '5 · Developmental Psychology', 5, uCode('', 5));
+    }
+    if (RegExp(r'health|stress|obesity|addiction|coping').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS6', '6 · Health Psychology', 6, uCode('', 6));
+    }
+    if (RegExp(r'relationship|altruism|bystander|interpersonal|prosocial').hasMatch(tnorm)) {
+      return ResolvedTopicUnit('PS7', '7 · Human Relationships', 7, uCode('', 7));
+    }
     if (RegExp(r'biolog|brain|neuro|hormone|pheromone|genetic|evolution').hasMatch(tnorm)) {
       return ResolvedTopicUnit('PS1', '1 · Biological Approach', 1, uCode('', 1));
     }
@@ -439,22 +500,8 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
     if (RegExp(r'sociocult|social|cultur|group|identity|stereotype').hasMatch(tnorm)) {
       return ResolvedTopicUnit('PS3', '3 · Sociocultural Approach', 3, uCode('', 3));
     }
-    if (RegExp(r'abnormal|disorder|diagnos|treatment|etiolog').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('PS4', '4 · Abnormal Psychology', 4, uCode('', 4));
-    }
-    if (RegExp(r'developmental|attachment|childhood|adolescen').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('PS5', '5 · Developmental Psychology', 5, uCode('', 5));
-    }
-    if (RegExp(r'health|stress|obesity|addiction|coping').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('PS6', '6 · Health Psychology', 6, uCode('', 6));
-    }
-    if (RegExp(r'relationship|altruism|bystander|interpersonal').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('PS7', '7 · Human Relationships', 7, uCode('', 7));
-    }
-    if (RegExp(r'research|method|ethic|experiment|qualitative|quantitative').hasMatch(tnorm)) {
-      return ResolvedTopicUnit('PS8', '8 · Research Methodology', 8, uCode('', 8));
-    }
   } else if (family == 'philosophy' && tnorm.isNotEmpty) {
+    if (RegExp(r'prescribed|plato|republic|nietzsche|meditations|descartes|zhuangzi|beauvoir').hasMatch(tnorm)) return ResolvedTopicUnit('PH8', '8 · Prescribed Text', 8, uCode('', 8));
     if (RegExp(r'being human|human nature|mind|personhood|free will|consciousness').hasMatch(tnorm)) return ResolvedTopicUnit('PH1', '1 · Being Human', 1, uCode('', 1));
     if (RegExp(r'aesthetic|beauty|\bart\b|taste').hasMatch(tnorm)) return ResolvedTopicUnit('PH2', '2 · Aesthetics', 2, uCode('', 2));
     if (RegExp(r'epistemolog|knowledge|empiric|rational|skeptic').hasMatch(tnorm)) return ResolvedTopicUnit('PH3', '3 · Epistemology', 3, uCode('', 3));
@@ -462,7 +509,6 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
     if (RegExp(r'contemporary|society|technolog|environment|media').hasMatch(tnorm)) return ResolvedTopicUnit('PH5', '5 · Contemporary Society', 5, uCode('', 5));
     if (RegExp(r'religion|theism|ontological|cosmological|evil').hasMatch(tnorm)) return ResolvedTopicUnit('PH6', '6 · Philosophy of Religion', 6, uCode('', 6));
     if (RegExp(r'political|justice|liberty|social contract|state').hasMatch(tnorm)) return ResolvedTopicUnit('PH7', '7 · Political Philosophy', 7, uCode('', 7));
-    if (RegExp(r'prescribed|text|plato|republic|nietzsche|meditation').hasMatch(tnorm)) return ResolvedTopicUnit('PH8', '8 · Prescribed Text', 8, uCode('', 8));
   } else if (family == 'world_religions' && tnorm.isNotEmpty) {
     if (RegExp(r'buddhis').hasMatch(tnorm)) return ResolvedTopicUnit('WR1', '1 · Buddhism', 1, uCode('', 1));
     if (RegExp(r'christian').hasMatch(tnorm)) return ResolvedTopicUnit('WR2', '2 · Christianity', 2, uCode('', 2));
@@ -471,6 +517,39 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
     if (RegExp(r'judais|jewish|torah').hasMatch(tnorm)) return ResolvedTopicUnit('WR5', '5 · Judaism', 5, uCode('', 5));
     if (RegExp(r'sikh').hasMatch(tnorm)) return ResolvedTopicUnit('WR6', '6 · Sikhism', 6, uCode('', 6));
     if (RegExp(r'taois|daois|jain').hasMatch(tnorm)) return ResolvedTopicUnit('WR7', '7 · Taoism & Jainism', 7, uCode('', 7));
+  } else if (family == 'business' && tnorm.isNotEmpty) {
+    if (RegExp(r'introduction|stakeholder|organi[sz]ation|growth|multinational|business entit').hasMatch(tnorm)) return ResolvedTopicUnit('BM1', '1 · Introduction to Business', 1, uCode('', 1));
+    if (RegExp(r'human resource|\bhrm\b|leadership|motivat|communication').hasMatch(tnorm)) return ResolvedTopicUnit('BM2', '2 · Human Resource Management', 2, uCode('', 2));
+    if (RegExp(r'financ|account|break even|cash flow|balance sheet|profit|ratio|investment|budget').hasMatch(tnorm)) return ResolvedTopicUnit('BM3', '3 · Finance & Accounts', 3, uCode('', 3));
+    if (RegExp(r'marketing|market research|4 p|7 p|branding|pricing|promotion|distribution|e commerce').hasMatch(tnorm)) return ResolvedTopicUnit('BM4', '4 · Marketing', 4, uCode('', 4));
+    if (RegExp(r'operation|production|lean|quality|location|supply chain|crisis').hasMatch(tnorm)) return ResolvedTopicUnit('BM5', '5 · Operations Management', 5, uCode('', 5));
+  } else if (family == 'cs' && tnorm.isNotEmpty) {
+    if (RegExp(r'system fundamental|planning|usability|backup|legacy|saas').hasMatch(tnorm)) return ResolvedTopicUnit('CS1', '1 · System Fundamentals', 1, uCode('', 1));
+    if (RegExp(r'computer organi|architecture|\bcpu\b|\balu\b|memory|binary|logic gate|operating system').hasMatch(tnorm)) return ResolvedTopicUnit('CS2', '2 · Computer Organization', 2, uCode('', 2));
+    if (RegExp(r'network|protocol|\btcp\b|\bip\b|osi|packet|vpn|wireless|encryption').hasMatch(tnorm)) return ResolvedTopicUnit('CS3', '3 · Networks', 3, uCode('', 3));
+    if (RegExp(r'computational|algorithm|pseudocode|sorting|searching|recursion|abstract data|linked list|tree|stack|queue').hasMatch(tnorm)) return ResolvedTopicUnit('CS4', '4 · Computational Thinking', 4, uCode('', 4));
+    if (RegExp(r'database|\bsql\b|normali[sz]|object oriented|\boop\b|inheritance|polymorphism|encapsulation').hasMatch(tnorm)) return ResolvedTopicUnit('CS5', '5 · Databases & OOP', 5, uCode('', 5));
+  } else if (family == 'geography' && tnorm.isNotEmpty) {
+    if (RegExp(r'population|demograph|migration|urban').hasMatch(tnorm)) return ResolvedTopicUnit('G1', '1 · Changing Population', 1, uCode('', 1));
+    if (RegExp(r'climate|carbon|energy|water|food|resource|consumption').hasMatch(tnorm)) return ResolvedTopicUnit('G2', '2 · Global Climate & Resources', 2, uCode('', 2));
+    if (RegExp(r'freshwater|ocean|coastal|extreme|geophysical|hazard|leisure|tourism|global interaction').hasMatch(tnorm)) return ResolvedTopicUnit('G3', '3 · Geographic Perspectives & Options', 3, uCode('', 3));
+  } else if (family == 'history' && tnorm.isNotEmpty) {
+    if (RegExp(r'move to global war|rights and protest|conflict and intervention|conquest').hasMatch(tnorm)) return ResolvedTopicUnit('H1', '1 · Prescribed Subjects', 1, uCode('', 1));
+    if (RegExp(r'authoritarian|cold war|causes and effects|independence|democratic|industrial').hasMatch(tnorm)) return ResolvedTopicUnit('H2', '2 · World History Topics', 2, uCode('', 2));
+    if (RegExp(r'europe|americas|asia|oceania|africa|middle east').hasMatch(tnorm)) return ResolvedTopicUnit('H3', '3 · Regional Studies (HL)', 3, uCode('', 3));
+  } else if (family == 'ess' && tnorm.isNotEmpty) {
+    if (RegExp(r'foundation|environmental value|systems? and models|sustainability').hasMatch(tnorm)) return ResolvedTopicUnit('ES1', '1 · Foundations of ESS', 1, uCode('', 1));
+    if (RegExp(r'ecosystem|ecology|biomes|zonation|succession|trophic|productivity').hasMatch(tnorm)) return ResolvedTopicUnit('ES2', '2 · Ecosystems & Ecology', 2, uCode('', 2));
+    if (RegExp(r'biodiversity|conservation|extinction|species').hasMatch(tnorm)) return ResolvedTopicUnit('ES3', '3 · Biodiversity & Conservation', 3, uCode('', 3));
+    if (RegExp(r'water|aquatic|fisheries|eutrophication').hasMatch(tnorm)) return ResolvedTopicUnit('ES4', '4 · Water & Aquatic Systems', 4, uCode('', 4));
+    if (RegExp(r'soil|terrestrial|food production|agriculture').hasMatch(tnorm)) return ResolvedTopicUnit('ES5', '5 · Soil & Terrestrial Food', 5, uCode('', 5));
+    if (RegExp(r'atmosphere|ozone|smog|acid deposition').hasMatch(tnorm)) return ResolvedTopicUnit('ES6', '6 · Atmospheric Systems', 6, uCode('', 6));
+    if (RegExp(r'climate change|energy choice|greenhouse|mitigation|adaptation').hasMatch(tnorm)) return ResolvedTopicUnit('ES7', '7 · Climate Change & Energy', 7, uCode('', 7));
+    if (RegExp(r'human population|resource use|solid domestic waste|carrying capacity').hasMatch(tnorm)) return ResolvedTopicUnit('ES8', '8 · Human Systems & Resource Use', 8, uCode('', 8));
+  }
+
+  if (fallbackNumCode != null) {
+    return ResolvedTopicUnit('T${fallbackNumCode.$1}', 'Topic ${fallbackNumCode.$1}', fallbackNumCode.$1, fallbackNumCode.$2);
   }
 
   // 4. Single-integer numbered syllabus topics ("1. Being human", "2. Aesthetics", etc.).
@@ -656,9 +735,12 @@ class _TopicMapState extends State<TopicMap> {
     final activeItems = bySubject[_selectedSubject] ?? const <Map<String, dynamic>>[];
     final groups = _groupThemes(activeItems);
     final keys = _sortedGroupKeys(groups);
-    // Flat mode when there is only 1 ungrouped bucket OR every bucket has just 1 top-level topic
-    // (e.g. Economics 1..3, Global Politics 1..4, Philosophy 1..8) — avoids useless 1-item accordions!
-    final useFlatCard = (keys.length == 1 && keys.first == 'zz') || (keys.length > 1 && keys.every((k) => groups[k]!.$3.length == 1));
+    // Flat mode only when ungrouped OR non-science 1-item-per-unit lists (e.g. Politics 1..4, Economics 1..3).
+    // Always preserve named IB theme/structure headers for Chemistry (S1..R3), Physics (A..E), and Biology (A..D)!
+    final slActive = _selectedSubject.toLowerCase();
+    final isStructuredScience = slActive.contains('chem') || slActive.contains('phys') || slActive.contains('biolog');
+    final useFlatCard = (keys.length == 1 && keys.first == 'zz') ||
+        (!isStructuredScience && keys.length > 1 && keys.every((k) => groups[k]!.$3.length == 1));
     final allExpanded = keys.isNotEmpty && keys.every(_expandedThemes.contains);
     final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
 

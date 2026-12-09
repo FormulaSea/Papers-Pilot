@@ -15,7 +15,10 @@ import io.flutter.plugin.common.MethodChannel
 class MainActivity : FlutterActivity() {
     companion object {
         private const val POWER_CHANNEL = "org.paperpilot/device_power"
+        private const val OFFLINE_CHANNEL = "org.paperpilot/offline_download"
     }
+
+    private var offlineChannel: MethodChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -109,6 +112,62 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        val dlCh = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, OFFLINE_CHANNEL)
+        offlineChannel = dlCh
+        OfflineDownloadService.onCancelRequested = {
+            runOnUiThread {
+                try {
+                    dlCh.invokeMethod("cancelRequested", null)
+                } catch (_: Throwable) {}
+            }
+        }
+        dlCh.setMethodCallHandler { call, result ->
+            try {
+                when (call.method) {
+                    "start", "update" -> {
+                        val intent = Intent(this, OfflineDownloadService::class.java).apply {
+                            action = if (call.method == "start") {
+                                OfflineDownloadService.ACTION_START
+                            } else {
+                                OfflineDownloadService.ACTION_UPDATE
+                            }
+                            putExtra(OfflineDownloadService.EXTRA_TITLE, call.argument<String>("title") ?: "Downloading offline files")
+                            putExtra(OfflineDownloadService.EXTRA_BODY, call.argument<String>("body") ?: "")
+                            putExtra(OfflineDownloadService.EXTRA_PROGRESS, call.argument<Int>("progress") ?: 0)
+                            putExtra(OfflineDownloadService.EXTRA_MAX, call.argument<Int>("max") ?: 1000)
+                            putExtra(OfflineDownloadService.EXTRA_INDETERMINATE, call.argument<Boolean>("indeterminate") ?: true)
+                        }
+                        if (call.method == "start" && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                            startForegroundService(intent)
+                        } else {
+                            startService(intent)
+                        }
+                        result.success(true)
+                    }
+                    "finish" -> {
+                        val intent = Intent(this, OfflineDownloadService::class.java).apply {
+                            action = OfflineDownloadService.ACTION_FINISH
+                            putExtra(OfflineDownloadService.EXTRA_TITLE, call.argument<String>("title") ?: "Offline download complete")
+                            putExtra(OfflineDownloadService.EXTRA_BODY, call.argument<String>("body") ?: "")
+                            putExtra(OfflineDownloadService.EXTRA_NOTIFY_RESULT, call.argument<Boolean>("notifyResult") ?: false)
+                        }
+                        startService(intent)
+                        result.success(true)
+                    }
+                    "stop" -> {
+                        val intent = Intent(this, OfflineDownloadService::class.java).apply {
+                            action = OfflineDownloadService.ACTION_STOP
+                        }
+                        startService(intent)
+                        result.success(true)
+                    }
+                    else -> result.notImplemented()
+                }
+            } catch (_: Throwable) {
+                result.success(false)
+            }
+        }
     }
 
     private fun openAppDetailsSettings() {
