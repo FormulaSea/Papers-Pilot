@@ -146,6 +146,7 @@ struct QuestionDetailView: View {
     @State private var note = ""
     @State private var noteLoaded = false
     @State private var showScratchpad = false
+    @State private var sessionGrade = ""
 
     var body: some View {
         ScrollView {
@@ -193,11 +194,14 @@ struct QuestionDetailView: View {
             HStack(spacing: 8) {
                 MonoLabel(question.sourceLine.isEmpty ? Syllabus.shortSubject(question.subject) : question.sourceLine)
                 Spacer(minLength: 0)
-                HStack(spacing: 5) {
-                    Image(systemName: StatusLook.icon(question.status)).font(.system(size: 13))
-                    Text(StatusLook.label(question.status)).font(PPFont.body(12.5, .medium))
+                // An earlier result stays hidden until you mark it again, so a revisit is a fair attempt.
+                if markedHere {
+                    HStack(spacing: 5) {
+                        Image(systemName: StatusLook.icon(sessionGrade)).font(.system(size: 13))
+                        Text(StatusLook.label(sessionGrade)).font(PPFont.body(12.5, .medium))
+                    }
+                    .foregroundStyle(StatusLook.color(sessionGrade, c))
                 }
-                .foregroundStyle(question.status.isEmpty || question.status == "unseen" ? c.muted : StatusLook.color(question.status, c))
             }
             Text(question.topic.isEmpty ? Syllabus.shortSubject(question.subject) : question.topic)
                 .font(PPFont.display(19, .semibold))
@@ -294,18 +298,18 @@ struct QuestionDetailView: View {
                 markButton("partial", "Partly", "circle.lefthalf.filled")
                 markButton("wrong", "Missed", "xmark")
             }
-            if markedHere {
-                Button("Undo this attempt") { Task { await undo() } }
-                    .font(PPFont.body(14))
+            if markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") {
+                Text("Come back to this question later to earn full marks.")
+                    .font(PPFont.body(13))
                     .foregroundStyle(c.muted)
-                    .frame(minHeight: 44)
-                    .disabled(busy)
             }
         }
     }
 
     private func markButton(_ status: String, _ title: String, _ icon: String) -> some View {
-        let on = markedHere && question.status == status
+        let on = markedHere && sessionGrade == status
+        // Once it is marked missed or partly right, it can't be upgraded in the same sitting.
+        let locked = markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") && status == "correct"
         let tone = StatusLook.color(status, c)
         return Button {
             Task { await mark(status) }
@@ -321,7 +325,8 @@ struct QuestionDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .disabled(busy)
+        .disabled(busy || locked)
+        .opacity(locked ? 0.35 : 1)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -344,7 +349,7 @@ struct QuestionDetailView: View {
     // MARK: Actions
 
     private func choose(_ letter: String) {
-        if revealed && markedHere { return }
+        if busy || markedHere || (pick != nil && !question.mcqAnswer.isEmpty) { return }
         pick = letter
         let answer = question.mcqAnswer
         if answer.isEmpty { return }
@@ -354,6 +359,7 @@ struct QuestionDetailView: View {
 
     private func mark(_ status: String) async {
         if busy { return }
+        if markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") && status == "correct" { return }
         let previous = question.status
         let fresh = !markedHere
         if fresh {
@@ -372,7 +378,7 @@ struct QuestionDetailView: View {
             "marks_earned": earned,
             "duration_sec": max(0, Int(Date().timeIntervalSince(opened))),
             "pass_id": passID,
-            "update_latest": !fresh && previous != "unseen",
+            "update_latest": !fresh,
         ]
         busy = true
         question.status = status
@@ -380,28 +386,10 @@ struct QuestionDetailView: View {
             let d = try await app.api.post("/api/bank/question/\(question.id)/attempt", body)
             if d["question"].exists { question.merge(d["question"]) }
             markedHere = true
+            sessionGrade = status
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         } catch {
             question.status = previous
-            app.show(error.localizedDescription)
-        }
-        busy = false
-    }
-
-    private func undo() async {
-        if busy { return }
-        busy = true
-        do {
-            let d = try await app.api.delete("/api/bank/question/\(question.id)/attempt")
-            if d["question"].exists {
-                question.merge(d["question"])
-            } else {
-                question.status = "unseen"
-            }
-            markedHere = false
-            pick = nil
-            app.show("Attempt removed")
-        } catch {
             app.show(error.localizedDescription)
         }
         busy = false
