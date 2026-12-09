@@ -510,6 +510,10 @@ extension View {
         self
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .background(c.bg.ignoresSafeArea())
+            // Keeps scrolled content from showing through behind the clock and battery.
+            .overlay(alignment: .top) {
+                c.bg.ignoresSafeArea(edges: .top).frame(height: 0)
+            }
     }
 }
 

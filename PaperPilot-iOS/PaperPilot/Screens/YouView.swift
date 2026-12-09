@@ -178,7 +178,10 @@ struct YouView: View {
                     HStack(alignment: .top, spacing: 0) {
                         figure("\(attempted)", "tried")
                         figure("\(h["totals"]["mistakes"].int)", "to redo")
-                        figure("\(streak)", best > streak ? "day streak · best \(best)" : "day streak")
+                        figure("\(streak)", "day streak")
+                    }
+                    if best > streak {
+                        Text("Best streak: \(best) days").font(PPFont.body(12)).foregroundStyle(c.muted)
                     }
                 }
             }

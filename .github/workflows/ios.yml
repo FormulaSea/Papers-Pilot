@@ -124,6 +124,18 @@ jobs:
           shot 35-login-large login light
           shot 36-packs-large packs light
 
+          # One real request to the server, signed out: the expected answer is 401.
+          xcrun simctl ui "$UDID" content_size large || true
+          xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+          xcrun simctl launch --console-pty "$UDID" "$BUNDLE" -PPProbe YES > shots/probe.log 2>&1 &
+          PROBE=$!
+          for i in $(seq 1 45); do
+            if grep -q "PPProbe:" shots/probe.log 2>/dev/null; then break; fi
+            sleep 2
+          done
+          kill "$PROBE" >/dev/null 2>&1 || true
+          grep "PPProbe:" shots/probe.log || echo "PPProbe: no answer in 90 s"
+
           # Smaller files so the branch stays light.
           for f in shots/*.png; do sips -Z 1600 "$f" >/dev/null 2>&1 || true; done
           ls -la shots

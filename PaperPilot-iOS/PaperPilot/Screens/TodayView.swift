@@ -156,10 +156,13 @@ struct TodayView: View {
                                     .font(PPFont.body(12.5, .semibold))
                                     .foregroundStyle(c.ink)
                                     .lineLimit(1)
-                                Text(index == done ? "\(b["allocated_minutes"].int)m · next" : "\(b["allocated_minutes"].int)m")
-                                    .font(PPFont.mono(10.5))
-                                    .foregroundStyle(index == done ? c.accent : c.muted)
-                                    .lineLimit(1)
+                                ViewThatFits(in: .horizontal) {
+                                    Text(index == done ? "\(b["allocated_minutes"].int)m · next" : "\(b["allocated_minutes"].int)m")
+                                    Text(index == done ? "next" : "\(b["allocated_minutes"].int)m")
+                                }
+                                .font(PPFont.mono(10.5))
+                                .foregroundStyle(index == done ? c.accent : c.muted)
+                                .lineLimit(1)
                             }
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
@@ -376,11 +379,13 @@ struct TodayView: View {
     private func subjects(_ h: J) -> some View {
         let cards = h["subject_cards"].list
         if !cards.isEmpty {
-            SectionHead("Your subjects", actionLabel: "Edit") { showSubjects = true }
-            PPCard(padding: 0) {
-                VStack(spacing: 0) {
-                    ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
-                        subjectRow(card, first: index == 0)
+            VStack(alignment: .leading, spacing: 6) {
+                SectionHead("Your subjects", actionLabel: "Edit") { showSubjects = true }
+                PPCard(padding: 0) {
+                    VStack(spacing: 0) {
+                        ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
+                            subjectRow(card, first: index == 0)
+                        }
                     }
                 }
             }

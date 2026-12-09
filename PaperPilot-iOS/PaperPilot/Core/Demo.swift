@@ -223,6 +223,8 @@ enum Demo {
     }
 
     static func respond(method: String, path: String, query: [String: String]) -> J {
+        // Build the sample questions before anything else draws from the same sequence.
+        _ = questions
         if method != "GET" {
             if path == "/api/packs/autofill" {
                 return J(["questions": Array(questions.prefix(10))] as [String: Any])

@@ -5,6 +5,8 @@ import SwiftUI
 struct LoginView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.horizontalSizeClass) private var widthClass
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     @State private var register = false
     @State private var username = ""
@@ -50,21 +52,25 @@ struct LoginView: View {
                 .foregroundStyle(c.ink)
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 18)
-            if !register {
+            if !register && widthClass == .regular {
                 Text("Practise real IB questions, read notes that remember your page, and see which topics are slipping before the exam does.")
                     .font(PPFont.body(14))
                     .foregroundStyle(c.ink2)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.top, 8)
             }
-            Rectangle().fill(c.line).frame(height: 1).padding(.top, 16)
-            HStack(alignment: .top, spacing: 12) {
-                field("Gate", "Real papers", "with markschemes")
-                field("Seat", "Your notes", "pick up your page")
-                field("Class", "Progress", "by syllabus topic")
+            // On a phone the form has to be reachable without scrolling, so the
+            // extras step aside when joining or when the text is set large.
+            if widthClass == .regular || (!register && typeSize < .xxLarge) {
+                Rectangle().fill(c.line).frame(height: 1).padding(.top, 16)
+                HStack(alignment: .top, spacing: 12) {
+                    field("Gate", "Real papers", "with markschemes")
+                    field("Seat", "Your notes", "pick up your page")
+                    field("Class", "Progress", "by syllabus topic")
+                }
+                .padding(.top, 12)
+                Barcode().padding(.top, 16)
             }
-            .padding(.top, 12)
-            Barcode().padding(.top, 16)
         }
         .padding(EdgeInsets(top: 20, leading: 22, bottom: 14, trailing: 22))
     }

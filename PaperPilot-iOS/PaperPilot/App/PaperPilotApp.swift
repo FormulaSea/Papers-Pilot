@@ -10,6 +10,23 @@ struct PaperPilotApp: App {
         if UserDefaults.standard.bool(forKey: "PPDemo") {
             API.shared.demo = true
         }
+        #if DEBUG
+        // `-PPProbe YES` asks the real server who is signed in (nobody) and prints the
+        // answer, so the build check can confirm the app reaches PaperPilot.
+        if UserDefaults.standard.bool(forKey: "PPProbe") {
+            Task {
+                do {
+                    let d = try await API.shared.get("/api/auth/me")
+                    print("PPProbe: ok user=\(d["user"].exists)")
+                } catch let e as APIError {
+                    print("PPProbe: status=\(e.status) offline=\(e.offline) message=\(e.message)")
+                } catch {
+                    print("PPProbe: error=\(error)")
+                }
+                exit(0)
+            }
+        }
+        #endif
     }
 
     var body: some Scene {

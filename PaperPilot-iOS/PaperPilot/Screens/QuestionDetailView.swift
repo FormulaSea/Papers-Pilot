@@ -99,7 +99,7 @@ private struct PagerActions: View {
         Button {
             app.togglePack(question)
         } label: {
-            Image(systemName: app.inPack(question) ? "tray.full.fill" : "tray.and.arrow.down")
+            Image(systemName: app.inPack(question) ? "text.badge.checkmark" : "text.badge.plus")
         }
         .accessibilityLabel(app.inPack(question) ? "Remove from pack" : "Add to pack")
     }
