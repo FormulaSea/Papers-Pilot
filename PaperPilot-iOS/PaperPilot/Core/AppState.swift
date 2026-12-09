@@ -9,6 +9,7 @@ struct BankRequest: Equatable {
     var subject: String = ""
     var topic: String = ""
     var status: String = ""
+    var paper: String = ""
     var sort: String = "year_desc"
 }
 
@@ -115,6 +116,8 @@ final class AppState: ObservableObject {
             serverWaking = false
         }
         let d = try await api.post(register ? "/api/auth/register" : "/api/auth/login", body)
+        api.bumpSessionEpoch()
+        Booklets.invalidate()
         if d["user"].exists {
             let next = User(d["user"])
             let previous = defaults.integer(forKey: "pp_last_user")
@@ -135,6 +138,7 @@ final class AppState: ObservableObject {
         _ = try? await api.post("/api/auth/logout")
         api.clearSession()
         clearLocalState()
+        Booklets.invalidate()
         Offline.shared.purgeUser()
         Offline.shared.userID = 0
         Reminders.reset()
@@ -148,6 +152,10 @@ final class AppState: ObservableObject {
     private func sessionExpired() {
         guard auth == .signedIn else { return }
         api.clearSession()
+        clearLocalState()
+        Booklets.invalidate()
+        Offline.shared.userID = 0
+        offline = false
         user = nil
         auth = .signedOut
         show("Your session ended. Please sign in again.")
@@ -170,7 +178,9 @@ final class AppState: ObservableObject {
            let obj = try? JSONSerialization.jsonObject(with: data), let saved = obj as? [[String: Any]] {
             packItems = saved.map { Question(J($0)) }
         }
-        if auth != .signedIn && !api.demo && !u.uiPrefs["onboarding"]["welcome_seen"].bool {
+        let ob = u.uiPrefs["onboarding"]
+        let isReturning = ob["welcome_seen"].bool || ob["hidden"].bool || ob["note"].bool || ob["pack"].bool || !u.subjects.isEmpty
+        if auth != .signedIn && !api.demo && !isReturning {
             showTour = true
         }
         user = u

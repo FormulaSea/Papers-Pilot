@@ -21,6 +21,7 @@ struct NotesView: View {
     @State private var loading = true
     @State private var error: String?
     @State private var subject = ""
+    @State private var mySubjectsOnly = true
     @State private var reading: Note?
     @State private var showReader = false
     @State private var demoOpened = false
@@ -36,7 +37,7 @@ struct NotesView: View {
     /// Saves every note of a subject on the phone, one at a time.
     private func download(_ subject: String) async {
         if !downloading.isEmpty { return }
-        let wanted = notes.filter { $0.subject == subject && $0.hasPDF && !saved.contains($0.id) }
+        let wanted = visibleNotes.filter { Syllabus.sameSubject($0.subject, subject) && $0.hasPDF && !saved.contains($0.id) }
         if wanted.isEmpty {
             app.show("These notes are already saved on this phone.")
             return
@@ -60,16 +61,31 @@ struct NotesView: View {
         app.show(failed == 0 ? "Saved \(wanted.count) notes for offline reading" : "Some notes couldn't be saved. Try again when you're online.")
     }
 
+    /// Notes strictly filtered to the student's enrolled subjects & level when "My subjects" is active.
+    private var visibleNotes: [Note] {
+        let prefs = app.user?.subjects ?? []
+        guard mySubjectsOnly && !prefs.isEmpty else { return notes }
+        return notes.filter { note in
+            guard let matchedPref = prefs.first(where: { Syllabus.sameSubject($0.subject, note.subject) }) else {
+                return false
+            }
+            if matchedPref.level.uppercased() == "SL" && note.isHLOnly {
+                return false
+            }
+            return true
+        }
+    }
+
     private var subjects: [String] {
-        var seen: [String] = []
-        for n in notes where !n.subject.isEmpty && !seen.contains(n.subject) { seen.append(n.subject) }
-        return seen.sorted()
+        let raw = visibleNotes.map { $0.subject }.filter { !$0.isEmpty }
+        return Syllabus.deduplicatedSubjects(raw).sorted { Syllabus.shortSubject($0) < Syllabus.shortSubject($1) }
     }
 
     private var shelves: [SubjectShelf] {
         var out: [SubjectShelf] = []
-        for name in subjects where subject.isEmpty || subject == name {
-            let mine = notes.filter { $0.subject == name }
+        let pool = visibleNotes
+        for name in subjects where subject.isEmpty || Syllabus.sameSubject(subject, name) {
+            let mine = pool.filter { Syllabus.sameSubject($0.subject, name) }
             var unitNames: [String] = []
             var order: [String: Int] = [:]
             for n in mine {
@@ -84,7 +100,8 @@ struct NotesView: View {
             var units: [UnitShelf] = []
             for u in unitNames {
                 let rows = mine.filter { $0.unit == u }.sorted { a, b in
-                    a.code.compare(b.code, options: .numeric) == .orderedAscending
+                    if a.code != b.code { return Syllabus.compareCode(a.code, b.code) }
+                    return a.title.localizedStandardCompare(b.title) == .orderedAscending
                 }
                 units.append(UnitShelf(id: name + "|" + u, unit: u, notes: rows))
             }
@@ -102,7 +119,7 @@ struct NotesView: View {
     private var resume: Note? {
         var best: Note?
         var bestDate = Date.distantPast
-        for n in notes where n.hasPDF {
+        for n in visibleNotes where n.hasPDF {
             let r = readState(n)
             let last = r["last_page"].int
             let total = max(r["page_count"].int, n.pageCount)
@@ -119,18 +136,33 @@ struct NotesView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                Text("Notes")
-                    .font(PPFont.display(28, .semibold))
-                    .foregroundStyle(c.ink)
-                    .accessibilityAddTraits(.isHeader)
+                HStack(alignment: .center, spacing: 10) {
+                    Text("Notes")
+                        .font(PPFont.display(28, .semibold))
+                        .foregroundStyle(c.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 4)
+                    if app.hasSubjects {
+                        Segmented(options: [(true, "My subjects"), (false, "All IB")], value: $mySubjectsOnly)
+                            .frame(width: 196)
+                            .onChange(of: mySubjectsOnly) { _ in
+                                subject = ""
+                            }
+                    }
+                }
                 if loading && notes.isEmpty {
                     LoadingView()
                 } else if let error = error, notes.isEmpty {
                     MessageView(title: "Couldn't load notes", message: error, actionLabel: "Try again") {
                         Task { await load() }
                     }
-                } else if notes.isEmpty {
-                    MessageView(title: "No notes yet", message: "Notes for your subjects will appear here.")
+                } else if visibleNotes.isEmpty {
+                    MessageView(
+                        title: "No notes for these subjects",
+                        message: mySubjectsOnly && app.hasSubjects ? "Switch to All IB to browse the full library." : "Notes for your subjects will appear here.",
+                        actionLabel: mySubjectsOnly && app.hasSubjects ? "Show all IB" : nil,
+                        action: mySubjectsOnly && app.hasSubjects ? { mySubjectsOnly = false } : nil
+                    )
                 } else {
                     if subjects.count > 1 { subjectChips }
                     if let n = resume { resumeCard(n) }
@@ -167,7 +199,20 @@ struct NotesView: View {
     private func takeSubject() {
         guard let s = app.notesSubject else { return }
         app.notesSubject = nil
-        subject = subjects.contains(s) ? s : ""
+        if let hit = subjects.first(where: { Syllabus.sameSubject($0, s) }) {
+            subject = hit
+            return
+        }
+        // If the requested subject isn't in My subjects, expand to All IB and select it if present.
+        if mySubjectsOnly {
+            mySubjectsOnly = false
+            let allSubjects = Syllabus.deduplicatedSubjects(notes.map { $0.subject }.filter { !$0.isEmpty })
+            if let hit = allSubjects.first(where: { Syllabus.sameSubject($0, s) }) {
+                subject = hit
+                return
+            }
+        }
+        subject = ""
     }
 
     private func demoJump() {
@@ -216,7 +261,7 @@ struct NotesView: View {
             HStack(spacing: 8) {
                 Chip("All", selected: subject.isEmpty) { subject = "" }
                 ForEach(subjects, id: \.self) { name in
-                    Chip(Syllabus.shortSubject(name), selected: subject == name, icon: Syllabus.symbol(name)) { subject = name }
+                    Chip(Syllabus.shortSubject(name), selected: Syllabus.sameSubject(subject, name), icon: Syllabus.symbol(name)) { subject = name }
                 }
             }
             .padding(.vertical, 2)

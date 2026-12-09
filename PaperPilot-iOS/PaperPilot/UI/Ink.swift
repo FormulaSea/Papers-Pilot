@@ -9,6 +9,9 @@ final class InkDoc {
     var deleted: Set<String> = []
     var updatedAt = ""
     var dirty = false
+    /// Monotonically incremented on every local edit (draw/erase/undo/clear) to prevent in-flight save clobbering.
+    var localVersion = 0
+    var saving = false
     /// Ids drawn in this session, newest last, for Undo.
     var mine: [String] = []
 
@@ -26,34 +29,52 @@ final class InkDoc {
                 objects.remove(at: index)
                 deleted.insert(id)
                 dirty = true
+                localVersion += 1
                 return true
             }
         }
         return false
     }
 
-    /// What to send when saving.
-    func payload() -> [String: Any] {
+    /// Overlays any queued offline PUT for this path so reopening offline never loses unsynced strokes.
+    func applyOfflinePending(path: String) {
+        guard let entry = Offline.shared.pendingEntry(method: "PUT", path: path),
+              let body = entry["body"] as? [String: Any] else { return }
+        if let pendingObjs = body["objects"] as? [[String: Any]] {
+            objects = pendingObjs
+        }
+        if let pendingDel = body["deleted_ids"] as? [String] {
+            deleted.formUnion(pendingDel)
+        }
+        if let base = body["base_updated_at"] as? String, !base.isEmpty {
+            updatedAt = base
+        }
+    }
+
+    /// What to send when saving, paired with a snapshot of version and deleted IDs for safe acceptance.
+    func snapshot() -> (body: [String: Any], version: Int, deleted: Set<String>) {
+        let del = deleted
         var body: [String: Any] = [
             "objects": objects,
             "base_updated_at": updatedAt,
             "client_id": InkDoc.clientID,
-            "deleted_ids": Array(deleted),
+            "deleted_ids": Array(del),
             "force_resolution": "merge",
         ]
-        if objects.isEmpty && !deleted.isEmpty { body["clear_all"] = false }
-        return body
+        if objects.isEmpty && !del.isEmpty { body["clear_all"] = false }
+        return (body, localVersion, del)
     }
 
-    /// Takes the server's merged answer, unless more was drawn while it was saving.
-    func accept(_ response: J, sentCount: Int) {
+    /// Takes the server's merged answer only if no local edit occurred while the PUT was in flight.
+    func accept(_ response: J, sentVersion: Int, sentDeleted: Set<String>) {
         if response["queued"].bool { return }
         let stamp = response["updated_at"].string
         if !stamp.isEmpty { updatedAt = stamp }
-        if objects.count == sentCount, response["objects"].exists {
+        // Only remove the exact IDs that were acknowledged in this save; preserve any erased mid-flight.
+        deleted.subtract(sentDeleted)
+        if localVersion == sentVersion, response["objects"].exists {
             objects = response["objects"].list.map { $0.dict }
         }
-        deleted.removeAll()
     }
 }
 
@@ -214,13 +235,20 @@ final class InkView: UIView {
             let text = (object["text"] as? String) ?? ""
             let size = max(8, CGFloat(number(object["fontSize"], 16)) * bounds.width / 760)
             let bold = (object["bold"] as? Bool) ?? false
+            let italic = (object["italic"] as? Bool) ?? false
+            var font = UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular)
+            if italic, let desc = font.fontDescriptor.withSymbolicTraits(bold ? [.traitBold, .traitItalic] : [.traitItalic]) {
+                font = UIFont(descriptor: desc, size: size)
+            }
             let attrs: [NSAttributedString.Key: Any] = [
-                .font: UIFont.systemFont(ofSize: size, weight: bold ? .semibold : .regular),
+                .font: font,
                 .foregroundColor: ink.withAlphaComponent(opacity),
             ]
             let origin = CGPoint(x: CGFloat(number(object["x"], 0.05)) * bounds.width, y: CGFloat(number(object["y"], 0.05)) * bounds.height)
+            let boxW = number(object["boxWidth"], 0)
+            let maxW = boxW > 0 ? CGFloat(boxW) * bounds.width : max(40, bounds.width - origin.x - 4)
             (text as NSString).draw(
-                in: CGRect(x: origin.x, y: origin.y, width: max(40, bounds.width - origin.x - 4), height: max(20, bounds.height - origin.y)),
+                in: CGRect(x: origin.x, y: origin.y, width: min(max(40, maxW), max(40, bounds.width - origin.x - 4)), height: max(20, bounds.height - origin.y)),
                 withAttributes: attrs
             )
         default:
@@ -294,6 +322,7 @@ final class InkView: UIView {
         }
         if removed {
             doc.dirty = true
+            doc.localVersion += 1
             setNeedsDisplay()
             onChange?()
         }
@@ -334,6 +363,7 @@ final class InkView: UIView {
             doc.objects.append(makeObject(tools: tools, id: id))
             doc.mine.append(id)
             doc.dirty = true
+            doc.localVersion += 1
             onChange?()
         }
         current = []

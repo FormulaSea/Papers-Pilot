@@ -14,6 +14,7 @@ final class BankModel: ObservableObject {
     @Published var subject = ""
     @Published var topic = ""
     @Published var status = ""
+    @Published var paper = ""
     @Published var sort = "year_desc"
     @Published var search = ""
     @Published var questions: [Question] = []
@@ -58,6 +59,7 @@ final class BankModel: ObservableObject {
         }
         if !topic.isEmpty { q["topic"] = topic }
         if !status.isEmpty { q["status"] = status }
+        if !paper.isEmpty { q["paper"] = paper }
         let term = search.trimmingCharacters(in: .whitespaces)
         if !term.isEmpty { q["search"] = term }
         do {
@@ -72,7 +74,7 @@ final class BankModel: ObservableObject {
             }
             page += 1
             totalPages = max(1, d["total_pages"].int(1))
-            total = d["total"].int(questions.count)
+            total = d["total_matching"].int(d["total"].int(questions.count))
             let names = d["facets"]["subjects"].list.map { $0["name"].string }.filter { !$0.isEmpty }
             if !names.isEmpty { facetSubjects = names }
             loaded = true
@@ -150,7 +152,7 @@ struct QuestionsView: View {
 
     private var subjectNames: [String] {
         let mine = app.user?.subjects.map { $0.subject } ?? []
-        return mine.isEmpty ? bank.facetSubjects : mine
+        return Syllabus.deduplicatedSubjects(mine.isEmpty ? bank.facetSubjects : mine)
     }
 
     var body: some View {
@@ -158,7 +160,7 @@ struct QuestionsView: View {
             LazyVStack(alignment: .leading, spacing: 10) {
                 searchField
                 filterRow
-                if !bank.topic.isEmpty { topicRow }
+                if !bank.topic.isEmpty || !bank.paper.isEmpty { topicRow }
                 summary
                 content
             }
@@ -185,6 +187,7 @@ struct QuestionsView: View {
         bank.subject = r.subject
         bank.topic = r.topic
         bank.status = r.status
+        bank.paper = r.paper
         bank.sort = r.sort
         bank.search = ""
         return true
@@ -271,13 +274,24 @@ struct QuestionsView: View {
     }
 
     private var topicRow: some View {
-        HStack(spacing: 8) {
-            MonoLabel("Topic")
-            Chip(bank.topic, selected: true, icon: "xmark") {
-                bank.topic = ""
-                reload()
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 8) {
+                if !bank.topic.isEmpty {
+                    MonoLabel("Topic")
+                    Chip(bank.topic, selected: true, icon: "xmark") {
+                        bank.topic = ""
+                        reload()
+                    }
+                }
+                if !bank.paper.isEmpty {
+                    MonoLabel("Paper")
+                    Chip(bank.paper, selected: true, icon: "xmark") {
+                        bank.paper = ""
+                        reload()
+                    }
+                }
+                Spacer(minLength: 0)
             }
-            Spacer(minLength: 0)
         }
     }
 
@@ -312,6 +326,7 @@ struct QuestionsView: View {
                     bank.subject = ""
                     bank.topic = ""
                     bank.status = ""
+                    bank.paper = ""
                     bank.search = ""
                     reload()
                 }
@@ -414,12 +429,17 @@ struct QuestionRow: View {
         return parts.joined(separator: " · ")
     }
 
+    private var tried: Bool {
+        question.attempts > 0 || (!question.status.isEmpty && question.status != "unseen")
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: StatusLook.icon(question.status))
-                .font(.system(size: 20))
-                .foregroundStyle(StatusLook.color(question.status, c))
-                .padding(.top, 2)
+            // Neutral indicator so previous right/wrong outcomes stay hidden on revisit.
+            Image(systemName: tried ? "circle.inset.filled" : "circle")
+                .font(.system(size: 18))
+                .foregroundStyle(tried ? c.muted : c.line2)
+                .padding(.top, 3)
             VStack(alignment: .leading, spacing: 5) {
                 HStack(spacing: 6) {
                     MonoLabel(question.sourceLine.isEmpty ? Syllabus.shortSubject(question.subject) : question.sourceLine)
@@ -445,6 +465,6 @@ struct QuestionRow: View {
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.line, lineWidth: 1))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(StatusLook.label(question.status)). \(question.sourceLine). \(preview). \(meta)")
+        .accessibilityLabel("\(tried ? "Attempted" : "New"). \(question.sourceLine). \(preview). \(meta)")
     }
 }

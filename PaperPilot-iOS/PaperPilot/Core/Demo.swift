@@ -248,7 +248,7 @@ enum Demo {
                 "streak": ["current": 6, "best": 14, "today_done": false, "daily_goal_questions": 8, "today_distinct_questions": 3] as [String: Any],
                 "calendar": calendar,
                 "subject_cards": subjectCards,
-                "totals": ["attempted": 37, "mistakes": 15, "pool_questions": questions.count, "overall_mastery_pct": 71.0] as [String: Any],
+                "totals": ["attempted": 37, "mistakes": 15, "pool_questions": questions.count, "overall_mastery_pct": 71.0, "cards_due": 6] as [String: Any],
                 "cards_due": 6,
             ]
             return J(home)
@@ -284,7 +284,7 @@ enum Demo {
             let start = min(list.count, (page - 1) * size)
             let slice = Array(list[start..<min(list.count, start + size)])
             let pages = max(1, Int((Double(list.count) / Double(size)).rounded(.up)))
-            return J(["questions": slice, "total": list.count, "total_pages": pages, "page": page, "facets": facets] as [String: Any])
+            return J(["questions": slice, "total": slice.count, "total_matching": list.count, "total_pages": pages, "page": page, "facets": facets] as [String: Any])
         case "/api/concept-cards":
             var cards: [[String: Any]] = []
             for i in 0..<6 {
@@ -328,8 +328,21 @@ enum Demo {
             let physics: [String: Any] = [
                 "id": "physics", "title": "Physics data booklet", "short_label": "Data booklet", "pages": 11, "default_page": 2,
                 "v": "demo", "subject_keywords": ["physics"], "exclude_keywords": [String](), "allowed_papers": [String](),
+                "sections": [
+                    ["label": "Contents", "page": 1],
+                    ["label": "Equations & Constants", "page": 2],
+                    ["label": "A. Space, Time & Motion", "page": 4],
+                ] as [[String: Any]],
             ]
             return J(["version": "demo", "booklets": ["physics": physics]] as [String: Any])
+        case "/api/offline/estimate":
+            return J([
+                "question_count": questions.count,
+                "note_count": topics.reduce(0) { $0 + $1.names.count },
+                "pdf_count": topics.reduce(0) { $0 + $1.names.count },
+                "media_count": 24,
+                "total_bytes": 18_400_000,
+            ] as [String: Any])
         case "/api/auth/zk/status":
             return J(["enrolled": false] as [String: Any])
         default:

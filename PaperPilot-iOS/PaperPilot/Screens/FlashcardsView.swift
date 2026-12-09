@@ -7,6 +7,8 @@ struct FlashcardsView: View {
     @Environment(\.pp) private var c
 
     @State private var cards: [ConceptCard] = []
+    @State private var subject = ""
+    @State private var requeuedIDs: Set<String> = []
     @State private var index = 0
     @State private var flipped = false
     @State private var loading = true
@@ -16,9 +18,30 @@ struct FlashcardsView: View {
 
     private let ratings: [(String, String)] = [("again", "Again"), ("hard", "Hard"), ("good", "Good"), ("easy", "Easy")]
 
+    private var subjectNames: [String] {
+        Syllabus.deduplicatedSubjects(app.user?.subjects.map { $0.subject } ?? [])
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                if subjectNames.count > 1 {
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 8) {
+                            Chip("All", selected: subject.isEmpty) {
+                                subject = ""
+                                Task { await load() }
+                            }
+                            ForEach(subjectNames, id: \.self) { name in
+                                Chip(Syllabus.shortSubject(name), selected: Syllabus.sameSubject(subject, name)) {
+                                    subject = name
+                                    Task { await load() }
+                                }
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                }
                 if loading {
                     LoadingView()
                 } else if let error = error {
@@ -43,9 +66,16 @@ struct FlashcardsView: View {
     }
 
     private func load() async {
+        var query: [String: String] = ["due_only": "true"]
+        if subject.isEmpty {
+            query["my_subjects_only"] = "true"
+        } else {
+            query["subject"] = subject
+        }
         do {
-            let d = try await app.api.get("/api/concept-cards", query: ["due_only": "true", "my_subjects_only": "true"])
+            let d = try await app.api.get("/api/concept-cards", query: query)
             cards = d["cards"].list.map { ConceptCard($0) }.filter { !$0.id.isEmpty }
+            requeuedIDs = []
             index = 0
             flipped = false
             reviewed = 0
@@ -137,8 +167,10 @@ struct FlashcardsView: View {
             _ = try await app.api.post("/api/concept-cards/\(id)/review", ["rating": rating])
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
             reviewed += 1
-            // A card you missed comes back at the end of this session.
-            if rating == "again" { cards.append(card) }
+            // A card you missed comes back at most once at the end of this session (no infinite loop).
+            if rating == "again" && requeuedIDs.insert(card.id).inserted {
+                cards.append(card)
+            }
             flipped = false
             index += 1
         } catch {

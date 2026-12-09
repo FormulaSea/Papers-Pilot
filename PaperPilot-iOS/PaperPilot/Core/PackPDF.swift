@@ -25,26 +25,49 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
 
     func build(questions: [Question], options: PackPDFOptions) async throws -> Data {
         if questions.isEmpty { throw Failure(message: "The pack is empty.") }
-        var images: [String: String] = [:]
+        defer { cleanUp() }
+        var neededURLs: [String] = []
+        var seen = Set<String>()
         for q in questions {
             var urls = q.questionImages
             if options.markscheme { urls += q.markschemeImages }
             for segment in MathMarkup.segments(q.text) + (options.markscheme ? MathMarkup.segments(q.answer) : []) where segment.isImage {
                 urls.append(segment.value)
             }
-            for url in urls where images[url] == nil {
-                if let image = await ImageStore.shared.load(url), let data = image.jpegData(compressionQuality: 0.82) {
-                    images[url] = "data:image/jpeg;base64," + data.base64EncodedString()
-                }
+            for url in urls where seen.insert(url).inserted {
+                neededURLs.append(url)
+            }
+        }
+        var images: [String: String] = [:]
+        for url in neededURLs {
+            if let image = await ImageStore.shared.load(url) {
+                let encoded: String? = await Task.detached(priority: .userInitiated) {
+                    let resized = PackPDFBuilder.downscale(image, maxDimension: 1400)
+                    guard let data = resized.jpegData(compressionQuality: 0.78) else { return nil }
+                    return "data:image/jpeg;base64," + data.base64EncodedString()
+                }.value
+                if let src = encoded { images[url] = src }
             }
         }
         let html = PackPDFBuilder.html(questions: questions, options: options, images: images)
         try await load(html)
         // Give pictures and formulas a moment to settle before the pages are cut.
         try? await Task.sleep(nanoseconds: 400_000_000)
-        defer { cleanUp() }
         guard let view = webView else { throw Failure(message: "Couldn't lay out the pack.") }
         return try render(view, footer: options.title)
+    }
+
+    private nonisolated static func downscale(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
+        let size = image.size
+        let longest = max(size.width, size.height)
+        if longest <= maxDimension || longest <= 0 { return image }
+        let scale = maxDimension / longest
+        let target = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+            image.draw(in: CGRect(origin: .zero, size: target))
+        }
     }
 
     private func load(_ html: String) async throws {
@@ -94,6 +117,14 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
 
     func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
         finish(Failure(message: "Couldn't lay out the pack."))
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        finish(Failure(message: "Couldn't lay out the pack."))
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        finish(Failure(message: "This pack was too large for memory. Try a smaller pack."))
     }
 
     private func render(_ view: WKWebView, footer: String) throws -> Data {
@@ -213,12 +244,31 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
         <script>
         \(MathMarkup.renderScript)
         ppRender(document.body);
-        function done() { window.webkit.messageHandlers.ready.postMessage(1); }
-        var pics = Array.prototype.slice.call(document.images).filter(function (i) { return !i.complete; });
-        var left = pics.length;
-        function one() { left -= 1; if (left <= 0) { fonts(); } }
-        function fonts() { if (document.fonts && document.fonts.ready) { document.fonts.ready.then(done); } else { done(); } }
-        if (left === 0) { fonts(); } else { pics.forEach(function (i) { i.onload = one; i.onerror = one; }); }
+        var finished = false;
+        function done() {
+            if (finished) { return; }
+            finished = true;
+            window.webkit.messageHandlers.ready.postMessage(1);
+        }
+        function fonts() { if (document.fonts && document.fonts.ready) { document.fonts.ready.then(done, done); } else { done(); } }
+        var imgs = Array.prototype.slice.call(document.images);
+        if (imgs.length === 0) {
+            fonts();
+        } else {
+            var left = imgs.length;
+            function one() { left -= 1; if (left <= 0) { fonts(); } }
+            imgs.forEach(function (img) {
+                var settled = false;
+                function finishImg() { if (settled) { return; } settled = true; one(); }
+                if (img.complete) {
+                    finishImg();
+                } else {
+                    img.addEventListener('load', finishImg, { once: true });
+                    img.addEventListener('error', finishImg, { once: true });
+                    if (img.complete) { finishImg(); }
+                }
+            });
+        }
         </script></body></html>
         """
     }

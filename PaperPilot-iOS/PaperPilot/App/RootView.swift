@@ -42,10 +42,15 @@ struct RootView: View {
         }
         .animation(.easeOut(duration: 0.2), value: app.offline)
         .animation(.easeOut(duration: 0.2), value: app.toast)
-        .sheet(isPresented: $app.showTour, onDismiss: { app.finishTour() }) {
-            TourView { app.finishTour() }
-                .environment(\.pp, c)
+        .overlay {
+            if app.showTour && app.auth == .signedIn {
+                LiveTourOverlay { app.finishTour() }
+                    .environmentObject(app)
+                    .environment(\.pp, c)
+                    .transition(.opacity)
+            }
         }
+        .animation(.easeOut(duration: 0.2), value: app.showTour)
         .task { await app.start() }
     }
 }

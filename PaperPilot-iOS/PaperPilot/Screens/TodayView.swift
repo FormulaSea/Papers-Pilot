@@ -110,7 +110,7 @@ struct TodayView: View {
         if let h = home {
             Reminders.update(
                 mistakes: h["totals"]["mistakes"].int,
-                cardsDue: h["cards_due"].int,
+                cardsDue: h["totals"]["cards_due"].int(h["cards_due"].int),
                 nextTopic: Syllabus.title(nextBlock?["topic"].string ?? "")
             )
         }
@@ -181,20 +181,26 @@ struct TodayView: View {
                     HStack(alignment: .top, spacing: 6) {
                         ForEach(Array(blocks.enumerated()), id: \.offset) { index, b in
                             let code = Syllabus.code(b["topic"].string)
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(code.isEmpty ? Syllabus.shortSubject(b["subject"].string) : code)
-                                    .font(PPFont.body(12.5, .semibold))
-                                    .foregroundStyle(c.ink)
+                            Button {
+                                launchPlanBlock(b)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(code.isEmpty ? Syllabus.shortSubject(b["subject"].string(b["subject_name"].string)) : code)
+                                        .font(PPFont.body(12.5, .semibold))
+                                        .foregroundStyle(c.ink)
+                                        .lineLimit(1)
+                                    ViewThatFits(in: .horizontal) {
+                                        Text(index == done ? "\(b["allocated_minutes"].int)m · next" : "\(b["allocated_minutes"].int)m")
+                                        Text(index == done ? "next" : "\(b["allocated_minutes"].int)m")
+                                    }
+                                    .font(PPFont.mono(10.5))
+                                    .foregroundStyle(index == done ? c.accent : c.muted)
                                     .lineLimit(1)
-                                ViewThatFits(in: .horizontal) {
-                                    Text(index == done ? "\(b["allocated_minutes"].int)m · next" : "\(b["allocated_minutes"].int)m")
-                                    Text(index == done ? "next" : "\(b["allocated_minutes"].int)m")
                                 }
-                                .font(PPFont.mono(10.5))
-                                .foregroundStyle(index == done ? c.accent : c.muted)
-                                .lineLimit(1)
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .buttonStyle(.plain)
                         }
                     }
                 }
@@ -205,8 +211,37 @@ struct TodayView: View {
 
     // MARK: Next up (boarding pass)
 
+    private func launchPlanBlock(_ b: J) {
+        let subject = b["subject"].string(b["subject_name"].string)
+        let topic = b["topic"].string
+        let actionType = b["action_type"].string.lowercased()
+        let actionText = b["recommended_action"].string.lowercased()
+        if actionType == "notes" || actionType == "read_notes" || actionType == "review_notes" {
+            app.openNotes(subject: subject.isEmpty ? nil : subject)
+            return
+        }
+        if actionType == "flashcards" || actionType == "concept_cards" {
+            app.practiceTab = 1
+            app.tab = 1
+            return
+        }
+        var status = ""
+        var paper = ""
+        if actionType.contains("mistake") || actionText.contains("mistake") || actionText.contains("redo") {
+            status = "mistakes"
+        } else if actionType.contains("unseen") || actionType.contains("new") || actionText.contains("unseen") {
+            status = "unseen"
+        }
+        if actionType.contains("paper_1") || actionType == "p1" || actionText.contains("paper 1") {
+            paper = "Paper 1"
+        } else if actionType.contains("paper_2") || actionType == "p2" || actionText.contains("paper 2") {
+            paper = "Paper 2"
+        }
+        app.openBank(BankRequest(subject: subject, topic: topic, status: status, paper: paper, sort: "weakest"))
+    }
+
     private func stats(for subject: String, topic: String) -> J? {
-        topics.first(where: { $0["topic"].string == topic && $0["subject_name"].string == subject })
+        topics.first(where: { $0["topic"].string == topic && Syllabus.sameSubject($0["subject_name"].string, subject) })
     }
 
     @ViewBuilder
@@ -258,7 +293,7 @@ struct TodayView: View {
                 Perforation(notch: c.bg)
 
                 PPButton("Board and practise", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 48) {
-                    app.openBank(BankRequest(subject: subject, topic: topic, sort: "weakest"))
+                    launchPlanBlock(b)
                 }
                 .padding(EdgeInsets(top: 6, leading: 16, bottom: 16, trailing: 16))
             }
@@ -370,7 +405,7 @@ struct TodayView: View {
 
     private func quickStarts(_ h: J) -> some View {
         let mistakes = h["totals"]["mistakes"].int
-        let due = h["cards_due"].int
+        let due = h["totals"]["cards_due"].int(h["cards_due"].int)
         return HStack(spacing: 10) {
             quick("arrow.counterclockwise", "Mistake drill", mistakes > 0 ? "\(mistakes) to redo" : "None to redo") {
                 app.openBank(BankRequest(status: "mistakes"))
@@ -429,7 +464,7 @@ struct TodayView: View {
         let total = card["total_questions"].int
         let mistakes = card["mistakes"].int
         let pct: Double? = attempted > 0 ? card["mastery_pct"].double : nil
-        let focus = blocks.first(where: { !isDone($0) && $0["subject"].string == subject })?["topic"].string ?? ""
+        let focus = blocks.first(where: { !isDone($0) && Syllabus.sameSubject($0["subject"].string($0["subject_name"].string), subject) })?["topic"].string ?? ""
         let name = Syllabus.shortSubject(subject) + (level.isEmpty ? "" : " \(level)")
         var line = attempted == 0 ? "Not started" : "\(attempted)\(total > 0 ? " of \(total)" : "") tried"
         if attempted == 0 && total > 0 { line += " · \(total) questions" }

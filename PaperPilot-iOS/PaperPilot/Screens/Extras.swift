@@ -62,11 +62,15 @@ struct ScratchpadSheet: View {
     }
 
     private func load() async {
-        if let d = try? await app.api.get("/api/bank/question/\(question.id)/scratchpad") {
+        let path = "/api/bank/question/\(question.id)/scratchpad"
+        if let d = try? await app.api.get(path) {
             if !doc.dirty {
                 doc.objects = d["objects"].list.map { $0.dict }
                 doc.updatedAt = d["updated_at"].string
             }
+        }
+        if !doc.dirty {
+            doc.applyOfflinePending(path: path)
         }
         loading = false
         revision += 1
@@ -78,6 +82,7 @@ struct ScratchpadSheet: View {
         }
         doc.objects.removeAll(where: { ($0["surface"] as? String) != "q" })
         doc.dirty = true
+        doc.localVersion += 1
         revision += 1
         scheduleSave()
     }
@@ -92,20 +97,32 @@ struct ScratchpadSheet: View {
     }
 
     private func save() async {
-        if !doc.dirty { return }
-        doc.dirty = false
-        let sent = doc.objects.count
-        do {
-            let d = try await app.api.put("/api/bank/question/\(question.id)/scratchpad", doc.payload())
-            doc.accept(d, sentCount: sent)
-        } catch {
-            doc.dirty = true
-            app.show("Couldn't save the scratchpad. It will try again.")
+        if !doc.dirty || doc.saving { return }
+        doc.saving = true
+        defer { doc.saving = false }
+        let path = "/api/bank/question/\(question.id)/scratchpad"
+        while doc.dirty {
+            doc.dirty = false
+            let snap = doc.snapshot()
+            do {
+                let d = try await app.api.put(path, snap.body)
+                doc.accept(d, sentVersion: snap.version, sentDeleted: snap.deleted)
+            } catch {
+                doc.dirty = true
+                app.show("Couldn't save the scratchpad. It will try again.")
+                return
+            }
         }
     }
 }
 
 // MARK: Data booklets
+
+struct BookletSection: Identifiable {
+    let label: String
+    let page: Int
+    var id: String { "\(page)|\(label)" }
+}
 
 /// An official IB data or formula booklet, and which questions may use it.
 struct Booklet: Identifiable {
@@ -119,6 +136,7 @@ struct Booklet: Identifiable {
     let exclude: [String]
     let papers: [String]
     let paper1MinYear: Int
+    let sections: [BookletSection]
 
     init(_ j: J) {
         id = j["id"].string
@@ -131,6 +149,11 @@ struct Booklet: Identifiable {
         exclude = j["exclude_keywords"].strings.map { $0.lowercased() }
         papers = j["allowed_papers"].strings.map { $0.lowercased() }
         paper1MinYear = j["paper1_min_year"].int
+        sections = j["sections"].list.compactMap { item in
+            let lbl = item["label"].string
+            let pg = item["page"].int
+            return (!lbl.isEmpty && pg > 0) ? BookletSection(label: lbl, page: pg) : nil
+        }
     }
 
     /// The same rule as the website: right subject, and a paper where the booklet is allowed.
@@ -158,8 +181,14 @@ enum Booklets {
     private static var fetched = Date.distantPast
 
     @MainActor
-    static func all(_ api: API) async -> [Booklet] {
-        if !cached.isEmpty && Date().timeIntervalSince(fetched) < 600 { return cached }
+    static func invalidate() {
+        cached = []
+        fetched = Date.distantPast
+    }
+
+    @MainActor
+    static func all(_ api: API, force: Bool = false) async -> [Booklet] {
+        if !force && !cached.isEmpty && Date().timeIntervalSince(fetched) < 600 { return cached }
         guard let d = try? await api.get("/api/data-booklets/manifest") else { return cached }
         let list = d["booklets"].dict.values.map { Booklet(J($0)) }.filter { !$0.id.isEmpty }
         cached = list.sorted { $0.id < $1.id }
@@ -177,6 +206,8 @@ struct BookletSheet: View {
     @State private var document: PDFDocument?
     @State private var error: String?
     @State private var page = 1
+    @State private var jumpPage = 0
+    @State private var jumpTrigger = 0
 
     private var pageKey: String { "pp_booklet_page_\(booklet.id)" }
 
@@ -185,7 +216,13 @@ struct BookletSheet: View {
             ZStack(alignment: .bottom) {
                 if let doc = document {
                     let saved = UserDefaults.standard.integer(forKey: pageKey)
-                    PDFKitView(document: doc, startPage: saved > 0 ? saved : booklet.defaultPage, background: UIColor(c.surface2)) { current, _ in
+                    PDFKitView(
+                        document: doc,
+                        startPage: saved > 0 ? saved : booklet.defaultPage,
+                        background: UIColor(c.surface2),
+                        jumpPage: jumpPage,
+                        jumpTrigger: jumpTrigger
+                    ) { current, _ in
                         page = current
                         UserDefaults.standard.set(current, forKey: pageKey)
                     }
@@ -210,6 +247,20 @@ struct BookletSheet: View {
             .navigationTitle(booklet.shortLabel)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    if !booklet.sections.isEmpty && document != nil {
+                        Menu {
+                            ForEach(booklet.sections) { sec in
+                                Button("\(sec.label) · p. \(sec.page)") {
+                                    jumpPage = sec.page
+                                    jumpTrigger += 1
+                                }
+                            }
+                        } label: {
+                            Label("Contents", systemImage: "list.bullet")
+                        }
+                    }
+                }
                 ToolbarItem(placement: .confirmationAction) {
                     Button("Done") { dismiss() }
                 }
@@ -237,79 +288,108 @@ struct BookletSheet: View {
     }
 }
 
-// MARK: Tour
+// MARK: Live Guided Tour
 
-/// A short first-visit walk through the four tabs.
-struct TourView: View {
+/// Live guided walkthrough that switches through real tabs underneath a compact coach card.
+struct LiveTourOverlay: View {
+    @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     let onDone: () -> Void
     @State private var step = 0
 
-    private let steps: [(String, String, String)] = [
-        ("house", "Today", "Your plan for the day, the next topic to practise, and what is due."),
-        ("square.and.pencil", "Practice", "Past-paper questions with markschemes, concept cards, and packs you can print or do on screen."),
-        ("book", "Notes", "Revision notes by syllabus topic. The app remembers your page, and you can write on them."),
-        ("person.crop.circle", "You", "Every topic on one map, coloured by how well you know it, so you can see what to fix next."),
+    private struct Stop {
+        let tab: Int
+        let practiceTab: Int
+        let icon: String
+        let tag: String
+        let title: String
+        let body: String
+    }
+
+    private let stops: [Stop] = [
+        Stop(tab: 0, practiceTab: 0, icon: "house", tag: "Today", title: "Your daily study route", body: "See your streak, exam countdown, and today's next topic. Tap any stop to jump straight into practice."),
+        Stop(tab: 1, practiceTab: 0, icon: "square.and.pencil", tag: "Questions", title: "Past papers & timed practice", body: "Filter by subject, topic, or mistakes. Mark honestly against the markscheme — prior answers stay hidden on revisits."),
+        Stop(tab: 1, practiceTab: 1, icon: "rectangle.on.rectangle.angled", tag: "Flashcards", title: "Spaced-repetition cards", body: "Review due concept cards by subject. Cards come back automatically right before you forget them."),
+        Stop(tab: 1, practiceTab: 2, icon: "tray.full", tag: "Packs", title: "Custom & printable packs", body: "Auto-fill a custom practice pack, run it timed, or export a clean A4 PDF with markschemes."),
+        Stop(tab: 2, practiceTab: 0, icon: "book", tag: "Notes", title: "Syllabus notes & handwriting", body: "Notes filtered to your subjects and level. Write directly on PDF pages and save subjects offline."),
+        Stop(tab: 3, practiceTab: 0, icon: "person.crop.circle", tag: "You", title: "Topic map & mistake patterns", body: "Track mastery across every unit in order, spot mistake patterns, and configure your study plan in Settings."),
     ]
 
-    var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                BrandMark(size: 32)
-                Spacer()
-                Button("Skip") { onDone() }
-                    .font(PPFont.body(15))
-                    .foregroundStyle(c.muted)
-                    .frame(minWidth: 44, minHeight: 44)
-            }
-            .padding(.horizontal, 20)
-            .padding(.top, 12)
-            TabView(selection: $step) {
-                ForEach(Array(steps.enumerated()), id: \.offset) { index, item in
-                    VStack(spacing: 16) {
-                        Image(systemName: item.0)
-                            .font(.system(size: 40, weight: .medium))
-                            .foregroundStyle(c.accent)
-                            .frame(width: 96, height: 96)
-                            .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
-                            .accessibilityHidden(true)
-                        MonoLabel("\(index + 1) of \(steps.count)")
-                        Text(item.1)
-                            .font(PPFont.display(28, .semibold))
-                            .foregroundStyle(c.ink)
-                            .accessibilityAddTraits(.isHeader)
-                        Text(item.2)
-                            .font(PPFont.body(16))
-                            .foregroundStyle(c.ink2)
-                            .multilineTextAlignment(.center)
-                            .lineSpacing(3)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(.horizontal, 32)
-                    .frame(maxWidth: 520)
-                    .tag(index)
-                }
-            }
-            .tabViewStyle(.page(indexDisplayMode: .never))
-            HStack(spacing: 6) {
-                ForEach(0..<steps.count, id: \.self) { index in
-                    Capsule().fill(index == step ? c.accent : c.line2).frame(width: index == step ? 20 : 7, height: 7)
-                }
-            }
-            .padding(.bottom, 18)
-            .accessibilityHidden(true)
-            PPButton(step == steps.count - 1 ? "Get started" : "Next", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 50) {
-                if step == steps.count - 1 {
-                    onDone()
-                } else {
-                    withAnimation { step += 1 }
-                }
-            }
-            .padding(.horizontal, 20)
-            .padding(.bottom, 20)
-        }
-        .background(c.bg.ignoresSafeArea())
+    private func syncTab(for index: Int) {
+        guard index >= 0 && index < stops.count else { return }
+        let s = stops[index]
+        app.tab = s.tab
+        if s.tab == 1 { app.practiceTab = s.practiceTab }
     }
+
+    var body: some View {
+        let current = stops[min(max(0, step), stops.count - 1)]
+        ZStack(alignment: .bottom) {
+            Color.black.opacity(0.36)
+                .ignoresSafeArea()
+                .onTapGesture {}
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    Image(systemName: current.icon)
+                        .font(.system(size: 16, weight: .semibold))
+                        .foregroundStyle(c.accent)
+                        .frame(width: 34, height: 34)
+                        .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                    VStack(alignment: .leading, spacing: 1) {
+                        MonoLabel("\(current.tag) · \(step + 1) of \(stops.count)", color: c.accent)
+                        Text(current.title)
+                            .font(PPFont.display(18, .semibold))
+                            .foregroundStyle(c.ink)
+                    }
+                    Spacer(minLength: 4)
+                    Button("Skip") { onDone() }
+                        .font(PPFont.body(14))
+                        .foregroundStyle(c.muted)
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                Text(current.body)
+                    .font(PPFont.body(14.5))
+                    .foregroundStyle(c.ink2)
+                    .lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+                RunwayProgress(done: step + 1, total: stops.count)
+                HStack(spacing: 10) {
+                    if step > 0 {
+                        PPButton("Back", icon: "chevron.left", height: 44) {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                step -= 1
+                                syncTab(for: step)
+                            }
+                        }
+                    }
+                    PPButton(step == stops.count - 1 ? "Done" : "Next", kind: .primary, trailingIcon: step == stops.count - 1 ? "checkmark" : "arrow.right", expand: true, height: 44) {
+                        if step == stops.count - 1 {
+                            onDone()
+                        } else {
+                            withAnimation(.easeOut(duration: 0.2)) {
+                                step += 1
+                                syncTab(for: step)
+                            }
+                        }
+                    }
+                }
+            }
+            .padding(18)
+            .frame(maxWidth: 520)
+            .background(c.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .shadow(color: Color.black.opacity(0.22), radius: 18, y: 6)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 64)
+        }
+        .onAppear { syncTab(for: step) }
+    }
+}
+
+/// Alias preserved for compatibility.
+struct TourView: View {
+    let onDone: () -> Void
+    var body: some View { LiveTourOverlay(onDone: onDone) }
 }
 
 // MARK: Announcements

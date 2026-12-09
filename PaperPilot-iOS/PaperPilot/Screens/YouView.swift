@@ -4,18 +4,38 @@ import SwiftUI
 struct TopicStat: Identifiable {
     let subject: String
     let topic: String
+    let unitKey: String
+    let unitLabel: String
+    let unitOrder: Int?
+    let syllabusCode: String
     let total: Int
     let attempted: Int
     let correct: Int
     let partial: Int
     let wrong: Int
     let mastery: Double?
+    let topErrorTags: [(tag: String, count: Int)]
 
     var id: String { subject + "|" + topic }
 
+    var resolvedUnit: Syllabus.ResolvedUnit {
+        Syllabus.resolveUnit(
+            subject: subject,
+            topic: topic,
+            backendKey: unitKey,
+            backendLabel: unitLabel,
+            backendOrder: unitOrder,
+            backendCode: syllabusCode
+        )
+    }
+
     init(_ j: J) {
-        subject = j["subject_name"].string
+        subject = j["subject_name"].string(j["subject"].string)
         topic = j["topic"].string
+        unitKey = j["unit_key"].string
+        unitLabel = j["unit_label"].string
+        unitOrder = j["unit_order"].exists ? j["unit_order"].int : nil
+        syllabusCode = j["syllabus_code"].string
         total = j["total_questions"].int
         attempted = j["attempted"].int
         correct = j["correct"].int
@@ -23,13 +43,30 @@ struct TopicStat: Identifiable {
         wrong = j["wrong"].int
         // Not started is different from 0%.
         mastery = j["attempted"].int > 0 ? j["mastery_pct"].double : nil
+        var parsedTags: [(tag: String, count: Int)] = []
+        for entry in j["top_error_tags"].list {
+            let pair = entry.list
+            if pair.count >= 2 {
+                let tag = pair[0].string.trimmingCharacters(in: .whitespaces)
+                let cnt = pair[1].int
+                if !tag.isEmpty && cnt > 0 { parsedTags.append((tag, cnt)) }
+            }
+        }
+        topErrorTags = parsedTags
     }
 }
 
 private struct TopicGroup: Identifiable {
     let id: String
     let label: String
+    let order: Int
     let topics: [TopicStat]
+}
+
+private struct MistakeTagCount: Identifiable {
+    let tag: String
+    let count: Int
+    var id: String { tag }
 }
 
 /// You: overall progress, what to work on next, and every topic at a glance.
@@ -45,6 +82,7 @@ struct YouView: View {
     @State private var selected: TopicStat?
     @State private var showSettings = false
     @State private var demoOpened = false
+    @State private var mySubjectsOnly = true
 
     var body: some View {
         PageScroll {
@@ -54,6 +92,7 @@ struct YouView: View {
                     overview(h)
                     activity(h)
                     if !focus.isEmpty { focusNext.id("focus") }
+                    if !mistakePatterns.isEmpty { mistakePatternsCard }
                     topicMap.id("map")
                 } else if let error = error {
                     MessageView(title: "Couldn't load your progress", message: error, actionLabel: "Try again") {
@@ -110,7 +149,7 @@ struct YouView: View {
         } catch {
             if home == nil { self.error = error.localizedDescription }
         }
-        if let a = try? await app.api.get("/api/analytics", query: ["my_subjects_only": "true"]) {
+        if let a = try? await app.api.get("/api/analytics", query: ["my_subjects_only": mySubjectsOnly ? "true" : "false"]) {
             stats = a["analytics"].list.map { TopicStat($0) }.filter { !$0.topic.isEmpty }
             let recs = a["recommendations"].list.map { TopicStat($0) }.filter { !$0.topic.isEmpty }
             if recs.isEmpty {
@@ -119,6 +158,12 @@ struct YouView: View {
             } else {
                 focus = Array(recs.prefix(3))
             }
+        }
+    }
+
+    private func reloadAnalytics() async {
+        if let a = try? await app.api.get("/api/analytics", query: ["my_subjects_only": mySubjectsOnly ? "true" : "false"]) {
+            stats = a["analytics"].list.map { TopicStat($0) }.filter { !$0.topic.isEmpty }
         }
     }
 
@@ -265,35 +310,91 @@ struct YouView: View {
         }
     }
 
+    // MARK: Mistake patterns
+
+    private var mistakePatterns: [MistakeTagCount] {
+        var counts: [String: Int] = [:]
+        for s in stats {
+            for entry in s.topErrorTags {
+                counts[entry.tag, default: 0] += entry.count
+            }
+        }
+        return counts.map { MistakeTagCount(tag: $0.key, count: $0.value) }.sorted { a, b in
+            if a.count != b.count { return a.count > b.count }
+            return a.tag < b.tag
+        }.prefix(5).map { $0 }
+    }
+
+    private var mistakePatternsCard: some View {
+        let totalTags = max(1, mistakePatterns.reduce(0) { $0 + $1.count })
+        return VStack(alignment: .leading, spacing: 10) {
+            SectionHead("Mistake patterns", actionLabel: "Drill mistakes") {
+                app.openBank(BankRequest(status: "mistakes", sort: "weakest"))
+            }
+            PPCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    ForEach(mistakePatterns) { item in
+                        VStack(alignment: .leading, spacing: 4) {
+                            HStack {
+                                Text(item.tag).font(PPFont.body(14, .medium)).foregroundStyle(c.ink)
+                                Spacer()
+                                Text("\(item.count)").font(PPFont.mono(12, .semibold)).foregroundStyle(c.muted)
+                            }
+                            AccentBar(value: Double(item.count) / Double(totalTags), height: 4, color: c.bad)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     // MARK: Topic map
 
     private var subjectNames: [String] {
-        var seen: [String] = []
-        for s in stats where !seen.contains(s.subject) { seen.append(s.subject) }
-        return seen
+        Syllabus.deduplicatedSubjects(stats.map { $0.subject })
     }
 
     private func groups(for subject: String) -> [TopicGroup] {
         var labels: [String: String] = [:]
+        var orders: [String: Int] = [:]
         var buckets: [String: [TopicStat]] = [:]
-        for s in stats where s.subject == subject {
-            let g = Syllabus.group(s.topic)
-            labels[g.key] = g.label
-            buckets[g.key, default: []].append(s)
+        for s in stats where Syllabus.sameSubject(s.subject, subject) {
+            let u = s.resolvedUnit
+            labels[u.key] = u.label
+            orders[u.key] = min(orders[u.key] ?? u.order, u.order)
+            buckets[u.key, default: []].append(s)
         }
-        return buckets.keys.sorted().map { key in
+        let sortedKeys = buckets.keys.sorted { a, b in
+            let oa = orders[a] ?? 999
+            let ob = orders[b] ?? 999
+            if oa != ob { return oa < ob }
+            return a.localizedStandardCompare(b) == .orderedAscending
+        }
+        return sortedKeys.map { key in
             let rows = (buckets[key] ?? []).sorted { a, b in
-                Syllabus.code(a.topic).compare(Syllabus.code(b.topic), options: .numeric) == .orderedAscending
+                let ca = a.resolvedUnit.code
+                let cb = b.resolvedUnit.code
+                if ca != cb { return Syllabus.compareCode(ca, cb) }
+                return a.topic.localizedStandardCompare(b.topic) == .orderedAscending
             }
-            return TopicGroup(id: subject + "|" + key, label: labels[key] ?? "", topics: rows)
+            return TopicGroup(id: subject + "|" + key, label: labels[key] ?? "", order: orders[key] ?? 999, topics: rows)
         }
     }
 
     @ViewBuilder
     private var topicMap: some View {
-        if !stats.isEmpty {
+        if !stats.isEmpty || app.hasSubjects {
             VStack(alignment: .leading, spacing: 14) {
-                SectionHead("Topic map")
+                HStack(alignment: .center, spacing: 8) {
+                    SectionHead("Topic map")
+                    if app.hasSubjects {
+                        Segmented(options: [(true, "My subjects"), (false, "All IB")], value: $mySubjectsOnly)
+                            .frame(width: 196)
+                            .onChange(of: mySubjectsOnly) { _ in
+                                Task { await reloadAnalytics() }
+                            }
+                    }
+                }
                 legend
                 ForEach(subjectNames, id: \.self) { subject in
                     PPCard {
@@ -340,7 +441,7 @@ struct YouView: View {
 
     private func topicCell(_ t: TopicStat) -> some View {
         let band = Syllabus.band(t.mastery)
-        let code = Syllabus.code(t.topic)
+        let code = t.resolvedUnit.code
         let title = Syllabus.title(t.topic).isEmpty ? t.topic : Syllabus.title(t.topic)
         return Button {
             selected = t

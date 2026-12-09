@@ -59,21 +59,29 @@ final class Offline {
     // MARK: Files
 
     func read(_ folderName: String, _ name: String) -> Data? {
+        lock.lock()
+        defer { lock.unlock() }
         guard let url = folder(folderName)?.appendingPathComponent(name) else { return nil }
         return try? Data(contentsOf: url)
     }
 
     func write(_ folderName: String, _ name: String, _ data: Data) {
+        lock.lock()
+        defer { lock.unlock() }
         guard let url = folder(folderName)?.appendingPathComponent(name) else { return }
         try? data.write(to: url, options: .atomic)
     }
 
     func has(_ folderName: String, _ name: String) -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
         guard let url = folder(folderName)?.appendingPathComponent(name) else { return false }
         return fm.fileExists(atPath: url.path)
     }
 
     func remove(_ folderName: String, _ name: String) {
+        lock.lock()
+        defer { lock.unlock() }
         guard let url = folder(folderName)?.appendingPathComponent(name) else { return }
         try? fm.removeItem(at: url)
     }
@@ -105,6 +113,7 @@ final class Offline {
         if method == "POST" && path.hasPrefix("/api/notes/") && path.hasSuffix("/read") { return (true, true) }
         if method == "PUT" && path.hasPrefix("/api/notes/") && path.contains("/canvas/") { return (true, true) }
         if method == "PUT" && path.hasPrefix("/api/bank/question/") && path.hasSuffix("/scratchpad") { return (true, true) }
+        if method == "POST" && path == "/api/sessions" { return (true, false) }
         if method == "PUT" && path == "/api/packs/draft" { return (true, true) }
         if method == "PATCH" && path == "/api/auth/profile" { return (true, false) }
         return (false, false)
@@ -159,6 +168,24 @@ final class Offline {
         saveOutbox(list)
     }
 
+    /// Returns the newest queued offline write matching method + path (e.g. unsynced ink canvas).
+    func pendingEntry(method: String, path: String) -> [String: Any]? {
+        if userID <= 0 { return nil }
+        lock.lock()
+        defer { lock.unlock() }
+        return loadOutbox().last(where: { ($0["method"] as? String) == method && ($0["path"] as? String) == path })
+    }
+
+    /// Returns all queued offline writes whose path starts with `prefix` (e.g. `/api/notes/5/canvas/`).
+    func pendingEntries(method: String, pathPrefix: String) -> [[String: Any]] {
+        if userID <= 0 { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        return loadOutbox().filter {
+            ($0["method"] as? String) == method && (($0["path"] as? String) ?? "").hasPrefix(pathPrefix)
+        }
+    }
+
     // MARK: Housekeeping
 
     private func size(of url: URL) -> (bytes: Int, files: Int) {
@@ -174,28 +201,40 @@ final class Offline {
         return (bytes, files)
     }
 
-    /// Bytes used, and how many note PDFs are saved.
+    /// Bytes used by removable downloads (API cache, notes, booklets, offline vault), and saved note count.
     func usage() -> (bytes: Int, notes: Int) {
+        lock.lock()
+        defer { lock.unlock() }
         guard let root = userRoot() else { return (0, 0) }
-        let all = size(of: root)
+        var bytes = 0
+        for name in ["api", "notes", "booklets", "vault"] {
+            bytes += size(of: root.appendingPathComponent(name, isDirectory: true)).bytes
+        }
         let notes = size(of: root.appendingPathComponent("notes", isDirectory: true))
-        return (all.bytes, notes.files)
+        return (bytes, notes.files)
     }
 
-    /// Frees space but keeps anything not yet sent.
+    /// Frees space while keeping the sync queue and cached `/api/auth/me` so offline sign-in keeps working.
     func removeDownloads() {
+        lock.lock()
+        defer { lock.unlock() }
         guard let root = userRoot() else { return }
-        for name in ["api", "notes", "booklets"] {
+        let meKey = Offline.key("/api/auth/me?") + ".json"
+        let savedMe = read("api", meKey)
+        for name in ["api", "notes", "booklets", "vault"] {
             try? fm.removeItem(at: root.appendingPathComponent(name, isDirectory: true))
+        }
+        if let me = savedMe {
+            write("api", meKey, me)
         }
     }
 
     /// Deletes everything saved for the signed-in student.
     func purgeUser() {
-        guard let root = userRoot() else { return }
         lock.lock()
+        defer { lock.unlock() }
+        guard let root = userRoot() else { return }
         outbox = nil
-        lock.unlock()
         try? fm.removeItem(at: root)
     }
 

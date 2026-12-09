@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// Settings: Appearance, Study, Account.
 struct SettingsView: View {
@@ -6,6 +7,7 @@ struct SettingsView: View {
     @Environment(\.pp) private var c
 
     @State private var showSubjects = false
+    @State private var showStudyPlan = false
     @State private var confirmSignOut = false
     @State private var displayName = ""
     @State private var savingName = false
@@ -14,6 +16,13 @@ struct SettingsView: View {
     @State private var reminderTime = Reminders.time
     @State private var usage: (bytes: Int, notes: Int) = (0, 0)
     @State private var pendingChanges = 0
+    @State private var estimate: J?
+    @State private var loadingEstimate = false
+    @State private var downloadingAll = false
+    @State private var downloadStage = ""
+    @State private var downloadProgress: Double = 0
+    @State private var downloadedBytes: Int = 0
+    @State private var downloadTask: Task<Void, Never>?
     @State private var showPassword = false
     @State private var showRecovery = false
     @State private var confirmRemove = false
@@ -45,6 +54,12 @@ struct SettingsView: View {
         .onAppear {
             displayName = app.user?.displayName ?? ""
             refreshUsage()
+            if estimate == nil { Task { await loadEstimate() } }
+        }
+        .sheet(isPresented: $showStudyPlan) {
+            StudyPlanSheet()
+                .environmentObject(app)
+                .environment(\.pp, c)
         }
         .sheet(isPresented: $showPassword) {
             ChangePasswordSheet()
@@ -191,6 +206,26 @@ struct SettingsView: View {
                 }
                 .buttonStyle(PressStyle())
             }
+            PPCard(padding: 0) {
+                Button {
+                    showStudyPlan = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "calendar.badge.clock").font(.system(size: 17)).foregroundStyle(c.ink).frame(width: 28)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Study plan").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
+                            Text("Daily minutes, pace, and exam dates").font(PPFont.body(12.5)).foregroundStyle(c.muted)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 10)
+                    .frame(minHeight: 60)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+            }
             PPCard {
                 VStack(alignment: .leading, spacing: 12) {
                     Toggle(isOn: $remindersOn) {
@@ -215,7 +250,7 @@ struct SettingsView: View {
                 } label: {
                     HStack(spacing: 12) {
                         Image(systemName: "map").font(.system(size: 17)).foregroundStyle(c.ink).frame(width: 28)
-                        Text("Show the tour again").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
+                        Text("Tour").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
                         Spacer(minLength: 4)
                         Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted)
                     }
@@ -237,12 +272,138 @@ struct SettingsView: View {
     // MARK: Reminders and offline
 
     private func refreshUsage() {
-        usage = Offline.shared.usage()
-        pendingChanges = Offline.shared.pending.count
+        Task {
+            let result = await Task.detached(priority: .utility) {
+                (Offline.shared.usage(), Offline.shared.pending.count)
+            }.value
+            usage = result.0
+            pendingChanges = result.1
+        }
+    }
+
+    private func loadEstimate() async {
+        if loadingEstimate { return }
+        loadingEstimate = true
+        let q: [String: String] = [
+            "my_subjects_only": app.hasSubjects ? "true" : "false",
+            "include_images": "true",
+            "include_note_pdfs": "true",
+        ]
+        if let d = try? await app.api.get("/api/offline/estimate", query: q) {
+            estimate = d
+        }
+        loadingEstimate = false
+    }
+
+    private func startOfflineDownload() {
+        if downloadingAll { return }
+        downloadingAll = true
+        downloadProgress = 0
+        downloadedBytes = 0
+        downloadStage = "Preparing offline bundle..."
+        downloadTask = Task {
+            var bgID: UIBackgroundTaskIdentifier = .invalid
+            bgID = UIApplication.shared.beginBackgroundTask(withName: "PaperPilotOfflineDownload") {
+                downloadTask?.cancel()
+                if bgID != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgID)
+                    bgID = .invalid
+                }
+            }
+            defer {
+                if bgID != .invalid {
+                    UIApplication.shared.endBackgroundTask(bgID)
+                    bgID = .invalid
+                }
+                downloadingAll = false
+                downloadStage = ""
+                refreshUsage()
+            }
+            let estTotal = max(1, estimate?["total_bytes"].int ?? 1)
+            let tz = TimeZone.current.secondsFromGMT() / 60
+            // 1. Core JSON endpoints
+            downloadStage = "Caching dashboard & plan..."
+            _ = try? await app.api.get("/api/home", query: ["tz_offset": "\(tz)"])
+            _ = try? await app.api.get("/api/study-plan")
+            _ = try? await app.api.get("/api/analytics", query: ["my_subjects_only": "true"])
+            _ = try? await app.api.get("/api/concept-cards", query: ["due_only": "true", "my_subjects_only": "true"])
+            if Task.isCancelled { return }
+            downloadProgress = 0.1
+
+            // 2. Bank pages + images for user's subjects
+            var imageURLs: [String] = []
+            var seenImgs = Set<String>()
+            var page = 1
+            var totalPages = 1
+            while page <= min(totalPages, 25) {
+                if Task.isCancelled { return }
+                downloadStage = "Questions page \(page) of \(totalPages)..."
+                var query: [String: String] = ["page": "\(page)", "page_size": "25", "sort": "year_desc"]
+                if app.hasSubjects { query["my_subjects_only"] = "true" }
+                guard let d = try? await app.api.get("/api/bank", query: query) else { break }
+                totalPages = max(1, d["total_pages"].int(1))
+                for qj in d["questions"].list {
+                    let q = Question(qj)
+                    for u in q.questionImages + q.markschemeImages where seenImgs.insert(u).inserted {
+                        imageURLs.append(u)
+                    }
+                }
+                downloadedBytes += 35_000
+                downloadProgress = min(0.35, 0.1 + 0.25 * Double(page) / Double(max(1, min(totalPages, 25))))
+                page += 1
+            }
+
+            // 3. Question/markscheme images
+            let maxImgs = min(imageURLs.count, 350)
+            for idx in 0..<maxImgs {
+                if Task.isCancelled { return }
+                let u = imageURLs[idx]
+                if Offline.shared.image(u) == nil {
+                    if let data = try? await app.api.data(u) {
+                        Offline.shared.storeImage(u, data)
+                        downloadedBytes += data.count
+                    }
+                }
+                if idx % 5 == 0 || idx == maxImgs - 1 {
+                    downloadStage = "Diagrams \(idx + 1)/\(maxImgs)..."
+                    downloadProgress = min(0.65, 0.35 + 0.30 * Double(idx + 1) / Double(max(1, maxImgs)))
+                }
+            }
+
+            // 4. Revision notes PDFs for user's subjects
+            if let notesResp = try? await app.api.get("/api/notes", query: ["source": "library"]) {
+                let prefs = app.user?.subjects ?? []
+                let allNotes = notesResp["notes"].list.map { Note($0) }.filter { note in
+                    guard note.hasPDF else { return false }
+                    if prefs.isEmpty { return true }
+                    guard let pref = prefs.first(where: { Syllabus.sameSubject($0.subject, note.subject) }) else { return false }
+                    return !(pref.level.uppercased() == "SL" && note.isHLOnly)
+                }
+                for (idx, note) in allNotes.enumerated() {
+                    if Task.isCancelled { return }
+                    downloadStage = "Note PDFs \(idx + 1)/\(allNotes.count)..."
+                    if !Offline.shared.hasNotePDF(note.id) {
+                        if let pdf = try? await app.api.notePDF(id: note.id) {
+                            downloadedBytes += pdf.count
+                        }
+                    }
+                    downloadProgress = min(1.0, 0.65 + 0.35 * Double(idx + 1) / Double(max(1, allNotes.count)))
+                }
+            }
+            if !Task.isCancelled {
+                downloadProgress = 1.0
+                let sizeLabel = ByteCountFormatter.string(fromByteCount: Int64(max(downloadedBytes, estTotal)), countStyle: .file)
+                app.show("Offline pack ready (\(sizeLabel))")
+            }
+        }
+    }
+
+    private func formatBytes(_ bytes: Int) -> String {
+        ByteCountFormatter.string(fromByteCount: Int64(max(0, bytes)), countStyle: .file)
     }
 
     private var sizeText: String {
-        ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .file)
+        formatBytes(usage.bytes)
     }
 
     private func setReminders(_ on: Bool) {
@@ -260,7 +421,10 @@ struct SettingsView: View {
     }
 
     private var offlineSection: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        let estBytes = estimate?["total_bytes"].int ?? 0
+        let estQs = estimate?["question_count"].int ?? 0
+        let estPdfs = estimate?["pdf_count"].int ?? 0
+        return VStack(alignment: .leading, spacing: 10) {
             SectionHead("Offline")
             PPCard {
                 VStack(alignment: .leading, spacing: 12) {
@@ -270,6 +434,34 @@ struct SettingsView: View {
                         Text(usage.notes == 0 ? sizeText : "\(usage.notes) notes · \(sizeText)")
                             .font(PPFont.body(14))
                             .foregroundStyle(c.muted)
+                    }
+                    if estBytes > 0 {
+                        HStack {
+                            Text("Estimated pack size").font(PPFont.body(14)).foregroundStyle(c.muted)
+                            Spacer()
+                            Text("\(formatBytes(estBytes)) (\(estQs) Qs · \(estPdfs) PDFs)")
+                                .font(PPFont.mono(11.5))
+                                .foregroundStyle(c.muted)
+                        }
+                    }
+                    if downloadingAll {
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack {
+                                Text(downloadStage).font(PPFont.body(13.5, .medium)).foregroundStyle(c.ink).lineLimit(1)
+                                Spacer()
+                                Text(downloadedBytes > 0 ? formatBytes(downloadedBytes) : "\(Int((downloadProgress * 100).rounded()))%")
+                                    .font(PPFont.mono(11.5))
+                                    .foregroundStyle(c.accent)
+                            }
+                            ProgressView(value: downloadProgress).tint(c.accent)
+                            PPButton("Cancel download", kind: .secondary, icon: "xmark", expand: true) {
+                                downloadTask?.cancel()
+                            }
+                        }
+                    } else {
+                        PPButton(estBytes > 0 ? "Download for offline (\(formatBytes(estBytes)))" : "Download for offline", kind: .primary, icon: "arrow.down.circle", expand: true) {
+                            startOfflineDownload()
+                        }
                     }
                     if pendingChanges > 0 {
                         HStack {
@@ -281,15 +473,15 @@ struct SettingsView: View {
                             Task {
                                 await app.api.flushOutbox()
                                 refreshUsage()
-                                app.show(pendingChanges == 0 ? "Everything is synced" : "Still offline. It will sync when you're connected.")
+                                app.show(Offline.shared.pending.isEmpty ? "Everything is synced" : "Still offline. It will sync when you're connected.")
                             }
                         }
                     }
-                    Text("Anything you've opened stays readable without a connection, and marking you do offline is sent when you're back online. Save whole subjects from the Notes tab.")
+                    Text("Download questions, diagrams, flashcards, and notes for your subjects. Offline attempts sync automatically when you reconnect.")
                         .font(PPFont.body(13))
                         .foregroundStyle(c.muted)
                         .fixedSize(horizontal: false, vertical: true)
-                    if usage.bytes > 0 {
+                    if usage.bytes > 0 && !downloadingAll {
                         PPButton("Remove downloads", kind: .danger, icon: "trash", expand: true) { confirmRemove = true }
                     }
                 }
@@ -441,20 +633,26 @@ struct SubjectsEditor: View {
 
     private func load() async {
         loading = true
-        var picked: [String: String] = [:]
-        for s in app.user?.subjects ?? [] {
-            picked[s.subject] = s.level.isEmpty ? "HL" : s.level
-        }
-        levels = picked
-        var names: [String] = []
+        var rawNames: [String] = []
         if let d = try? await app.api.get("/api/bootstrap") {
-            names = d["subject_choices"].strings
-            if names.isEmpty {
-                names = d["facets"]["subjects"].list.map { $0["name"].string }.filter { !$0.isEmpty }
+            rawNames = d["subject_choices"].strings
+            if rawNames.isEmpty {
+                rawNames = d["facets"]["subjects"].list.map { $0["name"].string }.filter { !$0.isEmpty }
             }
         }
-        for name in picked.keys where !names.contains(name) { names.append(name) }
-        choices = names.sorted()
+        let userSubjects = app.user?.subjects ?? []
+        for s in userSubjects { rawNames.append(s.subject) }
+        let deduped = Syllabus.deduplicatedSubjects(rawNames).sorted { Syllabus.shortSubject($0) < Syllabus.shortSubject($1) }
+        var picked: [String: String] = [:]
+        for s in userSubjects {
+            if let canonical = deduped.first(where: { Syllabus.sameSubject($0, s.subject) }) {
+                let lv = s.level.isEmpty ? "HL" : s.level
+                // If both HL and SL legacy duplicates existed, prefer HL.
+                if picked[canonical] != "HL" { picked[canonical] = lv }
+            }
+        }
+        levels = picked
+        choices = deduped
         loading = false
     }
 
@@ -513,6 +711,191 @@ struct SubjectsEditor: View {
                 await app.refreshMe()
             }
             app.show("Subjects saved")
+            dismiss()
+        } catch {
+            app.show(error.localizedDescription)
+        }
+        saving = false
+    }
+}
+
+// MARK: Study Plan
+
+/// Configure daily study minutes, pace, curriculum mode, and per-subject exam dates.
+struct StudyPlanSheet: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.pp) private var c
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var enabled = true
+    @State private var dailyMinutes = 45
+    @State private var pace = "balanced"
+    @State private var curriculumMode = "ib"
+    @State private var examDates: [String: Date] = [:]
+    @State private var loading = true
+    @State private var saving = false
+
+    private var subjects: [String] {
+        Syllabus.deduplicatedSubjects(app.user?.subjects.map { $0.subject } ?? [])
+    }
+
+    private static let dayFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    if loading {
+                        LoadingView()
+                    } else {
+                        PPCard {
+                            VStack(alignment: .leading, spacing: 14) {
+                                Toggle(isOn: $enabled) {
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text("Daily study plan").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
+                                        Text("Schedules topics each day before your exams").font(PPFont.body(12.5)).foregroundStyle(c.muted)
+                                    }
+                                }
+                                .tint(c.accent)
+                                if enabled {
+                                    Stepper(value: $dailyMinutes, in: 15...240, step: 15) {
+                                        Text("Daily target: \(dailyMinutes) min").font(PPFont.body(15)).foregroundStyle(c.ink)
+                                    }
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        MonoLabel("Pace")
+                                        Segmented(options: [("steady", "Steady"), ("balanced", "Balanced"), ("intensive", "Intensive")], value: $pace)
+                                    }
+                                    VStack(alignment: .leading, spacing: 6) {
+                                        MonoLabel("Exam schedule")
+                                        Segmented(options: [("ib", "IB Exams"), ("meb_ib", "School Mocks")], value: $curriculumMode)
+                                    }
+                                }
+                            }
+                        }
+                        if enabled && !subjects.isEmpty {
+                            VStack(alignment: .leading, spacing: 8) {
+                                MonoLabel("Exam dates")
+                                PPCard(padding: 0) {
+                                    VStack(spacing: 0) {
+                                        ForEach(Array(subjects.enumerated()), id: \.element) { index, subj in
+                                            examDateRow(subj, first: index == 0)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(20)
+            }
+            .background(c.bg.ignoresSafeArea())
+            .navigationTitle("Study plan")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }.disabled(saving)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(saving ? "Saving" : "Save") { Task { await save() } }
+                        .disabled(saving || loading)
+                }
+            }
+        }
+        .task { await load() }
+    }
+
+    private func examDateRow(_ subj: String, first: Bool) -> some View {
+        let hasDate = examDates[subj] != nil
+        return HStack(spacing: 10) {
+            Text(Syllabus.shortSubject(subj))
+                .font(PPFont.body(15, .medium))
+                .foregroundStyle(c.ink)
+                .lineLimit(1)
+            Spacer(minLength: 4)
+            if hasDate {
+                DatePicker("", selection: Binding(
+                    get: { examDates[subj] ?? Date() },
+                    set: { examDates[subj] = $0 }
+                ), displayedComponents: .date)
+                .labelsHidden()
+                Button {
+                    examDates[subj] = nil
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.system(size: 16))
+                        .foregroundStyle(c.muted)
+                        .frame(width: 36, height: 36)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear exam date for \(Syllabus.shortSubject(subj))")
+            } else {
+                Button("Set date") {
+                    examDates[subj] = Calendar.current.date(byAdding: .day, value: 90, to: Date()) ?? Date()
+                }
+                .font(PPFont.body(14, .semibold))
+                .foregroundStyle(c.accent)
+                .frame(minHeight: 44)
+            }
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 54)
+        .overlay(alignment: .top) {
+            if !first { Rectangle().fill(c.line).frame(height: 1) }
+        }
+    }
+
+    private func load() async {
+        loading = true
+        if let p = try? await app.api.get("/api/study-plan") {
+            if p["enabled"].exists { enabled = p["enabled"].bool }
+            let mins = p["effective_daily_minutes"].int(p["daily_minutes"].int(45))
+            if mins >= 15 { dailyMinutes = min(240, max(15, (mins / 15) * 15)) }
+            let m = p["mode"].string.lowercased()
+            if ["steady", "balanced", "intensive"].contains(m) { pace = m }
+            let cm = p["curriculum_mode"].string.lowercased()
+            if cm == "meb_ib" || cm == "mocks" || cm == "ib_mocks" { curriculumMode = "meb_ib" }
+            var loadedDates: [String: Date] = [:]
+            for item in p["exam_calendar"].list {
+                let s = item["subject"].string
+                let ds = item["exam_date"].string
+                if let d = Dates.parse(ds),
+                   let matched = subjects.first(where: { Syllabus.sameSubject($0, s) }) {
+                    loadedDates[matched] = d
+                }
+            }
+            examDates = loadedDates
+        }
+        loading = false
+    }
+
+    private func save() async {
+        if saving { return }
+        saving = true
+        var datesDict: [String: Any] = [:]
+        for subj in subjects {
+            if let d = examDates[subj] {
+                datesDict[subj] = StudyPlanSheet.dayFormatter.string(from: d)
+            } else {
+                datesDict[subj] = ""
+            }
+        }
+        let tz = TimeZone.current.secondsFromGMT() / 60
+        let body: [String: Any] = [
+            "enabled": enabled,
+            "daily_minutes": dailyMinutes,
+            "mode": pace,
+            "curriculum_mode": curriculumMode,
+            "exam_dates": datesDict,
+            "tz_offset": tz,
+        ]
+        do {
+            _ = try await app.api.put("/api/study-plan/config", body)
+            app.show("Study plan updated")
             dismiss()
         } catch {
             app.show(error.localizedDescription)

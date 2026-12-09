@@ -10,6 +10,9 @@ struct QuestionPagerView: View {
     @State private var started = Date()
     @State private var booklets: [Booklet] = []
     @State private var openBooklet: Booklet?
+    @State private var sessionGrades: [Int: (status: String, earned: Int, possible: Int)] = [:]
+    @State private var handedIn = false
+    @State private var handingIn = false
 
     /// The official booklet allowed for the question on screen, if any.
     private var booklet: Booklet? {
@@ -34,8 +37,24 @@ struct QuestionPagerView: View {
     var body: some View {
         VStack(spacing: 0) {
             if route.timed {
-                TimelineView(.periodic(from: started, by: 1)) { context in
-                    FlightClock(departed: started, length: allowed, elapsed: context.date.timeIntervalSince(started))
+                HStack(spacing: 10) {
+                    TimelineView(.periodic(from: started, by: 1)) { context in
+                        FlightClock(departed: started, length: allowed, elapsed: context.date.timeIntervalSince(started))
+                    }
+                    if !sessionGrades.isEmpty {
+                        Button {
+                            Task { await handIn() }
+                        } label: {
+                            Text(handedIn ? "Saved" : (handingIn ? "Saving..." : "Hand in"))
+                                .font(PPFont.body(13, .semibold))
+                                .foregroundStyle(handedIn ? c.ok : c.onPrimary)
+                                .padding(.horizontal, 12)
+                                .frame(minHeight: 34)
+                                .background(handedIn ? c.okSoft : c.accent, in: Capsule())
+                        }
+                        .buttonStyle(PressStyle())
+                        .disabled(handedIn || handingIn)
+                    }
                 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
@@ -44,7 +63,10 @@ struct QuestionPagerView: View {
             }
             TabView(selection: $index) {
                 ForEach(Array(route.questions.enumerated()), id: \.offset) { i, q in
-                    QuestionDetailView(question: q).tag(i)
+                    QuestionDetailView(question: q) { qid, status, earned, possible in
+                        sessionGrades[qid] = (status, earned, possible)
+                    }
+                    .tag(i)
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
@@ -79,6 +101,47 @@ struct QuestionPagerView: View {
             booklets = await Booklets.all(app.api)
             if app.api.demo && Launch.screen == "booklet" { openBooklet = booklet }
         }
+        .onDisappear {
+            if route.timed && !handedIn && !sessionGrades.isEmpty {
+                Task { await handIn(silent: true) }
+            }
+        }
+    }
+
+    private func handIn(silent: Bool = false) async {
+        if handedIn || handingIn || sessionGrades.isEmpty { return }
+        handingIn = true
+        let vals = Array(sessionGrades.values)
+        let correct = vals.filter { $0.status == "correct" }.count
+        let partial = vals.filter { $0.status == "partial" }.count
+        let wrong = vals.filter { $0.status == "wrong" }.count
+        let earned = vals.reduce(0) { $0 + $1.earned }
+        let possible = vals.reduce(0) { $0 + $1.possible }
+        let elapsed = max(1, Int(Date().timeIntervalSince(started)))
+        let subjectName = route.questions.first?.subject ?? ""
+        let body: [String: Any] = [
+            "pack_title": route.title,
+            "subject_name": subjectName,
+            "mode": route.timed ? "timed" : "practice",
+            "question_count": vals.count,
+            "correct_count": correct,
+            "partial_count": partial,
+            "wrong_count": wrong,
+            "marks_earned": earned,
+            "marks_possible": possible,
+            "total_marks": possible,
+            "duration_sec": elapsed,
+        ]
+        do {
+            _ = try await app.api.post("/api/sessions", body)
+            handedIn = true
+            if !silent {
+                app.show("Session saved: \(correct) right, \(partial) partly, \(wrong) missed")
+            }
+        } catch {
+            if !silent { app.show(error.localizedDescription) }
+        }
+        handingIn = false
     }
 
     private var bottomBar: some View {
@@ -136,6 +199,7 @@ struct QuestionDetailView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @ObservedObject var question: Question
+    var onGraded: ((Int, String, Int, Int) -> Void)? = nil
 
     @State private var revealed = false
     @State private var pick: String?
@@ -147,6 +211,13 @@ struct QuestionDetailView: View {
     @State private var noteLoaded = false
     @State private var showScratchpad = false
     @State private var sessionGrade = ""
+    @State private var errorTag = ""
+
+    private let mistakeTags = ["Concept gap", "Algebra / Calc", "Misread", "Time / Careless", "GDC / Method"]
+
+    private var hasKeyedMCQ: Bool {
+        question.isMCQ && !question.effectiveMcqAnswer.isEmpty
+    }
 
     var body: some View {
         ScrollView {
@@ -157,7 +228,17 @@ struct QuestionDetailView: View {
                 PPButton("Scratchpad", icon: "scribble.variable", expand: true) { showScratchpad = true }
                 if revealed {
                     markscheme
-                    marking
+                    if !hasKeyedMCQ {
+                        marking
+                    } else if markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") {
+                        mistakeTagRow
+                    }
+                } else if hasKeyedMCQ {
+                    Text("Pick A, B, C, or D above to check your answer.")
+                        .font(PPFont.body(13.5))
+                        .foregroundStyle(c.muted)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.vertical, 6)
                 } else {
                     PPButton("Show markscheme", kind: .primary, icon: "eye", expand: true, height: 50) {
                         withAnimation(.easeOut(duration: 0.2)) { revealed = true }
@@ -244,10 +325,11 @@ struct QuestionDetailView: View {
     }
 
     private func optionButton(_ letter: String) -> some View {
-        let answer = question.mcqAnswer
+        let answer = question.effectiveMcqAnswer
         let chosen = pick == letter
         let right = revealed && !answer.isEmpty && letter == answer
         let wrong = revealed && chosen && !answer.isEmpty && letter != answer
+        let locked = busy || markedHere || revealed || (pick != nil && !answer.isEmpty)
         let fill: Color = right ? c.okSoft : (wrong ? c.badSoft : (chosen ? c.accentSoft : c.paper))
         let edge: Color = right ? c.ok : (wrong ? c.bad : (chosen ? c.accent : c.line2))
         return Button {
@@ -262,7 +344,7 @@ struct QuestionDetailView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .disabled(busy)
+        .disabled(locked)
         .accessibilityLabel("Option \(letter)\(right ? ", correct answer" : (wrong ? ", your answer, incorrect" : (chosen ? ", selected" : "")))")
     }
 
@@ -272,8 +354,8 @@ struct QuestionDetailView: View {
                 HStack {
                     MonoLabel("Markscheme", color: c.accent)
                     Spacer()
-                    if question.isMCQ && !question.mcqAnswer.isEmpty {
-                        Text("Answer \(question.mcqAnswer)").font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
+                    if question.isMCQ && !question.effectiveMcqAnswer.isEmpty {
+                        Text("Answer \(question.effectiveMcqAnswer)").font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
                     }
                 }
                 ForEach(question.markschemeImages, id: \.self) { url in
@@ -282,7 +364,7 @@ struct QuestionDetailView: View {
                 if !MathMarkup.isEmpty(question.answer) {
                     MathBlock(text: question.answer, size: 16)
                 }
-                if question.markschemeImages.isEmpty && MathMarkup.isEmpty(question.answer) && !(question.isMCQ && !question.mcqAnswer.isEmpty) {
+                if question.markschemeImages.isEmpty && MathMarkup.isEmpty(question.answer) && !(question.isMCQ && !question.effectiveMcqAnswer.isEmpty) {
                     Text("No markscheme has been added for this question yet.").font(PPFont.body(14)).foregroundStyle(c.muted)
                 }
             }
@@ -299,6 +381,7 @@ struct QuestionDetailView: View {
                 markButton("wrong", "Missed", "xmark")
             }
             if markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") {
+                mistakeTagRow
                 Text("Come back to this question later to earn full marks.")
                     .font(PPFont.body(13))
                     .foregroundStyle(c.muted)
@@ -306,10 +389,29 @@ struct QuestionDetailView: View {
         }
     }
 
+    private var mistakeTagRow: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            MonoLabel("What went wrong? (optional)")
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                ForEach(mistakeTags, id: \.self) { tag in
+                    Chip(tag, selected: errorTag == tag) {
+                        let next = (errorTag == tag) ? "" : tag
+                        errorTag = next
+                        Task { await updateErrorTag(next) }
+                    }
+                }
+            }
+        }
+    }
+
     private func markButton(_ status: String, _ title: String, _ icon: String) -> some View {
         let on = markedHere && sessionGrade == status
-        // Once it is marked missed or partly right, it can't be upgraded in the same sitting.
-        let locked = markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") && status == "correct"
+        // Once graded in this sitting, lock same-status repeat taps, lock downgrades from correct, and lock upgrades to correct.
+        let locked = markedHere && (
+            sessionGrade == status ||
+            sessionGrade == "correct" ||
+            ((sessionGrade == "wrong" || sessionGrade == "partial") && status == "correct")
+        )
         let tone = StatusLook.color(status, c)
         return Button {
             Task { await mark(status) }
@@ -326,7 +428,7 @@ struct QuestionDetailView: View {
         }
         .buttonStyle(PressStyle())
         .disabled(busy || locked)
-        .opacity(locked ? 0.35 : 1)
+        .opacity(locked && !on ? 0.35 : 1)
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -349,37 +451,44 @@ struct QuestionDetailView: View {
     // MARK: Actions
 
     private func choose(_ letter: String) {
-        if busy || markedHere || (pick != nil && !question.mcqAnswer.isEmpty) { return }
+        let answer = question.effectiveMcqAnswer
+        if busy || markedHere || revealed || (pick != nil && !answer.isEmpty) { return }
         pick = letter
-        let answer = question.mcqAnswer
         if answer.isEmpty { return }
         withAnimation(.easeOut(duration: 0.2)) { revealed = true }
-        Task { await mark(letter == answer ? "correct" : "wrong") }
+        Task { await mark(letter == answer ? "correct" : "wrong", mcqLetter: letter) }
     }
 
-    private func mark(_ status: String) async {
+    private func mark(_ status: String, mcqLetter: String? = nil) async {
         if busy { return }
-        if markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") && status == "correct" { return }
+        if markedHere {
+            if sessionGrade == status || sessionGrade == "correct" { return }
+            if (sessionGrade == "wrong" || sessionGrade == "partial") && status == "correct" { return }
+        }
         let previous = question.status
         let fresh = !markedHere
         if fresh {
             let micros = Int(Date().timeIntervalSince1970 * 1_000_000)
             passID = "app-" + String(micros, radix: 36) + "-\(question.id)"
         }
+        let possible = max(1, question.marks)
         var earned = 0
         if status == "correct" {
-            earned = question.marks
+            earned = possible
         } else if status == "partial" {
-            earned = (question.marks + 1) / 2
+            earned = (possible + 1) / 2
         }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "status": status,
-            "error_tag": "",
+            "error_tag": errorTag,
             "marks_earned": earned,
             "duration_sec": max(0, Int(Date().timeIntervalSince(opened))),
             "pass_id": passID,
             "update_latest": !fresh,
         ]
+        if let letter = mcqLetter {
+            body["notes"] = "MCQ:\(letter)"
+        }
         busy = true
         question.status = status
         do {
@@ -387,12 +496,29 @@ struct QuestionDetailView: View {
             if d["question"].exists { question.merge(d["question"]) }
             markedHere = true
             sessionGrade = status
+            onGraded?(question.id, status, earned, possible)
             UIImpactFeedbackGenerator(style: .light).impactOccurred()
         } catch {
             question.status = previous
             app.show(error.localizedDescription)
         }
         busy = false
+    }
+
+    private func updateErrorTag(_ tag: String) async {
+        guard markedHere, !passID.isEmpty, !sessionGrade.isEmpty else { return }
+        let possible = max(1, question.marks)
+        let earned = sessionGrade == "partial" ? (possible + 1) / 2 : 0
+        var body: [String: Any] = [
+            "status": sessionGrade,
+            "error_tag": tag,
+            "marks_earned": earned,
+            "duration_sec": max(0, Int(Date().timeIntervalSince(opened))),
+            "pass_id": passID,
+            "update_latest": true,
+        ]
+        if let letter = pick { body["notes"] = "MCQ:\(letter)" }
+        _ = try? await app.api.post("/api/bank/question/\(question.id)/attempt", body)
     }
 
     private func saveNote() {

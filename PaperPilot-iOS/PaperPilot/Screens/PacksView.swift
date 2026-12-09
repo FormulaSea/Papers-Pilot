@@ -27,7 +27,7 @@ struct PacksView: View {
 
     private var subjectNames: [String] {
         let mine = app.user?.subjects.map { $0.subject } ?? []
-        return mine.isEmpty ? facetSubjects : mine
+        return Syllabus.deduplicatedSubjects(mine.isEmpty ? facetSubjects : mine)
     }
 
     private var packMarks: Int { app.packItems.reduce(0) { $0 + $1.marks } }

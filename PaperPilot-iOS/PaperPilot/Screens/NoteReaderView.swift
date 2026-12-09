@@ -21,14 +21,25 @@ final class NoteInk: ObservableObject {
 
     @MainActor
     func load() async {
-        guard let d = try? await API.shared.get("/api/notes/\(noteID)/canvas") else { return }
-        let stamps = d["page_updated_at"]
-        for (key, value) in d["pages"].dict {
-            guard let page = Int(key) else { continue }
+        if let d = try? await API.shared.get("/api/notes/\(noteID)/canvas") {
+            let stamps = d["page_updated_at"]
+            for (key, value) in d["pages"].dict {
+                guard let page = Int(key) else { continue }
+                let target = doc(page)
+                if target.dirty { continue }
+                target.objects = J(value).list.map { $0.dict }
+                target.updatedAt = stamps[key].string
+            }
+        }
+        // Overlay any unsynced offline PUTs so reopening a note offline never loses strokes.
+        let prefix = "/api/notes/\(noteID)/canvas/"
+        for entry in Offline.shared.pendingEntries(method: "PUT", pathPrefix: prefix) {
+            guard let path = entry["path"] as? String,
+                  let page = Int(String(path.dropFirst(prefix.count))) else { continue }
             let target = doc(page)
-            if target.dirty { continue }
-            target.objects = J(value).list.map { $0.dict }
-            target.updatedAt = stamps[key].string
+            if !target.dirty {
+                target.applyOfflinePending(path: path)
+            }
         }
         revision += 1
     }
@@ -46,15 +57,20 @@ final class NoteInk: ObservableObject {
     @MainActor
     func save(page: Int) async {
         let target = doc(page)
-        if !target.dirty { return }
-        target.dirty = false
-        let sent = target.objects.count
-        do {
-            let d = try await API.shared.put("/api/notes/\(noteID)/canvas/\(page)", target.payload())
-            target.accept(d, sentCount: sent)
-            revision += 1
-        } catch {
-            target.dirty = true
+        if !target.dirty || target.saving { return }
+        target.saving = true
+        defer { target.saving = false }
+        while target.dirty {
+            target.dirty = false
+            let snap = target.snapshot()
+            do {
+                let d = try await API.shared.put("/api/notes/\(noteID)/canvas/\(page)", snap.body)
+                target.accept(d, sentVersion: snap.version, sentDeleted: snap.deleted)
+                revision += 1
+            } catch {
+                target.dirty = true
+                return
+            }
         }
     }
 
@@ -92,6 +108,12 @@ struct NoteReaderView: View {
     @State private var page = 1
     @State private var pages = 0
     @State private var writing = false
+    @State private var booklets: [Booklet] = []
+    @State private var openBooklet: Booklet?
+
+    private var matchingBooklet: Booklet? {
+        booklets.first(where: { $0.matches(subject: note.subject, paper: "", year: 2025) })
+    }
 
     init(note: Note, startPage: Int) {
         self.note = note
@@ -161,6 +183,14 @@ struct NoteReaderView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if let b = matchingBooklet {
+                    Button {
+                        openBooklet = b
+                    } label: {
+                        Image(systemName: "book.closed")
+                    }
+                    .accessibilityLabel(b.shortLabel)
+                }
                 if document != nil {
                     Button {
                         withAnimation(.easeOut(duration: 0.2)) { writing.toggle() }
@@ -177,8 +207,14 @@ struct NoteReaderView: View {
                 }
             }
         }
+        .sheet(item: $openBooklet) { b in
+            BookletSheet(booklet: b)
+                .environmentObject(app)
+                .environment(\.pp, c)
+        }
         .task {
             if document == nil { await load() }
+            booklets = await Booklets.all(app.api)
             if app.api.demo && Launch.screen == "ink" { writing = true }
         }
         .onDisappear {
@@ -216,6 +252,8 @@ struct PDFKitView: UIViewRepresentable {
     var tools: InkTools?
     var writing = false
     var revision = 0
+    var jumpPage: Int = 0
+    var jumpTrigger: Int = 0
     let onPage: (Int, Int) -> Void
 
     func makeCoordinator() -> Coordinator { Coordinator(onPage: onPage, ink: ink, tools: tools) }
@@ -254,6 +292,13 @@ struct PDFKitView: UIViewRepresentable {
                 scroll.panGestureRecognizer.minimumNumberOfTouches = writing ? 2 : 1
             }
         }
+        if jumpTrigger != coordinator.lastJumpTrigger && jumpPage >= 1 {
+            coordinator.lastJumpTrigger = jumpTrigger
+            let idx = min(max(0, jumpPage - 1), max(0, document.pageCount - 1))
+            if let target = document.page(at: idx) {
+                view.go(to: target)
+            }
+        }
         coordinator.refresh()
     }
 
@@ -266,6 +311,7 @@ struct PDFKitView: UIViewRepresentable {
         let ink: NoteInk?
         let tools: InkTools?
         var writing = false
+        var lastJumpTrigger = 0
         private var live: [Int: InkView] = [:]
 
         init(onPage: @escaping (Int, Int) -> Void, ink: NoteInk?, tools: InkTools?) {

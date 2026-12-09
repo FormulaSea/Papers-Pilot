@@ -166,7 +166,7 @@ struct RecoveryKeySheet: View {
     }
 
     private var active: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 14) {
             Label("Your recovery key is set up", systemImage: "checkmark.shield.fill")
                 .font(PPFont.body(16, .semibold))
                 .foregroundStyle(c.ok)
@@ -174,6 +174,19 @@ struct RecoveryKeySheet: View {
                 .font(PPFont.body(15))
                 .foregroundStyle(c.ink2)
                 .fixedSize(horizontal: false, vertical: true)
+            Rectangle().fill(c.line).frame(height: 1).padding(.vertical, 4)
+            MonoLabel("Replace recovery key")
+            Text("Lost your copy? Enter your current password to generate a new recovery key. Your old key will stop working immediately.")
+                .font(PPFont.body(14))
+                .foregroundStyle(c.muted)
+                .fixedSize(horizontal: false, vertical: true)
+            SecureField("Current password", text: $password)
+                .textContentType(.password)
+                .ppField(c)
+            if let error = error { ErrorBox(text: error) }
+            PPButton("Generate new recovery key", icon: "arrow.triangle.2.circlepath", expand: true, busy: busy, height: 48) {
+                Task { await create() }
+            }
         }
     }
 
@@ -325,7 +338,7 @@ struct ResetPasswordSheet: View {
 
     private func submit() async {
         if busy { return }
-        let name = username.trimmingCharacters(in: .whitespaces)
+        let name = ZK.normalizedUsername(username)
         if name.isEmpty || key.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || new.isEmpty {
             error = "Fill in your username, recovery key and a new password."
             return

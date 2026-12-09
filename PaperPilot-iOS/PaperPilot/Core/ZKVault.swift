@@ -199,6 +199,12 @@ enum ZK {
 
     // MARK: What the app does with it
 
+    static func normalizedUsername(_ username: String) -> String {
+        var s = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        while s.hasPrefix("@") { s.removeFirst() }
+        return s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    }
+
     static func isEnrolled(_ api: API) async throws -> Bool {
         try await api.get("/api/auth/zk/status")["enrolled"].bool
     }
@@ -207,7 +213,7 @@ enum ZK {
     /// Returns nil when the account has no recovery key. Throws, and so stops the
     /// change, if the vault can't be opened with the current password.
     static func rewrap(api: API, username: String, current: String, new: String) async throws -> [String: Any]? {
-        let name = username.trimmingCharacters(in: .whitespaces).lowercased()
+        let name = normalizedUsername(username)
         let status = try await api.get("/api/auth/zk/status")
         if !status["enrolled"].bool { return nil }
         let vault = status["vault"]
@@ -233,17 +239,31 @@ enum ZK {
         }.value
     }
 
-    /// Creates the vault and returns the recovery key. It is shown once and never stored.
+    /// Creates (or rotates) the recovery key and returns it once. Never stored locally.
+    /// When rotating an already-enrolled vault, preserves the existing VMK so encrypted containers stay readable.
     static func enroll(api: API, username: String, password: String) async throws -> String {
-        let name = username.trimmingCharacters(in: .whitespaces).lowercased()
+        let name = normalizedUsername(username)
+        let status = try? await api.get("/api/auth/zk/status")
+        let existingVault = (status?["enrolled"].bool == true) ? status?["vault"] : nil
         let prepared = try await Task.detached(priority: .userInitiated) { () throws -> (String, [String: Any]) in
-            let vaultKey = random(32)
+            var vaultKey = random(32)
+            var nextEpoch = 1
+            if let vault = existingVault,
+               let oldSalt = Data(base64Encoded: vault["kdf_salt_b64"].string) {
+                let oldKey = try passwordKey(password, salt: oldSalt, params: vault["kdf_params"])
+                do {
+                    vaultKey = try open(oldKey, vault["wrapped_vmk_pw"], aad: "pp-vmk-pw-v1|\(name)")
+                    nextEpoch = max(1, vault["key_epoch"].int(1) + 1)
+                } catch {
+                    throw Failure(message: "Your current password is not correct.")
+                }
+            }
             let seed = random(32)
             let salt = random(16)
             let passKey = try passwordKey(password, salt: salt, params: J(defaultKDF))
             let rec = try recoveryKeys(seed)
-            let wrappedPw = try seal(passKey, vaultKey, aad: "pp-vmk-pw-v1|\(name)", epoch: 1)
-            let wrappedRk = try seal(rec.wrapKey, vaultKey, aad: "pp-vmk-rk-v1|\(name)", epoch: 1)
+            let wrappedPw = try seal(passKey, vaultKey, aad: "pp-vmk-pw-v1|\(name)", epoch: nextEpoch)
+            let wrappedRk = try seal(rec.wrapKey, vaultKey, aad: "pp-vmk-rk-v1|\(name)", epoch: nextEpoch)
             let text = formatRecoveryKey(seed)
             // The printed key must read back to the same bytes and open the vault.
             let back = try recoveryKeys(try parseRecoveryKey(text))
@@ -266,7 +286,7 @@ enum ZK {
 
     /// Sets a new password using the recovery key, without being signed in.
     static func reset(api: API, username: String, recoveryKey: String, newPassword: String) async throws {
-        let name = username.trimmingCharacters(in: .whitespaces).lowercased()
+        let name = normalizedUsername(username)
         let seed = try parseRecoveryKey(recoveryKey)
         let challenge = try await api.post("/api/auth/recovery/challenge", ["username": name])
         let nonce = challenge["nonce"].string

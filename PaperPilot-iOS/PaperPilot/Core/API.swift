@@ -61,6 +61,19 @@ final class API: NSObject, URLSessionTaskDelegate {
     private var cookies: [String: String] = [:]
     private let lock = NSLock()
     private var session: URLSession!
+    private var sessionEpoch = 0
+
+    func bumpSessionEpoch() {
+        lock.lock()
+        sessionEpoch += 1
+        lock.unlock()
+    }
+
+    private var currentSessionEpoch: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return sessionEpoch
+    }
 
     /// Called when the server says the session is gone (401).
     var onUnauthorized: (() -> Void)?
@@ -92,6 +105,7 @@ final class API: NSObject, URLSessionTaskDelegate {
     func clearSession() {
         lock.lock()
         cookies.removeAll()
+        sessionEpoch += 1
         lock.unlock()
         Keychain.remove(API.cookieKey)
     }
@@ -245,7 +259,7 @@ final class API: NSObject, URLSessionTaskDelegate {
                 return J(saved)
             }
             let rule = Offline.queueRule(method, path)
-            if e.offline && rule.ok && Offline.shared.userID > 0 {
+            if (e.offline || e.status >= 500) && rule.ok && Offline.shared.userID > 0 {
                 Offline.shared.enqueue(method: method, path: path, body: body, replace: rule.replace)
                 setOffline(true)
                 return J(["ok": true, "queued": true] as [String: Any])
@@ -255,20 +269,27 @@ final class API: NSObject, URLSessionTaskDelegate {
     }
 
     /// Sends the changes that were made without a connection, oldest first.
+    /// Captures the session epoch & user ID so switching accounts mid-flush never replays across users.
     func flushOutbox() async {
         if demo { return }
+        let startEpoch = currentSessionEpoch
+        let startUser = Offline.shared.userID
+        if startUser <= 0 { return }
         if !claimFlush() { return }
         defer { releaseFlush() }
         for entry in Offline.shared.pending {
+            if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
             guard let id = entry["id"] as? String,
                   let method = entry["method"] as? String,
                   let path = entry["path"] as? String else { continue }
             do {
                 _ = try await sendLive(method, path, query: [:], body: entry["body"] as? [String: Any])
+                if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
                 Offline.shared.removePending(id: id)
             } catch let e as APIError {
-                if e.offline || e.status == 401 || e.status >= 500 { return }
-                // The server refused it (for example the question was removed): don't retry forever.
+                if e.offline || e.status == 401 || e.status == 408 || e.status == 429 || e.status >= 500 { return }
+                if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
+                // The server permanently refused it (for example 400/404): don't retry forever.
                 Offline.shared.removePending(id: id)
             } catch {
                 return
@@ -353,36 +374,60 @@ final class API: NSObject, URLSessionTaskDelegate {
     /// Downloads an image or file. The session cookie is sent only to the PaperPilot server.
     func data(_ pathOrURL: String) async throws -> Data {
         guard let url = absolute(pathOrURL) else { throw APIError(status: 0, message: "Bad address") }
+        let originRequest = sameOrigin(url)
         var req = URLRequest(url: url)
         req.setValue("*/*", forHTTPHeaderField: "Accept")
-        if sameOrigin(url) {
+        if originRequest {
             req.setValue("PaperPilotApp", forHTTPHeaderField: "X-Requested-With")
             if let cookie = cookieHeader() { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         }
-        do {
-            let (d, r) = try await session.data(for: req)
-            guard let h = r as? HTTPURLResponse else { throw URLError(.badServerResponse) }
-            if h.statusCode == 401 {
-                let handler = onUnauthorized
-                DispatchQueue.main.async { handler?() }
-                throw APIError(status: 401, message: "Session expired. Please sign in again.")
+        let maxAttempts = 3
+        var attempt = 1
+        while true {
+            do {
+                let (d, r) = try await session.data(for: req)
+                guard let h = r as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                let finalOrigin = h.url.map { sameOrigin($0) } ?? originRequest
+                let retryable = h.statusCode == 429 || h.statusCode == 502 || h.statusCode == 503 || h.statusCode == 504
+                if retryable && attempt < maxAttempts {
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 800_000_000)
+                    attempt += 1
+                    continue
+                }
+                if h.statusCode == 401 {
+                    if originRequest && finalOrigin {
+                        let handler = onUnauthorized
+                        DispatchQueue.main.async { handler?() }
+                        throw APIError(status: 401, message: "Session expired. Please sign in again.")
+                    }
+                    throw APIError(status: 401, message: "This file link expired. Please try again.")
+                }
+                if h.statusCode < 200 || h.statusCode >= 300 {
+                    throw APIError(status: h.statusCode, message: "Couldn't download the file (\(h.statusCode)).")
+                }
+                return d
+            } catch let e as APIError {
+                throw e
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let e as URLError where e.code == .cancelled {
+                throw CancellationError()
+            } catch {
+                if attempt >= maxAttempts {
+                    throw APIError(status: 0, message: "No connection. Check your internet.", offline: true)
+                }
+                try await Task.sleep(nanoseconds: attempt == 1 ? 350_000_000 : 900_000_000)
+                attempt += 1
             }
-            if h.statusCode < 200 || h.statusCode >= 300 {
-                throw APIError(status: h.statusCode, message: "Couldn't download the file (\(h.statusCode)).")
-            }
-            return d
-        } catch let e as APIError {
-            throw e
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw APIError(status: 0, message: "No connection. Check your internet.", offline: true)
         }
     }
 
     static func isPDF(_ data: Data) -> Bool {
+        guard data.count >= 256 else { return false }
         let head = data.prefix(1024)
-        return head.range(of: Data("%PDF-".utf8)) != nil
+        guard head.range(of: Data("%PDF-".utf8)) != nil else { return false }
+        let tail = data.suffix(2048)
+        return tail.range(of: Data("%%EOF".utf8)) != nil
     }
 
     /// The PDF of a revision note. The server answers with the file, a redirect, or a link to it.
@@ -400,7 +445,14 @@ final class API: NSObject, URLSessionTaskDelegate {
         let safe = id.filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
         let name = "\(safe)-\(Offline.key(version)).pdf"
         if let saved = Offline.shared.read("booklets", name), API.isPDF(saved) { return saved }
-        let data = try await self.data("/api/data-booklets/\(safe)/pdf" + (version.isEmpty ? "" : "?v=\(version)"))
+        let path = "/api/data-booklets/\(safe)/pdf"
+        let data: Data
+        do {
+            data = try await self.data(path + (version.isEmpty ? "" : "?v=\(version)"))
+        } catch let e as APIError where e.status == 409 && !version.isEmpty {
+            // Manifest version rolled on the server: fetch the current edition directly.
+            data = try await self.data(path)
+        }
         guard API.isPDF(data) else { throw APIError(status: 404, message: "The booklet isn't available right now.") }
         Offline.shared.write("booklets", name, data)
         return data
