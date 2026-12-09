@@ -365,6 +365,7 @@ struct InkToolbar: View {
                 } label: {
                     ZStack {
                         Circle().fill(Color(InkView.color(hex))).frame(width: 22, height: 22)
+                            .overlay(Circle().strokeBorder(c.line2, lineWidth: 1))
                         if tools.color == hex && tools.tool == .pen {
                             Circle().strokeBorder(c.ink, lineWidth: 2).frame(width: 30, height: 30)
                         }

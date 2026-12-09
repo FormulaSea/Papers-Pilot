@@ -324,7 +324,7 @@ struct SettingsView: View {
                         Text(app.user?.username ?? "").font(PPFont.body(15)).foregroundStyle(c.muted)
                     }
                     HStack(spacing: 10) {
-                        PPButton("Change password", icon: "lock.rotation", expand: true) { showPassword = true }
+                        PPButton("Password", icon: "lock.rotation", expand: true) { showPassword = true }
                         PPButton("Recovery key", icon: "key", expand: true) { showRecovery = true }
                     }
                     PPButton("Sign out", kind: .danger, icon: "rectangle.portrait.and.arrow.right", expand: true, busy: signingOut, height: 48) {
