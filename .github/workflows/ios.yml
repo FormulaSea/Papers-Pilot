@@ -1,0 +1,142 @@
+name: iOS build
+
+# Builds the native iPhone app (PaperPilot-iOS) for the simulator on a Mac runner,
+# opens every main screen with sample data, and publishes the screenshots to the
+# ios-shots branch for review. Nothing here is signed or sent to students.
+on:
+  workflow_dispatch:
+  push:
+    branches: [ios-native, main]
+    paths:
+      - "PaperPilot-iOS/**"
+      - ".github/workflows/ios.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          xcodebuild -version
+          swift --version
+
+      - name: Build for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PaperPilot-iOS/PaperPilot.xcodeproj \
+            -target PaperPilot \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES \
+            SYMROOT="$PWD/build" \
+            > build.log 2>&1 || true
+          grep -E "error:|\*\* BUILD" build.log | sort -u | head -150 || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Errors with context
+        if: failure()
+        run: |
+          grep -n -E "error:" -A 6 build.log | head -400 || true
+          tail -40 build.log
+
+      - name: What is in the app
+        run: ls "build/Debug-iphonesimulator/PaperPilot.app" | head -60
+
+      - name: Screenshots
+        run: |
+          APP="$PWD/build/Debug-iphonesimulator/PaperPilot.app"
+          BUNDLE=org.paperpilot.paperpilot
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          phones = [d for runtime, items in devices.items() if "iOS" in runtime for d in items if d["name"].startswith("iPhone")]
+          for want in ("iPhone 16", "iPhone 16 Pro", "iPhone 15", "iPhone 17"):
+              for d in phones:
+                  if d["name"] == want:
+                      print(d["udid"]); sys.exit(0)
+          print(phones[0]["udid"])
+          ')
+          echo "Simulator: $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p shots
+
+          shot() {
+            name="$1"; screen="$2"; theme="$3"; anchor="${4:-}"
+            xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+            if [ -n "$anchor" ]; then
+              xcrun simctl launch "$UDID" "$BUNDLE" -PPDemo YES -PPScreen "$screen" -PPTheme "$theme" -PPAnchor "$anchor"
+            else
+              xcrun simctl launch "$UDID" "$BUNDLE" -PPDemo YES -PPScreen "$screen" -PPTheme "$theme"
+            fi
+            sleep "${WAIT:-6}"
+            xcrun simctl io "$UDID" screenshot "shots/$name.png" >/dev/null 2>&1
+            echo "shot $name"
+          }
+
+          WAIT=20 shot 00-warmup today light
+          rm -f shots/00-warmup.png
+
+          shot 01-login login light
+          shot 02-today today light
+          shot 03-today-started today light started
+          shot 04-today-subjects today light subjects
+          shot 05-questions questions light
+          shot 06-question question light
+          shot 07-timed timed light
+          shot 08-flashcards flashcards light
+          shot 09-packs packs light
+          shot 10-packs-saved packs light saved
+          shot 11-notes notes light
+          shot 12-reader reader light
+          shot 13-you you light
+          shot 14-you-map you light map
+          shot 15-topic topic light
+          shot 16-settings settings light
+          shot 17-settings-account settings light account
+
+          shot 20-today-midnight today midnight
+          shot 21-question-midnight question midnight
+          shot 22-notes-plum notes plum
+          shot 23-you-map-midnight you midnight map
+          shot 24-login-midnight login midnight
+          shot 25-packs-ivory packs ivory
+
+          xcrun simctl ui "$UDID" content_size extra-extra-extra-large || true
+          shot 30-today-large today light
+          shot 31-questions-large questions light
+          shot 32-question-large question light
+          shot 33-you-large you light
+          shot 34-settings-large settings light
+          shot 35-login-large login light
+          shot 36-packs-large packs light
+
+          # Smaller files so the branch stays light.
+          for f in shots/*.png; do sips -Z 1600 "$f" >/dev/null 2>&1 || true; done
+          ls -la shots
+
+      - name: Publish PNGs to the ios-shots branch
+        if: always()
+        run: |
+          mkdir -p shots
+          cp build.log shots/build.log 2>/dev/null || true
+          cd shots
+          git init -q -b ios-shots
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add -A
+          git commit -qm "iOS screenshots for ${GITHUB_SHA}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" ios-shots

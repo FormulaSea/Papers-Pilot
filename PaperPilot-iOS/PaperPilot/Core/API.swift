@@ -1,0 +1,315 @@
+import Foundation
+import Security
+
+/// Error from the server, with the `detail` message the website shows.
+struct APIError: LocalizedError {
+    let status: Int
+    let message: String
+    var offline: Bool = false
+
+    var errorDescription: String? { message }
+}
+
+/// Stores the session cookie in the iPhone's Keychain.
+enum Keychain {
+    private static let service = "org.paperpilot.paperpilot"
+
+    @discardableResult
+    static func set(_ data: Data, for key: String) -> Bool {
+        remove(key)
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlock,
+            kSecValueData as String: data,
+        ]
+        return SecItemAdd(q as CFDictionary, nil) == errSecSuccess
+    }
+
+    static func get(_ key: String) -> Data? {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var out: CFTypeRef?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess else { return nil }
+        return out as? Data
+    }
+
+    static func remove(_ key: String) {
+        let q: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key,
+        ]
+        SecItemDelete(q as CFDictionary)
+    }
+}
+
+/// Talks to the PaperPilot server the same way the website does: JSON in and out,
+/// signed in with the session cookie that login sets.
+final class API: NSObject, URLSessionTaskDelegate {
+    static let shared = API()
+    static let server = "https://ibpaperpilot.onrender.com"
+
+    private static let cookieKey = "pp_cookies"
+
+    private var cookies: [String: String] = [:]
+    private let lock = NSLock()
+    private var session: URLSession!
+
+    /// Called when the server says the session is gone (401).
+    var onUnauthorized: (() -> Void)?
+
+    /// Sample data instead of the network (used for App Store style screenshots and previews).
+    var demo = false
+
+    private override init() {
+        super.init()
+        let cfg = URLSessionConfiguration.ephemeral
+        cfg.httpShouldSetCookies = false
+        cfg.httpCookieAcceptPolicy = .never
+        cfg.timeoutIntervalForRequest = 75
+        cfg.timeoutIntervalForResource = 180
+        session = URLSession(configuration: cfg, delegate: self, delegateQueue: nil)
+        if let data = Keychain.get(API.cookieKey),
+           let obj = try? JSONSerialization.jsonObject(with: data),
+           let saved = obj as? [String: String] {
+            cookies = saved
+        }
+    }
+
+    var hasSession: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return !cookies.isEmpty
+    }
+
+    func clearSession() {
+        lock.lock()
+        cookies.removeAll()
+        lock.unlock()
+        Keychain.remove(API.cookieKey)
+    }
+
+    private var host: String { URL(string: API.server)?.host?.lowercased() ?? "" }
+
+    private func sameOrigin(_ url: URL) -> Bool {
+        (url.host?.lowercased() ?? "") == host && url.scheme == "https"
+    }
+
+    /// Absolute URL for a path or link the server returns.
+    func absolute(_ pathOrURL: String) -> URL? {
+        let s = pathOrURL.trimmingCharacters(in: .whitespacesAndNewlines)
+        if s.hasPrefix("http://") || s.hasPrefix("https://") { return URL(string: s) }
+        if s.hasPrefix("/") { return URL(string: API.server + s) }
+        return URL(string: API.server + "/" + s)
+    }
+
+    private func cookieHeader() -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        if cookies.isEmpty { return nil }
+        return cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
+    }
+
+    private func storeCookies(_ resp: HTTPURLResponse) {
+        guard let url = resp.url, sameOrigin(url) else { return }
+        var fields: [String: String] = [:]
+        for (k, v) in resp.allHeaderFields {
+            if let ks = k as? String, let vs = v as? String { fields[ks] = vs }
+        }
+        let list = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
+        if list.isEmpty { return }
+        lock.lock()
+        var changed = false
+        for c in list {
+            let expired = (c.expiresDate.map { $0 < Date() } ?? false) || c.value.isEmpty
+            if expired {
+                if cookies.removeValue(forKey: c.name) != nil { changed = true }
+            } else if cookies[c.name] != c.value {
+                cookies[c.name] = c.value
+                changed = true
+            }
+        }
+        let snapshot = cookies
+        lock.unlock()
+        if changed, let data = try? JSONSerialization.data(withJSONObject: snapshot) {
+            Keychain.set(data, for: API.cookieKey)
+        }
+    }
+
+    // Never send the session cookie to another host when a download redirects to file storage.
+    func urlSession(
+        _ session: URLSession,
+        task: URLSessionTask,
+        willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest,
+        completionHandler: @escaping (URLRequest?) -> Void
+    ) {
+        var next = request
+        if let url = next.url, !sameOrigin(url) {
+            next.setValue(nil, forHTTPHeaderField: "Cookie")
+            next.setValue(nil, forHTTPHeaderField: "X-Requested-With")
+        }
+        completionHandler(next)
+    }
+
+    // MARK: JSON requests
+
+    @discardableResult
+    func get(_ path: String, query: [String: String] = [:]) async throws -> J {
+        try await send("GET", path, query: query, body: nil)
+    }
+
+    @discardableResult
+    func post(_ path: String, _ body: [String: Any]? = nil) async throws -> J {
+        try await send("POST", path, query: [:], body: body ?? [:])
+    }
+
+    @discardableResult
+    func put(_ path: String, _ body: [String: Any]) async throws -> J {
+        try await send("PUT", path, query: [:], body: body)
+    }
+
+    @discardableResult
+    func patch(_ path: String, _ body: [String: Any]) async throws -> J {
+        try await send("PATCH", path, query: [:], body: body)
+    }
+
+    @discardableResult
+    func delete(_ path: String) async throws -> J {
+        try await send("DELETE", path, query: [:], body: nil)
+    }
+
+    private func send(_ method: String, _ path: String, query: [String: String], body: [String: Any]?) async throws -> J {
+        if demo { return Demo.respond(method: method, path: path, query: query) }
+        guard var comps = URLComponents(string: API.server + path) else {
+            throw APIError(status: 0, message: "Bad address")
+        }
+        if !query.isEmpty {
+            var items = comps.queryItems ?? []
+            for key in query.keys.sorted() {
+                items.append(URLQueryItem(name: key, value: query[key]))
+            }
+            comps.queryItems = items
+        }
+        guard let url = comps.url else { throw APIError(status: 0, message: "Bad address") }
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("PaperPilotApp", forHTTPHeaderField: "X-Requested-With")
+        if let cookie = cookieHeader() { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if let body = body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+
+        // The free server sleeps when idle and can take up to a minute to wake, so
+        // reads are retried; writes are sent once so nothing is saved twice.
+        let attempts = method == "GET" ? 3 : 1
+        var data = Data()
+        var http: HTTPURLResponse?
+        var attempt = 1
+        while true {
+            do {
+                let (d, r) = try await session.data(for: req)
+                guard let h = r as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+                let retryable = h.statusCode == 429 || h.statusCode == 502 || h.statusCode == 503 || h.statusCode == 504
+                if method == "GET" && retryable && attempt < attempts {
+                    try await Task.sleep(nanoseconds: UInt64(attempt) * 1_000_000_000)
+                    attempt += 1
+                    continue
+                }
+                data = d
+                http = h
+                break
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let e as URLError where e.code == .cancelled {
+                throw CancellationError()
+            } catch {
+                if attempt >= attempts {
+                    let timedOut = (error as? URLError)?.code == .timedOut
+                    throw APIError(
+                        status: 0,
+                        message: timedOut ? "The server took too long. Please try again." : "No connection. Check your internet.",
+                        offline: true
+                    )
+                }
+                try await Task.sleep(nanoseconds: attempt == 1 ? 350_000_000 : 900_000_000)
+                attempt += 1
+            }
+        }
+        guard let resp = http else { throw APIError(status: 0, message: "No response") }
+        storeCookies(resp)
+        let obj = try? JSONSerialization.jsonObject(with: data)
+        if resp.statusCode >= 200 && resp.statusCode < 300 {
+            return J(obj ?? [String: Any]())
+        }
+        let detail = J(obj)["detail"].string("HTTP \(resp.statusCode)")
+        if resp.statusCode == 401 {
+            let handler = onUnauthorized
+            DispatchQueue.main.async { handler?() }
+        }
+        throw APIError(status: resp.statusCode, message: detail)
+    }
+
+    // MARK: Files
+
+    /// Downloads an image or file. The session cookie is sent only to the PaperPilot server.
+    func data(_ pathOrURL: String) async throws -> Data {
+        guard let url = absolute(pathOrURL) else { throw APIError(status: 0, message: "Bad address") }
+        var req = URLRequest(url: url)
+        req.setValue("*/*", forHTTPHeaderField: "Accept")
+        if sameOrigin(url) {
+            req.setValue("PaperPilotApp", forHTTPHeaderField: "X-Requested-With")
+            if let cookie = cookieHeader() { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        }
+        do {
+            let (d, r) = try await session.data(for: req)
+            guard let h = r as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+            if h.statusCode == 401 {
+                let handler = onUnauthorized
+                DispatchQueue.main.async { handler?() }
+                throw APIError(status: 401, message: "Session expired. Please sign in again.")
+            }
+            if h.statusCode < 200 || h.statusCode >= 300 {
+                throw APIError(status: h.statusCode, message: "Couldn't download the file (\(h.statusCode)).")
+            }
+            return d
+        } catch let e as APIError {
+            throw e
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            throw APIError(status: 0, message: "No connection. Check your internet.", offline: true)
+        }
+    }
+
+    static func isPDF(_ data: Data) -> Bool {
+        let head = data.prefix(1024)
+        return head.range(of: Data("%PDF-".utf8)) != nil
+    }
+
+    /// The PDF of a revision note. The server answers with the file, a redirect, or a link to it.
+    func notePDF(id: Int) async throws -> Data {
+        if demo { return Demo.notePDF(id: id) }
+        let first = try await data("/api/notes/\(id)/pdf?resolve=1")
+        if API.isPDF(first) { return first }
+        if let obj = try? JSONSerialization.jsonObject(with: first) {
+            let link = J(obj)["url"].string
+            if !link.isEmpty {
+                let file = try await data(link)
+                if API.isPDF(file) { return file }
+            }
+        }
+        let direct = try await data("/api/notes/\(id)/pdf")
+        if API.isPDF(direct) { return direct }
+        throw APIError(status: 404, message: "The PDF isn't available for this note yet.")
+    }
+}

@@ -7,7 +7,13 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    paths-ignore:
+      - "PaperPilot-iOS/**"
+      - ".github/workflows/ios.yml"
   pull_request:
+    paths-ignore:
+      - "PaperPilot-iOS/**"
+      - ".github/workflows/ios.yml"
 
 jobs:
   build:
