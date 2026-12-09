@@ -68,7 +68,7 @@ final class AppState: ObservableObject {
     /// Called at launch: uses the saved session if there is one.
     func start() async {
         if api.demo {
-            if Launch.screen == "login" {
+            if Launch.screen == "login" || Launch.screen == "reset" {
                 auth = .signedOut
             } else {
                 await refreshMe()

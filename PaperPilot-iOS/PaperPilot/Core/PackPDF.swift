@@ -126,7 +126,7 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
             if segment.isImage {
                 if let src = images[segment.value] { out += "<img src=\"\(src)\">" }
             } else {
-                out += "<div class=\"t\">\(MathMarkup.escape(segment.value.trimmingCharacters(in: .whitespacesAndNewlines)))</div>"
+                out += "<div class=\"t\">\(MathMarkup.escape(MathMarkup.tidy(segment.value)))</div>"
             }
         }
         return out

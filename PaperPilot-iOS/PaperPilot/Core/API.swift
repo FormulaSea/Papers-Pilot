@@ -191,15 +191,33 @@ final class API: NSObject, URLSessionTaskDelegate {
     private var offlineNow = false
     private var flushing = false
 
-    private func setOffline(_ value: Bool) {
+    private func noteOffline(_ value: Bool) -> Bool {
         lock.lock()
+        defer { lock.unlock() }
         let changed = offlineNow != value
         offlineNow = value
-        lock.unlock()
-        if changed {
+        return changed
+    }
+
+    private func setOffline(_ value: Bool) {
+        if noteOffline(value) {
             let handler = onOffline
             DispatchQueue.main.async { handler?(value) }
         }
+    }
+
+    private func claimFlush() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if flushing { return false }
+        flushing = true
+        return true
+    }
+
+    private func releaseFlush() {
+        lock.lock()
+        flushing = false
+        lock.unlock()
     }
 
     private static func cacheKey(_ path: String, _ query: [String: String]) -> String {
@@ -239,18 +257,8 @@ final class API: NSObject, URLSessionTaskDelegate {
     /// Sends the changes that were made without a connection, oldest first.
     func flushOutbox() async {
         if demo { return }
-        lock.lock()
-        if flushing {
-            lock.unlock()
-            return
-        }
-        flushing = true
-        lock.unlock()
-        defer {
-            lock.lock()
-            flushing = false
-            lock.unlock()
-        }
+        if !claimFlush() { return }
+        defer { releaseFlush() }
         for entry in Offline.shared.pending {
             guard let id = entry["id"] as? String,
                   let method = entry["method"] as? String,

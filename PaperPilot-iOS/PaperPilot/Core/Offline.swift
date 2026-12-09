@@ -8,7 +8,8 @@ final class Offline {
     static let shared = Offline()
 
     private let fm = FileManager.default
-    private let lock = NSLock()
+    // Recursive: the queue helpers read files, and finding the folder asks for the user again.
+    private let lock = NSRecursiveLock()
     private var currentUser = 0
     private var outbox: [[String: Any]]?
 
@@ -197,6 +198,44 @@ final class Offline {
         lock.unlock()
         try? fm.removeItem(at: root)
     }
+
+    #if DEBUG
+    /// Exercises saving, the queue and clean-up on a throwaway account (build check).
+    static func selfTest() -> [String] {
+        let store = Offline()
+        store.userID = 999_999
+        store.purgeUser()
+        var lines: [String] = []
+        store.storeResponse("/api/home?", Data("{\"a\":1}".utf8))
+        lines.append("cache \(J(store.cachedResponse("/api/home?"))["a"].int == 1)")
+        store.enqueue(method: "POST", path: "/api/bank/question/1/attempt", body: ["status": "correct"], replace: false)
+        store.enqueue(method: "POST", path: "/api/bank/question/1/attempt", body: ["status": "wrong"], replace: false)
+        store.enqueue(method: "POST", path: "/api/notes/3/read", body: ["page": 2], replace: true)
+        store.enqueue(method: "POST", path: "/api/notes/3/read", body: ["page": 5], replace: true)
+        let waiting = store.pending
+        lines.append("queue \(waiting.count == 3) lastPage \(J(waiting.last)["body"]["page"].int == 5)")
+        if let first = waiting.first?["id"] as? String { store.removePending(id: first) }
+        let reread = Offline()
+        reread.userID = 999_999
+        lines.append("persisted \(reread.pending.count == 2)")
+        store.storeNotePDF(7, Data(repeating: 1, count: 2048))
+        let used = store.usage()
+        lines.append("usage \(used.notes == 1 && used.bytes >= 2048)")
+        store.removeDownloads()
+        lines.append("removeKeepsQueue \(store.pending.count == 2 && !store.hasNotePDF(7) && store.cachedResponse("/api/home?") == nil)")
+        store.purgeUser()
+        lines.append("purged \(store.pending.isEmpty && store.usage().bytes == 0)")
+        let rules = [
+            queueRule("POST", "/api/bank/question/9/attempt").ok,
+            queueRule("PUT", "/api/notes/4/canvas/2").replace,
+            !queueRule("POST", "/api/auth/login").ok,
+            !queueRule("DELETE", "/api/bank/question/9/attempt").ok,
+            !queueRule("POST", "/api/packs/save").ok,
+        ]
+        lines.append("rules \(!rules.contains(false))")
+        return lines
+    }
+    #endif
 
     // MARK: Pictures (not personal, shared between accounts)
 

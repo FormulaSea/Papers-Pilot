@@ -144,7 +144,7 @@ jobs:
             sleep 2
           done
           kill "$CRYPTO" >/dev/null 2>&1 || true
-          grep "PPCrypto:" shots/crypto.log || echo "PPCrypto: no answer"
+          grep -E "PPCrypto:|PPOffline:" shots/crypto.log || echo "PPCrypto: no answer"
 
           # One real request to the server, signed out.
           xcrun simctl ui "$UDID" content_size large || true

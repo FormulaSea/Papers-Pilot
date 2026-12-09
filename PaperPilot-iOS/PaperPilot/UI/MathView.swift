@@ -79,6 +79,14 @@ enum MathMarkup {
             .filter { !$0.isEmpty }
     }
 
+    /// Blank lines around a displayed formula would double its spacing, so they go.
+    static func tidy(_ s: String) -> String {
+        var out = s.replacingOccurrences(of: "\r\n", with: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        out = out.replacingOccurrences(of: "\\n+(\\$\\$[\\s\\S]+?\\$\\$|\\\\\\[[\\s\\S]+?\\\\\\])", with: "$1", options: .regularExpression)
+        out = out.replacingOccurrences(of: "(\\$\\$[\\s\\S]+?\\$\\$|\\\\\\[[\\s\\S]+?\\\\\\])\\n+", with: "$1", options: .regularExpression)
+        return out.replacingOccurrences(of: "\\n{3,}", with: "\n\n", options: .regularExpression)
+    }
+
     static func escape(_ s: String) -> String {
         s.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
@@ -171,7 +179,7 @@ private struct MathWeb: UIViewRepresentable {
         context.coordinator.height = $height
         let html = """
         <!doctype html><html><head>\(MathMarkup.head(fontSize: fontSize, ink: ink, bold: bold))</head>
-        <body><div id="c" class="t">\(MathMarkup.escape(text.trimmingCharacters(in: .whitespacesAndNewlines)))</div>
+        <body><div id="c" class="t">\(MathMarkup.escape(MathMarkup.tidy(text)))</div>
         <script>
         \(MathMarkup.renderScript)
         ppRender(document.getElementById('c'));

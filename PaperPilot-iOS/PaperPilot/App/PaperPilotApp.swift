@@ -14,6 +14,7 @@ struct PaperPilotApp: App {
         // `-PPCryptoTest YES` prints the recovery-key maths for fixed inputs, to compare with known answers.
         if UserDefaults.standard.bool(forKey: "PPCryptoTest") {
             for line in ZK.selfTest() { print("PPCrypto: " + line) }
+            for line in Offline.selfTest() { print("PPOffline: " + line) }
             print("PPCrypto: done")
             exit(0)
         }
