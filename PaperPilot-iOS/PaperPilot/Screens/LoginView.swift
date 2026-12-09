@@ -16,6 +16,7 @@ struct LoginView: View {
     @State private var displayName = ""
     @State private var error: String?
     @State private var busy = false
+    @State private var showReset = false
 
     var body: some View {
         ZStack {
@@ -35,6 +36,14 @@ struct LoginView: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollDismissesKeyboard(.interactively)
+        }
+        .sheet(isPresented: $showReset) {
+            ResetPasswordSheet(username: username)
+                .environmentObject(app)
+                .environment(\.pp, c)
+        }
+        .task {
+            if app.api.demo && Launch.screen == "reset" { showReset = true }
         }
     }
 
@@ -145,12 +154,10 @@ struct LoginView: View {
                     .foregroundStyle(c.muted)
             }
             if !register {
-                Text("Forgot your password? Reset it on the PaperPilot website with your recovery key.")
-                    .font(PPFont.body(13))
+                Button("Forgot password?") { showReset = true }
+                    .font(PPFont.body(14))
                     .foregroundStyle(c.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .frame(maxWidth: .infinity, alignment: .center)
-                    .multilineTextAlignment(.center)
+                    .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
         .padding(EdgeInsets(top: 8, leading: 22, bottom: 22, trailing: 22))

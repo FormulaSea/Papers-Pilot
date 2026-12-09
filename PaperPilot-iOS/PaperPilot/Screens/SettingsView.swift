@@ -10,6 +10,13 @@ struct SettingsView: View {
     @State private var displayName = ""
     @State private var savingName = false
     @State private var signingOut = false
+    @State private var remindersOn = Reminders.isOn
+    @State private var reminderTime = Reminders.time
+    @State private var usage: (bytes: Int, notes: Int) = (0, 0)
+    @State private var pendingChanges = 0
+    @State private var showPassword = false
+    @State private var showRecovery = false
+    @State private var confirmRemove = false
 
     private var version: String {
         (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String) ?? ""
@@ -20,6 +27,7 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 22) {
                 appearance
                 study.id("study")
+                offlineSection.id("offline")
                 account.id("account")
                 about
             }
@@ -34,7 +42,30 @@ struct SettingsView: View {
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .onAppear { displayName = app.user?.displayName ?? "" }
+        .onAppear {
+            displayName = app.user?.displayName ?? ""
+            refreshUsage()
+        }
+        .sheet(isPresented: $showPassword) {
+            ChangePasswordSheet()
+                .environmentObject(app)
+                .environment(\.pp, c)
+        }
+        .sheet(isPresented: $showRecovery) {
+            RecoveryKeySheet()
+                .environmentObject(app)
+                .environment(\.pp, c)
+        }
+        .confirmationDialog("Remove everything saved for offline use?", isPresented: $confirmRemove, titleVisibility: .visible) {
+            Button("Remove downloads", role: .destructive) {
+                Offline.shared.removeDownloads()
+                refreshUsage()
+                app.show("Downloads removed")
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Notes and pages can be downloaded again. Changes waiting to sync are kept.")
+        }
         .sheet(isPresented: $showSubjects) {
             SubjectsEditor()
                 .environmentObject(app)
@@ -46,6 +77,10 @@ struct SettingsView: View {
                 Task { await app.signOut() }
             }
             Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(pendingChanges > 0
+                ? "\(pendingChanges) changes made offline haven't synced yet and will be lost. Downloads on this phone are removed too."
+                : "Downloads on this phone are removed. Your progress stays in your account.")
         }
     }
 
@@ -156,6 +191,40 @@ struct SettingsView: View {
                 }
                 .buttonStyle(PressStyle())
             }
+            PPCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    Toggle(isOn: $remindersOn) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text("Daily reminder").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
+                            Text("One nudge a day with what's due").font(PPFont.body(12.5)).foregroundStyle(c.muted)
+                        }
+                    }
+                    .tint(c.accent)
+                    .onChange(of: remindersOn) { on in setReminders(on) }
+                    if remindersOn {
+                        DatePicker(selection: $reminderTime, displayedComponents: .hourAndMinute) {
+                            Text("Time").font(PPFont.body(15)).foregroundStyle(c.ink)
+                        }
+                        .onChange(of: reminderTime) { time in Reminders.setTime(time) }
+                    }
+                }
+            }
+            PPCard(padding: 0) {
+                Button {
+                    app.showTour = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "map").font(.system(size: 17)).foregroundStyle(c.ink).frame(width: 28)
+                        Text("Show the tour again").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
+                        Spacer(minLength: 4)
+                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted)
+                    }
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 56)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+            }
         }
     }
 
@@ -163,6 +232,69 @@ struct SettingsView: View {
         let list = app.user?.subjects ?? []
         if list.isEmpty { return "Pick the subjects you take" }
         return list.map { Syllabus.shortSubject($0.subject) + ($0.level.isEmpty ? "" : " \($0.level)") }.joined(separator: ", ")
+    }
+
+    // MARK: Reminders and offline
+
+    private func refreshUsage() {
+        usage = Offline.shared.usage()
+        pendingChanges = Offline.shared.pending.count
+    }
+
+    private var sizeText: String {
+        ByteCountFormatter.string(fromByteCount: Int64(usage.bytes), countStyle: .file)
+    }
+
+    private func setReminders(_ on: Bool) {
+        if !on {
+            Reminders.turnOff()
+            return
+        }
+        Task {
+            let allowed = await Reminders.turnOn(at: reminderTime)
+            if !allowed {
+                remindersOn = false
+                app.show("Notifications are off for PaperPilot. Turn them on in the Settings app.")
+            }
+        }
+    }
+
+    private var offlineSection: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            SectionHead("Offline")
+            PPCard {
+                VStack(alignment: .leading, spacing: 12) {
+                    HStack {
+                        Text("Saved on this phone").font(PPFont.body(15)).foregroundStyle(c.ink)
+                        Spacer()
+                        Text(usage.notes == 0 ? sizeText : "\(usage.notes) notes · \(sizeText)")
+                            .font(PPFont.body(14))
+                            .foregroundStyle(c.muted)
+                    }
+                    if pendingChanges > 0 {
+                        HStack {
+                            Text("Waiting to sync").font(PPFont.body(15)).foregroundStyle(c.ink)
+                            Spacer()
+                            Text("\(pendingChanges) changes").font(PPFont.body(14)).foregroundStyle(c.warn)
+                        }
+                        PPButton("Sync now", icon: "arrow.triangle.2.circlepath", expand: true) {
+                            Task {
+                                await app.api.flushOutbox()
+                                refreshUsage()
+                                app.show(pendingChanges == 0 ? "Everything is synced" : "Still offline. It will sync when you're connected.")
+                            }
+                        }
+                    }
+                    Text("Anything you've opened stays readable without a connection, and marking you do offline is sent when you're back online. Save whole subjects from the Notes tab.")
+                        .font(PPFont.body(13))
+                        .foregroundStyle(c.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if usage.bytes > 0 {
+                        PPButton("Remove downloads", kind: .danger, icon: "trash", expand: true) { confirmRemove = true }
+                    }
+                }
+            }
+        }
     }
 
     // MARK: Account
@@ -191,9 +323,10 @@ struct SettingsView: View {
                         Spacer()
                         Text(app.user?.username ?? "").font(PPFont.body(15)).foregroundStyle(c.muted)
                     }
-                    Text("To change your password or recovery key, use the website.")
-                        .font(PPFont.body(13))
-                        .foregroundStyle(c.muted)
+                    HStack(spacing: 10) {
+                        PPButton("Change password", icon: "lock.rotation", expand: true) { showPassword = true }
+                        PPButton("Recovery key", icon: "key", expand: true) { showRecovery = true }
+                    }
                     PPButton("Sign out", kind: .danger, icon: "rectangle.portrait.and.arrow.right", expand: true, busy: signingOut, height: 48) {
                         confirmSignOut = true
                     }
@@ -243,7 +376,7 @@ struct SettingsView: View {
                             .contentShape(Rectangle())
                         }
                     }
-                    Text("Offline downloads, reminders, handwriting on notes and printing packs aren't in the iPhone app yet. They work on the website.")
+                    Text("Maths is typeset with KaTeX (MIT licence).")
                         .font(PPFont.body(13))
                         .foregroundStyle(c.muted)
                 }

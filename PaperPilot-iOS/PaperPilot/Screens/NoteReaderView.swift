@@ -1,0 +1,308 @@
+import SwiftUI
+import PDFKit
+
+/// Handwriting for every page of one note, loaded from and saved to the server.
+final class NoteInk: ObservableObject {
+    let noteID: Int
+    @Published var revision = 0
+    private var pages: [Int: InkDoc] = [:]
+    private var timers: [Int: Task<Void, Never>] = [:]
+
+    init(noteID: Int) {
+        self.noteID = noteID
+    }
+
+    func doc(_ page: Int) -> InkDoc {
+        if let have = pages[page] { return have }
+        let made = InkDoc()
+        pages[page] = made
+        return made
+    }
+
+    @MainActor
+    func load() async {
+        guard let d = try? await API.shared.get("/api/notes/\(noteID)/canvas") else { return }
+        let stamps = d["page_updated_at"]
+        for (key, value) in d["pages"].dict {
+            guard let page = Int(key) else { continue }
+            let target = doc(page)
+            if target.dirty { continue }
+            target.objects = J(value).list.map { $0.dict }
+            target.updatedAt = stamps[key].string
+        }
+        revision += 1
+    }
+
+    /// Called after each stroke: saves shortly after the pen lifts.
+    func changed(page: Int) {
+        timers[page]?.cancel()
+        timers[page] = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            if Task.isCancelled { return }
+            await self?.save(page: page)
+        }
+    }
+
+    @MainActor
+    func save(page: Int) async {
+        let target = doc(page)
+        if !target.dirty { return }
+        target.dirty = false
+        let sent = target.objects.count
+        do {
+            let d = try await API.shared.put("/api/notes/\(noteID)/canvas/\(page)", target.payload())
+            target.accept(d, sentCount: sent)
+            revision += 1
+        } catch {
+            target.dirty = true
+        }
+    }
+
+    /// Saves anything still waiting (leaving the reader).
+    @MainActor
+    func flush() async {
+        for task in timers.values { task.cancel() }
+        timers = [:]
+        for page in pages.keys.sorted() where pages[page]?.dirty == true {
+            await save(page: page)
+        }
+    }
+
+    func undo(page: Int) -> Bool {
+        let done = doc(page).undo()
+        if done {
+            revision += 1
+            changed(page: page)
+        }
+        return done
+    }
+}
+
+/// Reads a note's PDF, remembers the page, and lets you write on it.
+struct NoteReaderView: View {
+    @EnvironmentObject private var app: AppState
+    @Environment(\.pp) private var c
+    let note: Note
+    let startPage: Int
+
+    @StateObject private var ink: NoteInk
+    @StateObject private var tools = InkTools()
+    @State private var document: PDFDocument?
+    @State private var error: String?
+    @State private var page = 1
+    @State private var pages = 0
+    @State private var writing = false
+
+    init(note: Note, startPage: Int) {
+        self.note = note
+        self.startPage = startPage
+        _ink = StateObject(wrappedValue: NoteInk(noteID: note.id))
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ZStack(alignment: .bottom) {
+                if let doc = document {
+                    PDFKitView(
+                        document: doc,
+                        startPage: startPage,
+                        background: UIColor(c.surface2),
+                        ink: ink,
+                        tools: tools,
+                        writing: writing,
+                        revision: ink.revision
+                    ) { current, total in
+                        if current != page || total != pages {
+                            page = current
+                            pages = total
+                            app.rememberRead(noteID: note.id, page: current, pageCount: total)
+                        }
+                    }
+                    .ignoresSafeArea(edges: writing ? [] : .bottom)
+                    Text("\(page) / \(pages)")
+                        .font(PPFont.mono(12, .semibold))
+                        .foregroundStyle(c.onPrimary)
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 7)
+                        .background(c.primary.opacity(0.9), in: Capsule())
+                        .padding(.bottom, 14)
+                        .accessibilityLabel("Page \(page) of \(pages)")
+                } else if let error = error {
+                    MessageView(title: "Couldn't open this note", message: error, actionLabel: "Try again") {
+                        Task { await load() }
+                    }
+                    .frame(maxHeight: .infinity)
+                } else {
+                    VStack(spacing: 12) {
+                        ProgressView().tint(c.accent)
+                        Text("Opening the note").font(PPFont.body(14)).foregroundStyle(c.muted)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            if writing {
+                VStack(spacing: 0) {
+                    InkToolbar(tools: tools) {
+                        if !ink.undo(page: page) { app.show("Nothing to undo on this page") }
+                    }
+                    Text("Write with one finger or Apple Pencil. Scroll with two fingers.")
+                        .font(PPFont.body(12))
+                        .foregroundStyle(c.muted)
+                        .frame(maxWidth: .infinity)
+                        .padding(.bottom, 6)
+                        .background(c.paper)
+                }
+            }
+        }
+        .ppPage(c)
+        .navigationTitle(note.code.isEmpty ? Syllabus.shortSubject(note.subject) : note.code)
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar(.visible, for: .navigationBar)
+        .toolbar(.hidden, for: .tabBar)
+        .toolbar {
+            ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if document != nil {
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) { writing.toggle() }
+                        if !writing { Task { await ink.flush() } }
+                    } label: {
+                        Image(systemName: writing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
+                    }
+                    .accessibilityLabel(writing ? "Stop writing" : "Write on this note")
+                }
+                if !note.topic.isEmpty {
+                    Button("Practise") {
+                        app.openBank(BankRequest(subject: note.subject, topic: note.topic))
+                    }
+                }
+            }
+        }
+        .task {
+            if document == nil { await load() }
+            if app.api.demo && Launch.screen == "ink" { writing = true }
+        }
+        .onDisappear {
+            Task { await ink.flush() }
+        }
+    }
+
+    private func load() async {
+        error = nil
+        do {
+            let data = try await app.api.notePDF(id: note.id)
+            guard let doc = PDFDocument(data: data), doc.pageCount > 0 else {
+                error = "The PDF couldn't be read."
+                return
+            }
+            pages = doc.pageCount
+            page = min(max(1, startPage), doc.pageCount)
+            document = doc
+            app.rememberRead(noteID: note.id, page: page, pageCount: doc.pageCount)
+            await ink.load()
+        } catch is CancellationError {
+            return
+        } catch {
+            self.error = error.localizedDescription
+        }
+    }
+}
+
+/// PDFKit's reader. Each page carries a handwriting layer that moves and zooms with it.
+struct PDFKitView: UIViewRepresentable {
+    let document: PDFDocument
+    let startPage: Int
+    let background: UIColor
+    var ink: NoteInk?
+    var tools: InkTools?
+    var writing = false
+    var revision = 0
+    let onPage: (Int, Int) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(onPage: onPage, ink: ink, tools: tools) }
+
+    func makeUIView(context: Context) -> PDFView {
+        let view = PDFView()
+        view.autoScales = true
+        view.displayMode = .singlePageContinuous
+        view.displayDirection = .vertical
+        view.backgroundColor = background
+        if ink != nil {
+            view.pageOverlayViewProvider = context.coordinator
+        }
+        view.document = document
+        NotificationCenter.default.addObserver(
+            context.coordinator,
+            selector: #selector(Coordinator.pageChanged(_:)),
+            name: .PDFViewPageChanged,
+            object: view
+        )
+        if startPage > 1, let target = document.page(at: startPage - 1) {
+            DispatchQueue.main.async { view.go(to: target) }
+        }
+        return view
+    }
+
+    func updateUIView(_ view: PDFView, context: Context) {
+        view.backgroundColor = background
+        let coordinator = context.coordinator
+        coordinator.onPage = onPage
+        if coordinator.writing != writing {
+            coordinator.writing = writing
+            view.isInMarkupMode = writing
+            // While writing, one finger draws and two fingers scroll.
+            for case let scroll as UIScrollView in view.subviews {
+                scroll.panGestureRecognizer.minimumNumberOfTouches = writing ? 2 : 1
+            }
+        }
+        coordinator.refresh()
+    }
+
+    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
+        NotificationCenter.default.removeObserver(coordinator)
+    }
+
+    final class Coordinator: NSObject, PDFPageOverlayViewProvider {
+        var onPage: (Int, Int) -> Void
+        let ink: NoteInk?
+        let tools: InkTools?
+        var writing = false
+        private var live: [Int: InkView] = [:]
+
+        init(onPage: @escaping (Int, Int) -> Void, ink: NoteInk?, tools: InkTools?) {
+            self.onPage = onPage
+            self.ink = ink
+            self.tools = tools
+        }
+
+        @objc func pageChanged(_ notification: Notification) {
+            guard let view = notification.object as? PDFView,
+                  let doc = view.document,
+                  let current = view.currentPage else { return }
+            onPage(doc.index(for: current) + 1, doc.pageCount)
+        }
+
+        func refresh() {
+            for view in live.values {
+                view.drawingEnabled = writing
+                view.setNeedsDisplay()
+            }
+        }
+
+        func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> UIView? {
+            guard let ink = ink, let doc = view.document else { return nil }
+            let number = doc.index(for: page) + 1
+            let layer = InkView(doc: ink.doc(number))
+            layer.tools = tools
+            layer.drawingEnabled = writing
+            layer.onChange = { [weak ink] in ink?.changed(page: number) }
+            live[number] = layer
+            return layer
+        }
+
+        func pdfView(_ pdfView: PDFView, willEndDisplayingOverlayView overlayView: UIView, for page: PDFPage) {
+            guard let doc = pdfView.document else { return }
+            let number = doc.index(for: page) + 1
+            if live[number] === overlayView { live[number] = nil }
+        }
+    }
+}

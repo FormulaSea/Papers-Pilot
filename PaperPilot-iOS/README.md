@@ -43,8 +43,17 @@ to the `ios-shots` branch. Nothing is signed.
 
 Files added under `PaperPilot/` are picked up by Xcode automatically.
 
-## Not in the iPhone app yet
+## Also in the app
 
-Offline downloads, reminders, handwriting on notes and the scratchpad, the data booklet,
-the guided tour, announcements, printing packs as PDF, password and recovery-key changes,
-and typeset maths (formulas show as plain text for now).
+- Maths is typeset with KaTeX, bundled in `Resources/KaTeX` (MIT licence), so it works offline.
+- Handwriting on notes and the question scratchpad use the website's own stroke format and sync with it.
+- Offline: the last answer to every read is kept per account, note PDFs can be saved, and
+  marking done without a connection is queued and sent later. Signing out deletes all of it.
+- The recovery key and password change use the same key scheme as the website (`Core/ZKVault.swift`).
+  `-PPCryptoTest YES` prints the results for fixed inputs; the build check compares them with known answers.
+
+## Different from Android
+
+- Offline keeps what you have opened plus the notes you save; it does not download the whole question bank.
+- Reminders are one daily notification scheduled on the phone, not the server-written coach messages.
+- The Android in-app updater has no iPhone equivalent; updates come through TestFlight or the App Store.

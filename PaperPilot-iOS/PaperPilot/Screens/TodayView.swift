@@ -11,6 +11,11 @@ struct TodayView: View {
     @State private var error: String?
     @State private var loading = false
     @State private var showSubjects = false
+    @State private var announcements: [Announcement] = []
+    @State private var dismissed: Set<String> = []
+    @State private var reading: Announcement?
+
+    private var dismissedKey: String { "pp_ann_dismissed_\(app.user?.id ?? 0)" }
 
     private var blocks: [J] { plan?["today_schedule"].list ?? [] }
 
@@ -35,6 +40,12 @@ struct TodayView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 if let h = home {
+                    if let item = announcements.first(where: { !dismissed.contains($0.id) }) {
+                        AnnouncementCard(item: item, onOpen: { reading = item }) {
+                            dismissed.insert(item.id)
+                            UserDefaults.standard.set(Array(dismissed), forKey: dismissedKey)
+                        }
+                    }
                     planCard
                     nextUp
                     gettingStarted(h).id("started")
@@ -61,6 +72,11 @@ struct TodayView: View {
         .onChange(of: app.tab) { tab in
             if tab == 0 { Task { await load() } }
         }
+        .sheet(item: $reading) { item in
+            AnnouncementSheet(item: item)
+                .environment(\.pp, c)
+                .presentationDetents([.medium, .large])
+        }
         .sheet(isPresented: $showSubjects) {
             SubjectsEditor()
                 .environmentObject(app)
@@ -83,6 +99,20 @@ struct TodayView: View {
         if let p = try? await app.api.get("/api/study-plan") { plan = p }
         if let a = try? await app.api.get("/api/analytics", query: ["my_subjects_only": "true"]) {
             topics = a["analytics"].list
+        }
+        if let a = try? await app.api.get("/api/announcements") {
+            dismissed = Set(UserDefaults.standard.stringArray(forKey: dismissedKey) ?? [])
+            announcements = a["announcements"].list
+                .filter { !$0["active"].exists || $0["active"].bool }
+                .map { Announcement($0) }
+                .filter { !$0.id.isEmpty && !$0.title.isEmpty }
+        }
+        if let h = home {
+            Reminders.update(
+                mistakes: h["totals"]["mistakes"].int,
+                cardsDue: h["cards_due"].int,
+                nextTopic: Syllabus.title(nextBlock?["topic"].string ?? "")
+            )
         }
     }
 

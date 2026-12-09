@@ -27,7 +27,25 @@ struct RootView: View {
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
+        .overlay(alignment: .top) {
+            if app.offline && app.auth == .signedIn {
+                Label("Offline. Showing what's saved on this phone.", systemImage: "wifi.slash")
+                    .font(PPFont.body(12.5, .medium))
+                    .foregroundStyle(c.onPrimary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 6)
+                    .background(c.primary.opacity(0.92), in: Capsule())
+                    .padding(.top, 2)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .accessibilityAddTraits(.updatesFrequently)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: app.offline)
         .animation(.easeOut(duration: 0.2), value: app.toast)
+        .sheet(isPresented: $app.showTour, onDismiss: { app.finishTour() }) {
+            TourView { app.finishTour() }
+                .environment(\.pp, c)
+        }
         .task { await app.start() }
     }
 }
@@ -66,14 +84,15 @@ struct MainTabs: View {
         .task { await app.pullPackDraft() }
         .onAppear {
             switch Launch.screen {
-            case "questions", "question", "timed": app.tab = 1
+            case "tour": app.showTour = true
+            case "questions", "question", "timed", "scratchpad", "booklet": app.tab = 1
             case "flashcards":
                 app.practiceTab = 1
                 app.tab = 1
-            case "packs":
+            case "packs", "packpdf":
                 app.practiceTab = 2
                 app.tab = 1
-            case "notes", "reader": app.tab = 2
+            case "notes", "reader", "ink": app.tab = 2
             case "you", "settings", "topic": app.tab = 3
             default: break
             }

@@ -19,6 +19,11 @@ struct PacksView: View {
     @State private var deleteTarget: Pack?
     @State private var confirmDelete = false
     @State private var confirmClear = false
+    @State private var workingSpace = true
+    @State private var withMarkscheme = true
+    @State private var makingPDF = false
+    @State private var pdf: Data?
+    @State private var showPDF = false
 
     private var subjectNames: [String] {
         let mine = app.user?.subjects.map { $0.subject } ?? []
@@ -33,7 +38,7 @@ struct PacksView: View {
                 if !app.packItems.isEmpty { current }
                 builder.id("builder")
                 savedList.id("saved")
-                Text("Printing a pack as a PDF is on the website for now. Packs you save here show up there.")
+                Text("Packs you save here also show up on the website.")
                     .font(PPFont.body(13))
                     .foregroundStyle(c.muted)
             }
@@ -47,6 +52,12 @@ struct PacksView: View {
         .task {
             await load()
             await preview()
+            if app.api.demo && Launch.screen == "packpdf" && pdf == nil { await makePDF() }
+        }
+        .navigationDestination(isPresented: $showPDF) {
+            if let data = pdf {
+                PackPDFView(title: packTitle, data: data)
+            }
         }
         .confirmationDialog("Delete this saved pack?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
@@ -181,6 +192,30 @@ struct PacksView: View {
         }
     }
 
+    private var packTitle: String {
+        let typed = name.trimmingCharacters(in: .whitespaces)
+        return typed.isEmpty ? "Practice pack" : typed
+    }
+
+    private func makePDF() async {
+        if makingPDF || app.packItems.isEmpty { return }
+        makingPDF = true
+        var options = PackPDFOptions()
+        options.title = packTitle
+        options.student = app.user?.name ?? ""
+        options.workingSpace = workingSpace
+        options.markscheme = withMarkscheme
+        do {
+            let builder = PackPDFBuilder()
+            pdf = try await builder.build(questions: app.packItems, options: options)
+            showPDF = true
+            app.setOnboarding(["pack": true])
+        } catch {
+            app.show(error.localizedDescription)
+        }
+        makingPDF = false
+    }
+
     // MARK: Current pack
 
     private var current: some View {
@@ -229,6 +264,22 @@ struct PacksView: View {
                     .ppField(c)
                 PPButton("Save", icon: "square.and.arrow.down", busy: saving, height: 50) {
                     Task { await save() }
+                }
+            }
+            PPCard {
+                VStack(alignment: .leading, spacing: 10) {
+                    MonoLabel("Print or share")
+                    Toggle(isOn: $workingSpace) {
+                        Text("Leave space for working").font(PPFont.body(15)).foregroundStyle(c.ink)
+                    }
+                    .tint(c.accent)
+                    Toggle(isOn: $withMarkscheme) {
+                        Text("Markscheme at the end").font(PPFont.body(15)).foregroundStyle(c.ink)
+                    }
+                    .tint(c.accent)
+                    PPButton(makingPDF ? "Making the PDF" : "Make PDF", icon: "doc.richtext", expand: true, busy: makingPDF, height: 48) {
+                        Task { await makePDF() }
+                    }
                 }
             }
         }

@@ -1,5 +1,4 @@
 import SwiftUI
-import PDFKit
 
 private struct UnitShelf: Identifiable {
     let id: String
@@ -25,6 +24,41 @@ struct NotesView: View {
     @State private var reading: Note?
     @State private var showReader = false
     @State private var demoOpened = false
+    @State private var saved: Set<Int> = []
+    @State private var downloading = ""
+    @State private var downloadDone = 0
+    @State private var downloadTotal = 0
+
+    private func refreshSaved() {
+        saved = Set(notes.filter { Offline.shared.hasNotePDF($0.id) }.map { $0.id })
+    }
+
+    /// Saves every note of a subject on the phone, one at a time.
+    private func download(_ subject: String) async {
+        if !downloading.isEmpty { return }
+        let wanted = notes.filter { $0.subject == subject && $0.hasPDF && !saved.contains($0.id) }
+        if wanted.isEmpty {
+            app.show("These notes are already saved on this phone.")
+            return
+        }
+        downloading = subject
+        downloadDone = 0
+        downloadTotal = wanted.count
+        var failed = 0
+        for note in wanted {
+            if Task.isCancelled { break }
+            do {
+                _ = try await app.api.notePDF(id: note.id)
+                saved.insert(note.id)
+            } catch {
+                failed += 1
+                if let e = error as? APIError, e.offline { break }
+            }
+            downloadDone += 1
+        }
+        downloading = ""
+        app.show(failed == 0 ? "Saved \(wanted.count) notes for offline reading" : "Some notes couldn't be saved. Try again when you're online.")
+    }
 
     private var subjects: [String] {
         var seen: [String] = []
@@ -125,6 +159,9 @@ struct NotesView: View {
             demoJump()
         }
         .onChange(of: app.notesSubject) { _ in takeSubject() }
+        .onChange(of: showReader) { open in
+            if !open { refreshSaved() }
+        }
     }
 
     private func takeSubject() {
@@ -134,7 +171,7 @@ struct NotesView: View {
     }
 
     private func demoJump() {
-        if !app.api.demo || demoOpened || Launch.screen != "reader" { return }
+        if !app.api.demo || demoOpened || !["reader", "ink"].contains(Launch.screen) { return }
         if let first = notes.first(where: { $0.hasPDF }) {
             demoOpened = true
             open(first)
@@ -146,6 +183,7 @@ struct NotesView: View {
             let d = try await app.api.get("/api/notes", query: ["source": "library"])
             notes = d["notes"].list.map { Note($0) }
             error = nil
+            refreshSaved()
         } catch is CancellationError {
             return
         } catch {
@@ -208,11 +246,33 @@ struct NotesView: View {
     private func shelfView(_ shelf: SubjectShelf) -> some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Image(systemName: Syllabus.symbol(shelf.subject)).font(.system(size: 15, weight: .medium)).foregroundStyle(c.ink)
-                Text(Syllabus.shortSubject(shelf.subject)).font(PPFont.display(19, .semibold)).foregroundStyle(c.ink)
+                HStack(spacing: 8) {
+                    Image(systemName: Syllabus.symbol(shelf.subject)).font(.system(size: 15, weight: .medium)).foregroundStyle(c.ink)
+                    Text(Syllabus.shortSubject(shelf.subject)).font(PPFont.display(19, .semibold)).foregroundStyle(c.ink)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(.isHeader)
+                Spacer(minLength: 4)
+                if downloading == shelf.subject {
+                    HStack(spacing: 6) {
+                        ProgressView().tint(c.accent)
+                        Text("\(downloadDone)/\(downloadTotal)").font(PPFont.mono(11)).foregroundStyle(c.muted)
+                    }
+                    .frame(minHeight: 44)
+                } else {
+                    Button {
+                        Task { await download(shelf.subject) }
+                    } label: {
+                        Label("Save offline", systemImage: "arrow.down.circle")
+                            .font(PPFont.body(13.5))
+                            .foregroundStyle(c.muted)
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!downloading.isEmpty)
+                }
             }
-            .accessibilityElement(children: .combine)
-            .accessibilityAddTraits(.isHeader)
             ForEach(shelf.units) { unit in
                 VStack(alignment: .leading, spacing: 6) {
                     MonoLabel(unit.unit)
@@ -263,6 +323,12 @@ struct NotesView: View {
                     Text(sub).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(1)
                 }
                 Spacer(minLength: 4)
+                if saved.contains(note.id) {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 13))
+                        .foregroundStyle(c.muted)
+                        .accessibilityLabel("Saved on this phone")
+                }
                 if finished {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(c.ok)
                 } else if last > 0 && total > 0 {
@@ -283,140 +349,5 @@ struct NotesView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(note.code) \(title), \(sub), \(state)")
         .accessibilityAddTraits(.isButton)
-    }
-}
-
-// MARK: Reader
-
-/// Reads a note's PDF and remembers the page, here and on the website.
-struct NoteReaderView: View {
-    @EnvironmentObject private var app: AppState
-    @Environment(\.pp) private var c
-    let note: Note
-    let startPage: Int
-
-    @State private var document: PDFDocument?
-    @State private var error: String?
-    @State private var page = 1
-    @State private var pages = 0
-
-    var body: some View {
-        ZStack(alignment: .bottom) {
-            if let doc = document {
-                PDFKitView(document: doc, startPage: startPage, background: UIColor(c.surface2)) { current, total in
-                    if current != page || total != pages {
-                        page = current
-                        pages = total
-                        app.rememberRead(noteID: note.id, page: current, pageCount: total)
-                    }
-                }
-                .ignoresSafeArea(edges: .bottom)
-                Text("\(page) / \(pages)")
-                    .font(PPFont.mono(12, .semibold))
-                    .foregroundStyle(c.onPrimary)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 7)
-                    .background(c.primary.opacity(0.9), in: Capsule())
-                    .padding(.bottom, 14)
-                    .accessibilityLabel("Page \(page) of \(pages)")
-            } else if let error = error {
-                MessageView(title: "Couldn't open this note", message: error, actionLabel: "Try again") {
-                    Task { await load() }
-                }
-                .frame(maxHeight: .infinity)
-            } else {
-                VStack(spacing: 12) {
-                    ProgressView().tint(c.accent)
-                    Text("Opening the note").font(PPFont.body(14)).foregroundStyle(c.muted)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-        }
-        .ppPage(c)
-        .navigationTitle(note.code.isEmpty ? Syllabus.shortSubject(note.subject) : note.code)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar(.visible, for: .navigationBar)
-        .toolbar(.hidden, for: .tabBar)
-        .toolbar {
-            ToolbarItem(placement: .navigationBarTrailing) {
-                if !note.topic.isEmpty {
-                    Button("Practise") {
-                        app.openBank(BankRequest(subject: note.subject, topic: note.topic))
-                    }
-                }
-            }
-        }
-        .task { if document == nil { await load() } }
-    }
-
-    private func load() async {
-        error = nil
-        do {
-            let data = try await app.api.notePDF(id: note.id)
-            guard let doc = PDFDocument(data: data), doc.pageCount > 0 else {
-                error = "The PDF couldn't be read."
-                return
-            }
-            pages = doc.pageCount
-            page = min(max(1, startPage), doc.pageCount)
-            document = doc
-            app.rememberRead(noteID: note.id, page: page, pageCount: doc.pageCount)
-        } catch is CancellationError {
-            return
-        } catch {
-            self.error = error.localizedDescription
-        }
-    }
-}
-
-struct PDFKitView: UIViewRepresentable {
-    let document: PDFDocument
-    let startPage: Int
-    let background: UIColor
-    let onPage: (Int, Int) -> Void
-
-    func makeCoordinator() -> Coordinator { Coordinator(onPage: onPage) }
-
-    func makeUIView(context: Context) -> PDFView {
-        let view = PDFView()
-        view.autoScales = true
-        view.displayMode = .singlePageContinuous
-        view.displayDirection = .vertical
-        view.backgroundColor = background
-        view.document = document
-        NotificationCenter.default.addObserver(
-            context.coordinator,
-            selector: #selector(Coordinator.pageChanged(_:)),
-            name: .PDFViewPageChanged,
-            object: view
-        )
-        if startPage > 1, let target = document.page(at: startPage - 1) {
-            DispatchQueue.main.async { view.go(to: target) }
-        }
-        return view
-    }
-
-    func updateUIView(_ view: PDFView, context: Context) {
-        view.backgroundColor = background
-        context.coordinator.onPage = onPage
-    }
-
-    static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
-        NotificationCenter.default.removeObserver(coordinator)
-    }
-
-    final class Coordinator: NSObject {
-        var onPage: (Int, Int) -> Void
-
-        init(onPage: @escaping (Int, Int) -> Void) {
-            self.onPage = onPage
-        }
-
-        @objc func pageChanged(_ notification: Notification) {
-            guard let view = notification.object as? PDFView,
-                  let doc = view.document,
-                  let current = view.currentPage else { return }
-            onPage(doc.index(for: current) + 1, doc.pageCount)
-        }
     }
 }

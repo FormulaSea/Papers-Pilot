@@ -8,6 +8,15 @@ struct QuestionPagerView: View {
     let route: PagerRoute
     @State private var index: Int
     @State private var started = Date()
+    @State private var booklets: [Booklet] = []
+    @State private var openBooklet: Booklet?
+
+    /// The official booklet allowed for the question on screen, if any.
+    private var booklet: Booklet? {
+        guard index < count else { return nil }
+        let q = route.questions[index]
+        return booklets.first(where: { $0.matches(subject: q.subject, paper: q.paper, year: q.year) })
+    }
 
     init(route: PagerRoute) {
         self.route = route
@@ -48,10 +57,27 @@ struct QuestionPagerView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if let b = booklet {
+                    Button {
+                        openBooklet = b
+                    } label: {
+                        Image(systemName: "book.closed")
+                    }
+                    .accessibilityLabel(b.shortLabel)
+                }
                 if index < count {
                     PagerActions(question: route.questions[index])
                 }
             }
+        }
+        .sheet(item: $openBooklet) { b in
+            BookletSheet(booklet: b)
+                .environmentObject(app)
+                .environment(\.pp, c)
+        }
+        .task {
+            booklets = await Booklets.all(app.api)
+            if app.api.demo && Launch.screen == "booklet" { openBooklet = booklet }
         }
     }
 
@@ -119,6 +145,7 @@ struct QuestionDetailView: View {
     @State private var opened = Date()
     @State private var note = ""
     @State private var noteLoaded = false
+    @State private var showScratchpad = false
 
     var body: some View {
         ScrollView {
@@ -126,6 +153,7 @@ struct QuestionDetailView: View {
                 header
                 paper
                 if question.isMCQ { options }
+                PPButton("Scratchpad", icon: "scribble.variable", expand: true) { showScratchpad = true }
                 if revealed {
                     markscheme
                     marking
@@ -141,6 +169,14 @@ struct QuestionDetailView: View {
             .frame(maxWidth: .infinity)
         }
         .scrollDismissesKeyboard(.interactively)
+        .sheet(isPresented: $showScratchpad) {
+            ScratchpadSheet(question: question)
+                .environmentObject(app)
+                .environment(\.pp, c)
+        }
+        .task {
+            if app.api.demo && Launch.screen == "scratchpad" { showScratchpad = true }
+        }
         .onAppear {
             opened = Date()
             if !noteLoaded {
@@ -184,16 +220,10 @@ struct QuestionDetailView: View {
                 ForEach(question.questionImages, id: \.self) { url in
                     RemoteImage(url: url)
                 }
-                let lines = MathText.paragraphs(question.text)
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(PPFont.serif(17))
-                        .foregroundStyle(c.ink)
-                        .lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                if !MathMarkup.isEmpty(question.text) {
+                    MathBlock(text: question.text, size: 17)
                 }
-                if question.questionImages.isEmpty && lines.isEmpty {
+                if question.questionImages.isEmpty && MathMarkup.isEmpty(question.text) {
                     Text("This question has no text yet.").font(PPFont.body(14)).foregroundStyle(c.muted)
                 }
             }
@@ -245,16 +275,10 @@ struct QuestionDetailView: View {
                 ForEach(question.markschemeImages, id: \.self) { url in
                     RemoteImage(url: url)
                 }
-                let lines = MathText.paragraphs(question.answer)
-                ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                    Text(line)
-                        .font(PPFont.serif(16))
-                        .foregroundStyle(c.ink)
-                        .lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .textSelection(.enabled)
+                if !MathMarkup.isEmpty(question.answer) {
+                    MathBlock(text: question.answer, size: 16)
                 }
-                if question.markschemeImages.isEmpty && lines.isEmpty && !(question.isMCQ && !question.mcqAnswer.isEmpty) {
+                if question.markschemeImages.isEmpty && MathMarkup.isEmpty(question.answer) && !(question.isMCQ && !question.mcqAnswer.isEmpty) {
                     Text("No markscheme has been added for this question yet.").font(PPFont.body(14)).foregroundStyle(c.muted)
                 }
             }
@@ -397,18 +421,5 @@ struct QuestionDetailView: View {
                 app.show(error.localizedDescription)
             }
         }
-    }
-}
-
-/// Turns the bank's LaTeX-flavoured text into readable paragraphs.
-enum MathText {
-    static func paragraphs(_ raw: String) -> [String] {
-        let unified = raw.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\\\\", with: "\n")
-        var out: [String] = []
-        for line in unified.components(separatedBy: "\n") {
-            let clean = Syllabus.plain(line)
-            if !clean.isEmpty { out.append(clean) }
-        }
-        return out
     }
 }

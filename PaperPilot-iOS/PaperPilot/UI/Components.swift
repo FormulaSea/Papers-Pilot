@@ -450,8 +450,14 @@ final class ImageStore {
 
     func load(_ url: String) async -> UIImage? {
         if let hit = cached(url) { return hit }
+        // Pictures already seen are kept on the phone, so they also show without a connection.
+        if let saved = Offline.shared.image(url), let img = UIImage(data: saved) {
+            cache.setObject(img, forKey: url as NSString)
+            return img
+        }
         guard let data = try? await API.shared.data(url), let img = UIImage(data: data) else { return nil }
         cache.setObject(img, forKey: url as NSString)
+        Offline.shared.storeImage(url, data)
         return img
     }
 }

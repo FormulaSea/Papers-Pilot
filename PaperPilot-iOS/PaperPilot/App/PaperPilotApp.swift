@@ -11,6 +11,12 @@ struct PaperPilotApp: App {
             API.shared.demo = true
         }
         #if DEBUG
+        // `-PPCryptoTest YES` prints the recovery-key maths for fixed inputs, to compare with known answers.
+        if UserDefaults.standard.bool(forKey: "PPCryptoTest") {
+            for line in ZK.selfTest() { print("PPCrypto: " + line) }
+            print("PPCrypto: done")
+            exit(0)
+        }
         // `-PPProbe YES` asks the real server who is signed in (nobody) and prints the
         // answer, so the build check can confirm the app reaches PaperPilot.
         if UserDefaults.standard.bool(forKey: "PPProbe") {

@@ -21,9 +21,9 @@ enum Demo {
     ]
 
     private static let stems: [String: String] = [
-        "Physics": "A ball is thrown vertically upwards from the edge of a cliff with an initial speed of 12 m s⁻¹. Air resistance is negligible. Determine the maximum height reached above the cliff and the time taken to return to the launch point.",
+        "Physics": "A ball is thrown vertically upwards from the edge of a cliff with an initial speed of $12\\,\\mathrm{m\\,s^{-1}}$. Air resistance is negligible.\n\n(a) Show that the maximum height reached above the cliff is given by\n$$h = \\frac{u^2}{2g}$$\n(b) Determine the time taken to return to the launch point.",
         "Chemistry": "Calcium carbonate reacts with dilute hydrochloric acid. Explain, with reference to collision theory, why increasing the concentration of the acid increases the rate of reaction.",
-        "Mathematics: Analysis and Approaches": "Let f(x) = 3x² − 4x + 1. Find the area of the region enclosed by the graph of f and the x-axis between x = 0 and x = 2.",
+        "Mathematics: Analysis and Approaches": "Let $f(x) = 3x^2 - 4x + 1$. Find the area of the region enclosed by the graph of $f$ and the $x$-axis between $x = 0$ and $x = 2$, and evaluate $\\int_0^2 f(x)\\,\\mathrm{d}x$.",
     ]
 
     private static var seed: UInt64 = 7
@@ -57,7 +57,7 @@ enum Demo {
                         "marks": 2 + next(7),
                         "difficulty": diffs[next(3)],
                         "question_text": stems[group.subject] ?? "",
-                        "answer_text": "Use v² = u² − 2gh with v = 0 at the top: h = u²/2g ≈ 7.3 m ✓. Time up = u/g ≈ 1.22 s, so total ≈ 2.4 s ✓.",
+                        "answer_text": "Use $v^2 = u^2 - 2gh$ with $v = 0$ at the top, so $h = \\dfrac{u^2}{2g} = \\dfrac{12^2}{2 \\times 9.81} \\approx 7.3\\,\\mathrm{m}$ ✓\nTime up $= \\dfrac{u}{g} \\approx 1.22\\,\\mathrm{s}$, so the total time is $\\approx 2.4\\,\\mathrm{s}$ ✓",
                         "mastery_status": statuses[next(statuses.count)],
                         "is_bookmarked": next(5) == 0,
                         "attempts_count": next(4),
@@ -234,6 +234,12 @@ enum Demo {
             }
             return J(["ok": true] as [String: Any])
         }
+        if path.hasSuffix("/canvas") {
+            return J(["pages": ["4": inkSample(top: 0.18)], "page_updated_at": ["4": "2026-12-01T10:00:00.000000Z"]] as [String: Any])
+        }
+        if path.hasSuffix("/scratchpad") {
+            return J(["objects": inkSample(top: 0.12), "updated_at": ""] as [String: Any])
+        }
         switch path {
         case "/api/auth/me":
             return J(["user": userJSON] as [String: Any])
@@ -288,7 +294,7 @@ enum Demo {
                     "subject_name": even ? "Physics" : "Chemistry",
                     "topic": even ? "A.1 Kinematics" : "Reactivity 2.2 How fast? The rate of chemical change",
                     "front_text": even ? "What does the gradient of a velocity–time graph represent?" : "Define activation energy.",
-                    "back_text": even ? "Acceleration." : "The minimum energy colliding particles need for a reaction to occur.",
+                    "back_text": even ? "Acceleration: $a = \\dfrac{\\Delta v}{\\Delta t}$" : "The minimum energy colliding particles need for a reaction to occur.",
                     "next_intervals": ["again": "1m", "hard": "6m", "good": "1d", "easy": "4d"],
                 ])
             }
@@ -311,13 +317,43 @@ enum Demo {
             let names = topics.first(where: { $0.subject == (query["subject"] ?? "") })?.names ?? []
             return J(["topics": names.map { ["name": $0] }] as [String: Any])
         case "/api/announcements":
-            return J(["announcements": [Any]()] as [String: Any])
+            let item: [String: Any] = [
+                "id": "a1",
+                "title": "Mock exams start on 18 January. The timetable is on the notice board.",
+                "body": "Paper 1 and Paper 2 for every subject run from 18 to 29 January. Bring your calculator and the data booklet. Ask your teacher if you have a clash.",
+                "active": true,
+            ]
+            return J(["announcements": [item]] as [String: Any])
+        case "/api/data-booklets/manifest":
+            let physics: [String: Any] = [
+                "id": "physics", "title": "Physics data booklet", "short_label": "Data booklet", "pages": 11, "default_page": 2,
+                "v": "demo", "subject_keywords": ["physics"], "exclude_keywords": [String](), "allowed_papers": [String](),
+            ]
+            return J(["version": "demo", "booklets": ["physics": physics]] as [String: Any])
+        case "/api/auth/zk/status":
+            return J(["enrolled": false] as [String: Any])
         default:
             if path.hasPrefix("/api/packs/") {
                 return J(["pack": ["id": 1, "pack_title": "Kinematics mistakes"] as [String: Any], "questions": Array(questions.prefix(12))] as [String: Any])
             }
             return J([String: Any]())
         }
+    }
+
+    /// A few strokes in the website's handwriting format: an underline, a ring and a highlight.
+    private static func inkSample(top: Double) -> [[String: Any]] {
+        var wave: [[Double]] = []
+        var ring: [[Double]] = []
+        for i in 0...40 {
+            let t = Double(i) / 40
+            wave.append([0.12 + 0.5 * t, top + 0.012 * sin(t * 6 * Double.pi)])
+            ring.append([0.74 + 0.09 * cos(t * 2 * Double.pi), top + 0.16 + 0.035 * sin(t * 2 * Double.pi)])
+        }
+        return [
+            ["id": "d1", "type": "highlighter", "color": "#facc15", "width": 0.018, "opacity": 0.32, "points": [[0.1, top + 0.085], [0.62, top + 0.085]]],
+            ["id": "d2", "type": "pen", "color": "#1d4ed8", "width": 0.0042, "opacity": 1.0, "points": wave],
+            ["id": "d3", "type": "pen", "color": "#dc2626", "width": 0.0042, "opacity": 1.0, "points": ring],
+        ]
     }
 
     /// A small stand-in PDF so the note reader can be shown without the server.

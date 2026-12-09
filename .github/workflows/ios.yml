@@ -108,6 +108,17 @@ jobs:
           shot 16-settings settings light
           shot 17-settings-account settings light account
 
+          shot 40-scratchpad scratchpad light
+          shot 41-booklet booklet light
+          shot 42-note-ink ink light
+          WAIT=16 shot 43-pack-pdf packpdf light
+          shot 44-tour tour light
+          shot 45-reset reset light
+          shot 46-settings-study settings light study
+          shot 47-settings-offline settings light offline
+          shot 48-flashcards-midnight flashcards midnight
+          shot 49-scratchpad-midnight scratchpad midnight
+
           shot 20-today-midnight today midnight
           shot 21-question-midnight question midnight
           shot 22-notes-plum notes plum
@@ -124,7 +135,18 @@ jobs:
           shot 35-login-large login light
           shot 36-packs-large packs light
 
-          # One real request to the server, signed out: the expected answer is 401.
+          # Recovery-key maths for fixed inputs, compared afterwards with known answers.
+          xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
+          xcrun simctl launch --console-pty "$UDID" "$BUNDLE" -PPCryptoTest YES > shots/crypto.log 2>&1 &
+          CRYPTO=$!
+          for i in $(seq 1 40); do
+            if grep -q "PPCrypto: done" shots/crypto.log 2>/dev/null; then break; fi
+            sleep 2
+          done
+          kill "$CRYPTO" >/dev/null 2>&1 || true
+          grep "PPCrypto:" shots/crypto.log || echo "PPCrypto: no answer"
+
+          # One real request to the server, signed out.
           xcrun simctl ui "$UDID" content_size large || true
           xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
           xcrun simctl launch --console-pty "$UDID" "$BUNDLE" -PPProbe YES > shots/probe.log 2>&1 &

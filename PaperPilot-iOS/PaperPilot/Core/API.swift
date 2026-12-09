@@ -186,8 +186,89 @@ final class API: NSObject, URLSessionTaskDelegate {
         try await send("DELETE", path, query: [:], body: nil)
     }
 
+    /// Called on the main thread when the app starts or stops showing saved data.
+    var onOffline: ((Bool) -> Void)?
+    private var offlineNow = false
+    private var flushing = false
+
+    private func setOffline(_ value: Bool) {
+        lock.lock()
+        let changed = offlineNow != value
+        offlineNow = value
+        lock.unlock()
+        if changed {
+            let handler = onOffline
+            DispatchQueue.main.async { handler?(value) }
+        }
+    }
+
+    private static func cacheKey(_ path: String, _ query: [String: String]) -> String {
+        path + "?" + query.keys.sorted().map { "\($0)=\(query[$0] ?? "")" }.joined(separator: "&")
+    }
+
+    /// Reads fall back to the last saved answer without a connection; a few kinds of
+    /// write (marking, notes, reading position, handwriting) wait in a queue instead of failing.
     private func send(_ method: String, _ path: String, query: [String: String], body: [String: Any]?) async throws -> J {
         if demo { return Demo.respond(method: method, path: path, query: query) }
+        let secret = path.hasPrefix("/api/auth/zk") || path.hasPrefix("/api/auth/recovery")
+        do {
+            let (json, data) = try await sendLive(method, path, query: query, body: body)
+            if method == "GET" && !secret {
+                Offline.shared.storeResponse(API.cacheKey(path, query), data)
+            }
+            setOffline(false)
+            if !Offline.shared.pending.isEmpty {
+                Task { await self.flushOutbox() }
+            }
+            return json
+        } catch let e as APIError where e.offline || e.status >= 500 {
+            if method == "GET" && !secret, let saved = Offline.shared.cachedResponse(API.cacheKey(path, query)) {
+                setOffline(true)
+                return J(saved)
+            }
+            let rule = Offline.queueRule(method, path)
+            if e.offline && rule.ok && Offline.shared.userID > 0 {
+                Offline.shared.enqueue(method: method, path: path, body: body, replace: rule.replace)
+                setOffline(true)
+                return J(["ok": true, "queued": true] as [String: Any])
+            }
+            throw e
+        }
+    }
+
+    /// Sends the changes that were made without a connection, oldest first.
+    func flushOutbox() async {
+        if demo { return }
+        lock.lock()
+        if flushing {
+            lock.unlock()
+            return
+        }
+        flushing = true
+        lock.unlock()
+        defer {
+            lock.lock()
+            flushing = false
+            lock.unlock()
+        }
+        for entry in Offline.shared.pending {
+            guard let id = entry["id"] as? String,
+                  let method = entry["method"] as? String,
+                  let path = entry["path"] as? String else { continue }
+            do {
+                _ = try await sendLive(method, path, query: [:], body: entry["body"] as? [String: Any])
+                Offline.shared.removePending(id: id)
+            } catch let e as APIError {
+                if e.offline || e.status == 401 || e.status >= 500 { return }
+                // The server refused it (for example the question was removed): don't retry forever.
+                Offline.shared.removePending(id: id)
+            } catch {
+                return
+            }
+        }
+    }
+
+    private func sendLive(_ method: String, _ path: String, query: [String: String], body: [String: Any]?) async throws -> (J, Data) {
         guard var comps = URLComponents(string: API.server + path) else {
             throw APIError(status: 0, message: "Bad address")
         }
@@ -249,7 +330,7 @@ final class API: NSObject, URLSessionTaskDelegate {
         storeCookies(resp)
         let obj = try? JSONSerialization.jsonObject(with: data)
         if resp.statusCode >= 200 && resp.statusCode < 300 {
-            return J(obj ?? [String: Any]())
+            return (J(obj ?? [String: Any]()), data)
         }
         let detail = J(obj)["detail"].string("HTTP \(resp.statusCode)")
         if resp.statusCode == 401 {
@@ -299,6 +380,25 @@ final class API: NSObject, URLSessionTaskDelegate {
     /// The PDF of a revision note. The server answers with the file, a redirect, or a link to it.
     func notePDF(id: Int) async throws -> Data {
         if demo { return Demo.notePDF(id: id) }
+        if let saved = Offline.shared.notePDF(id), API.isPDF(saved) { return saved }
+        let data = try await fetchNotePDF(id: id)
+        Offline.shared.storeNotePDF(id, data)
+        return data
+    }
+
+    /// An official data or formula booklet, kept on the phone once downloaded.
+    func bookletPDF(id: String, version: String) async throws -> Data {
+        if demo { return Demo.notePDF(id: 0) }
+        let safe = id.filter { $0.isLetter || $0.isNumber || $0 == "_" || $0 == "-" }
+        let name = "\(safe)-\(Offline.key(version)).pdf"
+        if let saved = Offline.shared.read("booklets", name), API.isPDF(saved) { return saved }
+        let data = try await self.data("/api/data-booklets/\(safe)/pdf" + (version.isEmpty ? "" : "?v=\(version)"))
+        guard API.isPDF(data) else { throw APIError(status: 404, message: "The booklet isn't available right now.") }
+        Offline.shared.write("booklets", name, data)
+        return data
+    }
+
+    private func fetchNotePDF(id: Int) async throws -> Data {
         let first = try await data("/api/notes/\(id)/pdf?resolve=1")
         if API.isPDF(first) { return first }
         if let obj = try? JSONSerialization.jsonObject(with: first) {

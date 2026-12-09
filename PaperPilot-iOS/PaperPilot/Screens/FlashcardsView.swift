@@ -71,19 +71,12 @@ struct FlashcardsView: View {
         } label: {
             VStack(alignment: .leading, spacing: 14) {
                 MonoLabel(label(card), color: c.accent)
-                Text(Syllabus.plain(card.front))
-                    .font(PPFont.serif(20, .semibold))
-                    .foregroundStyle(c.ink)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                MathBlock(text: card.front, size: 20, weight: .semibold)
+                    .allowsHitTesting(false)
                 if flipped {
                     Rectangle().fill(c.line).frame(height: 1)
-                    Text(Syllabus.plain(card.back))
-                        .font(PPFont.serif(17))
-                        .foregroundStyle(c.ink2)
-                        .multilineTextAlignment(.leading)
-                        .lineSpacing(4)
-                        .fixedSize(horizontal: false, vertical: true)
+                    MathBlock(text: card.back, size: 17, color: c.ink2)
+                        .allowsHitTesting(false)
                 } else {
                     Spacer(minLength: 24)
                     Text("Tap to see the answer").font(PPFont.body(13)).foregroundStyle(c.muted)

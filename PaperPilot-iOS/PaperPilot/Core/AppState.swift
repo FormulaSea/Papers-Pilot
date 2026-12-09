@@ -28,6 +28,9 @@ final class AppState: ObservableObject {
     @Published var notesSubject: String?
     @Published var toast: String?
     @Published var serverWaking = false
+    /// True while screens are showing data saved on the phone instead of fresh answers.
+    @Published var offline = false
+    @Published var showTour = false
 
     let api = API.shared
     private let defaults = UserDefaults.standard
@@ -43,6 +46,12 @@ final class AppState: ObservableObject {
         }
         api.onUnauthorized = { [weak self] in
             Task { @MainActor in self?.sessionExpired() }
+        }
+        api.onOffline = { [weak self] value in
+            Task { @MainActor in self?.offline = value }
+        }
+        if api.hasSession {
+            Offline.shared.userID = UserDefaults.standard.integer(forKey: "pp_last_user")
         }
     }
 
@@ -109,8 +118,12 @@ final class AppState: ObservableObject {
         if d["user"].exists {
             let next = User(d["user"])
             let previous = defaults.integer(forKey: "pp_last_user")
-            if previous != 0 && previous != next.id { clearLocalState() }
-            defaults.set(next.id, forKey: "pp_last_user")
+            if previous != 0 && previous != next.id {
+                clearLocalState()
+                Offline.shared.userID = previous
+                Offline.shared.purgeUser()
+                Reminders.reset()
+            }
             applyUser(next)
             auth = .signedIn
         } else {
@@ -122,6 +135,11 @@ final class AppState: ObservableObject {
         _ = try? await api.post("/api/auth/logout")
         api.clearSession()
         clearLocalState()
+        Offline.shared.purgeUser()
+        Offline.shared.userID = 0
+        Reminders.reset()
+        defaults.removeObject(forKey: "pp_last_user")
+        offline = false
         user = nil
         auth = .signedOut
         tab = 0
@@ -146,6 +164,15 @@ final class AppState: ObservableObject {
     }
 
     func applyUser(_ u: User) {
+        Offline.shared.userID = u.id
+        defaults.set(u.id, forKey: "pp_last_user")
+        if packItems.isEmpty, let data = Offline.shared.read("state", "pack.json"),
+           let obj = try? JSONSerialization.jsonObject(with: data), let saved = obj as? [[String: Any]] {
+            packItems = saved.map { Question(J($0)) }
+        }
+        if auth != .signedIn && !api.demo && !u.uiPrefs["onboarding"]["welcome_seen"].bool {
+            showTour = true
+        }
         user = u
         let serverTheme = u.uiPrefs["theme"].string
         if !serverTheme.isEmpty {
@@ -267,6 +294,9 @@ final class AppState: ObservableObject {
     private func syncPackDraft() {
         guard auth == .signedIn else { return }
         let ids = packItems.map { $0.id }.filter { $0 > 0 }
+        if let data = try? JSONSerialization.data(withJSONObject: packItems.map { $0.raw }) {
+            Offline.shared.write("state", "pack.json", data)
+        }
         packTask?.cancel()
         packTask = Task { [weak self] in
             try? await Task.sleep(nanoseconds: 900_000_000)
@@ -295,6 +325,13 @@ final class AppState: ObservableObject {
     func openNotes(subject: String?) {
         notesSubject = subject
         tab = 2
+    }
+
+    // MARK: Tour
+
+    func finishTour() {
+        showTour = false
+        setOnboarding(["welcome_seen": true])
     }
 
     // MARK: Toast
