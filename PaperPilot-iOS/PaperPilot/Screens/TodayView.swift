@@ -17,7 +17,12 @@ struct TodayView: View {
 
     private var dismissedKey: String { "pp_ann_dismissed_\(app.user?.id ?? 0)" }
 
-    private var blocks: [J] { plan?["today_schedule"].list ?? [] }
+    private var blocks: [J] {
+        let raw = plan?["today_schedule"].list ?? []
+        let doneBlocks = raw.filter { isDone($0) }
+        let todoBlocks = raw.filter { !isDone($0) }
+        return doneBlocks + todoBlocks
+    }
 
     private func isDone(_ b: J) -> Bool { b["done"].bool || b["completed"].bool || b["status"].string == "done" }
 

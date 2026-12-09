@@ -83,6 +83,7 @@ struct YouView: View {
     @State private var showSettings = false
     @State private var demoOpened = false
     @State private var mySubjectsOnly = true
+    @State private var expandedUnits: Set<String> = []
 
     var body: some View {
         PageScroll {
@@ -164,6 +165,13 @@ struct YouView: View {
     private func reloadAnalytics() async {
         if let a = try? await app.api.get("/api/analytics", query: ["my_subjects_only": mySubjectsOnly ? "true" : "false"]) {
             stats = a["analytics"].list.map { TopicStat($0) }.filter { !$0.topic.isEmpty }
+            let recs = a["recommendations"].list.map { TopicStat($0) }.filter { !$0.topic.isEmpty }
+            if recs.isEmpty {
+                let tried = stats.filter { $0.mastery != nil }.sorted { ($0.mastery ?? 0) < ($1.mastery ?? 0) }
+                focus = Array(tried.prefix(3))
+            } else {
+                focus = Array(recs.prefix(3))
+            }
         }
     }
 
@@ -215,19 +223,25 @@ struct YouView: View {
         let overall: Double? = attempted > 0 ? h["totals"]["overall_mastery_pct"].double : nil
         let streak = h["streak"]["current"].int
         let best = h["streak"]["best"].int
+        let last7 = Array(h["calendar"].list.suffix(7))
         return PPCard {
-            HStack(spacing: 16) {
-                MasteryRing(value: overall.map { $0 / 100 }, size: 88, lineWidth: 7, showLabel: true)
-                VStack(alignment: .leading, spacing: 10) {
-                    MonoLabel("Overall mastery")
-                    HStack(alignment: .top, spacing: 0) {
-                        figure("\(attempted)", "tried")
-                        figure("\(h["totals"]["mistakes"].int)", "to redo")
-                        figure("\(streak)", "day streak")
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(spacing: 16) {
+                    MasteryRing(value: overall.map { $0 / 100 }, size: 88, lineWidth: 7, showLabel: true)
+                    VStack(alignment: .leading, spacing: 10) {
+                        MonoLabel("Overall mastery")
+                        HStack(alignment: .top, spacing: 10) {
+                            figure("\(attempted)", "tried")
+                            figure("\(h["totals"]["mistakes"].int)", "to redo")
+                            figure("\(streak)", "day streak")
+                        }
+                        if best > streak {
+                            Text("Best streak: \(best) days").font(PPFont.body(12)).foregroundStyle(c.muted)
+                        }
                     }
-                    if best > streak {
-                        Text("Best streak: \(best) days").font(PPFont.body(12)).foregroundStyle(c.muted)
-                    }
+                }
+                if !last7.isEmpty {
+                    weekStrip(last7)
                 }
             }
         }
@@ -235,9 +249,48 @@ struct YouView: View {
         .accessibilityLabel("Overall mastery \(overall == nil ? "not started" : "\(Int((overall ?? 0).rounded())) percent"). \(attempted) questions tried, \(h["totals"]["mistakes"].int) to redo, \(streak) day streak.")
     }
 
+    private func weekStrip(_ days: [J]) -> some View {
+        let letters = ["S", "M", "T", "W", "T", "F", "S"]
+        let alphas: [Double] = [0.0, 0.26, 0.52, 0.78, 1.0]
+        return HStack(spacing: 0) {
+            ForEach(Array(days.enumerated()), id: \.offset) { idx, day in
+                let count = day["attempts"].int(day["count"].int)
+                let wp = day["weighted_points"].int(count)
+                let rawLvl = day["level"].exists ? day["level"].int : (wp <= 0 ? 0 : (wp < 5 ? 1 : (wp < 12 ? 2 : (wp < 24 ? 3 : 4))))
+                let lvl = min(4, max(count > 0 ? 1 : 0, rawLvl))
+                let isToday = day["is_today"].bool || idx == days.count - 1
+                let wd: String = {
+                    guard let dt = Dates.parse(day["date"].string) else { return "" }
+                    let w = Calendar.current.component(.weekday, from: dt) - 1
+                    return (w >= 0 && w < letters.count) ? letters[w] : ""
+                }()
+                VStack(spacing: 5) {
+                    Circle()
+                        .fill(lvl == 0 ? c.paper : c.accent.opacity(alphas[lvl]))
+                        .frame(width: 20, height: 20)
+                        .overlay(
+                            Circle().strokeBorder(
+                                isToday ? c.ink : (lvl == 0 ? c.line2 : c.accent.opacity(min(1.0, alphas[lvl] + 0.18))),
+                                lineWidth: isToday ? 1.8 : 1.4
+                            )
+                        )
+                        .shadow(color: lvl >= 4 ? c.accent.opacity(0.42) : .clear, radius: 5)
+                    Text(wd)
+                        .font(PPFont.body(10.5, isToday ? .semibold : .regular))
+                        .foregroundStyle(isToday ? c.ink : c.muted)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
     private func figure(_ value: String, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 1) {
-            Text(value).font(PPFont.display(20, .semibold)).foregroundStyle(c.ink)
+            Text(value)
+                .font(PPFont.display(20, .semibold))
+                .foregroundStyle(c.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.75)
             Text(label).font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -397,20 +450,86 @@ struct YouView: View {
                 }
                 legend
                 ForEach(subjectNames, id: \.self) { subject in
+                    let subjectGroups = groups(for: subject)
+                    let allKeys = subjectGroups.map { "\(subject)::\($0.id)" }
+                    let allOpen = !allKeys.isEmpty && allKeys.allSatisfy { expandedUnits.contains($0) }
                     PPCard {
-                        VStack(alignment: .leading, spacing: 12) {
+                        VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
                                 Image(systemName: Syllabus.symbol(subject)).font(.system(size: 14, weight: .medium)).foregroundStyle(c.ink)
                                 Text(Syllabus.shortSubject(subject)).font(PPFont.display(17, .semibold)).foregroundStyle(c.ink)
-                            }
-                            ForEach(groups(for: subject)) { group in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    MonoLabel(group.label)
-                                    FlowLayout(spacing: 6, lineSpacing: 6) {
-                                        ForEach(group.topics) { t in
-                                            topicCell(t)
+                                Spacer()
+                                if subjectGroups.count > 1 {
+                                    Button(allOpen ? "Collapse all" : "Expand all") {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            if allOpen {
+                                                for k in allKeys { expandedUnits.remove(k) }
+                                            } else {
+                                                for k in allKeys { expandedUnits.insert(k) }
+                                            }
                                         }
                                     }
+                                    .font(PPFont.mono(11, .semibold))
+                                    .foregroundStyle(c.accent)
+                                    .buttonStyle(.plain)
+                                }
+                            }
+                            ForEach(subjectGroups) { group in
+                                let unitKey = "\(subject)::\(group.id)"
+                                let isOpen = subjectGroups.count <= 1 || expandedUnits.contains(unitKey)
+                                let tried = group.topics.filter { $0.attempted > 0 }
+                                let avgPct: Int? = tried.isEmpty ? nil : Int((tried.compactMap { $0.mastery }.reduce(0, +) / Double(max(1, tried.count))).rounded())
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Button {
+                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                            if expandedUnits.contains(unitKey) {
+                                                expandedUnits.remove(unitKey)
+                                            } else {
+                                                expandedUnits.insert(unitKey)
+                                            }
+                                        }
+                                    } label: {
+                                        VStack(alignment: .leading, spacing: 5) {
+                                            HStack(spacing: 8) {
+                                                Text(group.label)
+                                                    .font(PPFont.body(14, .semibold))
+                                                    .foregroundStyle(c.ink)
+                                                    .lineLimit(1)
+                                                Spacer(minLength: 4)
+                                                Text(avgPct == nil ? "\(tried.count)/\(group.topics.count)" : "\(tried.count)/\(group.topics.count) · \(avgPct ?? 0)%")
+                                                    .font(PPFont.mono(11))
+                                                    .foregroundStyle(c.muted)
+                                                if subjectGroups.count > 1 {
+                                                    Image(systemName: isOpen ? "chevron.up" : "chevron.down")
+                                                        .font(.system(size: 11, weight: .semibold))
+                                                        .foregroundStyle(c.muted)
+                                                }
+                                            }
+                                            HStack(spacing: 3) {
+                                                ForEach(group.topics.prefix(16)) { t in
+                                                    let b = Syllabus.band(t.mastery)
+                                                    RoundedRectangle(cornerRadius: 2, style: .continuous)
+                                                        .fill(b == "none" ? c.surface2 : TopicLook.edge(b, c))
+                                                        .frame(width: 14, height: 5)
+                                                }
+                                            }
+                                        }
+                                        .padding(.vertical, 6)
+                                        .contentShape(Rectangle())
+                                    }
+                                    .buttonStyle(.plain)
+                                    if isOpen {
+                                        FlowLayout(spacing: 6, lineSpacing: 6) {
+                                            ForEach(group.topics) { t in
+                                                topicCell(t)
+                                            }
+                                        }
+                                        .padding(.bottom, 4)
+                                    }
+                                }
+                                .padding(.top, 4)
+                                .overlay(alignment: .top) {
+                                    Rectangle().fill(c.line.opacity(0.6)).frame(height: 1)
                                 }
                             }
                         }
@@ -442,7 +561,7 @@ struct YouView: View {
     private func topicCell(_ t: TopicStat) -> some View {
         let band = Syllabus.band(t.mastery)
         let code = t.resolvedUnit.code
-        let title = Syllabus.title(t.topic).isEmpty ? t.topic : Syllabus.title(t.topic)
+        let title = Syllabus.title(t.topic, code: code).isEmpty ? t.topic : Syllabus.title(t.topic, code: code)
         return Button {
             selected = t
         } label: {
@@ -494,20 +613,23 @@ struct TopicSheet: View {
                 HStack(alignment: .top, spacing: 14) {
                     MasteryRing(value: topic.mastery.map { $0 / 100 }, size: 64, lineWidth: 5, showLabel: true)
                     VStack(alignment: .leading, spacing: 3) {
-                        MonoLabel("\(Syllabus.shortSubject(topic.subject)) · \(Syllabus.code(topic.topic))", color: c.accent)
-                        Text(Syllabus.title(topic.topic).isEmpty ? topic.topic : Syllabus.title(topic.topic))
+                        let code = topic.resolvedUnit.code
+                        let cleanTitle = Syllabus.title(topic.topic, code: code)
+                        MonoLabel("\(Syllabus.shortSubject(topic.subject)) · \(code.isEmpty ? topic.resolvedUnit.label : code)", color: c.accent)
+                        Text(cleanTitle.isEmpty ? topic.topic : cleanTitle)
                             .font(PPFont.display(22, .semibold))
                             .foregroundStyle(c.ink)
                             .fixedSize(horizontal: false, vertical: true)
                         Text(Syllabus.bandLabel(topic.mastery)).font(PPFont.body(14)).foregroundStyle(c.muted)
                     }
                 }
-                HStack(alignment: .top, spacing: 0) {
+                HStack(alignment: .top, spacing: 8) {
                     cell("\(topic.attempted)/\(topic.total)", "tried")
                     cell("\(topic.correct)", "correct")
                     cell("\(topic.partial)", "partly")
                     cell("\(topic.wrong)", "missed")
                 }
+                .padding(.horizontal, 10)
                 .padding(.vertical, 12)
                 .background(c.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 PPButton("Practise this topic", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 50) {
@@ -532,8 +654,15 @@ struct TopicSheet: View {
 
     private func cell(_ value: String, _ label: String) -> some View {
         VStack(spacing: 2) {
-            Text(value).font(PPFont.display(18, .semibold)).foregroundStyle(c.ink)
-            Text(label).font(PPFont.body(12)).foregroundStyle(c.muted)
+            Text(value)
+                .font(PPFont.display(18, .semibold))
+                .foregroundStyle(c.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+            Text(label)
+                .font(PPFont.body(12))
+                .foregroundStyle(c.muted)
+                .lineLimit(1)
         }
         .frame(maxWidth: .infinity)
         .accessibilityElement(children: .combine)

@@ -8,9 +8,11 @@ import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/models.dart';
+import '../core/note_videos.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -87,8 +89,10 @@ class _NoteReaderState extends State<NoteReader> {
   String _saveLabel = '';
   bool annotating = false;
 
-  // Margin notes
+  // Margin notes & video lessons
   List<Map<String, dynamic>> annotations = [];
+  List<NoteVideo> _videos = const [];
+  Set<String> _seenVideos = <String>{};
 
   // Reading position (vertical + horizontal scroll controllers)
   final ScrollController _scroll = ScrollController();
@@ -311,6 +315,8 @@ class _NoteReaderState extends State<NoteReader> {
       annotations = asList(content['annotations']).map(asMap).toList();
       unawaited(_app.store.writeJson(contentKey, content));
     } catch (_) {}
+
+    unawaited(_loadVideos());
 
     if (note.hasPdf) {
       try {
@@ -695,11 +701,134 @@ class _NoteReaderState extends State<NoteReader> {
     }
   }
 
+  Future<void> _loadVideos() async {
+    if (_app.sync == SyncState.offline || NoteVideoCatalog.familyForSubject(note.subject) == null) return;
+    final data = await NoteVideoCatalog.load(_app.api);
+    if (_disposed || data == null) return;
+    final list = NoteVideoCatalog.match(note, data);
+    if (list.isEmpty) return;
+    final seen = await NoteVideoCatalog.seenIds();
+    if (_disposed || !mounted) return;
+    setState(() {
+      _videos = list;
+      _seenVideos = seen;
+    });
+  }
+
+  void _showVideosSheet() {
+    if (_videos.isEmpty) return;
+    final totalMin = (_videos.fold<int>(0, (a, v) => a + v.secs) / 60).round().clamp(1, 999);
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        return SafeArea(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.72),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const SheetHandle(),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('Video lessons', style: PPType.display(ctx, size: 19, weight: FontWeight.w600)),
+                      Text(
+                        '${_videos.length} ${_videos.length == 1 ? 'lesson' : 'lessons'} · ~$totalMin min · Sirius Revision',
+                        style: PPType.body(ctx, size: 12.5, color: c.muted),
+                      ),
+                    ]),
+                  ),
+                ]),
+              ),
+              Divider(height: 1, color: c.line),
+              Flexible(
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(16, 10, 16, 18),
+                  itemCount: _videos.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 8),
+                  itemBuilder: (_, i) {
+                    final v = _videos[i];
+                    final watched = _seenVideos.contains(v.id);
+                    return Material(
+                      color: c.paper,
+                      borderRadius: BorderRadius.circular(12),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () async {
+                          final uri = Uri.parse('https://www.youtube.com/watch?v=${Uri.encodeComponent(v.id)}');
+                          await NoteVideoCatalog.markSeen(v.id);
+                          if (mounted) setState(() => _seenVideos = {..._seenVideos, v.id});
+                          if (ctx.mounted) setSt(() {});
+                          final ok = await launchUrl(uri, mode: LaunchMode.externalApplication);
+                          if (!ok && mounted) toast(context, 'Could not open YouTube.');
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: watched ? c.accent.withValues(alpha: 0.45) : c.line),
+                          ),
+                          child: Row(children: [
+                            Container(
+                              width: 30,
+                              height: 30,
+                              decoration: BoxDecoration(
+                                color: watched ? c.accentSoft : c.surface2,
+                                shape: BoxShape.circle,
+                              ),
+                              alignment: Alignment.center,
+                              child: watched
+                                  ? PPIcon('check', size: 15, color: c.accent)
+                                  : PPIcon('play', size: 13, color: c.ink),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis,
+                                    style: PPType.body(ctx, size: 14, weight: FontWeight.w500, height: 1.25)),
+                                const SizedBox(height: 2),
+                                Row(children: [
+                                  MonoLabel(v.durationLabel, size: 10.5, color: c.muted),
+                                  if (v.hl) ...[
+                                    const SizedBox(width: 6),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                      decoration: BoxDecoration(color: c.accentSoft, borderRadius: BorderRadius.circular(4)),
+                                      child: MonoLabel('HL', size: 9.5, color: c.accent),
+                                    ),
+                                  ],
+                                  if (watched) ...[
+                                    const SizedBox(width: 6),
+                                    MonoLabel('Watched', size: 10, color: c.accent),
+                                  ],
+                                ]),
+                              ]),
+                            ),
+                            const SizedBox(width: 8),
+                            PPIcon('chev-right', size: 15, color: c.muted),
+                          ]),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ]),
+          ),
+        );
+      }),
+    );
+  }
+
   Future<void> _practise() async {
     try {
       final r = asMap(await _app.api.get('/api/bank', query: {
         'subject': note.subject,
         'topic': note.topic,
+        'note_key': '${note.id}',
         'sort': 'weakest',
         'page': '1',
         'page_size': '6',
@@ -708,26 +837,41 @@ class _NoteReaderState extends State<NoteReader> {
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       if (!mounted) return;
       if (qs.isEmpty) {
-        toast(context, 'No questions for ${note.topic} yet.');
+        toast(context, 'No questions for ${note.title.isNotEmpty ? note.title : note.topic} yet.');
         return;
       }
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => PracticeSession(title: note.topic, questions: qs)));
+      final matchMode = asStr(r['topic_match_mode']);
+      final resolvedLabel = asStr(r['resolved_topic_label']);
+      final sessionTitle = (matchMode == 'unit' && resolvedLabel.isNotEmpty) ? resolvedLabel : (note.title.isNotEmpty ? note.title : note.topic);
+      if (matchMode == 'unit' && resolvedLabel.isNotEmpty) {
+        toast(context, 'Practising $resolvedLabel questions');
+      }
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => PracticeSession(title: sessionTitle, questions: qs)));
     } on ApiException catch (e) {
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
-        final local = await _app.store.queryOfflineBank(
+        var local = await _app.store.queryOfflineBank(
           subject: note.subject,
           topics: [note.topic],
           sort: 'weakest',
           page: 1,
           pageSize: 6,
         );
-        final qs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        var qs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        if (qs.isEmpty && note.subject.isNotEmpty) {
+          local = await _app.store.queryOfflineBank(
+            subject: note.subject,
+            sort: 'weakest',
+            page: 1,
+            pageSize: 6,
+          );
+          qs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
+        }
         if (!mounted) return;
         if (qs.isEmpty) {
-          toast(context, 'No downloaded questions for ${note.topic}.');
+          toast(context, 'No downloaded questions for ${note.title.isNotEmpty ? note.title : note.topic}.');
           return;
         }
-        Navigator.of(context).push(MaterialPageRoute(builder: (_) => PracticeSession(title: '${note.topic} (Offline)', questions: qs)));
+        Navigator.of(context).push(MaterialPageRoute(builder: (_) => PracticeSession(title: '${note.title.isNotEmpty ? note.title : note.topic} (Offline)', questions: qs)));
         return;
       }
       if (mounted) toast(context, e.message);
@@ -1144,6 +1288,13 @@ class _NoteReaderState extends State<NoteReader> {
                   _showToc();
                 }),
               ],
+              if (_videos.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                PPButton('Video lessons · ${_videos.length}', icon: 'play', expand: true, height: 48, onPressed: () {
+                  Navigator.pop(ctx);
+                  _showVideosSheet();
+                }),
+              ],
               const SizedBox(height: 10),
               PPButton('Margin notes · ${annotations.length}', icon: 'note', expand: true, height: 48, onPressed: () {
                 Navigator.pop(ctx);
@@ -1185,6 +1336,8 @@ class _NoteReaderState extends State<NoteReader> {
             ),
           ]),
         ),
+        if (_videos.isNotEmpty)
+          IconButton(tooltip: 'Video lessons (${_videos.length})', onPressed: _showVideosSheet, icon: PPIcon('play', size: 19, color: c.accent)),
         if (note.keyTerms.isNotEmpty && _pages.isNotEmpty)
           IconButton(tooltip: 'Jump to section', onPressed: _showToc, icon: PPIcon('toc', size: 20, color: c.ink)),
         if (note.hasPdf && _pages.isNotEmpty)

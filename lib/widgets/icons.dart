@@ -62,6 +62,7 @@ const Map<String, String> kIconPaths = {
   'wifi-off': '<path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.6a10 10 0 0 1 5.2-2.4M14.2 10.2A10 10 0 0 1 19 12.6M12 20h.01"/>',
   'toc': '<path d="M4 6h16M8 12h12M8 18h12M4 12h.01M4 18h.01"/>',
   'timer': '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6M19 5l1.5 1.5"/>',
+  'play': '<polygon points="6 4 20 12 6 20 6 4"/>',
   // subjects
   'subj-math': '<path d="M4 3v17h17"/><path d="M7 16c2-7 4.5-8 6.5-4s4 4 6.5-5"/>',
   'subj-physics': '<circle cx="12" cy="12" r="1.6"/><ellipse cx="12" cy="12" rx="9.5" ry="3.8"/><ellipse cx="12" cy="12" rx="9.5" ry="3.8" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9.5" ry="3.8" transform="rotate(120 12 12)"/>',

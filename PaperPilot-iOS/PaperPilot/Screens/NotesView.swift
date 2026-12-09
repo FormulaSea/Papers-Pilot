@@ -61,19 +61,43 @@ struct NotesView: View {
         app.show(failed == 0 ? "Saved \(wanted.count) notes for offline reading" : "Some notes couldn't be saved. Try again when you're online.")
     }
 
-    /// Notes strictly filtered to the student's enrolled subjects & level when "My subjects" is active.
+    /// Notes strictly filtered to the student's enrolled subjects & level when "My subjects" is active,
+    /// deduplicating SL/HL sibling notes so HL students see one clean entry per topic.
     private var visibleNotes: [Note] {
         let prefs = app.user?.subjects ?? []
-        guard mySubjectsOnly && !prefs.isEmpty else { return notes }
-        return notes.filter { note in
-            guard let matchedPref = prefs.first(where: { Syllabus.sameSubject($0.subject, note.subject) }) else {
-                return false
+        var filtered: [Note]
+        if mySubjectsOnly && !prefs.isEmpty {
+            filtered = notes.filter { note in
+                guard let matchedPref = prefs.first(where: { Syllabus.sameSubject($0.subject, note.subject) }) else {
+                    return false
+                }
+                if matchedPref.level.uppercased() == "SL" && note.isHLOnly {
+                    return false
+                }
+                return true
             }
-            if matchedPref.level.uppercased() == "SL" && note.isHLOnly {
-                return false
-            }
-            return true
+        } else {
+            filtered = notes
         }
+        // Collapse duplicate SL/HL copies of the exact same note title within a subject (prefer HL for HL students)
+        var byKey: [String: Note] = [:]
+        var orderedKeys: [String] = []
+        for note in filtered {
+            let cleanTitle = note.title
+                .replacingOccurrences(of: "\\s*\\[(?:SL|HL|AHL)\\]\\s*$", with: "", options: [.regularExpression, .caseInsensitive])
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+            let key = "\(Syllabus.canonicalSubjectKey(note.subject))::\(note.unit.lowercased())::\(cleanTitle)"
+            if let existing = byKey[key] {
+                if !existing.isHLOnly && note.isHLOnly {
+                    byKey[key] = note
+                }
+            } else {
+                byKey[key] = note
+                orderedKeys.append(key)
+            }
+        }
+        return orderedKeys.compactMap { byKey[$0] }
     }
 
     private var subjects: [String] {
@@ -146,7 +170,9 @@ struct NotesView: View {
                         Segmented(options: [(true, "My subjects"), (false, "All IB")], value: $mySubjectsOnly)
                             .frame(width: 196)
                             .onChange(of: mySubjectsOnly) { _ in
-                                subject = ""
+                                if !subject.isEmpty && !subjects.contains(where: { Syllabus.sameSubject($0, subject) }) {
+                                    subject = ""
+                                }
                             }
                     }
                 }

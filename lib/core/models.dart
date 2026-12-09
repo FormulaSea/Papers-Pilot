@@ -122,7 +122,9 @@ class Question {
   bool get marksVerified => raw['marks_verified'] == null ? true : asBool(raw['marks_verified']);
   String get difficulty => asStr(raw['difficulty']);
   double? get difficultyScore => asDoubleOrNull(raw['difficulty_score']);
-  String get topic => asStr(raw['topic']);
+  String get topic => asStr(raw['topic'])
+      .replaceAllMapped(RegExp(r'(\s*\[(?:SL|HL|AHL)\])(?:\s*\[(?:SL|HL|AHL)\])+', caseSensitive: false), (m) => m[1]!)
+      .trim();
   bool get isMcq => asBool(raw['is_mcq']);
   String get mcqAnswer => asStr(raw['mcq_answer']).trim().toUpperCase();
   String get text {
@@ -174,7 +176,9 @@ class Note {
   String get unit => asStr(raw['unit_name']);
   String get code => asStr(raw['syllabus_code']);
   String get title => asStr(raw['title']);
-  String get topic => asStr(raw['topic']);
+  String get topic => asStr(raw['topic'])
+      .replaceAllMapped(RegExp(r'(\s*\[(?:SL|HL|AHL)\])(?:\s*\[(?:SL|HL|AHL)\])+', caseSensitive: false), (m) => m[1]!)
+      .trim();
   bool get hasPdf => asBool(raw['has_pdf']);
   String get html => asStr(raw['content_html']);
   List<Map<String, dynamic>> get keyTerms => asList(raw['key_terms']).map((e) => asMap(e)).toList();

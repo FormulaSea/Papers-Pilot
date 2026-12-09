@@ -13,6 +13,7 @@ struct PagerRoute {
 final class BankModel: ObservableObject {
     @Published var subject = ""
     @Published var topic = ""
+    @Published var noteKey = ""
     @Published var status = ""
     @Published var paper = ""
     @Published var sort = "year_desc"
@@ -58,6 +59,7 @@ final class BankModel: ObservableObject {
             q["subject"] = subject
         }
         if !topic.isEmpty { q["topic"] = topic }
+        if !noteKey.isEmpty { q["note_key"] = noteKey }
         if !status.isEmpty { q["status"] = status }
         if !paper.isEmpty { q["paper"] = paper }
         let term = search.trimmingCharacters(in: .whitespaces)
@@ -186,6 +188,7 @@ struct QuestionsView: View {
         app.bankRequest = nil
         bank.subject = r.subject
         bank.topic = r.topic
+        bank.noteKey = r.noteKey
         bank.status = r.status
         bank.paper = r.paper
         bank.sort = r.sort
@@ -234,12 +237,14 @@ struct QuestionsView: View {
                     Button("All my subjects") {
                         bank.subject = ""
                         bank.topic = ""
+                        bank.noteKey = ""
                         reload()
                     }
                     ForEach(subjectNames, id: \.self) { name in
                         Button(Syllabus.shortSubject(name)) {
                             bank.subject = name
                             bank.topic = ""
+                            bank.noteKey = ""
                             reload()
                         }
                     }
@@ -280,6 +285,7 @@ struct QuestionsView: View {
                     MonoLabel("Topic")
                     Chip(bank.topic, selected: true, icon: "xmark") {
                         bank.topic = ""
+                        bank.noteKey = ""
                         reload()
                     }
                 }
@@ -325,6 +331,7 @@ struct QuestionsView: View {
                 MessageView(title: "No questions match", message: "Try fewer filters or another subject.", actionLabel: "Clear filters") {
                     bank.subject = ""
                     bank.topic = ""
+                    bank.noteKey = ""
                     bank.status = ""
                     bank.paper = ""
                     bank.search = ""

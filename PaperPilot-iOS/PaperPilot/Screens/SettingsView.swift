@@ -338,7 +338,7 @@ struct SettingsView: View {
             while page <= min(totalPages, 25) {
                 if Task.isCancelled { return }
                 downloadStage = "Questions page \(page) of \(totalPages)..."
-                var query: [String: String] = ["page": "\(page)", "page_size": "25", "sort": "year_desc"]
+                var query: [String: String] = ["page": "\(page)", "page_size": "15", "sort": "year_desc", "include_facets": "1"]
                 if app.hasSubjects { query["my_subjects_only"] = "true" }
                 guard let d = try? await app.api.get("/api/bank", query: query) else { break }
                 totalPages = max(1, d["total_pages"].int(1))
@@ -729,7 +729,7 @@ struct StudyPlanSheet: View {
 
     @State private var enabled = true
     @State private var dailyMinutes = 45
-    @State private var pace = "balanced"
+    @State private var pace = "steady"
     @State private var curriculumMode = "ib"
     @State private var examDates: [String: Date] = [:]
     @State private var loading = true
@@ -768,7 +768,7 @@ struct StudyPlanSheet: View {
                                     }
                                     VStack(alignment: .leading, spacing: 6) {
                                         MonoLabel("Pace")
-                                        Segmented(options: [("steady", "Steady"), ("balanced", "Balanced"), ("intensive", "Intensive")], value: $pace)
+                                        Segmented(options: [("steady", "Steady"), ("intensive", "Intensive")], value: $pace)
                                     }
                                     VStack(alignment: .leading, spacing: 6) {
                                         MonoLabel("Exam schedule")
@@ -856,7 +856,7 @@ struct StudyPlanSheet: View {
             let mins = p["effective_daily_minutes"].int(p["daily_minutes"].int(45))
             if mins >= 15 { dailyMinutes = min(240, max(15, (mins / 15) * 15)) }
             let m = p["mode"].string.lowercased()
-            if ["steady", "balanced", "intensive"].contains(m) { pace = m }
+            if m == "intensive" || m == "steady" { pace = m } else if m == "balanced" { pace = "steady" }
             let cm = p["curriculum_mode"].string.lowercased()
             if cm == "meb_ib" || cm == "mocks" || cm == "ib_mocks" { curriculumMode = "meb_ib" }
             var loadedDates: [String: Date] = [:]

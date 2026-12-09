@@ -401,7 +401,13 @@ class _YouScreenState extends State<YouScreen> {
               MonoLabel(label, size: 10),
               const SizedBox(height: 4),
               Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Text(value, style: PPType.display(context, size: 22, weight: FontWeight.w600, color: color)),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Text(value, maxLines: 1, style: PPType.display(context, size: 22, weight: FontWeight.w600, color: color)),
+                  ),
+                ),
                 if (extra != null) ...[const SizedBox(width: 8), Expanded(child: extra)],
               ]),
             ]),
@@ -574,21 +580,46 @@ class _YouScreenState extends State<YouScreen> {
             for (var i = 0; i < last7.length; i++)
               Expanded(
                 child: Builder(builder: (context) {
-                  final date = DateTime.tryParse(asStr(last7[i]['date']));
-                  final active = asInt(last7[i]['count']) > 0;
-                  final isToday = i == last7.length - 1;
+                  final day = last7[i];
+                  final date = DateTime.tryParse(asStr(day['date']));
+                  final count = asInt(day['attempts'], asInt(day['count']));
+                  final wp = asInt(day['weighted_points'], count);
+                  int lvl = asInt(day['level'], -1);
+                  if (lvl < 0) {
+                    lvl = wp <= 0 ? 0 : (wp < 5 ? 1 : (wp < 12 ? 2 : (wp < 24 ? 3 : 4)));
+                  }
+                  if (count > 0 && lvl == 0) lvl = 1;
+                  lvl = lvl.clamp(0, 4);
+                  final isToday = asBool(day['is_today']) || i == last7.length - 1;
+                  const alphas = [0.0, 0.26, 0.52, 0.78, 1.0];
+                  final fill = lvl == 0 ? c.paper : c.accent.withValues(alpha: alphas[lvl]);
+                  final border = isToday
+                      ? c.ink
+                      : (lvl == 0 ? c.line2 : c.accent.withValues(alpha: (alphas[lvl] + 0.18).clamp(0.35, 1.0)));
                   return Column(children: [
                     Container(
                       width: 22,
                       height: 22,
                       decoration: BoxDecoration(
-                        color: active ? c.accent : c.paper,
+                        color: fill,
                         shape: BoxShape.circle,
-                        border: Border.all(color: active ? c.accent : (isToday ? c.ink : c.line2), width: 1.5),
+                        border: Border.all(color: border, width: isToday ? 1.8 : 1.5),
+                        boxShadow: lvl >= 4
+                            ? [BoxShadow(color: c.accent.withValues(alpha: 0.42), blurRadius: 8, spreadRadius: 0.5)]
+                            : null,
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(date == null ? '' : letters[date.weekday - 1], style: PPType.body(context, size: 10.5, color: c.muted, height: 1)),
+                    Text(
+                      date == null ? '' : letters[date.weekday - 1],
+                      style: PPType.body(
+                        context,
+                        size: 10.5,
+                        color: isToday ? c.ink : c.muted,
+                        weight: isToday ? FontWeight.w600 : FontWeight.w400,
+                        height: 1,
+                      ),
+                    ),
                   ]);
                 }),
               ),
@@ -772,7 +803,7 @@ class _YouScreenState extends State<YouScreen> {
     final durMin = (asInt(se['duration_sec']) / 60).round().clamp(1, 999);
     final qCnt = asInt(se['question_count']);
     final okCnt = asInt(se['correct_count']);
-    final dt = asStr(se['started_at'], asStr(se['created_at']));
+    final dt = asStr(se['completed_at'], asStr(se['started_at'], asStr(se['created_at'])));
     return Container(
       padding: const EdgeInsets.symmetric(vertical: 10),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
@@ -781,7 +812,7 @@ class _YouScreenState extends State<YouScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(asStr(se['title'], shortSubject(asStr(se['subject_name'], 'Practice'))),
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w500, height: 1.3)),
-            Text('${dt.length >= 10 ? dmy(dt) : ''} · $durMin min', style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
+            Text('${dt.length >= 10 ? '${dmy(dt)} · ' : ''}$durMin min', style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
           ]),
         ),
         if (qCnt > 0) MonoLabel('$okCnt/$qCnt', color: c.ink),
@@ -803,9 +834,9 @@ class _YouScreenState extends State<YouScreen> {
               ]),
             ),
             Text('${asInt(t['attempted'])}/${asInt(t['total'], asInt(t['total_questions']))}', style: PPType.mono(context, size: 12)),
-            const SizedBox(width: 14),
-            SizedBox(
-              width: 44,
+            const SizedBox(width: 10),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 44),
               child: Text(asDoubleOrNull(t['mastery_pct']) == null ? '—' : '${asDoubleOrNull(t['mastery_pct'])!.round()}%',
                   textAlign: TextAlign.right, style: PPType.body(context, size: 14)),
             ),

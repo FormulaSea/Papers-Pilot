@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paperpilot/core/local_analytics.dart';
+import 'package:paperpilot/core/models.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/brand_details.dart';
@@ -96,17 +97,30 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Overflow or error at ${cfg.$1} @ ${cfg.$2}x');
     }
 
-    // Real topic titles (not just cryptic codes!) must be visible on the active weakest subject (Chemistry: avg 54.5% < Physics: 59%).
+    // Units must default to collapsed on initial visit (no random auto-expansion); tapping Expand all reveals real titles.
+    expect(find.textContaining('How fast? The rate of chemical change'), findsNothing);
+    await tester.tap(find.text('Expand all'));
+    await tester.pump();
     expect(find.textContaining('How fast? The rate of chemical change'), findsOneWidget);
     await tester.tap(find.textContaining('How fast? The rate of chemical change'));
     await tester.pump();
     expect(tapped?['topic'], contains('Reactivity 2.2'));
 
-    // Switch subject pill to Physics and verify real Physics title appears.
+    // Switch subject pill to Physics: starts collapsed, then Expand all reveals real Physics title.
     await tester.tap(find.text('Physics'));
+    await tester.pump();
+    expect(find.text('Forces and momentum'), findsNothing);
+    await tester.tap(find.text('Expand all'));
     await tester.pump();
     expect(find.text('Forces and momentum'), findsOneWidget);
     await tester.binding.setSurfaceSize(null);
+  });
+
+  test('topicTitle strips duplicate single-number prefix and Note.topic strips duplicate [SL] [SL]', () {
+    expect(topicTitle('1. Algebra', code: '1'), 'Algebra');
+    expect(topicTitle('A.2 Forces and momentum', code: 'A.2'), 'Forces and momentum');
+    final n = Note({'topic': 'Models of Bonding & Structure · The Ionic Model [SL] [SL]'});
+    expect(n.topic, 'Models of Bonding & Structure · The Ionic Model [SL]');
   });
 
   test('resolveTopicUnitByName categorizes IB 2025 unnumbered, single-number, and ExamMate topics with zero Other topics', () {

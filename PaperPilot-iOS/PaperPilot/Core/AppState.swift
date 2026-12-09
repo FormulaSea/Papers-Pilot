@@ -8,6 +8,7 @@ enum AuthStatus {
 struct BankRequest: Equatable {
     var subject: String = ""
     var topic: String = ""
+    var noteKey: String = ""
     var status: String = ""
     var paper: String = ""
     var sort: String = "year_desc"

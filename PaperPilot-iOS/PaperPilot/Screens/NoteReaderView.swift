@@ -110,6 +110,8 @@ struct NoteReaderView: View {
     @State private var writing = false
     @State private var booklets: [Booklet] = []
     @State private var openBooklet: Booklet?
+    @State private var videos: [NoteVideo] = []
+    @State private var showVideos = false
 
     private var matchingBooklet: Booklet? {
         booklets.first(where: { $0.matches(subject: note.subject, paper: "", year: 2025) })
@@ -183,6 +185,15 @@ struct NoteReaderView: View {
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
             ToolbarItemGroup(placement: .navigationBarTrailing) {
+                if !videos.isEmpty {
+                    Button {
+                        showVideos = true
+                    } label: {
+                        Image(systemName: "play.circle")
+                            .foregroundStyle(c.accent)
+                    }
+                    .accessibilityLabel("Video lessons (\(videos.count))")
+                }
                 if let b = matchingBooklet {
                     Button {
                         openBooklet = b
@@ -202,10 +213,14 @@ struct NoteReaderView: View {
                 }
                 if !note.topic.isEmpty {
                     Button("Practise") {
-                        app.openBank(BankRequest(subject: note.subject, topic: note.topic))
+                        app.openBank(BankRequest(subject: note.subject, topic: note.topic, noteKey: "\(note.id)", sort: "weakest"))
                     }
                 }
             }
+        }
+        .sheet(isPresented: $showVideos) {
+            NoteVideosSheet(videos: videos)
+                .environment(\.pp, c)
         }
         .sheet(item: $openBooklet) { b in
             BookletSheet(booklet: b)
@@ -215,6 +230,10 @@ struct NoteReaderView: View {
         .task {
             if document == nil { await load() }
             booklets = await Booklets.all(app.api)
+            if !app.offline && NoteVideoCatalog.family(for: note.subject) != nil {
+                let cat = await NoteVideoCatalog.load(app.api)
+                videos = NoteVideoCatalog.match(note: note, catalog: cat)
+            }
             if app.api.demo && Launch.screen == "ink" { writing = true }
         }
         .onDisappear {
@@ -349,6 +368,84 @@ struct PDFKitView: UIViewRepresentable {
             guard let doc = pdfView.document else { return }
             let number = doc.index(for: page) + 1
             if live[number] === overlayView { live[number] = nil }
+        }
+    }
+}
+
+/// Sirius Revision topic video lessons sheet inside the note reader.
+struct NoteVideosSheet: View {
+    @Environment(\.pp) private var c
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+    let videos: [NoteVideo]
+    @State private var seen: Set<String> = NoteVideoCatalog.seenIDs()
+
+    private var totalMinutes: Int {
+        max(1, Int((Double(videos.reduce(0) { $0 + $1.secs }) / 60.0).rounded()))
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text("\(videos.count) \(videos.count == 1 ? "lesson" : "lessons") · ~\(totalMinutes) min · Sirius Revision")
+                        .font(PPFont.body(13))
+                        .foregroundStyle(c.muted)
+                        .padding(.bottom, 2)
+                    ForEach(videos) { v in
+                        let watched = seen.contains(v.id)
+                        Button {
+                            NoteVideoCatalog.markSeen(v.id)
+                            seen.insert(v.id)
+                            if let url = URL(string: "https://www.youtube.com/watch?v=\(v.id)") {
+                                openURL(url)
+                            }
+                        } label: {
+                            HStack(spacing: 12) {
+                                Image(systemName: watched ? "checkmark.circle.fill" : "play.circle.fill")
+                                    .font(.system(size: 22))
+                                    .foregroundStyle(watched ? c.accent : c.ink)
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(v.title)
+                                        .font(PPFont.body(14.5, .medium))
+                                        .foregroundStyle(c.ink)
+                                        .multilineTextAlignment(.leading)
+                                        .lineLimit(2)
+                                    HStack(spacing: 6) {
+                                        MonoLabel(v.durationLabel)
+                                        if v.hl {
+                                            MonoLabel("HL", color: c.accent)
+                                        }
+                                        if watched {
+                                            MonoLabel("Watched", color: c.accent)
+                                        }
+                                    }
+                                }
+                                Spacer(minLength: 4)
+                                Image(systemName: "arrow.up.right")
+                                    .font(.system(size: 12, weight: .semibold))
+                                    .foregroundStyle(c.muted)
+                            }
+                            .padding(12)
+                            .background(c.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                                    .strokeBorder(watched ? c.accent.opacity(0.45) : c.line, lineWidth: 1)
+                            )
+                        }
+                        .buttonStyle(PressStyle())
+                    }
+                }
+                .padding(16)
+            }
+            .background(c.bg.ignoresSafeArea())
+            .navigationTitle("Video lessons")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .navigationBarTrailing) {
+                    Button("Done") { dismiss() }
+                }
+            }
         }
     }
 }

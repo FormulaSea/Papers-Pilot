@@ -582,14 +582,25 @@ ResolvedTopicUnit resolveTopicUnitByName(String subject, String topic) {
   return (u.key, u.label);
 }
 
-/// Topic name without its code: "A.2 Forces and momentum" → "Forces and momentum".
-String topicTitle(String topic) {
-  final code = syllabusCode(topic);
-  if (code.isEmpty) return topic;
+/// Topic name without its code: "A.2 Forces and momentum" → "Forces and momentum",
+/// and "1. Algebra" with code "1" → "Algebra".
+String topicTitle(String topic, {String code = ''}) {
+  final c = code.isNotEmpty ? code : syllabusCode(topic);
   final t = topic.replaceFirst(_themePrefix, '').trim();
-  final long = RegExp(r'^(?:Structure|Reactivity)\s+\d\.\d+\s*[:\-–·]?\s*', caseSensitive: false);
+  if (c.isEmpty) return topic;
+  final long = RegExp(r'^(?:Structure|Reactivity)\s+\d+(?:\.\d+)?\s*[:\-–·]?\s*', caseSensitive: false);
   final lead = RegExp(r'^(?:(?:SL|AHL|HL)\s*\d+\.\d+|[A-E]\d?\.\d+|[SR]\d\.\d+|T\.\d+|\d+\.\d+)\s*[:\-–·]?\s*', caseSensitive: false);
-  final out = (long.hasMatch(t) ? t.replaceFirst(long, '') : t.replaceFirst(lead, '')).trim();
+  final singleNum = RegExp('^${RegExp.escape(c)}\\s*[:.\\-–·]\\s*', caseSensitive: false);
+  String out;
+  if (long.hasMatch(t)) {
+    out = t.replaceFirst(long, '').trim();
+  } else if (lead.hasMatch(t)) {
+    out = t.replaceFirst(lead, '').trim();
+  } else if (singleNum.hasMatch(t)) {
+    out = t.replaceFirst(singleNum, '').trim();
+  } else {
+    out = t;
+  }
   return out.isEmpty ? topic : out;
 }
 
@@ -608,7 +619,6 @@ class _TopicMapState extends State<TopicMap> {
   String _selectedSubject = '';
   bool _weakestFirst = false;
   final Set<String> _expandedThemes = <String>{};
-  bool _initializedExpansion = false;
 
   Map<String, List<Map<String, dynamic>>> _groupBySubject(List<Map<String, dynamic>> list) {
     final map = <String, Map<String, Map<String, dynamic>>>{};
@@ -642,7 +652,6 @@ class _TopicMapState extends State<TopicMap> {
     if (bySubject.isEmpty) {
       _selectedSubject = '';
       _expandedThemes.clear();
-      _initializedExpansion = false;
       return;
     }
     if (_selectedSubject.isEmpty || !bySubject.containsKey(_selectedSubject)) {
@@ -659,37 +668,8 @@ class _TopicMapState extends State<TopicMap> {
         }
       }
       _selectedSubject = pick;
-      _initializedExpansion = false;
+      _expandedThemes.clear();
     }
-    if (!_initializedExpansion) {
-      _seedExpandedForSubject(bySubject[_selectedSubject] ?? const []);
-      _initializedExpansion = true;
-    }
-  }
-
-  void _seedExpandedForSubject(List<Map<String, dynamic>> items) {
-    _expandedThemes.clear();
-    final groups = _groupThemes(items);
-    if (groups.isEmpty) return;
-    final keys = _sortedGroupKeys(groups);
-    // If there are only 1-2 themes, open them all; otherwise open the weakest theme (or first).
-    if (keys.length <= 2) {
-      _expandedThemes.addAll(keys);
-      return;
-    }
-    String weakestKey = keys.first;
-    double lowestAvg = double.infinity;
-    for (final k in keys) {
-      final list = groups[k]!.$3;
-      final tried = list.where((t) => asInt(t['attempted']) > 0).toList();
-      if (tried.isEmpty) continue;
-      final avg = tried.fold<double>(0, (s, t) => s + (asDoubleOrNull(t['mastery_pct']) ?? 0)) / tried.length;
-      if (avg < lowestAvg) {
-        lowestAvg = avg;
-        weakestKey = k;
-      }
-    }
-    _expandedThemes.add(weakestKey);
   }
 
   Map<String, (int, String, List<Map<String, dynamic>>)> _groupThemes(List<Map<String, dynamic>> list) {
@@ -718,7 +698,7 @@ class _TopicMapState extends State<TopicMap> {
       final bySubject = _groupBySubject(widget.topics);
       if (_selectedSubject.isNotEmpty && !bySubject.containsKey(_selectedSubject)) {
         _selectedSubject = '';
-        _initializedExpansion = false;
+        _expandedThemes.clear();
       }
     }
   }
@@ -760,7 +740,7 @@ class _TopicMapState extends State<TopicMap> {
                 selected: sj == _selectedSubject,
                 onTap: () => setState(() {
                   _selectedSubject = sj;
-                  _seedExpandedForSubject(bySubject[sj] ?? const []);
+                  _expandedThemes.clear();
                 }),
               );
             },
@@ -992,7 +972,7 @@ class _TopicMapState extends State<TopicMap> {
     final (fill, ink) = bandColors(c, band);
     final resolved = resolveTopicUnit(t);
     final code = resolved.code.isNotEmpty ? resolved.code : syllabusCode(topic);
-    final title = topicTitle(topic);
+    final title = topicTitle(topic, code: code);
     final rowBg = band == 'none'
         ? Colors.transparent
         : (band == 'strong' ? c.accent.withValues(alpha: 0.14) : fill.withValues(alpha: 0.55));
@@ -1100,10 +1080,13 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
           ]),
           const SizedBox(height: 18),
           Row(children: [
-            _kv(ctx, c, 'Tried', total > 0 ? '$attempted of $total' : '$attempted'),
-            _kv(ctx, c, 'Got it', '$correct'),
-            _kv(ctx, c, 'Partly', '$partial'),
-            _kv(ctx, c, 'Missed', '$wrong'),
+            _kv(ctx, c, 'Tried', total > 0 ? '$attempted/$total' : '$attempted', flex: 4),
+            const SizedBox(width: 10),
+            _kv(ctx, c, 'Got it', '$correct', flex: 3),
+            const SizedBox(width: 10),
+            _kv(ctx, c, 'Partly', '$partial', flex: 3),
+            const SizedBox(width: 10),
+            _kv(ctx, c, 'Missed', '$wrong', flex: 3),
           ]),
           if (attempted > 0) ...[
             const SizedBox(height: 12),
@@ -1170,10 +1153,15 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
   );
 }
 
-Widget _kv(BuildContext context, PPColors c, String k, String v) => Expanded(
+Widget _kv(BuildContext context, PPColors c, String k, String v, {int flex = 1}) => Expanded(
+      flex: flex,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(v, style: PPType.display(context, size: 18, weight: FontWeight.w600)),
-        Text(k, style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(v, maxLines: 1, style: PPType.display(context, size: 18, weight: FontWeight.w600)),
+        ),
+        Text(k, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
       ]),
     );
 

@@ -144,6 +144,10 @@ class _TodayScreenState extends State<TodayScreen> {
     if (!asMap(home?['totals']).containsKey('cards_due')) {
       _loadDueCards(api);
     }
+    final homeTotals = asMap(home?['totals']);
+    if (mounted && mistakes == null && homeTotals.containsKey('mistakes')) {
+      setState(() => mistakes = asInt(homeTotals['mistakes']));
+    }
     try {
       final a = asMap(await api.get('/api/analytics', query: {'my_subjects_only': 'true'}));
       app.store.writeJson('analytics_my', a);
@@ -848,7 +852,9 @@ class _TodayScreenState extends State<TodayScreen> {
               decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line.withValues(alpha: 0.75)))),
               child: Row(children: [
                 col('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
+                const SizedBox(width: 10),
                 col('Tried', attempted > 0 ? '$attempted' : '—'),
+                const SizedBox(width: 10),
                 col('Est. time', minutes > 0 ? '$minutes min' : '—'),
               ]),
             ),

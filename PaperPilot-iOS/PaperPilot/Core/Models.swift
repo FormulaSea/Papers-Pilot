@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 
 struct SubjectPref: Hashable {
     var subject: String
@@ -44,7 +45,12 @@ final class Question: ObservableObject, Identifiable {
     var year: Int { j["year"].int }
     var marks: Int { j["marks"].int }
     var difficulty: String { j["difficulty"].string }
-    var topic: String { j["topic"].string }
+    var topic: String {
+        let rawT = j["topic"].string
+        return rawT
+            .replacingOccurrences(of: "(\\s*\\[(?:SL|HL|AHL)\\])(?:\\s*\\[(?:SL|HL|AHL)\\])+", with: "$1", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     var isMCQ: Bool { j["is_mcq"].bool }
     var mcqAnswer: String { j["mcq_answer"].string.trimmingCharacters(in: .whitespaces).uppercased() }
     /// Recovers standalone A/B/C/D from answer_text if mcq_answer wasn't populated.
@@ -116,7 +122,12 @@ struct Note: Identifiable {
     var unitOrder: Int { j["unit_order"].int(999) }
     var code: String { j["syllabus_code"].string }
     var title: String { j["title"].string(j["topic"].string) }
-    var topic: String { j["topic"].string }
+    var topic: String {
+        let rawT = j["topic"].string
+        return rawT
+            .replacingOccurrences(of: "(\\s*\\[(?:SL|HL|AHL)\\])(?:\\s*\\[(?:SL|HL|AHL)\\])+", with: "$1", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     var hasPDF: Bool { j["has_pdf"].bool }
     var pageCount: Int { j["page_count"].int }
     var pdfSizeBytes: Int { j["pdf_size_bytes"].int }
@@ -158,7 +169,12 @@ struct ConceptCard: Identifiable {
 
     var id: String { j["card_id"].string(j["id"].string) }
     var subject: String { j["subject_name"].string(j["subject"].string) }
-    var topic: String { j["topic"].string }
+    var topic: String {
+        let rawT = j["topic"].string
+        return rawT
+            .replacingOccurrences(of: "(\\s*\\[(?:SL|HL|AHL)\\])(?:\\s*\\[(?:SL|HL|AHL)\\])+", with: "$1", options: [.regularExpression, .caseInsensitive])
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+    }
     var front: String { j["front_text"].string(j["front"].string) }
     var back: String { j["back_text"].string(j["back"].string) }
 
@@ -276,20 +292,25 @@ enum Syllabus {
         return ""
     }
 
-    /// Topic name without its code: "A.2 Forces and momentum" → "Forces and momentum".
-    static func title(_ rawTopic: String) -> String {
-        let c = code(rawTopic)
+    /// Topic name without its code: "A.2 Forces and momentum" → "Forces and momentum",
+    /// and "1. Algebra" with code "1" → "Algebra".
+    static func title(_ rawTopic: String, code forcedCode: String = "") -> String {
+        let c = forcedCode.isEmpty ? code(rawTopic) : forcedCode
         if c.isEmpty { return rawTopic }
         var t = rawTopic.replacingOccurrences(of: "^\\s*theme\\s+[a-e]\\s*[:\\-–·]\\s*", with: "", options: [.regularExpression, .caseInsensitive])
         t = t.trimmingCharacters(in: .whitespaces)
-        let long = "^(?:Structure|Reactivity)\\s+\\d\\.\\d+\\s*[:\\-–·]?\\s*"
+        let long = "^(?:Structure|Reactivity)\\s+\\d+(?:\\.\\d+)?\\s*[:\\-–·]?\\s*"
         let lvlCode = "^(?:SL|AHL|HL)\\s*\\d+\\.\\d+\\s*[:\\-–·]?\\s*"
+        let escaped = NSRegularExpression.escapedPattern(for: c)
+        let singleNum = "^\(escaped)\\s*[:.\\-–·]\\s*"
         var out = t
         if t.range(of: long, options: [.regularExpression, .caseInsensitive]) != nil {
             out = t.replacingOccurrences(of: long, with: "", options: [.regularExpression, .caseInsensitive])
         } else if t.range(of: lvlCode, options: [.regularExpression, .caseInsensitive]) != nil {
             out = t.replacingOccurrences(of: lvlCode, with: "", options: [.regularExpression, .caseInsensitive])
-        } else {
+        } else if t.range(of: singleNum, options: [.regularExpression, .caseInsensitive]) != nil {
+            out = t.replacingOccurrences(of: singleNum, with: "", options: [.regularExpression, .caseInsensitive])
+        } else if !code(rawTopic).isEmpty {
             out = t.replacingOccurrences(of: "^\\S+\\s*[:\\-–·]?\\s*", with: "", options: .regularExpression)
         }
         out = out.trimmingCharacters(in: .whitespaces)
