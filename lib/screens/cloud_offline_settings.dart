@@ -70,7 +70,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
         backgroundColor: PPColors.of(ctx).bg,
         title: const Text('Wi-Fi recommended'),
         content: Text(
-          'You appear to be on mobile data or a hotspot. Starting $label may use significant mobile data — continue anyway?',
+          'You\'re on mobile data or a hotspot. Download $label now?',
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -345,7 +345,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                               ClipRRect(
                                 borderRadius: BorderRadius.circular(999),
                                 child: LinearProgressIndicator(
-                                  value: vault.progress.clamp(0.02, 1.0),
+                                  value: vault.downloadedBytes == 0 && vault.progress <= 0.05 ? null : vault.progress.clamp(0.02, 1.0),
                                   minHeight: 6,
                                   backgroundColor: c.surface2,
                                   valueColor: AlwaysStoppedAnimation(c.accent),
@@ -354,10 +354,27 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                               const SizedBox(height: 8),
                               Row(children: [
                                 Expanded(
-                                  child: Text(vault.stage, style: PPType.body(context, size: 12.5, color: c.ink2)),
+                                  child: Text(vault.stage, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, color: c.ink2)),
                                 ),
-                                Text('${(vault.progress * 100).round()}%', style: PPType.mono(context, size: 12, color: c.muted)),
+                                const SizedBox(width: 8),
+                                Text('${(vault.progress * 100).round()}%', style: PPType.mono(context, size: 12, color: c.ink, weight: FontWeight.w600)),
                               ]),
+                              if (vault.formattedSizeProgress.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Row(children: [
+                                  Expanded(
+                                    child: Text(
+                                      vault.formattedSizeProgress,
+                                      style: PPType.mono(context, size: 11.5, color: c.muted),
+                                    ),
+                                  ),
+                                  if (vault.formattedSpeed.isNotEmpty)
+                                    Text(
+                                      vault.formattedSpeed,
+                                      style: PPType.mono(context, size: 11.5, color: c.muted),
+                                    ),
+                                ]),
+                              ],
                             ],
 
                             if (vault.error != null) ...[

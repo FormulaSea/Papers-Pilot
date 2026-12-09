@@ -11,6 +11,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
@@ -203,7 +204,7 @@ class _TodayScreenState extends State<TodayScreen> {
       final qs = asList(r['questions']).take(10).map((e) => Question(asMap(e))).toList();
       if (!mounted) return;
       if (qs.isEmpty) {
-        toast(context, kind == 'mistakes' ? 'No mistakes left in your subjects — try unseen questions!' : 'No unseen questions left in your subjects.');
+        toast(context, kind == 'mistakes' ? 'No mistakes left. Try unseen questions.' : 'No unseen questions left in your subjects.');
         resetTicket();
         return;
       }
@@ -222,7 +223,7 @@ class _TodayScreenState extends State<TodayScreen> {
         final qs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
         if (!mounted) return;
         if (qs.isEmpty) {
-          toast(context, 'No downloaded questions match — open Offline downloads in Settings.');
+          toast(context, 'No downloaded questions match. Check Offline downloads.');
           resetTicket();
           return;
         }
@@ -597,7 +598,21 @@ class _TodayScreenState extends State<TodayScreen> {
             Expanded(
               child: InkWell(
                 borderRadius: BorderRadius.circular(8),
-                onTap: () => nav.openBank(BankRequest(subject: asStr(blocks[i]['subject']), topic: asStr(blocks[i]['topic']), sort: 'weakest')),
+                onTap: () {
+                  final b = blocks[i];
+                  final act = asStr(b['action_type']).toLowerCase();
+                  final subj = asStr(b['subject']);
+                  final top = asStr(b['topic']);
+                  if (act == 'flashcards') {
+                    nav.openFlashcards();
+                  } else if (act == 'mistake_drill') {
+                    nav.openBank(BankRequest(subject: subj, topic: top, status: 'mistakes', sort: 'weakest'));
+                  } else if (act == 'timed_paper2') {
+                    nav.openBank(BankRequest(subject: subj, topic: top, paper: 'Paper 2', sort: 'weakest'));
+                  } else {
+                    nav.openBank(BankRequest(subject: subj, topic: top, sort: 'weakest'));
+                  }
+                },
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
                   child: Column(
@@ -719,11 +734,12 @@ class _TodayScreenState extends State<TodayScreen> {
     }
 
     return TearableBoardingPass(
+      key: AppTourTargets.todayNextUp,
       resetGeneration: _ticketGen,
       onTearComplete: launchPractice,
       flightCode: flightNum,
       cabinClass: cabin,
-      gateLabel: minutes > 0 ? 'GATE · ${minutes}M' : 'BOARDING',
+      gateLabel: minutes > 0 ? '${minutes}M SESSION' : 'NEXT UP',
       topContent: Padding(
         padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -767,7 +783,7 @@ class _TodayScreenState extends State<TodayScreen> {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        minutes > 0 ? '${minutes}m flight' : 'NEXT UP',
+                        minutes > 0 ? '${minutes}m session' : 'NEXT UP',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: PPType.mono(context, size: 9.0, color: c.muted),
@@ -833,7 +849,7 @@ class _TodayScreenState extends State<TodayScreen> {
               child: Row(children: [
                 col('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
                 col('Tried', attempted > 0 ? '$attempted' : '—'),
-                col('Flight Time', minutes > 0 ? '$minutes min' : '—'),
+                col('Est. time', minutes > 0 ? '$minutes min' : '—'),
               ]),
             ),
           ],
@@ -844,7 +860,7 @@ class _TodayScreenState extends State<TodayScreen> {
         child: Row(children: [
           Expanded(
             child: PPButton(
-              'Board & Practice',
+              'Start practice',
               kind: BtnKind.primary,
               trailingIcon: 'arrow-right',
               expand: true,
@@ -957,7 +973,7 @@ class _TodayScreenState extends State<TodayScreen> {
             ]),
           ),
         );
-    return Row(children: [
+    return Row(key: AppTourTargets.todayQuickActions, children: [
       tile('refresh', 'Mistake drill', mistakes == null ? '—' : '$mistakes to redo', () => _startPack('mistakes')),
       const SizedBox(width: 10),
       tile('cards', 'Flashcards', dueCards == null ? 'Review' : (dueCards == 0 ? 'None due' : '$dueCards due'), nav.openFlashcards),

@@ -11,6 +11,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import 'practice_session.dart';
@@ -291,7 +292,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       ..topics = r.topic.isNotEmpty ? {r.topic} : {}
       ..status = r.status
       ..level = ''
-      ..paper = ''
+      ..paper = r.paper
       ..difficulty = ''
       ..tz = ''
       ..yearMin = null
@@ -598,6 +599,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 840),
           child: Padding(
+            key: AppTourTargets.questionsFilter,
             padding: EdgeInsets.fromLTRB(hp, 2, hp, 6),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
@@ -850,12 +852,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   Widget _row(BuildContext context, PPColors c, AppState s, int i) {
     final q = questions[i];
-    final (label, fg, bg) = switch (q.status) {
-      'correct' => ('Got it', c.ok, c.okSoft),
-      'partial' => ('Partly', c.warn, c.warnSoft),
-      'wrong' => ('Review again', c.bad, c.badSoft),
-      _ => (q.attempts > 0 ? 'Seen' : 'New', c.sl, c.surface2),
-    };
+    final attempted = q.status.isNotEmpty || q.attempts > 0;
+    final label = attempted ? 'Attempted' : 'New';
+    final fg = attempted ? c.muted : c.sl;
+    final bg = c.surface2;
     final snippet = _cleanLatexPreview(q.text);
     final inPack = s.inPack(q.id);
     return PPCard(

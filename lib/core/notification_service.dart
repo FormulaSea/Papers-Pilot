@@ -429,9 +429,7 @@ class NotificationService extends ChangeNotifier {
     int? seed,
   }) {
     final name = firstName.trim();
-    final hi = name.isNotEmpty ? 'Hey $name' : 'Hey there';
-    final call = name.isNotEmpty ? '$name, ' : '';
-    final callCap = name.isNotEmpty ? name : 'Quick check-in';
+    final pfx = name.isNotEmpty ? '$name · ' : '';
     final topic = weakTopic.trim();
     final subj = weakSubject.trim();
 
@@ -439,100 +437,76 @@ class NotificationService extends ChangeNotifier {
     if (morning) {
       if (topic.isNotEmpty) {
         pool.add((
-          'Morning, ${name.isNotEmpty ? name : 'pilot'} — quick game plan',
-          'Today\'s easiest win: 10 calm minutes on $topic before the day gets noisy.',
+          '${pfx}Today\'s focus: $topic',
+          'Start with 10 minutes on $topic before class.',
         ));
         pool.add((
-          'Good morning${name.isNotEmpty ? ', $name' : ''}',
-          'A tiny warm-up on $topic sets the tone for the whole day.',
+          'Morning study plan${name.isNotEmpty ? ', $name' : ''}',
+          'A short warm-up on $topic keeps it sharp.',
         ));
       }
       if (subj.isNotEmpty) {
         pool.add((
-          '$hi, coffee + one question?',
-          'Your offline vault has $subj ready whenever you get a quiet 5 minutes.',
+          '$pfx$subj warm-up',
+          'Do a few $subj questions when you have 5 minutes.',
         ));
       }
       if (mistakes > 0) {
         pool.add((
-          'Rise and shine${name.isNotEmpty ? ', $name' : ''}',
-          '$mistakes flagged mistake${mistakes == 1 ? '' : 's'} from your vault ${mistakes == 1 ? 'is' : 'are'} ready for a calm rematch today.',
+          '$pfx$mistakes mistake${mistakes == 1 ? '' : 's'} to review',
+          'Clear a few missed questions in Mistake drill today.',
         ));
       }
       if (dueCards > 0) {
         pool.add((
-          '$hi, today\'s gentle focus',
-          'Start light with $dueCards flashcard${dueCards == 1 ? '' : 's'} before class.',
+          '$pfx$dueCards card${dueCards == 1 ? '' : 's'} due today',
+          'Review your due flashcards before class.',
         ));
       }
       pool.add((
-        'Morning check-in${name.isNotEmpty ? ', $name' : ''}',
-        'Five focused minutes this morning beats cramming the night before mocks.',
-      ));
-      pool.add((
-        '$hi, fresh day ahead',
-        'Pick one small topic in your offline vault and knock out an early win.',
+        '${pfx}Daily study check',
+        'Solve 3 past-paper questions today to keep your streak.',
       ));
     } else {
       if (topic.isNotEmpty) {
         pool.add((
-          '$hi, your desk misses you',
-          '5 minutes on $topic beats pretending it isn\'t on the exam.',
+          '${pfx}Quick review: $topic',
+          '5 minutes on $topic tonight keeps it fresh.',
         ));
         pool.add((
-          '${call}future exam-day you called',
-          'Said thanks in advance for reviewing $topic tonight.',
-        ));
-        pool.add((
-          '$hi, evening pit stop',
-          'A calm 5-minute check-in keeps $topic fresh without burning out.',
+          '$pfx$topic check-in',
+          'Try 2 or 3 questions on $topic before wrapping up.',
         ));
       }
       if (subj.isNotEmpty) {
         pool.add((
-          '${call}don\'t leave $subj hanging',
+          '$pfx$subj practice',
           streak > 0
-              ? 'One short sprint keeps your $streak-day rhythm moving smoothly.'
-              : 'One short $subj sprint tonight is all it takes to build momentum.',
-        ));
-        pool.add((
-          'No pressure${name.isNotEmpty ? ', $name' : ''} — just a nudge',
-          'Open one $subj question. If you want to stop after one, fair deal.',
+              ? '3 questions keeps your $streak-day streak going.'
+              : 'Do a quick set of $subj questions tonight.',
         ));
       }
       if (mistakes > 0) {
         pool.add((
-          'Psst${name.isNotEmpty ? ', $name' : ''}…',
-          '$mistakes mistake${mistakes == 1 ? '' : 's'} ${mistakes == 1 ? 'is' : 'are'} sitting in your vault waiting for a rematch.',
-        ));
-        pool.add((
-          '${call}one small win before bed?',
-          'Clear a single mistake from your vault and call it a solid day.',
+          '$pfx$mistakes mistake${mistakes == 1 ? '' : 's'} left to redo',
+          'Open Mistake drill when you have 5 minutes.',
         ));
       }
       if (dueCards > 0) {
         pool.add((
-          '$hi, quick brain stretch?',
-          '$dueCards flashcard${dueCards == 1 ? '' : 's'} ${dueCards == 1 ? 'is' : 'are'} ready for a 2-minute flip before you wind down.',
+          '$pfx$dueCards flashcard${dueCards == 1 ? '' : 's'} due',
+          'Flip through your due cards before you finish.',
         ));
       }
       if (streak > 0) {
         pool.add((
-          '${call}your $streak-day streak is waving',
-          'Keep the momentum alive with a quick 5-minute past-paper drill tonight.',
+          '${pfx}Keep your $streak-day streak',
+          'Finish 3 distinct questions today to lock in your streak.',
         ));
       }
       pool.add((
-        '$callCap, quick favor?',
-        'Knock out 3 quick questions before the day slips away — future you will love this.',
-      ));
-      pool.add((
-        '$hi, still got 4 minutes?',
-        'Just a few past-paper questions tonight — gentle pace, real progress.',
-      ));
-      pool.add((
-        '${call}tiny study check-in',
-        'Your offline vault is packed and ready. One question breaks the inertia.',
+        '${pfx}3 questions today',
+        'A short past-paper session keeps your progress steady.',
       ));
     }
 

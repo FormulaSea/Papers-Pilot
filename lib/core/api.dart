@@ -348,7 +348,12 @@ class Api {
     }
   }
 
-  Future<Uint8List> bytes(String pathOrUrl, {bool? withAuth, bool expectPdf = false}) async {
+  Future<Uint8List> bytes(
+    String pathOrUrl, {
+    bool? withAuth,
+    bool expectPdf = false,
+    void Function(int chunkBytes, int? contentLength)? onProgress,
+  }) async {
     final rawTarget = pathOrUrl.trim();
     if (rawTarget.isEmpty || rawTarget.startsWith('data:')) {
       throw ApiException(400, 'Invalid download URL');
@@ -370,50 +375,63 @@ class Api {
       for (var attempt = 1;; attempt++) {
         try {
           var currentUri = initialUri;
-          http.Response? resp;
+          http.StreamedResponse? streamed;
           for (var hop = 0; hop < 6; hop++) {
             final req = http.Request('GET', currentUri)
               ..followRedirects = false
               ..headers.addAll(_binaryHeadersFor(currentUri, allowAuth));
-            final streamed = await _client.send(req).timeout(const Duration(seconds: 95));
-            if (streamed.isRedirect ||
-                (streamed.statusCode >= 300 && streamed.statusCode < 400 && streamed.headers['location'] != null)) {
-              final loc = streamed.headers['location'] ?? '';
-              await streamed.stream.drain<void>();
-              if (loc.isEmpty) throw ApiException(streamed.statusCode, 'Broken redirect');
+            final sResp = await _client.send(req).timeout(const Duration(seconds: 60));
+            if (sResp.isRedirect ||
+                (sResp.statusCode >= 300 && sResp.statusCode < 400 && sResp.headers['location'] != null)) {
+              final loc = sResp.headers['location'] ?? '';
+              await sResp.stream.drain<void>();
+              if (loc.isEmpty) throw ApiException(sResp.statusCode, 'Broken redirect');
               currentUri = currentUri.resolve(loc);
               continue;
             }
-            resp = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 95));
+            streamed = sResp;
             break;
           }
-          if (resp == null) {
+          if (streamed == null) {
             throw ApiException(310, 'Too many redirects while downloading file');
           }
 
           if (allowAuth && isSameOrigin(currentUri.toString())) {
-            _storeCookies(resp, epoch: reqEpoch);
+            _storeCookies(streamed, epoch: reqEpoch);
           }
-          if ((resp.statusCode == 429 || resp.statusCode == 502 || resp.statusCode == 503 || resp.statusCode == 504) &&
+          if ((streamed.statusCode == 429 || streamed.statusCode == 502 || streamed.statusCode == 503 || streamed.statusCode == 504) &&
               attempt < maxAttempts) {
-            final retrySec = int.tryParse(resp.headers['retry-after'] ?? '') ?? (attempt * 2);
+            await streamed.stream.drain<void>();
+            final retrySec = int.tryParse(streamed.headers['retry-after'] ?? '') ?? (attempt * 2);
             await Future.delayed(Duration(seconds: retrySec.clamp(1, 8)));
             continue;
           }
-          if (resp.statusCode == 401) {
+          if (streamed.statusCode == 401) {
+            await streamed.stream.drain<void>();
             onUnauthorized?.call();
-            throw ApiException(401, 'Session expired — please sign in again');
+            throw ApiException(401, 'Session expired. Please sign in again.');
           }
-          if (resp.statusCode < 200 || resp.statusCode >= 300) {
-            throw ApiException(resp.statusCode, 'Download failed (HTTP ${resp.statusCode})');
+          if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
+            await streamed.stream.drain<void>();
+            throw ApiException(streamed.statusCode, 'Download failed (HTTP ${streamed.statusCode})');
           }
-          final body = resp.bodyBytes;
+          final ct = (streamed.headers['content-type'] ?? '').toLowerCase();
+          if (ct.contains('text/html')) {
+            await streamed.stream.drain<void>();
+            throw ApiException(502, 'Server returned an HTML page instead of file data');
+          }
+
+          final expectedLen = streamed.contentLength;
+          final builder = BytesBuilder(copy: false);
+          await for (final chunk in streamed.stream.timeout(const Duration(seconds: 45))) {
+            builder.add(chunk);
+            if (onProgress != null && chunk.isNotEmpty) {
+              onProgress(chunk.length, expectedLen);
+            }
+          }
+          final body = builder.takeBytes();
           if (body.isEmpty) {
             throw ApiException(502, 'Server returned an empty file');
-          }
-          final ct = (resp.headers['content-type'] ?? '').toLowerCase();
-          if (ct.contains('text/html')) {
-            throw ApiException(502, 'Server returned an HTML page instead of file data');
           }
           if (expectPdf && !isValidPdfBytes(body)) {
             throw ApiException(502, 'Downloaded file is not a valid PDF');
@@ -430,7 +448,7 @@ class Api {
           if (attempt >= maxAttempts) {
             throw ApiException(
               0,
-              e is TimeoutException ? 'Download timed out — please retry' : 'No connection — check your internet',
+              e is TimeoutException ? 'Download timed out. Try again.' : 'No connection. Check your internet.',
               offline: true,
             );
           }
@@ -450,38 +468,42 @@ class Api {
   /// Downloads a revision note PDF in a single pass:
   /// handles JSON `{url, external}` responses, direct binary PDF streams, and B2/R2 302 redirects
   /// without ever double-downloading or leaking cookies to external storage hosts.
-  Future<Uint8List> downloadNotePdf(int noteId) async {
+  Future<Uint8List> downloadNotePdf(
+    int noteId, {
+    void Function(int chunkBytes, int? contentLength)? onProgress,
+  }) async {
     final resolveUri = uri('/api/notes/$noteId/pdf', {'resolve': '1'});
     try {
       final req = http.Request('GET', resolveUri)
         ..followRedirects = false
         ..headers.addAll(authHeaders);
-      final streamed = await _client.send(req).timeout(const Duration(seconds: 75));
+      final streamed = await _client.send(req).timeout(const Duration(seconds: 60));
       if (streamed.isRedirect ||
           (streamed.statusCode >= 300 && streamed.statusCode < 400 && streamed.headers['location'] != null)) {
         final loc = streamed.headers['location'] ?? '';
         await streamed.stream.drain<void>();
         if (loc.isNotEmpty) {
           final target = resolveUri.resolve(loc).toString();
-          return await bytes(target, withAuth: isSameOrigin(target), expectPdf: true);
+          return await bytes(target, withAuth: isSameOrigin(target), expectPdf: true, onProgress: onProgress);
         }
       }
-      final resp = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 95));
+      final resp = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 75));
       _storeCookies(resp);
       if (resp.statusCode == 401) {
         onUnauthorized?.call();
-        throw ApiException(401, 'Session expired — please sign in again');
+        throw ApiException(401, 'Session expired. Please sign in again.');
       }
       if (resp.statusCode >= 200 && resp.statusCode < 300) {
         final ct = (resp.headers['content-type'] ?? '').toLowerCase();
         if (isValidPdfBytes(resp.bodyBytes)) {
+          onProgress?.call(resp.bodyBytes.length, resp.bodyBytes.length);
           return resp.bodyBytes;
         }
         if (ct.contains('json') && resp.bodyBytes.isNotEmpty) {
           final meta = asMap(jsonDecode(utf8.decode(resp.bodyBytes)));
           final url = asStr(meta['url']).trim();
           if (url.isNotEmpty) {
-            return await bytes(url, withAuth: isSameOrigin(url), expectPdf: true);
+            return await bytes(url, withAuth: isSameOrigin(url), expectPdf: true, onProgress: onProgress);
           }
         }
       }
@@ -492,7 +514,7 @@ class Api {
       if (e.status == 401 || e.status == 404) rethrow;
     } catch (_) {}
     // Direct fallback
-    return bytes('/api/notes/$noteId/pdf', withAuth: true, expectPdf: true);
+    return bytes('/api/notes/$noteId/pdf', withAuth: true, expectPdf: true, onProgress: onProgress);
   }
 }
 

@@ -13,6 +13,7 @@ import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import 'practice_session.dart';
@@ -38,6 +39,9 @@ class _PacksScreenState extends State<PacksScreen> {
   String paper = '';
   String difficulty = '';
   String status = 'unseen';
+  int? yearMin;
+  int? marksMin;
+  int? marksMax;
   int count = 10;
   bool fillAll = false;
   bool excludeCurrent = false;
@@ -131,10 +135,10 @@ class _PacksScreenState extends State<PacksScreen> {
       'paper': paper,
       'level': level,
       'difficulty': difficulty,
-      'year_min': null,
+      'year_min': yearMin,
       'year_max': null,
-      'marks_min': null,
-      'marks_max': null,
+      'marks_min': marksMin,
+      'marks_max': marksMax,
       'status': status,
       'extension_filter': '',
       'max_marks': 0,
@@ -181,7 +185,7 @@ class _PacksScreenState extends State<PacksScreen> {
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       if (!mounted) return;
       if (qs.isEmpty) {
-        toast(context, 'No questions match — try fewer filters.');
+        toast(context, 'No questions match. Clear some filters.');
       } else {
         s.setPack(qs);
         _goStep(2);
@@ -208,7 +212,7 @@ class _PacksScreenState extends State<PacksScreen> {
         }
         if (mounted) {
           if (picked.isEmpty) {
-            toast(context, 'No downloaded questions match — download subjects in Settings.');
+            toast(context, 'No downloaded questions match. Check Offline downloads in Settings.');
           } else {
             s.setPack(picked);
             _goStep(2);
@@ -406,7 +410,7 @@ class _PacksScreenState extends State<PacksScreen> {
       cta = s.packItems.isEmpty ? null : _buildPdf;
     }
 
-    return Column(children: [
+    return Column(key: AppTourTargets.packsBuilder, children: [
       Expanded(
         child: ListView(
           padding: EdgeInsets.fromLTRB(hp, 16, hp, 20),
@@ -721,6 +725,25 @@ class _PacksScreenState extends State<PacksScreen> {
                 _schedulePreview();
               },
             ),
+            _label(context, 'Year'),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final y in const [(null, 'Any'), (2020, '2020+'), (2022, '2022+'), (2024, '2024+')])
+                PPChip(y.$2, selected: yearMin == y.$1, onTap: () {
+                  setState(() => yearMin = y.$1);
+                  _schedulePreview();
+                }),
+            ]),
+            _label(context, 'Marks'),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final mk in const [(null, null, 'Any'), (1, 3, '1–3m'), (4, 8, '4–8m'), (9, null, '9+m')])
+                PPChip(mk.$3, selected: marksMin == mk.$1 && marksMax == mk.$2, onTap: () {
+                  setState(() {
+                    marksMin = mk.$1;
+                    marksMax = mk.$2;
+                  });
+                  _schedulePreview();
+                }),
+            ]),
             _label(context, 'Study status'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final st in const [('', 'Any'), ('unseen', 'Unseen first'), ('mistakes', 'My mistakes'), ('correct', 'Mastered')])

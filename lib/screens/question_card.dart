@@ -55,6 +55,7 @@ class _QuestionCardState extends State<QuestionCard> {
   String? pick;
   bool busy = false;
   bool _markedHere = false;
+  String _sessionGrade = '';
   bool _disposed = false;
   DateTime _shownAt = DateTime.now();
   late String _passId = _mintPassId(widget.q.id);
@@ -105,17 +106,6 @@ class _QuestionCardState extends State<QuestionCard> {
     }
   }
 
-  void _resetForRetry() {
-    setState(() {
-      pick = null;
-      _markedHere = false;
-      msOpen = false;
-      _shownAt = DateTime.now();
-      _passId = _mintPassId(q.id);
-    });
-    toast(context, 'Ready for a new attempt');
-  }
-
   @override
   void initState() {
     super.initState();
@@ -139,6 +129,7 @@ class _QuestionCardState extends State<QuestionCard> {
     if (oldWidget.q.id != widget.q.id) {
       pick = null;
       _markedHere = false;
+      _sessionGrade = '';
       msOpen = false;
       _shownAt = DateTime.now();
       _passId = _mintPassId(widget.q.id);
@@ -260,7 +251,7 @@ class _QuestionCardState extends State<QuestionCard> {
         widget.onChanged?.call();
         if (mounted) {
           setState(() {});
-          toast(context, 'Saved offline — will sync automatically');
+          toast(context, 'Saved offline. Will sync automatically.');
         }
         return true;
       }
@@ -273,31 +264,41 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 
   Future<void> _pickMcq(String letter) async {
-    if (busy) return;
-    final official = q.mcqAnswer;
-    // Always mint a fresh pass_id when re-answering so previous attempts never block or dedupe a retry.
-    if (_markedHere || pick != null || q.status.isNotEmpty) {
-      _passId = _mintPassId(q.id);
-    }
-    setState(() => pick = letter);
-    if (!RegExp(r'^[ABCD]$').hasMatch(official)) {
-      toast(context, 'No official answer stored for this one — open the markscheme and mark yourself.');
-      setState(() => msOpen = true);
-      return;
-    }
-    final ok = letter == official;
-    setState(() => busy = true);
+    if (busy || _markedHere || pick != null) return;
+    setState(() {
+      pick = letter;
+      busy = true;
+    });
     try {
+      var official = q.mcqAnswer;
+      if (!RegExp(r'^[ABCD]$').hasMatch(official)) {
+        await _recoverMarkscheme(silent: true);
+        official = q.mcqAnswer;
+      }
+      if (!RegExp(r'^[ABCD]$').hasMatch(official)) {
+        if (mounted) {
+          setState(() => msOpen = true);
+          toast(context, 'No official answer stored yet. Check the markscheme.');
+        }
+        return;
+      }
+      final ok = letter == official;
+      final nextSt = ok ? 'correct' : 'wrong';
       final saved = await _attempt({
-        'status': ok ? 'correct' : 'wrong',
+        'status': nextSt,
         'marks_earned': ok ? q.marks : 0,
         'duration_sec': _duration,
         'notes': 'MCQ:$letter',
         'pass_id': _passId,
-      }, newStatus: ok ? 'correct' : 'wrong');
+      }, newStatus: nextSt);
       if (saved && mounted) {
-        setState(() => _markedHere = true);
-        toast(context, ok ? 'Correct!' : 'Recorded — official answer is $official');
+        setState(() {
+          _markedHere = true;
+          _sessionGrade = nextSt;
+        });
+        toast(context, ok ? 'Correct!' : 'Recorded. Official answer: $official');
+      } else if (mounted) {
+        setState(() => pick = null);
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -306,32 +307,17 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Future<void> _mark(String status) async {
     if (busy) return;
-    // Only treat same-status tap as an undo when the student JUST tapped it in this session and history isn't locked.
-    // Otherwise (including after refresh / re-visiting an already answered question), record a fresh new attempt!
-    if (_markedHere && q.status == status && (q.wrongCount == 0 || (s.user?.isAdmin ?? false))) {
-      final prev = q.status;
-      setState(() {
-        q.status = '';
-        _markedHere = false;
-      });
-      try {
-        final r = asMap(await s.write(() => s.api.delete('/api/bank/question/${q.id}/attempt')));
-        if (r['question'] != null) q.raw.addAll(asMap(r['question']));
-        if (mounted) setState(() {});
-      } on ApiException catch (e) {
-        if (mounted) {
-          setState(() => q.status = prev);
-          toast(context, e.message);
-        }
+    if (_markedHere) {
+      if (_sessionGrade == status) return;
+      if ((_sessionGrade == 'wrong' || _sessionGrade == 'partial') && status == 'correct') {
+        toast(context, 'Already marked in this pass. Retry next time to mark Got it.');
+        return;
       }
-      return;
+      if (_sessionGrade == 'correct') return;
     }
     final isFreshPass = !_markedHere;
-    if (isFreshPass) {
-      _passId = _mintPassId(q.id);
-    }
     final earned = status == 'correct' ? q.marks : status == 'partial' ? (q.marks / 2).ceil() : 0;
-    final tag = q.errorTags.isNotEmpty ? q.errorTags.first : '';
+    final tag = _markedHere && q.errorTags.isNotEmpty ? q.errorTags.first : '';
     setState(() => busy = true);
     try {
       final saved = await _attempt({
@@ -340,11 +326,14 @@ class _QuestionCardState extends State<QuestionCard> {
         'marks_earned': earned,
         'duration_sec': _duration,
         'pass_id': _passId,
-        'update_latest': !isFreshPass && q.status != 'unseen',
+        'update_latest': !isFreshPass,
       }, newStatus: status);
       if (saved && mounted) {
-        setState(() => _markedHere = true);
-        if (isFreshPass) toast(context, 'New attempt saved (${_statusLabel(status)})');
+        setState(() {
+          _markedHere = true;
+          _sessionGrade = status;
+        });
+        if (isFreshPass) toast(context, 'Saved (${_statusLabel(status)})');
       }
     } finally {
       if (mounted) setState(() => busy = false);
@@ -384,7 +373,7 @@ class _QuestionCardState extends State<QuestionCard> {
     }
   }
 
-  Future<void> _recoverMarkscheme() async {
+  Future<void> _recoverMarkscheme({bool silent = false}) async {
     if (recoveringMs) return;
     setState(() => recoveringMs = true);
     try {
@@ -396,9 +385,9 @@ class _QuestionCardState extends State<QuestionCard> {
         if (r['markscheme_urls'] != null) q.raw['markscheme_urls'] = r['markscheme_urls'];
         if (r['mcq_answer'] != null) q.raw['mcq_answer'] = r['mcq_answer'];
       }
-      if (mounted) toast(context, 'Checked server for markscheme');
+      if (!silent && mounted) toast(context, 'Checked server for markscheme');
     } on ApiException catch (e) {
-      if (mounted) toast(context, e.message);
+      if (!silent && mounted) toast(context, e.message);
     } finally {
       if (mounted) setState(() => recoveringMs = false);
     }
@@ -825,7 +814,7 @@ class _QuestionCardState extends State<QuestionCard> {
   List<Widget> _content(BuildContext context, PPColors c, AppState app) {
     final serif = PPType.serif(context, size: 18);
     final metaParts = [q.sourceLine, q.level].where((x) => x.isNotEmpty).join(' · ');
-    final showMarking = !q.isMcq && (msOpen || q.status.isNotEmpty);
+    final showMarking = !q.isMcq && (msOpen || _markedHere);
     final anyDrawing = spOpen || drawOnQuestion;
 
     final wide = MediaQuery.of(context).size.width >= 700;
@@ -875,8 +864,8 @@ class _QuestionCardState extends State<QuestionCard> {
         const SizedBox(height: 4),
         Row(children: [
           Expanded(child: Text(q.topic, style: PPType.body(context, size: 13, color: c.muted, height: 1.3))),
-          if (q.status.isNotEmpty)
-            Text(_statusLabel(q.status), style: PPType.body(context, size: 13, weight: FontWeight.w600, color: _statusColor(c, q.status), height: 1.3)),
+          if (_markedHere && _sessionGrade.isNotEmpty)
+            Text(_statusLabel(_sessionGrade), style: PPType.body(context, size: 13, weight: FontWeight.w600, color: _statusColor(c, _sessionGrade), height: 1.3)),
         ]),
       ],
       const SizedBox(height: 12),
@@ -929,28 +918,7 @@ class _QuestionCardState extends State<QuestionCard> {
       ],
       if (showMarking) ...[
         const SizedBox(height: 14),
-        Row(children: [
-          Expanded(
-            child: MonoLabel(
-              !_markedHere && q.status.isNotEmpty
-                  ? 'Previously: ${_statusLabel(q.status)} · Mark new attempt'
-                  : 'How did it go?',
-            ),
-          ),
-          if (q.status.isNotEmpty)
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: _resetForRetry,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  PPIcon('refresh', size: 12.5, color: c.accent),
-                  const SizedBox(width: 4),
-                  Text('Try again', style: PPType.body(context, size: 12, weight: FontWeight.w600, color: c.accent)),
-                ]),
-              ),
-            ),
-        ]),
+        const MonoLabel('How did it go?'),
         const SizedBox(height: 8),
         Row(children: [
           Expanded(child: _markBtn(context, c, 'Got it', 'correct', c.ok, c.okSoft)),
@@ -960,7 +928,7 @@ class _QuestionCardState extends State<QuestionCard> {
           Expanded(child: _markBtn(context, c, 'Review again', 'wrong', c.bad, c.badSoft)),
         ]),
       ],
-      if (!q.isMcq && (q.status == 'partial' || q.status == 'wrong')) ...[
+      if (!q.isMcq && _markedHere && (_sessionGrade == 'partial' || _sessionGrade == 'wrong')) ...[
         const SizedBox(height: 14),
         const MonoLabel('What went wrong? (optional)'),
         const SizedBox(height: 8),
@@ -1162,27 +1130,31 @@ class _QuestionCardState extends State<QuestionCard> {
   Color _statusColor(PPColors c, String st) => st == 'correct' ? c.ok : (st == 'partial' ? c.warn : c.bad);
 
   Widget _markBtn(BuildContext context, PPColors c, String label, String status, Color col, Color soft) {
-    final on = q.status == status;
+    final on = _markedHere && _sessionGrade == status;
+    final lockedOut = _markedHere && (_sessionGrade == 'wrong' || _sessionGrade == 'partial') && status == 'correct';
     return Semantics(
       button: true,
       selected: on,
-      child: Material(
-        color: on ? col : soft,
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: col, width: 1.5)),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(14),
-          onTap: () => _mark(status),
-          child: SizedBox(
-            height: 48,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              child: Center(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: on ? (c.dark ? c.bg : Colors.white) : col, height: 1.1),
+      child: Opacity(
+        opacity: lockedOut ? 0.45 : 1.0,
+        child: Material(
+          color: on ? col : soft,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: col, width: 1.5)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: lockedOut ? null : () => _mark(status),
+            child: SizedBox(
+              height: 48,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6),
+                child: Center(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: on ? (c.dark ? c.bg : Colors.white) : col, height: 1.1),
+                    ),
                   ),
                 ),
               ),
@@ -1195,7 +1167,7 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Widget _mcqOptions(BuildContext context, PPColors c) {
     final official = q.mcqAnswer;
-    final answered = pick != null && (q.status == 'correct' || q.status == 'wrong');
+    final answered = _markedHere && pick != null && (_sessionGrade == 'correct' || _sessionGrade == 'wrong');
 
     Widget buildOpt(String l) {
       final isPick = pick == l;
@@ -1207,6 +1179,7 @@ class _QuestionCardState extends State<QuestionCard> {
         isRight: isRight,
         isWrong: isWrong,
         onTap: () {
+          if (busy || _markedHere || pick != null) return;
           HapticFeedback.selectionClick();
           _pickMcq(l);
         },
@@ -1227,31 +1200,11 @@ class _QuestionCardState extends State<QuestionCard> {
       ]),
     ]);
 
-    if (q.status.isEmpty && pick == null) return grid;
+    if (!answered) return grid;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Padding(
         padding: const EdgeInsets.only(bottom: 8),
-        child: Row(children: [
-          Expanded(
-            child: MonoLabel(
-              pick == null
-                  ? 'Previously: ${_statusLabel(q.status)} · Tap any option to retry'
-                  : (q.status == 'correct' ? 'Correct' : 'Answered · Tap any option to retry'),
-            ),
-          ),
-          InkWell(
-            borderRadius: BorderRadius.circular(8),
-            onTap: _resetForRetry,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                PPIcon('refresh', size: 12.5, color: c.accent),
-                const SizedBox(width: 4),
-                Text('Try again', style: PPType.body(context, size: 12, weight: FontWeight.w600, color: c.accent)),
-              ]),
-            ),
-          ),
-        ]),
+        child: MonoLabel(_sessionGrade == 'correct' ? 'Correct' : 'Official answer: $official'),
       ),
       grid,
     ]);

@@ -252,7 +252,7 @@ void main() {
       expect(TodayScreen.moodLabelForHour(0, true), 'Offline');
     });
 
-    testWidgets('Already answered QuestionCard allows Try again & re-answering cleanly', (tester) async {
+    testWidgets('Already answered QuestionCard hides prior picks/outcomes and prevents spam retries', (tester) async {
       await tester.binding.setSurfaceSize(const Size(412, 915));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -273,10 +273,15 @@ void main() {
 
       await tester.pumpWidget(_wrap(Scaffold(body: QuestionCard(q: answeredQ))));
       await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('Try again'), findsOneWidget);
-      expect(find.text('Review again'), findsWidgets);
-      await tester.tap(find.text('Try again'));
+      // Must NOT show prior pick/outcome or spammy Try again button on revisit!
+      expect(find.text('Try again'), findsNothing);
+      expect(find.textContaining('Previously'), findsNothing);
+      expect(find.text('Review again'), findsNothing);
+      // Opening Markscheme reveals clean neutral self-grade controls
+      await tester.tap(find.text('Markscheme'));
       await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('HOW DID IT GO?'), findsOneWidget);
+      expect(find.text('Got it'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

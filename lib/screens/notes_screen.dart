@@ -11,6 +11,7 @@ import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/brand_details.dart';
+import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import 'note_reader.dart';
@@ -229,7 +230,7 @@ class _NotesScreenState extends State<NotesScreen> {
 
   static final RegExp _themePrefix = RegExp(r'^\s*theme\s+[a-e]\s*[:\-–·]\s*', caseSensitive: false);
   static final RegExp _codeRe =
-      RegExp(r'^((?:SL|AHL|HL)\s*\d+\.\d+|[A-E]\d?\.\d+|[SR]\d\.\d+|\d+\.\d+)(?=\s|$|[:\-–·])', caseSensitive: false);
+      RegExp(r'^((?:SL|AHL|HL)\s*\d+\.\d+|[A-E]\d?\.\d+|[SR]\d\.\d+|T\.\d+|\d+\.\d+)(?=\s|$|[:\-–·])', caseSensitive: false);
 
   static String normCode(String raw) {
     final t = raw
@@ -268,7 +269,8 @@ class _NotesScreenState extends State<NotesScreen> {
 
     if (subjectTopics.isNotEmpty) {
       for (final t in subjectTopics) {
-        final code = normCode(asStr(t['topic'], asStr(t['name'])));
+        final rawCode = asStr(t['syllabus_code']);
+        final code = rawCode.isNotEmpty ? rawCode.toUpperCase() : normCode(asStr(t['topic'], asStr(t['name'])));
         final m = asDoubleOrNull(t['mastery_pct']);
         final a = asInt(t['attempted']);
         if (code.isEmpty || m == null || a == 0) continue;
@@ -277,7 +279,8 @@ class _NotesScreenState extends State<NotesScreen> {
       return pct;
     }
     for (final t in topics) {
-      final code = normCode(asStr(t['name']));
+      final rawCode = asStr(t['syllabus_code']);
+      final code = rawCode.isNotEmpty ? rawCode.toUpperCase() : normCode(asStr(t['name']));
       final m = asDoubleOrNull(t['mastery_pct']);
       if (code.isEmpty || m == null) continue;
       add(code, m, asInt(t['attempted']));
@@ -416,7 +419,7 @@ class _NotesScreenState extends State<NotesScreen> {
       onRefresh: _load,
       padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 12, wide ? 36 : 16, 28),
       children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
+        Row(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
           Expanded(
             child: Text(
               effectiveSubj.isEmpty ? 'Notes' : '${shortSubject(effectiveSubj)} shelf',

@@ -413,10 +413,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     ListenableBuilder(
                       listenable: Listenable.merge([OfflineVaultSync.instance, NotificationService.instance]),
                       builder: (context, _) {
-                        final vm = OfflineVaultSync.instance.meta;
+                        final vault = OfflineVaultSync.instance;
+                        final vm = vault.meta;
                         final np = NotificationService.instance.prefs;
-                        final vaultVal = OfflineVaultSync.instance.running
-                            ? '${(OfflineVaultSync.instance.progress * 100).round()}%'
+                        final vaultVal = vault.running
+                            ? (vault.formattedSizeProgress.isNotEmpty
+                                ? '${vault.formattedSizeProgress} · ${(vault.progress * 100).round()}%'
+                                : '${(vault.progress * 100).round()}%')
                             : (vm.hasData ? '${vm.questionCount} Qs · ${vm.pdfCount} PDFs' : 'Not downloaded');
                         final notifVal = !np.enabled ? 'Off' : np.formattedTime;
                         return SettingsGroup(title: 'Offline & Alerts', rows: [
@@ -442,7 +445,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           onTap: () async {
                             final synced = await s.drainOutbox();
                             if (context.mounted) {
-                              toast(context, synced > 0 ? 'Synced $synced changes' : 'Still offline — kept safely queued');
+                              toast(context, synced > 0 ? 'Synced $synced changes' : 'Still offline. Changes stay queued.');
                             }
                           },
                         ),
@@ -501,8 +504,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       rows: [
         SettingsRow('Version $kAppVersion', value: status, onTap: u.canCheck ? () => u.check(force: true) : null),
         SettingsRow(
-          'First steps guide',
-          value: 'Start',
+          'Tour',
+          value: 'Replay',
           onTap: () {
             Navigator.of(context).pop();
             AppTourController.instance.start();
@@ -700,6 +703,113 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     await _save({'exam_dates': {subject: v}});
   }
 
+  Future<void> _openSubjectPlanSheet(Map<String, dynamic> entry) async {
+    final subject = asStr(entry['subject']);
+    final iso = asStr(entry['exam_date']);
+    final respMap = asMap(plan?['responsible_topics']);
+    final currentSel = asList(respMap[subject]).map((e) => '$e').where((e) => e.isNotEmpty).toSet();
+    List<String> availTopics = [];
+    try {
+      final r = asMap(await context.read<AppState>().api.get('/api/topics', query: {'subject': subject}));
+      availTopics = asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList();
+    } catch (_) {}
+    if (!mounted) return;
+    final selected = Set<String>.from(currentSel);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+        final c = PPColors.of(ctx);
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.72,
+          minChildSize: 0.45,
+          maxChildSize: 0.92,
+          builder: (_, sc) => Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Row(children: [
+                Expanded(child: Text(shortSubject(subject), style: PPType.display(ctx, size: 20, weight: FontWeight.w600))),
+                PPButton('Change date', height: 34, kind: BtnKind.outline, onPressed: () async {
+                  Navigator.pop(ctx);
+                  await _pickDate(subject, iso);
+                }),
+              ]),
+            ),
+            if (iso.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+                child: Row(children: [
+                  Expanded(child: Text('Exam date: ${dmy(iso)}', style: PPType.body(ctx, size: 13, color: c.muted))),
+                  TextButton(
+                    onPressed: () async {
+                      Navigator.pop(ctx);
+                      await _save({'exam_dates': {subject: ''}});
+                    },
+                    child: Text('Clear date', style: PPType.body(ctx, size: 12.5, color: c.bad)),
+                  ),
+                ]),
+              ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 6),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    selected.isEmpty ? 'Responsible topics: Full syllabus' : '${selected.length} topic${selected.length == 1 ? '' : 's'} selected',
+                    style: PPType.mono(ctx, size: 11, color: c.muted),
+                  ),
+                ),
+                if (selected.isNotEmpty)
+                  TextButton(onPressed: () => setSt(() => selected.clear()), child: const Text('Full syllabus')),
+              ]),
+            ),
+            Expanded(
+              child: availTopics.isEmpty
+                  ? Center(child: Text('No topics listed for this subject yet.', style: PPType.body(ctx, size: 13.5, color: c.muted)))
+                  : ListView.builder(
+                      controller: sc,
+                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                      itemCount: availTopics.length,
+                      itemBuilder: (_, i) {
+                        final t = availTopics[i];
+                        final on = selected.contains(t);
+                        return CheckboxListTile(
+                          dense: true,
+                          value: on,
+                          activeColor: c.accent,
+                          title: Text(t, style: PPType.body(ctx, size: 13.5)),
+                          onChanged: (v) => setSt(() {
+                            if (v == true) {
+                              selected.add(t);
+                            } else {
+                              selected.remove(t);
+                            }
+                          }),
+                        );
+                      },
+                    ),
+            ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(20, 8, 20, 16 + MediaQuery.of(ctx).padding.bottom),
+              child: PPButton(
+                'Save topics',
+                kind: BtnKind.primary,
+                expand: true,
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  final next = Map<String, dynamic>.from(respMap);
+                  next[subject] = selected.toList();
+                  await _save({'responsible_topics': next});
+                },
+              ),
+            ),
+          ]),
+        );
+      }),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -776,11 +886,22 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
           ],
           if (cal.isNotEmpty) ...[
             const SizedBox(height: 22),
-            SettingsGroup(title: 'Exam dates', rows: [
+            SettingsGroup(title: 'Exam dates & topics', rows: [
               for (final e in cal)
-                SettingsRow(shortSubject(asStr(e['subject'])),
-                    value: asStr(e['exam_date']).isEmpty ? 'Set date' : dmy(asStr(e['exam_date'])),
-                    onTap: () => _pickDate(asStr(e['subject']), asStr(e['exam_date']))),
+                Builder(builder: (_) {
+                  final subj = asStr(e['subject']);
+                  final dt = asStr(e['exam_date']);
+                  final rt = asList(asMap(p['responsible_topics'])[subj]);
+                  final valParts = <String>[
+                    dt.isEmpty ? 'Set date' : dmy(dt),
+                    if (rt.isNotEmpty) '${rt.length} topics',
+                  ];
+                  return SettingsRow(
+                    shortSubject(subj),
+                    value: valParts.join(' · '),
+                    onTap: () => _openSubjectPlanSheet(e),
+                  );
+                }),
             ]),
           ],
         ],

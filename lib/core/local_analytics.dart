@@ -15,16 +15,43 @@ class LocalAnalytics {
     return '${l.year.toString().padLeft(4, '0')}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')}';
   }
 
+  static String _canonSubject(String raw) {
+    var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+    s = s.replaceAll(RegExp(r'\s+and\s+', caseSensitive: false), ' & ');
+    s = s.replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '').trim();
+    s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
+    final l = s.toLowerCase();
+    if (l == 'ib mathematics' || l == 'mathematics' || l == 'ib mathematics aa' || l == 'ib math aa') {
+      return 'IB Mathematics: Analysis & Approaches';
+    }
+    if (l == 'ib mathematics ai' || l == 'ib math ai') {
+      return 'IB Mathematics: Applications & Interpretation';
+    }
+    return s;
+  }
+
   /// Builds a deterministic `/api/analytics`-compatible report from local vault questions.
   static Map<String, dynamic> buildOfflineAnalytics(
     List<Map<String, dynamic>> vaultQuestions, {
     String subjectFilter = '',
+    User? user,
+    bool mySubjectsOnly = true,
     Map<String, dynamic>? cachedAnalytics,
   }) {
-    final subjLow = subjectFilter.trim().toLowerCase();
-    final scoped = subjLow.isEmpty
-        ? vaultQuestions
-        : vaultQuestions.where((m) => '${m['subject_name'] ?? ''}'.trim().toLowerCase() == subjLow).toList();
+    final subjCanon = subjectFilter.trim().isEmpty ? '' : _canonSubject(subjectFilter).toLowerCase();
+    final enrolled = <String>{};
+    if (mySubjectsOnly && user != null) {
+      for (final sp in user.subjects) {
+        final cs = _canonSubject(sp.subject).toLowerCase();
+        if (cs.isNotEmpty) enrolled.add(cs);
+      }
+    }
+    final scoped = vaultQuestions.where((m) {
+      final cs = _canonSubject('${m['subject_name'] ?? ''}').toLowerCase();
+      if (subjCanon.isNotEmpty) return cs == subjCanon;
+      if (enrolled.isNotEmpty) return enrolled.contains(cs);
+      return true;
+    }).toList();
 
     var correct = 0;
     var partial = 0;
@@ -34,7 +61,7 @@ class LocalAnalytics {
     final byTopic = <String, _TopicAgg>{};
 
     for (final m in scoped) {
-      final subj = '${m['subject_name'] ?? 'General'}'.trim();
+      final subj = _canonSubject('${m['subject_name'] ?? 'General'}');
       final topic = '${m['topic'] ?? m['primary_topic'] ?? 'General'}'.trim();
       final st = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
       if (st == 'correct') {
@@ -178,49 +205,68 @@ class LocalAnalytics {
     final now = DateTime.now();
     final todayStr = _dayKey(now);
 
-    // Merge cached calendar activity with local offline attempt timestamps.
+    // Merge cached calendar activity with local offline attempt timestamps (distinct Qs per day).
     final countsByDay = <String, int>{};
+    final packDays = <String>{};
     final cachedCal = asList(cachedHome?['calendar']).map(asMap);
     for (final entry in cachedCal) {
       final d = asStr(entry['date']);
-      final c = asInt(entry['count']);
+      final c = asInt(entry['distinct_questions'], asInt(entry['count']));
       if (d.isNotEmpty && c > 0) countsByDay[d] = math.max(countsByDay[d] ?? 0, c);
+      if (d.isNotEmpty && asBool(entry['pack_completed'])) packDays.add(d);
     }
 
-    final todayDistinctQids = <int>{};
-    var todayLocalAttempts = 0;
+    final paperByQid = <int, String>{};
+    for (final m in vaultQuestions) {
+      final id = asInt(m['id'], asInt(m['db_id']));
+      if (id > 0) paperByQid[id] = asStr(m['paper']).toLowerCase();
+    }
+
+    final distinctByDay = <String, Set<int>>{};
+    final weightedByDay = <String, int>{};
     for (final a in localAttempts) {
       final dt = DateTime.tryParse('${a['at'] ?? ''}');
       if (dt == null) continue;
       final dk = _dayKey(dt);
-      countsByDay[dk] = (countsByDay[dk] ?? 0) + 1;
-      if (dk == todayStr) {
-        todayLocalAttempts++;
-        final qid = asInt(a['qid']);
-        if (qid > 0) todayDistinctQids.add(qid);
+      final qid = asInt(a['qid']);
+      if (qid <= 0) continue;
+      final qset = distinctByDay.putIfAbsent(dk, () => <int>{});
+      if (qset.add(qid)) {
+        final pap = paperByQid[qid] ?? '';
+        final isP1 = pap.contains('paper 1') && !pap.contains('1b');
+        weightedByDay[dk] = (weightedByDay[dk] ?? 0) + (isP1 ? 1 : 3);
       }
     }
+    for (final e in distinctByDay.entries) {
+      countsByDay[e.key] = math.max(countsByDay[e.key] ?? 0, e.value.length);
+      if (e.value.length >= 3 && (weightedByDay[e.key] ?? 0) >= 5) {
+        packDays.add(e.key);
+      }
+    }
+    final todayDistinctQids = distinctByDay[todayStr] ?? const <int>{};
+    final todayLocalAttempts = todayDistinctQids.length;
 
     // Build last 28 days calendar.
     final cal = <Map<String, dynamic>>[];
     for (var i = 27; i >= 0; i--) {
       final d = now.subtract(Duration(days: i));
       final dk = _dayKey(d);
-      cal.add({'date': dk, 'count': countsByDay[dk] ?? 0});
+      cal.add({'date': dk, 'count': countsByDay[dk] ?? 0, 'pack_completed': packDays.contains(dk)});
     }
 
     final cachedStreak = asMap(cachedHome?['streak']);
     final goal = asInt(cachedStreak['daily_goal_questions'], 5);
     final cachedTodayQ = asInt(cachedStreak['today_distinct_questions'], asInt(cachedStreak['today_attempts']));
     final todayQ = math.max(cachedTodayQ, todayDistinctQids.length);
-    final todayDone = asBool(cachedStreak['today_done']) || todayQ >= goal;
+    final todayDone = asBool(cachedStreak['today_done']) || packDays.contains(todayStr) || (todayQ >= 3 && (weightedByDay[todayStr] ?? 0) >= 5) || todayQ >= goal;
+    if (todayDone) packDays.add(todayStr);
 
-    // Count consecutive active days ending today or yesterday.
+    // Count consecutive qualifying days ending today or yesterday (mirrors backend >=3 distinct & >=5 weighted).
     var computedStreak = 0;
     var cursor = todayDone ? now : now.subtract(const Duration(days: 1));
     for (var i = 0; i < 60; i++) {
       final dk = _dayKey(cursor);
-      if ((countsByDay[dk] ?? 0) > 0) {
+      if (packDays.contains(dk)) {
         computedStreak++;
         cursor = cursor.subtract(const Duration(days: 1));
       } else {

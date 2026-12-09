@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -14,37 +13,50 @@ import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
 
-/// One step in the Mobile Interactive Tour.
+/// Shared GlobalKey anchors registered by live screens so the Mobile Tour
+/// spotlights real widgets (mirroring the website's guided tour).
+class AppTourTargets {
+  AppTourTargets._();
+  static final GlobalKey todayNextUp = GlobalKey(debugLabel: 'tour_today_next_up');
+  static final GlobalKey todayQuickActions = GlobalKey(debugLabel: 'tour_today_quick');
+  static final GlobalKey questionsFilter = GlobalKey(debugLabel: 'tour_questions_filter');
+  static final GlobalKey flashcardsDeck = GlobalKey(debugLabel: 'tour_flashcards_deck');
+  static final GlobalKey packsBuilder = GlobalKey(debugLabel: 'tour_packs_builder');
+  static final GlobalKey notesShelf = GlobalKey(debugLabel: 'tour_notes_shelf');
+  static final GlobalKey youTopicMap = GlobalKey(debugLabel: 'tour_you_topic_map');
+}
+
+/// One stop in the Mobile Guided Tour.
 class MobileTourStep {
   final String id;
-  final String kicker;
+  final String code;
+  final String tabLabel;
   final String title;
   final String body;
-  final String actionHint;
-  final bool interactive;
-  final int? targetTabIndex; // 0 Today, 1 Practice, 2 Notes, 3 You
-  final int? autoNavTab;
-  final int? autoPracticeSubtab;
+  final int navTab; // 0 Today, 1 Practice, 2 Notes, 3 You
+  final int? practiceSubtab; // 0 Questions, 1 Flashcards, 2 Packs
+  final GlobalKey? targetKey;
+  final bool isLast;
 
   const MobileTourStep({
     required this.id,
-    required this.kicker,
+    required this.code,
+    required this.tabLabel,
     required this.title,
     required this.body,
-    this.actionHint = '',
-    this.interactive = false,
-    this.targetTabIndex,
-    this.autoNavTab,
-    this.autoPracticeSubtab,
+    required this.navTab,
+    this.practiceSubtab,
+    this.targetKey,
+    this.isLast = false,
   });
 }
 
-/// Global controller for PaperPilot Mobile's zero-mutation Interactive App Tour.
+/// Global controller for PaperPilot Mobile's live guided tour (parity with Web tour.js).
 class AppTourController extends ChangeNotifier {
   AppTourController._();
   static final AppTourController instance = AppTourController._();
 
-  static const _kPromptPrefix = 'pp_mobile_tour_prompt_v1:';
+  static const _kPromptPrefix = 'pp_mobile_tour_prompt_v2:';
 
   bool active = false;
   bool welcomeVisible = false;
@@ -52,75 +64,76 @@ class AppTourController extends ChangeNotifier {
 
   int? _savedTab;
   int? _savedPracticeTab;
-  PPTheme? _savedTheme;
   NavController? _nav;
   AppState? _app;
 
-  static const List<MobileTourStep> steps = [
+  static final List<MobileTourStep> steps = [
     MobileTourStep(
-      id: 'today',
-      kicker: 'TODAY',
+      id: 'today_next',
+      code: 'TDY',
+      tabLabel: 'Today',
       title: 'Start with Next up',
-      body: 'Next up is the topic to practise now, picked from your study plan and your weakest topics. Tap its button to begin.',
-      targetTabIndex: 0,
-      autoNavTab: 0,
+      body: 'Today picks the most useful topic from your study plan and weakest areas. Tap Start practice to jump straight in.',
+      navTab: 0,
+      targetKey: AppTourTargets.todayNextUp,
     ),
     MobileTourStep(
-      id: 'practice_tap',
-      kicker: 'PRACTICE',
-      title: 'Answer, then mark yourself',
-      body: 'After each question, open the markscheme and mark it Got it, Partly or Review again. Missed questions come back in Mistake drill.',
-      actionHint: 'Tap Practice to continue',
-      interactive: true,
-      targetTabIndex: 1,
+      id: 'today_quick',
+      code: 'TDY',
+      tabLabel: 'Today',
+      title: 'Mistakes and flashcards',
+      body: 'Anything you miss lands in Mistake drill, and due cards wait here. Three distinct questions a day keeps your streak alive.',
+      navTab: 0,
+      targetKey: AppTourTargets.todayQuickActions,
     ),
     MobileTourStep(
-      id: 'booklet',
-      kicker: 'DATA BOOKLET',
-      title: 'The data booklet is one tap away',
-      body: 'In Physics, Chemistry and Maths AA questions, the tab on the right edge opens the official IB data and formula booklet.',
-      autoNavTab: 1,
-      autoPracticeSubtab: 0,
+      id: 'questions',
+      code: 'QBK',
+      tabLabel: 'Questions',
+      title: 'Filter every past paper',
+      body: 'Filter by subject, topic, paper, or year. Inside any question, the tab on the right edge opens the official IB data booklet.',
+      navTab: 1,
+      practiceSubtab: 0,
+      targetKey: AppTourTargets.questionsFilter,
     ),
     MobileTourStep(
       id: 'flashcards',
-      kicker: 'CONCEPT CARDS',
-      title: 'Review a few cards a day',
-      body: 'Cards come from the revision notes. "Due only" shows the ones to review today.',
-      autoNavTab: 1,
-      autoPracticeSubtab: 1,
+      code: 'CRD',
+      tabLabel: 'Flashcards',
+      title: 'Quick active recall',
+      body: 'Short cards built from your revision notes. Flip and rate yourself so harder ideas come back sooner.',
+      navTab: 1,
+      practiceSubtab: 1,
+      targetKey: AppTourTargets.flashcardsDeck,
     ),
     MobileTourStep(
       id: 'packs',
-      kicker: 'PACKS',
-      title: 'Make a practice pack',
-      body: 'Pick topics and get an A4 PDF of questions and markschemes, made on your phone. It works offline too.',
-      autoNavTab: 1,
-      autoPracticeSubtab: 2,
+      code: 'PCK',
+      tabLabel: 'Packs',
+      title: 'Build a printable PDF pack',
+      body: 'Choose topics and generate an A4 PDF with markschemes at the back. Works offline too.',
+      navTab: 1,
+      practiceSubtab: 2,
+      targetKey: AppTourTargets.packsBuilder,
     ),
     MobileTourStep(
-      id: 'notes_tap',
-      kicker: 'NOTES',
-      title: 'Your notes shelf',
-      body: 'Each topic is a notebook. Its colour shows how well you know it, and a ribbon marks where you stopped reading.',
-      actionHint: 'Tap Notes to continue',
-      interactive: true,
-      targetTabIndex: 2,
+      id: 'notes',
+      code: 'NTS',
+      tabLabel: 'Notes',
+      title: 'Your revision shelf',
+      body: 'Each topic is a notebook coloured by mastery. Open one to read, annotate, or practise its questions.',
+      navTab: 2,
+      targetKey: AppTourTargets.notesShelf,
     ),
     MobileTourStep(
-      id: 'you_tap',
-      kicker: 'YOU',
-      title: 'Progress and settings',
-      body: 'You shows your topic map, streak and settings. You can replay this tour from Settings.',
-      actionHint: 'Tap You to continue',
-      interactive: true,
-      targetTabIndex: 3,
-    ),
-    MobileTourStep(
-      id: 'finale',
-      kicker: 'ALL SET',
-      title: 'You\'re ready',
-      body: 'Nothing you tapped during the tour was saved. The Getting started list on Today covers your first ten minutes.',
+      id: 'you',
+      code: 'YOU',
+      tabLabel: 'You',
+      title: 'Topic map and settings',
+      body: 'Track your topic map, mistake patterns, and streak here. Offline downloads and tour replay live in Settings.',
+      navTab: 3,
+      targetKey: AppTourTargets.youTopicMap,
+      isLast: true,
     ),
   ];
 
@@ -146,11 +159,9 @@ class AppTourController extends ChangeNotifier {
 
   Future<void> maybePromptFirstLogin(AppState app) async {
     if (active || welcomeVisible || app.user == null) return;
-    // Do not auto-interrupt automated widget tests unless explicitly requested.
     if (WidgetsBinding.instance.runtimeType.toString().contains('Test')) return;
     final key = _promptKey(app);
     if (key.isEmpty) return;
-    // Seen on any device (synced like the website) or on this one: never again.
     if (asBool(app.onboarding['welcome_seen'])) return;
     try {
       final p = await SharedPreferences.getInstance();
@@ -161,10 +172,20 @@ class AppTourController extends ChangeNotifier {
     } catch (_) {
       return;
     }
-    // Students who used PaperPilot before never get it.
+    // Suppress for returning students who already studied on web or mobile.
     final created = DateTime.tryParse(asStr(app.user?.raw['created_at']));
-    final returning = app.lastNote.isNotEmpty || (created != null && DateTime.now().difference(created).inDays >= 2);
-    if (returning) {
+    var hasActivity = app.lastNote.isNotEmpty || (created != null && DateTime.now().difference(created).inDays >= 2);
+    if (!hasActivity) {
+      try {
+        final h = asMap(await app.store.readJson('home'));
+        final st = asMap(h['streak']);
+        final tot = asMap(h['totals']);
+        if (asInt(st['best']) > 0 || asInt(st['current']) > 0 || asInt(tot['attempted']) > 0) {
+          hasActivity = true;
+        }
+      } catch (_) {}
+    }
+    if (hasActivity) {
       app.setOnboarding({'welcome_seen': true});
       unawaited(_markPromptSeen());
       return;
@@ -172,7 +193,6 @@ class AppTourController extends ChangeNotifier {
     await Future<void>.delayed(const Duration(milliseconds: 650));
     if (active || welcomeVisible || _app == null || _app!.user == null) return;
     welcomeVisible = true;
-    // Marked seen as soon as it appears, everywhere.
     app.setOnboarding({'welcome_seen': true});
     unawaited(_markPromptSeen());
     notifyListeners();
@@ -201,13 +221,11 @@ class AppTourController extends ChangeNotifier {
     unawaited(_markPromptSeen());
     if (active) return;
     final nav = _nav;
-    final app = _app;
     _savedTab = nav?.index;
     _savedPracticeTab = nav?.practiceTab;
-    _savedTheme = app?.theme;
-
-    Api.tourSandboxActive = true;
-    app?.setTourSandbox(true);
+    // Live UI tour — never enables fake sandbox mode.
+    Api.tourSandboxActive = false;
+    _app?.setTourSandbox(false);
     active = true;
     stepIndex = 0;
     _applyStepNav(steps[0]);
@@ -217,10 +235,10 @@ class AppTourController extends ChangeNotifier {
   void _applyStepNav(MobileTourStep st) {
     final nav = _nav;
     if (nav == null) return;
-    if (st.autoPracticeSubtab != null) {
-      nav.goPractice(st.autoPracticeSubtab!);
-    } else if (st.autoNavTab != null && nav.index != st.autoNavTab) {
-      nav.go(st.autoNavTab!);
+    if (st.practiceSubtab != null) {
+      nav.goPractice(st.practiceSubtab!);
+    } else if (nav.index != st.navTab) {
+      nav.go(st.navTab);
     }
   }
 
@@ -228,7 +246,7 @@ class AppTourController extends ChangeNotifier {
     if (!active) return;
     if (idx < 0) return;
     if (idx >= steps.length) {
-      stop(completed: true);
+      stop(completed: true, restoreNav: false);
       return;
     }
     stepIndex = idx;
@@ -239,18 +257,8 @@ class AppTourController extends ChangeNotifier {
   void next() => goStep(stepIndex + 1);
   void prev() => goStep(stepIndex - 1);
 
-  /// Called by AppShell when the student taps one of the 4 nav tabs while the tour is active.
   void notifyTabTapped(int tabIdx) {
-    if (!active) return;
-    final st = currentStep;
-    if (st.interactive && st.targetTabIndex == tabIdx) {
-      HapticFeedback.selectionClick();
-      Future<void>.delayed(const Duration(milliseconds: 260), () {
-        if (active && currentStep.id == st.id) {
-          next();
-        }
-      });
-    }
+    // Kept for shell compatibility; navigation is driven cleanly by step controls.
   }
 
   void stop({bool completed = false, bool restoreNav = true}) {
@@ -258,248 +266,243 @@ class AppTourController extends ChangeNotifier {
     active = false;
     welcomeVisible = false;
     Api.tourSandboxActive = false;
-    final app = _app;
+    _app?.setTourSandbox(false);
     final nav = _nav;
-    app?.setTourSandbox(false);
-
-    if (restoreNav && nav != null) {
-      if (_savedPracticeTab != null) nav.practiceTab = _savedPracticeTab!;
-      if (_savedTab != null) nav.go(_savedTab!);
-    }
-    if (_savedTheme != null && app != null && app.theme != _savedTheme) {
-      app.setTheme(_savedTheme!);
+    if (nav != null) {
+      if (completed) {
+        nav.go(0);
+      } else if (restoreNav) {
+        if (_savedPracticeTab != null) nav.practiceTab = _savedPracticeTab!;
+        if (_savedTab != null) nav.go(_savedTab!);
+      }
     }
     _savedTab = null;
     _savedPracticeTab = null;
-    _savedTheme = null;
     notifyListeners();
   }
 }
 
-/// Wraps [AppShell] with the First-Login Welcome prompt and Spotlight Interactive Tour overlay.
+/// Wraps [AppShell] with the Welcome sheet and animated live Spotlight Tour overlay.
 class AppTourOverlay extends StatefulWidget {
-  final Widget child;
   final List<GlobalKey> tabKeys;
-
-  const AppTourOverlay({
-    super.key,
-    required this.child,
-    required this.tabKeys,
-  });
+  final Widget child;
+  const AppTourOverlay({super.key, required this.tabKeys, required this.child});
 
   @override
   State<AppTourOverlay> createState() => _AppTourOverlayState();
 }
 
-class _AppTourOverlayState extends State<AppTourOverlay> {
+class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProviderStateMixin {
   Rect? _holeRect;
+  Rect? _fromRect;
+  Rect? _targetRect;
+  int _lastMeasuredStep = -1;
+  bool _pendingMeasure = false;
+  late final AnimationController _anim = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 320),
+  )..addListener(() {
+      if (!mounted) return;
+      final t = Curves.easeOutCubic.transform(_anim.value);
+      setState(() {
+        _holeRect = Rect.lerp(_fromRect, _targetRect, t);
+      });
+    });
 
-  Rect? _measureTab(int? idx) {
-    if (idx == null || idx < 0 || idx >= widget.tabKeys.length) return null;
-    final ctx = widget.tabKeys[idx].currentContext;
-    if (ctx == null) return null;
-    final box = ctx.findRenderObject() as RenderBox?;
-    if (box == null || !box.hasSize || !box.attached) return null;
-    final pos = box.localToGlobal(Offset.zero);
-    return Rect.fromLTWH(pos.dx - 4, pos.dy - 4, box.size.width + 8, box.size.height + 8);
+  @override
+  void initState() {
+    super.initState();
+    AppTourController.instance.addListener(_onTourChange);
   }
 
-  void _refreshHole() {
+  @override
+  void dispose() {
+    AppTourController.instance.removeListener(_onTourChange);
+    _anim.dispose();
+    super.dispose();
+  }
+
+  void _onTourChange() {
+    if (!mounted) return;
+    final ctl = AppTourController.instance;
+    if (!ctl.active) {
+      _lastMeasuredStep = -1;
+      _holeRect = null;
+      _fromRect = null;
+      _targetRect = null;
+    }
+    setState(() {});
+    if (ctl.active) {
+      _scheduleMeasure(scrollIfNeeded: _lastMeasuredStep != ctl.stepIndex);
+    }
+  }
+
+  void _scheduleMeasure({bool scrollIfNeeded = false}) {
+    if (_pendingMeasure) return;
+    _pendingMeasure = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      _pendingMeasure = false;
+      if (!mounted || !AppTourController.instance.active) return;
+      final ctl = AppTourController.instance;
+      final st = ctl.currentStep;
+      _lastMeasuredStep = ctl.stepIndex;
+
+      if (scrollIfNeeded && st.targetKey?.currentContext != null) {
+        try {
+          await Scrollable.ensureVisible(
+            st.targetKey!.currentContext!,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            alignment: 0.22,
+          );
+        } catch (_) {}
+      }
+      if (!mounted || !AppTourController.instance.active) return;
+      _measureNow();
+      // Second measure after layout/scroll settles
+      Future<void>.delayed(const Duration(milliseconds: 260), () {
+        if (mounted && AppTourController.instance.active && AppTourController.instance.stepIndex == ctl.stepIndex) {
+          _measureNow();
+        }
+      });
+    });
+  }
+
+  Rect? _rectOf(GlobalKey? key, Size screen) {
+    final ctx = key?.currentContext;
+    if (ctx == null) return null;
+    final ro = ctx.findRenderObject();
+    if (ro is! RenderBox || !ro.hasSize || !ro.attached) return null;
+    final pos = ro.localToGlobal(Offset.zero);
+    final sz = ro.size;
+    if (sz.width < 12 || sz.height < 12) return null;
+    final raw = Rect.fromLTWH(pos.dx, pos.dy, sz.width, sz.height);
+    if (raw.right < 0 || raw.left > screen.width || raw.bottom < 0 || raw.top > screen.height) {
+      return null;
+    }
+    final pad = 6.0;
+    return Rect.fromLTRB(
+      (raw.left - pad).clamp(6.0, screen.width - 18.0),
+      (raw.top - pad).clamp(6.0, screen.height - 18.0),
+      (raw.right + pad).clamp(18.0, screen.width - 6.0),
+      (raw.bottom + pad).clamp(18.0, screen.height - 6.0),
+    );
+  }
+
+  void _measureNow() {
+    if (!mounted) return;
     final ctl = AppTourController.instance;
     if (!ctl.active) return;
-    final next = _measureTab(ctl.currentStep.targetTabIndex);
-    if (next != _holeRect && mounted) {
-      setState(() => _holeRect = next);
+    final st = ctl.currentStep;
+    final screen = MediaQuery.sizeOf(context);
+    Rect? next = _rectOf(st.targetKey, screen);
+    if (next == null && st.navTab >= 0 && st.navTab < widget.tabKeys.length) {
+      next = _rectOf(widget.tabKeys[st.navTab], screen);
+    }
+    if (next == _targetRect) return;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _fromRect = _holeRect ?? next;
+    _targetRect = next;
+    if (reduce || _fromRect == null || _targetRect == null) {
+      setState(() => _holeRect = _targetRect);
+    } else {
+      _anim.forward(from: 0.0);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return ListenableBuilder(
-      listenable: AppTourController.instance,
-      builder: (context, _) {
-        final ctl = AppTourController.instance;
-        if (ctl.active) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => _refreshHole());
-        }
-        final interceptBack = ctl.active || ctl.welcomeVisible;
-        return PopScope(
-          canPop: !interceptBack,
-          onPopInvokedWithResult: (didPop, _) {
-            if (didPop) return;
-            if (ctl.active) {
-              ctl.stop(completed: false);
-            } else if (ctl.welcomeVisible) {
-              ctl.dismissWelcome();
-            }
-          },
-          child: Stack(
-            children: [
-              widget.child,
-              if (ctl.welcomeVisible && !ctl.active) _buildWelcomePrompt(context, ctl),
-              if (ctl.active) _buildActiveTour(context, ctl),
-            ],
-          ),
-        );
-      },
+    final ctl = AppTourController.instance;
+    return Stack(
+      children: [
+        widget.child,
+        if (ctl.welcomeVisible) _buildWelcomePrompt(context, ctl),
+        if (ctl.active) _buildSpotlightOverlay(context, ctl),
+      ],
     );
-  }
-
-  String _firstName(AppTourController ctl) {
-    final n = (ctl._app?.user?.name ?? '').trim();
-    return n.isEmpty ? 'there' : n.split(RegExp(r'\s+')).first;
   }
 
   Widget _buildWelcomePrompt(BuildContext context, AppTourController ctl) {
     final c = PPColors.of(context);
-    final sz = MediaQuery.sizeOf(context);
-    final compact = sz.height < 520;
+    final user = ctl._app?.user;
+    final firstName = (user?.name ?? '').trim().split(RegExp(r'\s+')).first;
+    final greet = firstName.isNotEmpty ? 'Welcome, $firstName.' : 'Welcome to PaperPilot.';
+
     return Positioned.fill(
       child: Material(
-        color: Colors.black.withValues(alpha: 0.68),
+        color: Colors.black.withValues(alpha: 0.56),
         child: SafeArea(
           child: Center(
             child: SingleChildScrollView(
-              padding: EdgeInsets.all(compact ? 12 : 20),
+              padding: const EdgeInsets.all(20),
               child: ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 440),
+                constraints: const BoxConstraints(maxWidth: 420),
                 child: Container(
-                  padding: EdgeInsets.all(compact ? 16 : 22),
+                  clipBehavior: Clip.antiAlias,
                   decoration: BoxDecoration(
                     color: c.paper,
-                    borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: c.line2),
+                    borderRadius: BorderRadius.circular(22),
+                    border: Border.all(color: c.line),
                     boxShadow: [
-                      BoxShadow(color: Colors.black.withValues(alpha: 0.35), blurRadius: 36, offset: const Offset(0, 14)),
+                      BoxShadow(color: Colors.black.withValues(alpha: 0.22), blurRadius: 32, offset: const Offset(0, 14)),
                     ],
                   ),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(children: [
-                        BrandMark(size: 30, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
-                        const SizedBox(width: 10),
-                        Expanded(
-                          child: MonoLabel('Welcome to PaperPilot', color: c.accent),
-                        ),
-                        IconButton(
-                          tooltip: 'Close',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: ctl.dismissWelcome,
-                          icon: Icon(Icons.close_rounded, size: 19, color: c.muted),
-                        ),
-                      ]),
-                      const SizedBox(height: 8),
-                      Text(
-                        'Hi ${(_firstName(ctl))}. Let\'s do your first ten minutes together.',
-                        style: PPType.display(context, size: compact ? 19 : 22, weight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'A short walk through Today, Practice, Notes and You. Then the Getting started list on Today takes it from there.',
-                        style: PPType.body(context, size: 13.5, color: c.ink2, height: 1.45),
-                      ),
-                      const SizedBox(height: 12),
                       Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 8),
+                        padding: const EdgeInsets.fromLTRB(22, 18, 22, 16),
                         decoration: BoxDecoration(
                           color: c.surface2,
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: c.line),
+                          border: Border(bottom: BorderSide(color: c.line)),
                         ),
                         child: Row(children: [
-                          Icon(Icons.verified_user_outlined, size: 16, color: c.ok),
-                          const SizedBox(width: 8),
+                          BrandMark(size: 36, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                          const SizedBox(width: 12),
                           Expanded(
-                            child: Text(
-                              'Nothing you tap during the tour is saved.',
-                              style: PPType.body(context, size: 12, color: c.ink2),
-                            ),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(
+                                'QUICK TOUR · ${AppTourController.steps.length} STEPS · 1 MIN',
+                                style: PPType.mono(context, size: 10.5, color: c.accent, weight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(greet, style: PPType.display(context, size: 20, weight: FontWeight.w700)),
+                            ]),
                           ),
                         ]),
                       ),
-                      const SizedBox(height: 14),
-                      // Primary visually elevated option: Start Interactive Tour
-                      Material(
-                        color: c.primary,
-                        borderRadius: BorderRadius.circular(14),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: () {
-                            HapticFeedback.selectionClick();
-                            ctl.start();
-                          },
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-                            child: Row(children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: c.onPrimary.withValues(alpha: 0.14),
-                                  borderRadius: BorderRadius.circular(9),
-                                ),
-                                child: Icon(Icons.explore_rounded, size: 19, color: c.onPrimary),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  Text(
-                                    'Let\'s start',
-                                    style: PPType.body(context, size: 14.5, weight: FontWeight.w700, color: c.onPrimary),
-                                  ),
-                                  Text(
-                                    'About a minute. Skip any time.',
-                                    style: PPType.body(context, size: 12, color: c.onPrimary.withValues(alpha: 0.82)),
-                                  ),
-                                ]),
-                              ),
-                              Icon(Icons.arrow_forward_rounded, size: 18, color: c.onPrimary),
-                            ]),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(22, 18, 22, 20),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          Text(
+                            'A quick look at where past papers, flashcards, revision notes, and your topic map live. Everything you do counts.',
+                            style: PPType.body(context, size: 14.5, color: c.ink2, height: 1.45),
                           ),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      // Secondary clean option: Explore on my own
-                      Material(
-                        color: c.surface2,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(14),
-                          side: BorderSide(color: c.line2),
-                        ),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(14),
-                          onTap: ctl.dismissWelcome,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                            child: Row(children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                decoration: BoxDecoration(
-                                  color: c.paper,
-                                  borderRadius: BorderRadius.circular(9),
-                                  border: Border.all(color: c.line),
-                                ),
-                                child: Icon(Icons.bolt_rounded, size: 18, color: c.ink2),
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                  Text(
-                                    'Not now',
-                                    style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.ink),
-                                  ),
-                                  Text(
-                                    'Replay it any time: Settings → First steps guide',
-                                    style: PPType.body(context, size: 11.5, color: c.muted),
-                                  ),
-                                ]),
-                              ),
-                            ]),
+                          const SizedBox(height: 18),
+                          PPButton(
+                            'Show me around',
+                            kind: BtnKind.primary,
+                            trailingIcon: 'arrow-right',
+                            expand: true,
+                            height: 46,
+                            onPressed: ctl.start,
                           ),
-                        ),
+                          const SizedBox(height: 8),
+                          PPButton(
+                            'Not now',
+                            kind: BtnKind.ghost,
+                            expand: true,
+                            height: 40,
+                            onPressed: ctl.dismissWelcome,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Replay any time in Settings → Account → Tour',
+                            textAlign: TextAlign.center,
+                            style: PPType.body(context, size: 11.5, color: c.muted),
+                          ),
+                        ]),
                       ),
                     ],
                   ),
@@ -512,176 +515,142 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
     );
   }
 
-  Widget _buildActiveTour(BuildContext context, AppTourController ctl) {
+  Widget _buildSpotlightOverlay(BuildContext context, AppTourController ctl) {
     final c = PPColors.of(context);
-    final sz = MediaQuery.sizeOf(context);
-    final pad = MediaQuery.paddingOf(context);
-    final shortLandscape = sz.height < 480;
     final st = ctl.currentStep;
-    final isLast = ctl.stepIndex == AppTourController.steps.length - 1;
+    final sz = MediaQuery.sizeOf(context);
+    final safe = MediaQuery.paddingOf(context);
     final hole = _holeRect;
+    final isWide = sz.width >= 700;
+    final isShort = sz.height < 520;
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
-    // Position the floating Tour Coach card cleanly without covering the spotlighted target
-    final Alignment cardAlign;
-    EdgeInsets cardMargin;
-    final holeIsLeftRail = hole != null &&
-        hole.right < sz.width * 0.32 &&
-        hole.center.dy < sz.height * 0.85 &&
-        sz.width >= 600;
-    if (hole == null) {
-      cardAlign = Alignment.center;
-      cardMargin = EdgeInsets.fromLTRB(16, pad.top + 16, 16, pad.bottom + 16);
-    } else if (holeIsLeftRail) {
-      cardAlign = Alignment.center;
-      cardMargin = EdgeInsets.fromLTRB(math.max(96.0, hole.right + 16), pad.top + 16, 20, pad.bottom + 16);
-    } else {
-      final holeNearBottom = hole.center.dy > sz.height * 0.55;
-      cardAlign = holeNearBottom ? Alignment.bottomCenter : Alignment.topCenter;
-      if (holeNearBottom) {
-        final clearance = math.max(pad.bottom + 72.0, sz.height - hole.top + 12.0);
-        cardMargin = EdgeInsets.fromLTRB(12, pad.top + 12, 12, math.min(clearance, sz.height * 0.42));
+    Alignment cardAlign = Alignment.bottomCenter;
+    EdgeInsets cardMargin = EdgeInsets.fromLTRB(14, safe.top + 12, 14, safe.bottom + 14);
+
+    if (hole != null) {
+      if (isWide && hole.left < 110) {
+        cardAlign = Alignment.center;
+        cardMargin = EdgeInsets.fromLTRB(116, safe.top + 16, 20, safe.bottom + 16);
+      } else if (hole.center.dy > sz.height * 0.48) {
+        cardAlign = Alignment.topCenter;
+        cardMargin = EdgeInsets.fromLTRB(14, safe.top + 12, 14, safe.bottom + 16);
       } else {
-        cardMargin = EdgeInsets.fromLTRB(12, math.min(hole.bottom + 12.0, sz.height * 0.42), 12, pad.bottom + 16);
+        cardAlign = Alignment.bottomCenter;
+        cardMargin = EdgeInsets.fromLTRB(14, safe.top + 12, 14, safe.bottom + (isWide ? 20 : 76));
       }
     }
+
+    final stepNum = ctl.stepIndex + 1;
+    final total = AppTourController.steps.length;
 
     return Positioned.fill(
       child: Stack(
         children: [
-          // 1. Visual blackout with animated cutout hole + strict hit-test barrier outside the hole
           Positioned.fill(
-            child: _SpotlightHitBarrier(
-              allowRect: hole,
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () {}, // Block accidental background taps while guiding
               child: CustomPaint(
                 painter: _SpotlightPainter(
                   hole: hole,
+                  scrimColor: Colors.black.withValues(alpha: 0.68),
                   ringColor: c.accent,
-                  scrimColor: Colors.black.withValues(alpha: 0.76),
                 ),
               ),
             ),
           ),
-          // 2. Floating Tour Coach Card (always interactive, responsive across every device size)
-          Align(
+          AnimatedAlign(
+            duration: reduce ? Duration.zero : const Duration(milliseconds: 280),
+            curve: Curves.easeOutCubic,
             alignment: cardAlign,
             child: Padding(
               padding: cardMargin,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
                   maxWidth: 420,
-                  maxHeight: shortLandscape ? sz.height * 0.72 : sz.height * 0.52,
+                  maxHeight: math.max(190, sz.height - safe.top - safe.bottom - 32),
                 ),
                 child: Material(
                   color: c.paper,
-                  elevation: 16,
-                  shadowColor: Colors.black.withValues(alpha: 0.5),
+                  elevation: 18,
+                  shadowColor: Colors.black.withValues(alpha: 0.40),
                   shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                    side: BorderSide(color: c.line2),
+                    borderRadius: BorderRadius.circular(20),
+                    side: BorderSide(color: c.line),
                   ),
-                  child: Padding(
-                    padding: EdgeInsets.fromLTRB(16, shortLandscape ? 11 : 15, 16, shortLandscape ? 10 : 14),
+                  clipBehavior: Clip.antiAlias,
+                  child: SingleChildScrollView(
+                    padding: EdgeInsets.fromLTRB(18, isShort ? 12 : 16, 18, isShort ? 12 : 16),
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         Row(children: [
-                          Expanded(child: MonoLabel(st.kicker, size: 10.5, color: c.accent)),
-                          Container(
-                            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              color: c.okSoft,
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text('Sandbox', style: PPType.mono(context, size: 9.5, weight: FontWeight.w600, color: c.ok)),
-                          ),
-                          const SizedBox(width: 8),
                           Text(
-                            '${ctl.stepIndex + 1} / ${AppTourController.steps.length}',
-                            style: PPType.mono(context, size: 11, color: c.muted),
+                            'STEP $stepNum / $total',
+                            style: PPType.mono(context, size: 10.5, color: c.accent, weight: FontWeight.w700),
                           ),
-                          const SizedBox(width: 4),
-                          IconButton(
-                            tooltip: 'End tour',
-                            visualDensity: VisualDensity.compact,
-                            padding: EdgeInsets.zero,
-                            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
-                            onPressed: () => ctl.stop(completed: false),
-                            icon: Icon(Icons.close_rounded, size: 17, color: c.muted),
+                          const SizedBox(width: 6),
+                          Flexible(
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(6)),
+                              child: Text(
+                                '${st.code} · ${st.tabLabel}',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: PPType.mono(context, size: 10, color: c.muted, weight: FontWeight.w600),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          InkWell(
+                            borderRadius: BorderRadius.circular(8),
+                            onTap: () => ctl.stop(completed: false),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                              child: Text(
+                                'End tour',
+                                maxLines: 1,
+                                style: PPType.body(context, size: 12, weight: FontWeight.w600, color: c.muted),
+                              ),
+                            ),
                           ),
                         ]),
+                        const SizedBox(height: 10),
+                        _TourRouteBar(stepIndex: ctl.stepIndex, total: total, accent: c.accent, line: c.line2, paper: c.paper),
+                        SizedBox(height: isShort ? 8 : 12),
+                        Text(
+                          st.title,
+                          style: PPType.display(context, size: isShort ? 17.5 : 19.5, weight: FontWeight.w700),
+                        ),
                         const SizedBox(height: 6),
-                        _TourRouteBar(index: ctl.stepIndex),
-                        SizedBox(height: shortLandscape ? 8 : 11),
-                        Flexible(
-                          child: SingleChildScrollView(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                Text(st.title, style: PPType.display(context, size: shortLandscape ? 15.5 : 17.5, weight: FontWeight.w700)),
-                                const SizedBox(height: 6),
-                                Text(st.body, style: PPType.body(context, size: shortLandscape ? 12.5 : 13.5, color: c.ink2, height: 1.45)),
-                                if (st.interactive && st.actionHint.isNotEmpty) ...[
-                                  const SizedBox(height: 9),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                    decoration: BoxDecoration(
-                                      color: c.accent.withValues(alpha: 0.13),
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: Border.all(color: c.accent.withValues(alpha: 0.35)),
-                                    ),
-                                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                                      Container(width: 7, height: 7, decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle)),
-                                      const SizedBox(width: 7),
-                                      Flexible(
-                                        child: Text(
-                                          st.actionHint,
-                                          style: PPType.body(context, size: 12, weight: FontWeight.w600, color: c.accent),
-                                        ),
-                                      ),
-                                    ]),
-                                  ),
-                                ],
-                              ],
-                            ),
-                          ),
+                        Text(
+                          st.body,
+                          style: PPType.body(context, size: isShort ? 13 : 14, color: c.ink2, height: 1.42),
                         ),
-                        SizedBox(height: shortLandscape ? 8 : 12),
-                        Divider(height: 1, color: c.line),
-                        SizedBox(height: shortLandscape ? 8 : 10),
-                        Wrap(
-                          alignment: WrapAlignment.spaceBetween,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            if (ctl.stepIndex > 0)
-                              PPButton('Back', kind: BtnKind.ghost, height: 34, onPressed: ctl.prev)
-                            else
-                              const SizedBox.shrink(),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                if (!isLast)
-                                  PPButton('Skip', kind: BtnKind.ghost, height: 34, onPressed: ctl.next),
-                                PPButton(
-                                  isLast ? 'Finish' : (st.interactive ? 'Continue' : 'Next'),
-                                  kind: BtnKind.primary,
-                                  height: 34,
-                                  onPressed: isLast
-                                      ? () {
-                                          ctl.stop(completed: true);
-                                          toast(context, 'Tour complete — ready to study!');
-                                        }
-                                      : ctl.next,
-                                ),
-                              ],
-                            ),
+                        SizedBox(height: isShort ? 12 : 16),
+                        Row(children: [
+                          if (ctl.stepIndex > 0) ...[
+                            PPButton('Back', kind: BtnKind.outline, height: 40, onPressed: ctl.prev),
+                            const SizedBox(width: 8),
                           ],
-                        ),
+                          const Spacer(),
+                          PPButton(
+                            st.isLast ? 'Finish' : 'Next',
+                            kind: BtnKind.primary,
+                            trailingIcon: st.isLast ? null : 'arrow-right',
+                            height: 40,
+                            onPressed: () {
+                              if (st.isLast) {
+                                ctl.stop(completed: true);
+                              } else {
+                                ctl.next();
+                              }
+                            },
+                          ),
+                        ]),
                       ],
                     ),
                   ),
@@ -697,140 +666,108 @@ class _AppTourOverlayState extends State<AppTourOverlay> {
 
 class _SpotlightPainter extends CustomPainter {
   final Rect? hole;
-  final Color ringColor;
   final Color scrimColor;
+  final Color ringColor;
 
-  _SpotlightPainter({required this.hole, required this.ringColor, required this.scrimColor});
+  _SpotlightPainter({required this.hole, required this.scrimColor, required this.ringColor});
 
   @override
   void paint(Canvas canvas, Size size) {
     final full = Path()..addRect(Offset.zero & size);
-    if (hole != null) {
-      final rr = RRect.fromRectAndRadius(hole!, const Radius.circular(14));
-      full.addRRect(rr);
-      full.fillType = PathFillType.evenOdd;
+    if (hole == null) {
       canvas.drawPath(full, Paint()..color = scrimColor);
-      canvas.drawRRect(
-        rr,
-        Paint()
-          ..color = ringColor
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 2.2,
-      );
-      canvas.drawRRect(
-        RRect.fromRectAndRadius(hole!.inflate(3.5), const Radius.circular(17)),
-        Paint()
-          ..color = ringColor.withValues(alpha: 0.28)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 3.5,
-      );
-    } else {
-      canvas.drawPath(full, Paint()..color = scrimColor);
+      return;
     }
+    final rrect = RRect.fromRectAndRadius(hole!, const Radius.circular(14));
+    final holePath = Path()..addRRect(rrect);
+    final diff = Path.combine(PathOperation.difference, full, holePath);
+    canvas.drawPath(diff, Paint()..color = scrimColor);
+    canvas.drawRRect(
+      rrect,
+      Paint()
+        ..color = ringColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0,
+    );
   }
 
   @override
   bool shouldRepaint(covariant _SpotlightPainter oldDelegate) =>
-      oldDelegate.hole != hole || oldDelegate.ringColor != ringColor || oldDelegate.scrimColor != scrimColor;
+      oldDelegate.hole != hole || oldDelegate.scrimColor != scrimColor || oldDelegate.ringColor != ringColor;
 }
 
-/// Absorbs EVERY pointer event outside [allowRect] so the user cannot accidentally tap unrelated
-/// controls and break the tour, while letting taps inside [allowRect] pass straight through!
-class _SpotlightHitBarrier extends SingleChildRenderObjectWidget {
-  final Rect? allowRect;
-  const _SpotlightHitBarrier({required this.allowRect, super.child});
-
-  @override
-  RenderObject createRenderObject(BuildContext context) => _RenderSpotlightHitBarrier(allowRect);
-
-  @override
-  void updateRenderObject(BuildContext context, covariant _RenderSpotlightHitBarrier renderObject) {
-    renderObject.allowRect = allowRect;
-  }
-}
-
-class _RenderSpotlightHitBarrier extends RenderProxyBox {
-  Rect? allowRect;
-  _RenderSpotlightHitBarrier(this.allowRect);
-
-  @override
-  bool hitTest(BoxHitTestResult result, {required Offset position}) {
-    final global = localToGlobal(position);
-    if (allowRect != null && allowRect!.contains(global)) {
-      return false; // Let taps inside the spotlight pass straight through to the live widget!
-    }
-    if (size.contains(position)) {
-      result.add(BoxHitTestEntry(this, position));
-      return true; // Absorb all taps outside the spotlight!
-    }
-    return false;
-  }
-}
-
-
-/// Flight plan for the tour: one waypoint per stop with its tab code, the plane
-/// sitting on the current one (same idea as the website's route bar).
+/// Progress route bar with a smooth gliding paper-plane indicator matching the website.
 class _TourRouteBar extends StatelessWidget {
-  final int index;
-  const _TourRouteBar({required this.index});
+  final int stepIndex;
+  final int total;
+  final Color accent;
+  final Color line;
+  final Color paper;
 
-  static const Map<String, String> _codes = {
-    'today': 'TDY',
-    'practice_tap': 'QST',
-    'booklet': 'BKL',
-    'flashcards': 'CRD',
-    'packs': 'PCK',
-    'notes_tap': 'NTS',
-    'you_tap': 'YOU',
-    'finale': 'ARR',
-  };
+  const _TourRouteBar({
+    required this.stepIndex,
+    required this.total,
+    required this.accent,
+    required this.line,
+    required this.paper,
+  });
 
   @override
   Widget build(BuildContext context) {
-    final c = PPColors.of(context);
-    final steps = AppTourController.steps;
-    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
-    final barH = 20.0 + 14.0 * scale;
-    return Semantics(
-      label: 'Stop ${index + 1} of ${steps.length}',
-      excludeSemantics: true,
-      child: SizedBox(
-        height: barH,
-        child: LayoutBuilder(builder: (context, box) {
-          final w = box.maxWidth;
-          final n = steps.length;
-          if (w < 16 || n < 2) return const SizedBox.shrink();
-          double xOf(int i) => 8 + (w - 16) * i / (n - 1);
-          final clampedIdx = index.clamp(0, n - 1);
-          return Stack(clipBehavior: Clip.none, children: [
-            Positioned(left: 8, right: 8, top: 7, child: Container(height: 2, color: c.line)),
-            Positioned(left: 8, top: 7, width: math.max(0.0, xOf(clampedIdx) - 8), child: Container(height: 2, color: c.accent)),
-            for (var i = 0; i < n; i++) ...[
-              Positioned(
-                left: xOf(i) - 4,
-                top: 4,
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(shape: BoxShape.circle, color: i <= clampedIdx ? c.accent : c.paper, border: Border.all(color: i <= clampedIdx ? c.accent : c.line2, width: 1.5)),
+    final frac = total <= 1 ? 1.0 : (stepIndex / (total - 1)).clamp(0.0, 1.0);
+    return SizedBox(
+      height: 18,
+      child: LayoutBuilder(
+        builder: (_, constraints) {
+          final w = constraints.maxWidth;
+          final planeX = (w - 16) * frac;
+          return Stack(
+            alignment: Alignment.centerLeft,
+            children: [
+              Positioned.fill(
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Container(height: 2, color: line),
                 ),
               ),
-              Positioned(
-                left: xOf(i) - 16,
-                width: 32,
-                top: 17,
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: Text(_codes[steps[i].id] ?? '',
-                      maxLines: 1,
-                      softWrap: false,
-                      textAlign: TextAlign.center,
-                      style: PPType.mono(context, size: 10, weight: i == clampedIdx ? FontWeight.w700 : FontWeight.w500, color: i == clampedIdx ? c.ink : c.muted)),
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutCubic,
+                left: 0,
+                width: math.max(0, w * frac),
+                child: Container(height: 2, color: accent),
+              ),
+              for (var i = 0; i < total; i++)
+                Positioned(
+                  left: total <= 1 ? 0 : (w - 8) * (i / (total - 1)),
+                  child: Container(
+                    width: i == stepIndex ? 8 : 6,
+                    height: i == stepIndex ? 8 : 6,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: i <= stepIndex ? accent : paper,
+                      border: Border.all(color: i <= stepIndex ? accent : line, width: 1.5),
+                    ),
+                  ),
+                ),
+              AnimatedPositioned(
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutCubic,
+                left: planeX,
+                child: Container(
+                  width: 16,
+                  height: 16,
+                  decoration: BoxDecoration(color: paper, shape: BoxShape.circle),
+                  alignment: Alignment.center,
+                  child: Transform.rotate(
+                    angle: -0.35,
+                    child: Icon(Icons.send_rounded, size: 13, color: accent),
+                  ),
                 ),
               ),
             ],
-          ]);
-        }),
+          );
+        },
       ),
     );
   }
