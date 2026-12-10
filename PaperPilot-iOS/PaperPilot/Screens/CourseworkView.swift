@@ -219,12 +219,12 @@ struct CWStamp: View {
         let small = size * 0.115
         VStack(spacing: 0) {
             Text(sample.kind == "EE" ? "EE GRADE" : "IA GRADE")
-                .font(.custom("JetBrainsMono-SemiBold", size: small))
+                .font(.custom("JetBrainsMono-SemiBold", fixedSize: small))
             Text(sample.grade)
-                .font(.custom("InterTight-Bold", size: size * 0.4))
+                .font(.custom("InterTight-Bold", fixedSize: size * 0.4))
                 .padding(.vertical, -size * 0.02)
             Text(sample.session.uppercased())
-                .font(.custom("JetBrainsMono-SemiBold", size: small))
+                .font(.custom("JetBrainsMono-SemiBold", fixedSize: small))
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
         }
@@ -293,33 +293,37 @@ struct CWCard: View {
 
     var body: some View {
         let sch = data.scheme(sample)
-        HStack(alignment: .top, spacing: 14) {
-            thumb
-            VStack(alignment: .leading, spacing: 6) {
-                Text("\(sample.subject) · \(sample.kind) · \(sample.session)")
-                    .font(PPFont.mono(11))
-                    .foregroundStyle(c.muted)
-                    .lineLimit(1)
-                Text(sample.title)
-                    .font(PPFont.body(15, .semibold))
-                    .foregroundStyle(c.ink)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(3)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(sample.lede)
-                    .font(PPFont.body(13))
-                    .foregroundStyle(c.muted)
-                    .multilineTextAlignment(.leading)
-                    .lineLimit(2)
-                CWBars(sample: sample, scheme: sch).padding(.vertical, 2)
-                HStack(spacing: 8) {
-                    (Text("\(sample.total)").font(PPFont.display(16, .semibold)) + Text("/\(sch.max)").font(PPFont.body(12)))
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 14) {
+                thumb
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("\(sample.subject) · \(sample.kind) · \(sample.session)")
+                        .font(PPFont.mono(11))
+                        .foregroundStyle(c.muted)
+                        .lineLimit(2)
+                    Text(sample.title)
+                        .font(PPFont.body(15, .semibold))
                         .foregroundStyle(c.ink)
-                    Text("\(sample.notes.count) notes").font(PPFont.body(12)).foregroundStyle(c.muted)
-                    Text("\(sample.words.formatted()) words").font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(1)
-                    Spacer(minLength: 0)
+                        .multilineTextAlignment(.leading)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
                     CWTag(learn: sample.isLearnFrom)
                 }
+            }
+            Text(sample.lede)
+                .font(PPFont.body(13.5))
+                .foregroundStyle(c.muted)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            CWBars(sample: sample, scheme: sch)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                (Text("\(sample.total)").font(PPFont.display(17, .semibold)) + Text("/\(sch.max)").font(PPFont.body(12)))
+                    .foregroundStyle(c.ink)
+                Text("\(sample.notes.count) \(sample.notes.count == 1 ? "note" : "notes") · \(sample.words.formatted()) words")
+                    .font(PPFont.body(12.5))
+                    .foregroundStyle(c.muted)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
         }
         .padding(14)
@@ -533,8 +537,8 @@ struct CourseworkReaderView: View {
 
     private func criteriaFilter(_ sch: CWScheme) -> some View {
         ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                critButton(key: "", name: "All criteria", score: "\(sample.notes.count)", suffix: " notes", colour: c.ink2, fraction: nil, count: nil)
+            HStack(alignment: .top, spacing: 8) {
+                critButton(key: "", name: "All criteria", score: "\(sample.notes.count)", suffix: sample.notes.count == 1 ? " note" : " notes", colour: c.ink2, fraction: nil, count: nil)
                 ForEach(sch.criteria) { k in
                     let v = sample.scores[k.k] ?? 0
                     critButton(
@@ -555,13 +559,18 @@ struct CourseworkReaderView: View {
             withAnimation(.easeOut(duration: 0.2)) { crit = (crit == key && !key.isEmpty) ? "" : key }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     if fraction != nil { Circle().fill(colour).frame(width: 8, height: 8) }
-                    Text(name).font(PPFont.body(13, .semibold)).foregroundStyle(c.ink).lineLimit(1)
-                    Spacer(minLength: 6)
-                    (Text(score).font(PPFont.body(13, .semibold)) + Text(suffix).font(PPFont.body(11)))
-                        .foregroundStyle(c.ink2)
+                    Text(name)
+                        .font(PPFont.body(13, .semibold))
+                        .foregroundStyle(c.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Spacer(minLength: 0)
                 }
+                (Text(score).font(PPFont.body(14, .semibold)) + Text(suffix).font(PPFont.body(11.5)))
+                    .foregroundStyle(c.ink2)
                 if let f = fraction {
                     GeometryReader { geo in
                         ZStack(alignment: .leading) {
@@ -577,8 +586,8 @@ struct CourseworkReaderView: View {
             }
             .padding(.horizontal, 11)
             .padding(.vertical, 9)
-            .frame(width: fraction == nil ? 132 : 168, alignment: .leading)
-            .frame(minHeight: 44)
+            .frame(width: 150, alignment: .topLeading)
+            .frame(minHeight: 44, alignment: .topLeading)
             .background(on ? colour.opacity(0.1) : c.paper, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(on ? colour : c.line, lineWidth: on ? 1.5 : 1))
             .contentShape(Rectangle())

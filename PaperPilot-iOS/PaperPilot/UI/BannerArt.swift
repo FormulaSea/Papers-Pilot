@@ -473,7 +473,8 @@ private struct BannerPainter {
         case .path(_, let p), .ellipse(_, _, _, _, let p), .circle(_, _, _, let p), .rect(_, _, _, _, _, let p):
             if let path = shape(node) { stroke(path, p, in: &ctx, alpha: alpha) }
         case .text(let s, let x, let y, let size, let italic, let colour):
-            let font: Font = italic ? .custom("Georgia-Italic", size: size) : .custom("JetBrainsMono-Medium", size: size)
+            // Fixed sizes: the drawing scales with the banner, not with the text size setting.
+            let font: Font = italic ? .custom("Georgia-Italic", fixedSize: size) : .custom("JetBrainsMono-Medium", fixedSize: size)
             let text = Text(s).font(font).foregroundColor(color(colour).opacity(alpha))
             ctx.draw(text, at: CGPoint(x: x, y: y + size * 0.22), anchor: .bottomLeading)
         case .group(let kids):

@@ -202,7 +202,9 @@ struct SubjectDirectoryCard: View {
                 Text(code.isEmpty ? title : "\(code) \(title)")
                     .font(PPFont.body(13.5))
                     .foregroundStyle(c.ink)
-                    .lineLimit(1)
+                    .lineLimit(2)
+                    .multilineTextAlignment(.leading)
+                    .fixedSize(horizontal: false, vertical: true)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
