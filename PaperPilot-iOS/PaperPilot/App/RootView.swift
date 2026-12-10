@@ -51,7 +51,10 @@ struct RootView: View {
             }
         }
         .animation(.easeOut(duration: 0.2), value: app.showTour)
-        .task { await app.start() }
+        .task {
+            Launch.applyOrientation()
+            await app.start()
+        }
     }
 }
 
@@ -67,28 +70,72 @@ struct SplashView: View {
 }
 
 /// The tabs: Today, Practice, Notes, IA & EE, You. (IA & EE is tag 4 so the older tab numbers stay put.)
+/// On a phone they are a tab bar; on an iPad, a rail down the left side.
 struct MainTabs: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.horizontalSizeClass) private var sizeClass
+    @State private var width: CGFloat = 390
+    @State private var visited: Set<Int> = []
+
+    private let items: [RailItem] = [
+        RailItem(tag: 0, title: "Today", icon: "house"),
+        RailItem(tag: 1, title: "Practice", icon: "square.and.pencil"),
+        RailItem(tag: 2, title: "Notes", icon: "book"),
+        RailItem(tag: 4, title: "IA & EE", icon: "doc.text.magnifyingglass"),
+        RailItem(tag: 3, title: "You", icon: "person.crop.circle"),
+    ]
+
+    private var railMode: Bool { sizeClass == .regular && width >= 700 }
+
+    @ViewBuilder
+    private func root(_ tag: Int) -> some View {
+        switch tag {
+        case 0: NavigationStack { TodayView() }
+        case 1: NavigationStack { PracticeView() }
+        case 2: NavigationStack { NotesView() }
+        case 4: NavigationStack { CourseworkView() }
+        default: NavigationStack { YouView() }
+        }
+    }
 
     var body: some View {
-        TabView(selection: $app.tab) {
-            NavigationStack { TodayView() }
-                .tabItem { Label("Today", systemImage: "house") }
-                .tag(0)
-            NavigationStack { PracticeView() }
-                .tabItem { Label("Practice", systemImage: "square.and.pencil") }
-                .tag(1)
-            NavigationStack { NotesView() }
-                .tabItem { Label("Notes", systemImage: "book") }
-                .tag(2)
-            NavigationStack { CourseworkView() }
-                .tabItem { Label("IA & EE", systemImage: "doc.text.magnifyingglass") }
-                .tag(4)
-            NavigationStack { YouView() }
-                .tabItem { Label("You", systemImage: "person.crop.circle") }
-                .tag(3)
+        Group {
+            if railMode {
+                HStack(spacing: 0) {
+                    SideRail(items: items)
+                    ZStack {
+                        ForEach(items) { item in
+                            if visited.contains(item.tag) || app.tab == item.tag {
+                                let on = app.tab == item.tag
+                                root(item.tag)
+                                    .opacity(on ? 1 : 0)
+                                    .allowsHitTesting(on)
+                                    .accessibilityHidden(!on)
+                            }
+                        }
+                    }
+                    .environment(\.ppLayout, PPLayout(width: width - 92))
+                }
+            } else {
+                TabView(selection: $app.tab) {
+                    ForEach(items) { item in
+                        root(item.tag)
+                            .tabItem { Label(item.title, systemImage: item.icon) }
+                            .tag(item.tag)
+                    }
+                }
+                .environment(\.ppLayout, PPLayout(width: width))
+            }
         }
+        .background(
+            GeometryReader { geo in
+                Color.clear
+                    .onAppear { width = geo.size.width }
+                    .onChange(of: geo.size.width) { w in width = w }
+            }
+        )
+        .onChange(of: app.tab) { tab in visited.insert(tab) }
         .task { await app.pullPackDraft() }
         .onAppear {
             switch Launch.screen {

@@ -119,24 +119,38 @@ final class BankModel: ObservableObject {
 struct PracticeView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
     @StateObject private var bank = BankModel()
     @State private var route: PagerRoute?
     @State private var showPager = false
 
     var body: some View {
         VStack(spacing: 0) {
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Practice")
-                    .font(PPFont.display(28, .semibold))
-                    .foregroundStyle(c.ink)
-                    .accessibilityAddTraits(.isHeader)
-                Segmented(options: [(0, "Questions"), (1, "Flashcards"), (2, "Packs")], value: $app.practiceTab)
+            Group {
+                if layout.wide {
+                    HStack(alignment: .center, spacing: 20) {
+                        Text("Practice")
+                            .font(PPFont.display(30, .semibold))
+                            .foregroundStyle(c.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Spacer(minLength: 0)
+                        Segmented(options: [(0, "Questions"), (1, "Flashcards"), (2, "Packs")], value: $app.practiceTab)
+                            .frame(maxWidth: 440)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Text("Practice")
+                            .font(PPFont.display(28, .semibold))
+                            .foregroundStyle(c.ink)
+                            .accessibilityAddTraits(.isHeader)
+                        Segmented(options: [(0, "Questions"), (1, "Flashcards"), (2, "Packs")], value: $app.practiceTab)
+                    }
+                }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            .padding(.horizontal, layout.gutter)
+            .padding(.top, layout.wide ? 20 : 8)
             .padding(.bottom, 10)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth()
 
             switch app.practiceTab {
             case 1: FlashcardsView()
@@ -165,6 +179,7 @@ struct PracticeView: View {
 struct QuestionsView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
     @ObservedObject var bank: BankModel
     let open: (PagerRoute) -> Void
     @State private var demoOpened = false
@@ -200,10 +215,9 @@ struct QuestionsView: View {
                     content
                 }
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, layout.gutter)
             .padding(.bottom, 24)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth()
         }
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await bank.reload() }
@@ -376,6 +390,7 @@ struct QuestionsView: View {
                 Spacer(minLength: 0)
                 directoryLegend
             }
+            LazyVGrid(columns: ppGridColumns(layout, minimum: 360), alignment: .leading, spacing: 14) {
             ForEach(Array(list.enumerated()), id: \.element.id) { index, s in
                 SubjectDirectoryCard(
                     subject: s,
@@ -394,6 +409,7 @@ struct QuestionsView: View {
                     }
                 )
                 .staggerIn(index, key: "dir")
+            }
             }
             Button {
                 bank.browseAll = true
@@ -493,6 +509,7 @@ struct QuestionsView: View {
                 }
             }
         } else {
+            LazyVGrid(columns: ppGridColumns(layout, minimum: 380, spacing: 10), alignment: .leading, spacing: 10) {
             ForEach(Array(bank.questions.enumerated()), id: \.element.id) { index, q in
                 Button {
                     open(PagerRoute(title: "Questions", questions: bank.questions, start: index, timed: false))
@@ -504,6 +521,7 @@ struct QuestionsView: View {
                 .onAppear {
                     if index >= bank.questions.count - 3 { Task { await bank.loadMore() } }
                 }
+            }
             }
             if bank.loading {
                 ProgressView().tint(c.accent).frame(maxWidth: .infinity, minHeight: 56)

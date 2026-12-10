@@ -4,6 +4,7 @@ import SwiftUI
 struct TodayView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
 
     @State private var home: J?
     @State private var plan: J?
@@ -51,11 +52,14 @@ struct TodayView: View {
                             UserDefaults.standard.set(Array(dismissed), forKey: dismissedKey)
                         }
                     }
-                    planCard
-                    nextUp
-                    gettingStarted(h).id("started")
-                    quickStarts(h)
-                    subjects(h).id("subjects")
+                    PPColumns {
+                        planCard
+                        nextUp
+                        quickStarts(h)
+                    } right: {
+                        gettingStarted(h).id("started")
+                        subjects(h).id("subjects")
+                    }
                 } else if let error = error {
                     MessageView(title: "Couldn't load Today", message: error, actionLabel: "Try again") {
                         Task { await load() }
@@ -64,11 +68,10 @@ struct TodayView: View {
                     LoadingView()
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            .padding(.horizontal, layout.gutter)
+            .padding(.top, layout.wide ? 20 : 8)
             .padding(.bottom, 28)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth()
         }
         .refreshable { await load() }
         .ppPage(c)

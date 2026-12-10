@@ -6,6 +6,7 @@ import SwiftUI
 struct CourseworkView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
     @StateObject private var store = CourseworkStore.shared
 
     @State private var kind = "IA"
@@ -38,17 +39,17 @@ struct CourseworkView: View {
                         .accessibilityAddTraits(.isHeader)
                 }
                 Segmented(options: [("IA", "Internal assessment"), ("EE", "Extended essay")], value: $kind)
+                    .frame(maxWidth: layout.wide ? 460 : .infinity, alignment: .leading)
                 if let d = store.data {
                     library(d)
                 } else {
                     LoadingView()
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            .padding(.horizontal, layout.gutter)
+            .padding(.top, layout.wide ? 20 : 8)
             .padding(.bottom, 28)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth()
         }
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await store.load() }
@@ -79,6 +80,21 @@ struct CourseworkView: View {
 
     @ViewBuilder
     private func library(_ d: CWData) -> some View {
+        if layout.wide {
+            HStack(alignment: .top, spacing: 24) {
+                VStack(alignment: .leading, spacing: 14) { libraryMain(d) }
+                    .frame(maxWidth: .infinity, alignment: .topLeading)
+                markingGuide(d)
+                    .frame(width: layout.extraWide ? 320 : 280)
+            }
+        } else {
+            libraryMain(d)
+            markingGuide(d)
+        }
+    }
+
+    @ViewBuilder
+    private func libraryMain(_ d: CWData) -> some View {
         let list = filtered(d)
         let subjects = Array(Set(d.samples.filter { $0.kind == kind }.map { $0.subject })).sorted()
         if d.placeholder {
@@ -136,6 +152,11 @@ struct CourseworkView: View {
             }
         } else {
             let filterKey = [kind, subject, grade, query].joined(separator: "|")
+            // Two columns of cards once the main column itself is wide (landscape iPad).
+            let columns = layout.extraWide
+                ? [GridItem(.flexible(), spacing: 14, alignment: .top), GridItem(.flexible(), spacing: 14, alignment: .top)]
+                : [GridItem(.flexible(), alignment: .top)]
+            LazyVGrid(columns: columns, alignment: .leading, spacing: 14) {
             ForEach(Array(list.enumerated()), id: \.element.id) { index, s in
                 Button {
                     openSample = s
@@ -146,8 +167,8 @@ struct CourseworkView: View {
                 .buttonStyle(PressStyle())
                 .staggerIn(index, key: "cw|" + filterKey)
             }
+            }
         }
-        markingGuide(d)
     }
 
     private func markingGuide(_ d: CWData) -> some View {
@@ -155,7 +176,7 @@ struct CourseworkView: View {
         return VStack(alignment: .leading, spacing: 12) {
             PPCard {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("How it's marked").font(PPFont.display(16, .semibold)).foregroundStyle(c.ink)
+                    Text("How it\u{2019}s marked").font(PPFont.display(16, .semibold)).foregroundStyle(c.ink)
                     ForEach(keys, id: \.self) { key in
                         if let sch = d.schemes[key] {
                             VStack(alignment: .leading, spacing: 6) {
@@ -202,7 +223,7 @@ struct CourseworkView: View {
             }
             .padding(.horizontal, 2)
         }
-        .padding(.top, 8)
+        .padding(.top, layout.wide ? 0 : 8)
     }
 }
 
@@ -367,6 +388,7 @@ struct CWCard: View {
 struct CourseworkReaderView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var store = CourseworkStore.shared
     let sample: CWSample
@@ -387,14 +409,16 @@ struct CourseworkReaderView: View {
         .map { $0.n }
     }
 
-    var body: some View {
+    /// The marks, the filters, the summary and the annotated text.
+    private var mainColumn: some View {
         let sch = data.scheme(sample)
-        ScrollViewReader { proxy in
+        return ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     scoreCard(sch)
                     criteriaFilter(sch)
                     Segmented(options: [("", "All"), ("earned", "Earned"), ("lost", "Lost")], value: $impact)
+                        .frame(maxWidth: layout.wide ? 420 : .infinity, alignment: .leading)
                     VStack(alignment: .leading, spacing: 6) {
                         MonoLabel("Examiner's summary")
                         Text(sample.summary)
@@ -405,11 +429,10 @@ struct CourseworkReaderView: View {
                     }
                     paper
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 96)
-                .frame(maxWidth: 720)
-                .frame(maxWidth: .infinity)
+                .padding(.horizontal, layout.gutter)
+                .padding(.top, layout.wide ? 16 : 8)
+                .padding(.bottom, layout.wide ? 32 : 96)
+                .ppContentWidth(wide: 860)
             }
             .onChange(of: scrollTarget) { target in
                 guard let id = target else { return }
@@ -417,12 +440,68 @@ struct CourseworkReaderView: View {
                 scrollTarget = nil
             }
         }
-        .overlay(alignment: .bottom) {
-            PPButton(checklist ? "Checklist for your draft" : "Examiner notes (\(sample.notes.count))", kind: .primary, icon: checklist ? "checklist" : "text.bubble") {
-                showNotes = true
+    }
+
+    /// On an iPad the examiner's notes (or the checklist) sit in a column beside the text.
+    private var sideRail: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack {
+                Text(checklist ? "Checklist for your draft" : "Examiner notes")
+                    .font(PPFont.display(16, .semibold))
+                    .foregroundStyle(c.ink)
+                    .accessibilityAddTraits(.isHeader)
+                Spacer()
+                if !checklist && visible.count > 1 {
+                    Button { step(-1) } label: {
+                        Image(systemName: "chevron.left").frame(width: 40, height: 40)
+                    }
+                    .accessibilityLabel("Previous note")
+                    Text("\((visible.firstIndex(of: active) ?? 0) + 1) / \(visible.count)")
+                        .font(PPFont.mono(12))
+                        .foregroundStyle(c.muted)
+                    Button { step(1) } label: {
+                        Image(systemName: "chevron.right").frame(width: 40, height: 40)
+                    }
+                    .accessibilityLabel("Next note")
+                }
             }
-            .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
-            .padding(.bottom, 14)
+            .padding(.horizontal, 16)
+            .padding(.vertical, 8)
+            .overlay(alignment: .bottom) { Rectangle().fill(c.line).frame(height: 1) }
+            CWRailList(sample: sample, data: data, visible: visible, checklist: checklist, active: $active) { n in
+                active = n
+                scrollTarget = paragraphID(for: n)
+            }
+        }
+        .background(c.surface2.opacity(0.5))
+        .overlay(alignment: .leading) { Rectangle().fill(c.line).frame(width: 1) }
+    }
+
+    private func step(_ d: Int) {
+        guard !visible.isEmpty else { return }
+        let i = visible.firstIndex(of: active) ?? 0
+        let next = visible[(i + d + visible.count) % visible.count]
+        active = next
+        scrollTarget = paragraphID(for: next)
+    }
+
+    var body: some View {
+        Group {
+            if layout.wide {
+                HStack(spacing: 0) {
+                    mainColumn.frame(maxWidth: .infinity)
+                    sideRail.frame(width: layout.extraWide ? 380 : 320)
+                }
+            } else {
+                mainColumn
+                    .overlay(alignment: .bottom) {
+                        PPButton(checklist ? "Checklist for your draft" : "Examiner notes (\(sample.notes.count))", kind: .primary, icon: checklist ? "checklist" : "text.bubble") {
+                            showNotes = true
+                        }
+                        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                        .padding(.bottom, 14)
+                    }
+            }
         }
         .ppPage(c)
         .navigationTitle("\(sample.subject) · \(sample.kind)")
@@ -433,14 +512,14 @@ struct CourseworkReaderView: View {
             ToolbarItem(placement: .navigationBarTrailing) {
                 Button {
                     checklist.toggle()
-                    if checklist { showNotes = true }
+                    if checklist && !layout.wide { showNotes = true }
                 } label: {
                     Image(systemName: checklist ? "checklist.checked" : "checklist")
                 }
                 .accessibilityLabel(checklist ? "Show examiner notes" : "Use as checklist")
             }
         }
-        .sheet(isPresented: $showNotes) {
+        .sheet(isPresented: Binding(get: { showNotes && !layout.wide }, set: { showNotes = $0 })) {
             CWNotesSheet(
                 sample: sample, data: data, visible: visible, checklist: checklist, active: $active,
                 onPick: { n in
@@ -490,7 +569,11 @@ struct CourseworkReaderView: View {
             impact = ""
         }
         active = n
-        showNotes = true
+        if layout.wide {
+            scrollTarget = paragraphID(for: n)
+        } else {
+            showNotes = true
+        }
     }
 
     private func paragraphID(for n: Int) -> String? {
@@ -674,11 +757,10 @@ struct CourseworkReaderView: View {
     }
 }
 
-/// The examiner's notes for a sample, or the checklist made from them.
+/// The examiner's notes for a sample, or the checklist made from them, as a sheet (phones).
 struct CWNotesSheet: View {
     @Environment(\.pp) private var c
     @Environment(\.dismiss) private var dismiss
-    @ObservedObject private var store = CourseworkStore.shared
     let sample: CWSample
     let data: CWData
     let visible: [Int]
@@ -688,51 +770,34 @@ struct CWNotesSheet: View {
 
     var body: some View {
         NavigationStack {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 10) {
-                        if checklist {
-                            checklistView
-                        } else {
-                            notesView
-                        }
+            CWRailList(sample: sample, data: data, visible: visible, checklist: checklist, active: $active, onPick: onPick)
+                .background(c.bg.ignoresSafeArea())
+                .navigationTitle(checklist ? "Checklist for your draft" : "Examiner notes")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") { dismiss() }
                     }
-                    .padding(16)
-                }
-                .onAppear {
-                    if !checklist { proxy.scrollTo("n-\(active)", anchor: .top) }
-                }
-                .onChange(of: active) { n in
-                    withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo("n-\(n)", anchor: .top) }
-                }
-            }
-            .background(c.bg.ignoresSafeArea())
-            .navigationTitle(checklist ? "Checklist for your draft" : "Examiner notes")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
-                if !checklist && visible.count > 1 {
-                    ToolbarItemGroup(placement: .bottomBar) {
-                        Button {
-                            step(-1)
-                        } label: {
-                            Label("Previous note", systemImage: "chevron.left")
-                        }
-                        Spacer()
-                        Text(visible.isEmpty ? "0 / 0" : "\((visible.firstIndex(of: active) ?? 0) + 1) / \(visible.count)")
-                            .font(PPFont.mono(12))
-                            .foregroundStyle(c.muted)
-                        Spacer()
-                        Button {
-                            step(1)
-                        } label: {
-                            Label("Next note", systemImage: "chevron.right")
+                    if !checklist && visible.count > 1 {
+                        ToolbarItemGroup(placement: .bottomBar) {
+                            Button {
+                                step(-1)
+                            } label: {
+                                Label("Previous note", systemImage: "chevron.left")
+                            }
+                            Spacer()
+                            Text(visible.isEmpty ? "0 / 0" : "\((visible.firstIndex(of: active) ?? 0) + 1) / \(visible.count)")
+                                .font(PPFont.mono(12))
+                                .foregroundStyle(c.muted)
+                            Spacer()
+                            Button {
+                                step(1)
+                            } label: {
+                                Label("Next note", systemImage: "chevron.right")
+                            }
                         }
                     }
                 }
-            }
         }
     }
 
@@ -741,6 +806,39 @@ struct CWNotesSheet: View {
         let i = visible.firstIndex(of: active) ?? 0
         let next = visible[(i + d + visible.count) % visible.count]
         onPick(next)
+    }
+}
+
+/// The list of examiner notes, or the checklist, that the sheet and the iPad column share.
+struct CWRailList: View {
+    @Environment(\.pp) private var c
+    @ObservedObject private var store = CourseworkStore.shared
+    let sample: CWSample
+    let data: CWData
+    let visible: [Int]
+    let checklist: Bool
+    @Binding var active: Int
+    let onPick: (Int) -> Void
+
+    var body: some View {
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(alignment: .leading, spacing: 10) {
+                    if checklist {
+                        checklistView
+                    } else {
+                        notesView
+                    }
+                }
+                .padding(16)
+            }
+            .onAppear {
+                if !checklist { proxy.scrollTo("n-\(active)", anchor: .top) }
+            }
+            .onChange(of: active) { n in
+                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo("n-\(n)", anchor: .top) }
+            }
+        }
     }
 
     @ViewBuilder

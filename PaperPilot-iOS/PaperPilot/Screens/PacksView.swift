@@ -4,6 +4,7 @@ import SwiftUI
 struct PacksView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
     let open: (PagerRoute) -> Void
 
     @State private var saved: [Pack] = []
@@ -34,18 +35,18 @@ struct PacksView: View {
 
     var body: some View {
         PageScroll {
-            VStack(alignment: .leading, spacing: 18) {
+            PPColumns(rightWidth: layout.extraWide ? 420 : nil) {
                 if !app.packItems.isEmpty { current }
                 builder.id("builder")
+            } right: {
                 savedList.id("saved")
                 Text("Packs you save here also show up on the website.")
                     .font(PPFont.body(13))
                     .foregroundStyle(c.muted)
             }
-            .padding(.horizontal, 20)
+            .padding(.horizontal, layout.gutter)
             .padding(.bottom, 24)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth()
         }
         .scrollDismissesKeyboard(.interactively)
         .refreshable { await load() }

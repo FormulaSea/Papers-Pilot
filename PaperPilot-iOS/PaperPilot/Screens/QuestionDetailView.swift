@@ -198,6 +198,7 @@ private struct PagerActions: View {
 struct QuestionDetailView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
     @ObservedObject var question: Question
     var onGraded: ((Int, String, Int, Int) -> Void)? = nil
 
@@ -219,36 +220,59 @@ struct QuestionDetailView: View {
         question.isMCQ && !question.effectiveMcqAnswer.isEmpty
     }
 
+    /// The question and how you answer it.
+    @ViewBuilder
+    private var questionPart: some View {
+        header
+        paper
+        if question.isMCQ { options }
+        PPButton("Scratchpad", icon: "scribble.variable", expand: true) { showScratchpad = true }
+    }
+
+    /// The markscheme, marking and your note.
+    @ViewBuilder
+    private var answerPart: some View {
+        if revealed {
+            markscheme
+            if !hasKeyedMCQ {
+                marking
+            } else if markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") {
+                mistakeTagRow
+            }
+        } else if hasKeyedMCQ {
+            Text("Pick A, B, C, or D above to check your answer.")
+                .font(PPFont.body(13.5))
+                .foregroundStyle(c.muted)
+                .frame(maxWidth: .infinity, alignment: .center)
+                .padding(.vertical, 6)
+        } else {
+            PPButton("Show markscheme", kind: .primary, icon: "eye", expand: true, height: 50) {
+                withAnimation(.easeOut(duration: 0.2)) { revealed = true }
+            }
+        }
+        noteBox
+    }
+
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                header
-                paper
-                if question.isMCQ { options }
-                PPButton("Scratchpad", icon: "scribble.variable", expand: true) { showScratchpad = true }
-                if revealed {
-                    markscheme
-                    if !hasKeyedMCQ {
-                        marking
-                    } else if markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") {
-                        mistakeTagRow
+            Group {
+                if layout.extraWide {
+                    // Landscape iPad: question on the left, answer on the right.
+                    HStack(alignment: .top, spacing: 24) {
+                        VStack(alignment: .leading, spacing: 16) { questionPart }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
+                        VStack(alignment: .leading, spacing: 16) { answerPart }
+                            .frame(maxWidth: .infinity, alignment: .topLeading)
                     }
-                } else if hasKeyedMCQ {
-                    Text("Pick A, B, C, or D above to check your answer.")
-                        .font(PPFont.body(13.5))
-                        .foregroundStyle(c.muted)
-                        .frame(maxWidth: .infinity, alignment: .center)
-                        .padding(.vertical, 6)
                 } else {
-                    PPButton("Show markscheme", kind: .primary, icon: "eye", expand: true, height: 50) {
-                        withAnimation(.easeOut(duration: 0.2)) { revealed = true }
+                    VStack(alignment: .leading, spacing: 16) {
+                        questionPart
+                        answerPart
                     }
                 }
-                noteBox
             }
-            .padding(20)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .padding(layout.wide ? 28 : 20)
+            .ppContentWidth(wide: layout.extraWide ? 1240 : 820)
         }
         .scrollDismissesKeyboard(.interactively)
         .sheet(isPresented: $showScratchpad) {

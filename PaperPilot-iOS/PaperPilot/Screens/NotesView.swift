@@ -16,6 +16,7 @@ private struct SubjectShelf: Identifiable {
 struct NotesView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
 
     @State private var notes: [Note] = []
     @State private var loading = true
@@ -162,7 +163,7 @@ struct NotesView: View {
             LazyVStack(alignment: .leading, spacing: 16) {
                 HStack(alignment: .center, spacing: 10) {
                     Text("Notes")
-                        .font(PPFont.display(28, .semibold))
+                        .font(PPFont.display(layout.wide ? 30 : 28, .semibold))
                         .foregroundStyle(c.ink)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 4)
@@ -197,11 +198,10 @@ struct NotesView: View {
                     }
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            .padding(.horizontal, layout.gutter)
+            .padding(.top, layout.wide ? 20 : 8)
             .padding(.bottom, 28)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth()
         }
         .refreshable { await load() }
         .ppPage(c)
@@ -344,6 +344,7 @@ struct NotesView: View {
                     .disabled(!downloading.isEmpty)
                 }
             }
+            LazyVGrid(columns: ppGridColumns(layout, minimum: 360), alignment: .leading, spacing: 14) {
             ForEach(shelf.units) { unit in
                 VStack(alignment: .leading, spacing: 6) {
                     MonoLabel(unit.unit)
@@ -355,6 +356,7 @@ struct NotesView: View {
                         }
                     }
                 }
+            }
             }
         }
     }

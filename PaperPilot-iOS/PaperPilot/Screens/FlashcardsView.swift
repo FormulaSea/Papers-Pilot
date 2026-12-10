@@ -58,8 +58,7 @@ struct FlashcardsView: View {
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth(wide: 680)
         }
         .refreshable { await load() }
         .task { await load() }

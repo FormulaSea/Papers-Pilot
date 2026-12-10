@@ -43,8 +43,7 @@ struct SettingsView: View {
             .padding(.horizontal, 20)
             .padding(.top, 8)
             .padding(.bottom, 28)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth(wide: 760)
         }
         .scrollDismissesKeyboard(.interactively)
         .ppPage(c)

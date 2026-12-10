@@ -49,4 +49,12 @@ enum Launch {
     static var screen: String { UserDefaults.standard.string(forKey: "PPScreen") ?? "" }
     static var theme: String? { UserDefaults.standard.string(forKey: "PPTheme") }
     static var anchor: String? { UserDefaults.standard.string(forKey: "PPAnchor") }
+
+    /// `-PPOrient landscape` turns an iPad sideways for screenshots (sample data only).
+    @MainActor
+    static func applyOrientation() {
+        guard API.shared.demo, UserDefaults.standard.string(forKey: "PPOrient") == "landscape",
+              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+    }
 }

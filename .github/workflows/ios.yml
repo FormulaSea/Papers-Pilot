@@ -77,11 +77,10 @@ jobs:
           shot() {
             name="$1"; screen="$2"; theme="$3"; anchor="${4:-}"
             xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true
-            if [ -n "$anchor" ]; then
-              xcrun simctl launch "$UDID" "$BUNDLE" -PPDemo YES -PPScreen "$screen" -PPTheme "$theme" -PPAnchor "$anchor"
-            else
-              xcrun simctl launch "$UDID" "$BUNDLE" -PPDemo YES -PPScreen "$screen" -PPTheme "$theme"
-            fi
+            set -- -PPDemo YES -PPScreen "$screen" -PPTheme "$theme"
+            if [ -n "$anchor" ]; then set -- "$@" -PPAnchor "$anchor"; fi
+            if [ -n "${ORIENT:-}" ]; then set -- "$@" -PPOrient "$ORIENT"; fi
+            xcrun simctl launch "$UDID" "$BUNDLE" "$@"
             sleep "${WAIT:-6}"
             xcrun simctl io "$UDID" screenshot "shots/$name.png" >/dev/null 2>&1
             echo "shot $name"
@@ -170,6 +169,50 @@ jobs:
           done
           kill "$PROBE" >/dev/null 2>&1 || true
           grep "PPProbe:" shots/probe.log || echo "PPProbe: no answer in 90 s"
+
+          # iPad: the side rail and two-column pages, upright and sideways.
+          xcrun simctl shutdown "$UDID" || true
+          PAD=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          pads = [d for runtime, items in devices.items() if "iOS" in runtime for d in items if d["name"].startswith("iPad")]
+          for want in ("iPad Air 11-inch (M2)", "iPad Air 11-inch (M3)", "iPad Pro 11-inch (M4)", "iPad (10th generation)"):
+              for d in pads:
+                  if d["name"] == want:
+                      print(d["udid"]); sys.exit(0)
+          print(pads[0]["udid"] if pads else "")
+          ')
+          if [ -n "$PAD" ]; then
+            UDID="$PAD"
+            echo "iPad simulator: $UDID"
+            xcrun simctl boot "$UDID"
+            xcrun simctl bootstatus "$UDID" -b
+            xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
+            xcrun simctl install "$UDID" "$APP"
+            WAIT=20 shot 60-warmup-ipad today light
+            rm -f shots/60-warmup-ipad.png
+            shot 61-ipad-today today light
+            shot 62-ipad-questions questions light
+            shot 63-ipad-question question light
+            shot 64-ipad-notes notes light
+            shot 65-ipad-coursework coursework light
+            shot 66-ipad-cw-reader cwreader light
+            shot 67-ipad-you you light
+            shot 68-ipad-login login light
+            ORIENT=landscape shot 70-ipad-today-land today light
+            ORIENT=landscape shot 71-ipad-questions-land questions light
+            ORIENT=landscape shot 72-ipad-question-land question light
+            ORIENT=landscape shot 73-ipad-notes-land notes light
+            ORIENT=landscape shot 74-ipad-coursework-land coursework light
+            ORIENT=landscape shot 75-ipad-cw-reader-land cwreader light
+            ORIENT=landscape shot 76-ipad-you-land you light
+            ORIENT=landscape shot 77-ipad-packs-land packs light
+            ORIENT=landscape shot 78-ipad-list-land questionlist light
+            ORIENT=landscape shot 79-ipad-settings-land settings light
+            ORIENT=landscape shot 80-ipad-today-midnight-land today midnight
+            ORIENT=landscape shot 81-ipad-cw-reader-plum-land cwreader plum
+            ORIENT=landscape shot 82-ipad-flashcards-land flashcards light
+          fi
 
           # Smaller files so the branch stays light.
           for f in shots/*.png; do sips -Z 1600 "$f" >/dev/null 2>&1 || true; done

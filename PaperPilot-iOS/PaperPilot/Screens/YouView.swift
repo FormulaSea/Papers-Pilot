@@ -73,6 +73,7 @@ private struct MistakeTagCount: Identifiable {
 struct YouView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
 
     @State private var home: J?
     @State private var stats: [TopicStat] = []
@@ -90,10 +91,13 @@ struct YouView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 if let h = home {
-                    overview(h)
-                    activity(h)
-                    if !focus.isEmpty { focusNext.id("focus") }
-                    if !mistakePatterns.isEmpty { mistakePatternsCard }
+                    PPColumns {
+                        overview(h)
+                        activity(h)
+                    } right: {
+                        if !focus.isEmpty { focusNext.id("focus") }
+                        if !mistakePatterns.isEmpty { mistakePatternsCard }
+                    }
                     topicMap.id("map")
                 } else if let error = error {
                     MessageView(title: "Couldn't load your progress", message: error, actionLabel: "Try again") {
@@ -103,11 +107,10 @@ struct YouView: View {
                     LoadingView()
                 }
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
+            .padding(.horizontal, layout.gutter)
+            .padding(.top, layout.wide ? 20 : 8)
             .padding(.bottom, 28)
-            .frame(maxWidth: 720)
-            .frame(maxWidth: .infinity)
+            .ppContentWidth()
         }
         .refreshable { await load() }
         .ppPage(c)
@@ -449,6 +452,7 @@ struct YouView: View {
                     }
                 }
                 legend
+                LazyVGrid(columns: ppGridColumns(layout, minimum: 380), alignment: .leading, spacing: 14) {
                 ForEach(subjectNames, id: \.self) { subject in
                     let subjectGroups = groups(for: subject)
                     let allKeys = subjectGroups.map { "\(subject)::\($0.id)" }
@@ -535,6 +539,7 @@ struct YouView: View {
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                     }
+                }
                 }
             }
         }
