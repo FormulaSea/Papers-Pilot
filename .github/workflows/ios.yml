@@ -119,6 +119,17 @@ jobs:
           shot 48-flashcards-midnight flashcards midnight
           shot 49-scratchpad-midnight scratchpad midnight
 
+          shot 50-questions-list questionlist light
+          shot 51-banners banners light
+          shot 52-banners-midnight banners midnight
+          shot 53-coursework coursework light
+          shot 54-cw-reader cwreader light
+          shot 55-cw-notes cwnotes light
+          shot 56-cw-checklist cwcheck light
+          shot 57-coursework-midnight coursework midnight
+          shot 58-cw-reader-plum cwreader plum
+          shot 59-questions-midnight questions midnight
+
           shot 20-today-midnight today midnight
           shot 21-question-midnight question midnight
           shot 22-notes-plum notes plum
@@ -134,6 +145,8 @@ jobs:
           shot 34-settings-large settings light
           shot 35-login-large login light
           shot 36-packs-large packs light
+          shot 37-coursework-large coursework light
+          shot 38-cw-reader-large cwreader light
 
           # Recovery-key maths for fixed inputs, compared afterwards with known answers.
           xcrun simctl terminate "$UDID" "$BUNDLE" >/dev/null 2>&1 || true

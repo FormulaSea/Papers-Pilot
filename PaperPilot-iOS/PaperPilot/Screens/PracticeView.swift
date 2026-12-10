@@ -23,6 +23,21 @@ final class BankModel: ObservableObject {
     @Published var loading = false
     @Published var error: String?
     @Published var facetSubjects: [String] = []
+    /// Subject cards for the directory, from the last unfiltered load.
+    @Published var directory: [DirSubject] = []
+    /// Set when the student chose to see every question instead of the subject cards.
+    @Published var browseAll = false
+    /// When a note's topic had no exact questions, the closest topic or unit the server used.
+    @Published var matchedLabel = ""
+    @Published var matchMode = ""
+    /// Changes whenever the list shows different questions, to ease new cards in.
+    @Published var contentKey = ""
+
+    /// The directory shows when nothing narrows the bank yet, as on the website.
+    var showsDirectory: Bool {
+        subject.isEmpty && topic.isEmpty && noteKey.isEmpty && status.isEmpty && paper.isEmpty
+            && search.trimmingCharacters(in: .whitespaces).isEmpty && !browseAll && !directory.isEmpty
+    }
 
     private(set) var loaded = false
     private var page = 0
@@ -79,6 +94,16 @@ final class BankModel: ObservableObject {
             total = d["total_matching"].int(d["total"].int(questions.count))
             let names = d["facets"]["subjects"].list.map { $0["name"].string }.filter { !$0.isEmpty }
             if !names.isEmpty { facetSubjects = names }
+            if reset {
+                if subject.isEmpty && topic.isEmpty && status.isEmpty && paper.isEmpty && noteKey.isEmpty
+                    && search.trimmingCharacters(in: .whitespaces).isEmpty {
+                    let cards = DirSubject.list(from: d["facets"])
+                    if !cards.isEmpty { directory = cards }
+                }
+                matchMode = d["topic_match_mode"].string
+                matchedLabel = d["resolved_topic_label"].string
+                contentKey = [subject, topic, noteKey, status, paper, sort, search, browseAll ? "all" : ""].joined(separator: "|")
+            }
             loaded = true
             error = nil
         } catch is CancellationError {
@@ -163,8 +188,17 @@ struct QuestionsView: View {
                 searchField
                 filterRow
                 if !bank.topic.isEmpty || !bank.paper.isEmpty { topicRow }
-                summary
-                content
+                if app.api.demo && Launch.screen == "banners" {
+                    bannerGallery
+                } else if bank.showsDirectory {
+                    directory
+                } else {
+                    if !bank.topic.isEmpty && (bank.matchMode == "unit" || bank.matchMode == "subtopic") && !bank.matchedLabel.isEmpty {
+                        matchedNote
+                    }
+                    summary
+                    content
+                }
             }
             .padding(.horizontal, 20)
             .padding(.bottom, 24)
@@ -174,6 +208,7 @@ struct QuestionsView: View {
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await bank.reload() }
         .task {
+            if app.api.demo && Launch.screen == "questionlist" && !bank.loaded { bank.browseAll = true }
             if takeRequest() || !bank.loaded { await bank.reload() }
             demoJump()
         }
@@ -193,6 +228,7 @@ struct QuestionsView: View {
         bank.paper = r.paper
         bank.sort = r.sort
         bank.search = ""
+        bank.browseAll = false
         return true
     }
 
@@ -238,6 +274,14 @@ struct QuestionsView: View {
                         bank.subject = ""
                         bank.topic = ""
                         bank.noteKey = ""
+                        bank.browseAll = false
+                        reload()
+                    }
+                    Button("Every question") {
+                        bank.subject = ""
+                        bank.topic = ""
+                        bank.noteKey = ""
+                        bank.browseAll = true
                         reload()
                     }
                     ForEach(subjectNames, id: \.self) { name in
@@ -301,6 +345,116 @@ struct QuestionsView: View {
         }
     }
 
+    // MARK: Directory
+
+    private var myLevels: [String: String] {
+        var out: [String: String] = [:]
+        for s in app.user?.subjects ?? [] { out[Syllabus.canonicalSubjectKey(s.subject)] = s.level }
+        return out
+    }
+
+    /// Subject cards. With subjects picked, only those; otherwise every subject.
+    private var directorySubjects: [DirSubject] {
+        let mine = app.user?.subjects.map { $0.subject } ?? []
+        var seen = Set<String>()
+        var out: [DirSubject] = []
+        for s in bank.directory {
+            let key = Syllabus.canonicalSubjectKey(s.name)
+            if seen.contains(key) { continue }
+            if !mine.isEmpty && !mine.contains(where: { Syllabus.sameSubject($0, s.name) }) { continue }
+            seen.insert(key)
+            out.append(s)
+        }
+        return out.isEmpty ? bank.directory : out
+    }
+
+    private var directory: some View {
+        let list = directorySubjects
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                MonoLabel("\(list.count) subject\(list.count == 1 ? "" : "s")")
+                Spacer(minLength: 0)
+                directoryLegend
+            }
+            ForEach(Array(list.enumerated()), id: \.element.id) { index, s in
+                SubjectDirectoryCard(
+                    subject: s,
+                    level: myLevels[Syllabus.canonicalSubjectKey(s.name)] ?? "",
+                    onTopic: { topic in
+                        bank.subject = s.name
+                        bank.topic = topic
+                        bank.noteKey = ""
+                        reload()
+                    },
+                    onBrowse: {
+                        bank.subject = s.name
+                        bank.topic = ""
+                        bank.noteKey = ""
+                        reload()
+                    }
+                )
+                .staggerIn(index, key: "dir")
+            }
+            Button {
+                bank.browseAll = true
+                reload()
+            } label: {
+                Label("Browse every question", systemImage: "list.bullet")
+                    .font(PPFont.body(14, .medium))
+                    .foregroundStyle(c.ink2)
+                    .frame(maxWidth: .infinity, minHeight: 48)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
+    /// Every banner, for comparing with the website (sample data only).
+    private var bannerGallery: some View {
+        let names = ["Physics", "Chemistry", "Mathematics", "Biology", "Economics", "Computer Science",
+                     "Environmental Systems and Societies", "History", "English", "Music", "Theory of Knowledge"]
+        return VStack(spacing: 10) {
+            ForEach(names, id: \.self) { name in
+                ZStack(alignment: .bottomLeading) {
+                    SubjectBanner(subject: name, height: 98)
+                    Text("\(name) → \(BannerArt.key(for: name))").font(PPFont.mono(10)).foregroundStyle(c.muted).padding(6)
+                }
+                .background(c.paper)
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            }
+        }
+    }
+
+    private var directoryLegend: some View {
+        HStack(spacing: 8) {
+            ForEach([("weak", "Weak"), ("building", "Building"), ("strong", "Strong")], id: \.0) { item in
+                HStack(spacing: 4) {
+                    Capsule().fill(TopicLook.edge(item.0, c)).frame(width: 10, height: 5)
+                    Text(item.1).font(PPFont.body(11.5)).foregroundStyle(c.muted)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+
+    /// When a note's topic has no questions of its own, say which related ones are shown.
+    private var matchedNote: some View {
+        HStack(alignment: .top, spacing: 8) {
+            Image(systemName: "arrow.triangle.branch")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(c.muted)
+                .padding(.top, 2)
+            Text(bank.matchMode == "unit"
+                ? "No questions for this exact topic yet. Showing the closest unit: \(bank.matchedLabel)."
+                : "Showing questions for the closest topic: \(bank.matchedLabel).")
+                .font(PPFont.body(13))
+                .foregroundStyle(c.muted)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
     private var summary: some View {
         HStack {
             MonoLabel(bank.loaded ? "\(bank.total) questions" : "Loading")
@@ -346,6 +500,7 @@ struct QuestionsView: View {
                     QuestionRow(question: q)
                 }
                 .buttonStyle(PressStyle())
+                .staggerIn(index, key: bank.contentKey)
                 .onAppear {
                     if index >= bank.questions.count - 3 { Task { await bank.loadMore() } }
                 }

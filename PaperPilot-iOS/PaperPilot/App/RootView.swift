@@ -66,7 +66,7 @@ struct SplashView: View {
     }
 }
 
-/// The four tabs: Today, Practice, Notes, You.
+/// The tabs: Today, Practice, Notes, IA & EE, You. (IA & EE is tag 4 so the older tab numbers stay put.)
 struct MainTabs: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
@@ -82,6 +82,9 @@ struct MainTabs: View {
             NavigationStack { NotesView() }
                 .tabItem { Label("Notes", systemImage: "book") }
                 .tag(2)
+            NavigationStack { CourseworkView() }
+                .tabItem { Label("IA & EE", systemImage: "doc.text.magnifyingglass") }
+                .tag(4)
             NavigationStack { YouView() }
                 .tabItem { Label("You", systemImage: "person.crop.circle") }
                 .tag(3)
@@ -90,7 +93,7 @@ struct MainTabs: View {
         .onAppear {
             switch Launch.screen {
             case "tour": app.showTour = true
-            case "questions", "question", "timed", "scratchpad", "booklet": app.tab = 1
+            case "questions", "questionlist", "banners", "question", "timed", "scratchpad", "booklet": app.tab = 1
             case "flashcards":
                 app.practiceTab = 1
                 app.tab = 1
@@ -99,6 +102,7 @@ struct MainTabs: View {
                 app.tab = 1
             case "notes", "reader", "ink": app.tab = 2
             case "you", "settings", "topic": app.tab = 3
+            case "coursework", "cwreader", "cwnotes", "cwcheck": app.tab = 4
             default: break
             }
         }

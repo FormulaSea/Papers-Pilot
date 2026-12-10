@@ -211,7 +211,31 @@ enum Demo {
             let name = (s["subject"] as? String) ?? ""
             return ["name": name, "count": questions.filter { ($0["subject_name"] as? String) == name }.count]
         }
-        return ["subjects": subs]
+        // Subject cards for the Questions directory, grouped as the server groups them.
+        let groupOf: [String: String] = [
+            "Physics": "Group 4 · Sciences", "Chemistry": "Group 4 · Sciences",
+            "Mathematics: Analysis and Approaches": "Group 5 · Mathematics",
+        ]
+        let rows = analytics
+        var groups: [String: [[String: Any]]] = [:]
+        for s in subjects {
+            let name = (s["subject"] as? String) ?? ""
+            let mine = rows.filter { ($0["subject_name"] as? String) == name }
+            let topicsOut: [[String: Any]] = mine.map { r in
+                var t: [String: Any] = ["name": r["topic"] ?? "", "count": r["total_questions"] ?? 0, "attempted": r["attempted"] ?? 0]
+                if let m = r["mastery_pct"] { t["mastery_pct"] = m }
+                return t
+            }
+            let count = questions.filter { ($0["subject_name"] as? String) == name }.count
+            let entry: [String: Any] = ["name": name, "count": count, "group": groupOf[name] ?? "", "topics": topicsOut]
+            groups[groupOf[name] ?? "Other", default: []].append(entry)
+        }
+        let order = ["Group 4 · Sciences", "Group 5 · Mathematics"]
+        let subjectGroups: [[String: Any]] = order.compactMap { g in
+            guard let list = groups[g] else { return nil }
+            return ["group": g, "subjects": list]
+        }
+        return ["subjects": subs, "subject_groups": subjectGroups]
     }
 
     private static func examDate() -> String {

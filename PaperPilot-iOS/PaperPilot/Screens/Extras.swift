@@ -312,6 +312,7 @@ struct LiveTourOverlay: View {
         Stop(tab: 1, practiceTab: 1, icon: "rectangle.on.rectangle.angled", tag: "Flashcards", title: "Spaced-repetition cards", body: "Review due concept cards by subject. Cards come back automatically right before you forget them."),
         Stop(tab: 1, practiceTab: 2, icon: "tray.full", tag: "Packs", title: "Custom & printable packs", body: "Auto-fill a custom practice pack, run it timed, or export a clean A4 PDF with markschemes."),
         Stop(tab: 2, practiceTab: 0, icon: "book", tag: "Notes", title: "Syllabus notes & handwriting", body: "Notes filtered to your subjects and level. Write directly on PDF pages and save subjects offline."),
+        Stop(tab: 4, practiceTab: 0, icon: "doc.text.magnifyingglass", tag: "IA & EE", title: "Examiner-marked coursework", body: "See how real marks are won and lost in IAs and extended essays, criterion by criterion, and use one as a checklist for your draft."),
         Stop(tab: 3, practiceTab: 0, icon: "person.crop.circle", tag: "You", title: "Topic map & mistake patterns", body: "Track mastery across every unit in order, spot mistake patterns, and configure your study plan in Settings."),
     ]
 
