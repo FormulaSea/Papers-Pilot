@@ -180,16 +180,16 @@ final class CourseworkStore: ObservableObject {
 /// The five criterion colours and the examiner's pen, per theme.
 enum CWLook {
     static func criterion(_ index: Int, dark: Bool) -> Color {
-        let light = ["2F55C9", "0E8A69", "8A5A06", "7140D6", "B83A1F"]
-        let night = ["93ABF6", "5ECFAC", "E6B65C", "BBA2F6", "F08A72"]
+        let light: [UInt32] = [0x2F55C9, 0x0E8A69, 0x8A5A06, 0x7140D6, 0xB83A1F]
+        let night: [UInt32] = [0x93ABF6, 0x5ECFAC, 0xE6B65C, 0xBBA2F6, 0xF08A72]
         let list = dark ? night : light
         return Color(hex: list[max(0, min(list.count - 1, index - 1))])
     }
 
-    static func pen(dark: Bool) -> Color { Color(hex: dark ? "F59079" : "C23A1E") }
+    static func pen(dark: Bool) -> Color { Color(hex: dark ? 0xF59079 : 0xC23A1E) }
 
     static func paper(_ c: Palette, theme: PPTheme) -> Color {
         if c.dark { return Color.white.blended(over: c.paper, opacity: 0.04) }
-        return Color(hex: theme == .ivory ? "FFFDF7" : "FFFEFB")
+        return Color(hex: theme == .ivory ? 0xFFFDF7 : 0xFFFEFB)
     }
 }

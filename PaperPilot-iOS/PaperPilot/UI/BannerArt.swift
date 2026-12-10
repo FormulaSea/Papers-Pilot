@@ -60,35 +60,35 @@ enum BannerArt {
     }
 
     static func colours(_ key: String, dark: Bool, paper: Color) -> Colours {
-        var pens = ["3B63E0", "E0457B", "F2A93B", "7B4AE2", "0F9F7A", "D9521C"]
-        var wash = ["E8EEFF", "F4ECFF", "FFF1E3"]
+        var pens: [UInt32] = [0x3B63E0, 0xE0457B, 0xF2A93B, 0x7B4AE2, 0x0F9F7A, 0xD9521C]
+        var wash: [UInt32] = [0xE8EEFF, 0xF4ECFF, 0xFFF1E3]
         switch key {
         case "chemistry":
-            pens[0] = "2A7FD4"; pens[2] = "F2B21B"; pens[4] = "0F9F7A"
-            wash = ["E2F6EE", "EAF7FF", "FFF3D9"]
+            pens[0] = 0x2A7FD4; pens[2] = 0xF2B21B; pens[4] = 0x0F9F7A
+            wash = [0xE2F6EE, 0xEAF7FF, 0xFFF3D9]
         case "math":
-            pens[0] = "2A7FD4"; pens[2] = "F08A4B"
-            wash = ["FFEFE5", "F3EAFF", "E6F1FF"]
-        case "biology": wash = ["E9F8E6", "FDF0F5", "EAF4FF"]
-        case "economics": wash = ["FFF6DE", "EAF1FF", "F1FBEF"]
-        case "cs": wash = ["EAF0FF", "EEFBF5", "F6EEFF"]
-        case "ess": wash = ["E6F7EC", "EAF6FF", "FFF6DC"]
-        case "humanities": wash = ["EAF3FF", "FFF4E6", "F4EEFF"]
-        case "language": wash = ["EEF1FF", "FFEFF4", "FFF8E3"]
-        case "arts": wash = ["F6EDFF", "FFEDEF", "FFF6DE"]
+            pens[0] = 0x2A7FD4; pens[2] = 0xF08A4B
+            wash = [0xFFEFE5, 0xF3EAFF, 0xE6F1FF]
+        case "biology": wash = [0xE9F8E6, 0xFDF0F5, 0xEAF4FF]
+        case "economics": wash = [0xFFF6DE, 0xEAF1FF, 0xF1FBEF]
+        case "cs": wash = [0xEAF0FF, 0xEEFBF5, 0xF6EEFF]
+        case "ess": wash = [0xE6F7EC, 0xEAF6FF, 0xFFF6DC]
+        case "humanities": wash = [0xEAF3FF, 0xFFF4E6, 0xF4EEFF]
+        case "language": wash = [0xEEF1FF, 0xFFEFF4, 0xFFF8E3]
+        case "arts": wash = [0xF6EDFF, 0xFFEDEF, 0xFFF6DE]
         default: break
         }
         if dark {
             // Deep tinted washes and brighter pens on the dark themes.
-            pens = ["7B9BFF", "FF7AA6", "FFC25C", "A98BFF", "3DD6A6", "FF8A52"]
+            pens = [0x7B9BFF, 0xFF7AA6, 0xFFC25C, 0xA98BFF, 0x3DD6A6, 0xFF8A52]
             let mix = [0.12, 0.10, 0.12]
             return Colours(
-                ink: Color(hex: "FAF9F7"),
+                ink: Color(hex: 0xFAF9F7),
                 pens: pens.map { Color(hex: $0) },
                 wash: zip(wash, mix).map { Color(hex: $0.0).blended(over: paper, opacity: $0.1) }
             )
         }
-        return Colours(ink: Color(hex: "141414"), pens: pens.map { Color(hex: $0) }, wash: wash.map { Color(hex: $0) })
+        return Colours(ink: Color(hex: 0x141414), pens: pens.map { Color(hex: $0) }, wash: wash.map { Color(hex: $0) })
     }
 }
 
