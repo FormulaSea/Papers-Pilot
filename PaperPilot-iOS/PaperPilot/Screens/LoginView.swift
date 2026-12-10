@@ -21,6 +21,7 @@ struct LoginView: View {
     var body: some View {
         ZStack {
             NavChartBackground()
+            GeometryReader { geo in
             ScrollView {
                 VStack(spacing: 0) {
                     pass
@@ -33,9 +34,11 @@ struct LoginView: View {
                 .frame(maxWidth: 460)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 18)
-                .frame(maxWidth: .infinity)
+                // Centred on tall screens (iPad); scrolls as before on phones.
+                .frame(maxWidth: .infinity, minHeight: geo.size.height)
             }
             .scrollDismissesKeyboard(.interactively)
+            }
         }
         .sheet(isPresented: $showReset) {
             ResetPasswordSheet(username: username)

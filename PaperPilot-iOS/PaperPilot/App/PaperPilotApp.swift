@@ -40,6 +40,7 @@ struct PaperPilotApp: App {
         WindowGroup {
             RootView()
                 .environmentObject(app)
+                .modifier(DemoLandscape())
         }
     }
 }
@@ -52,9 +53,29 @@ enum Launch {
 
     /// `-PPOrient landscape` turns an iPad sideways for screenshots (sample data only).
     @MainActor
-    static func applyOrientation() {
-        guard API.shared.demo, UserDefaults.standard.string(forKey: "PPOrient") == "landscape",
-              let scene = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
-        scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight))
+    /// Screenshot runs only: iPads ignore an app's own rotation request, so
+    /// `-PPOrient landscape` draws the app at the landscape size, turned a
+    /// quarter, and CI turns the picture back.
+    static var landscapePreview: Bool {
+        UserDefaults.standard.bool(forKey: "PPDemo")
+            && UserDefaults.standard.string(forKey: "PPOrient") == "landscape"
+    }
+}
+
+/// Lays the app out at the landscape size inside an upright window (demo only).
+struct DemoLandscape: ViewModifier {
+    func body(content: Content) -> some View {
+        if Launch.landscapePreview {
+            GeometryReader { g in
+                content
+                    .ignoresSafeArea()
+                    .frame(width: g.size.height, height: g.size.width)
+                    .rotationEffect(.degrees(90))
+                    .position(x: g.size.width / 2, y: g.size.height / 2)
+            }
+            .ignoresSafeArea()
+        } else {
+            content
+        }
     }
 }

@@ -344,7 +344,7 @@ struct NotesView: View {
                     .disabled(!downloading.isEmpty)
                 }
             }
-            LazyVGrid(columns: ppGridColumns(layout, minimum: 360), alignment: .leading, spacing: 14) {
+            LazyVGrid(columns: shelf.units.count > 1 ? ppGridColumns(layout, minimum: 360) : [GridItem(.flexible())], alignment: .leading, spacing: 14) {
             ForEach(shelf.units) { unit in
                 VStack(alignment: .leading, spacing: 6) {
                     MonoLabel(unit.unit)
