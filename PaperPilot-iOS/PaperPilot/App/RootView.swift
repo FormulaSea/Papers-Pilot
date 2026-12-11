@@ -52,7 +52,6 @@ struct RootView: View {
         }
         .animation(.easeOut(duration: 0.2), value: app.showTour)
         .task {
-            Launch.fillScreenForShots()
             await app.start()
         }
     }

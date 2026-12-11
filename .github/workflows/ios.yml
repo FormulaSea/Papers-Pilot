@@ -198,6 +198,14 @@ jobs:
             echo "iPad simulator: $UDID"
             xcrun simctl boot "$UDID"
             xcrun simctl bootstatus "$UDID" -b
+            # iPadOS 26 simulators start in Windowed Apps mode. Switch to
+            # Full Screen Apps (what Settings > Multitasking & Gestures writes)
+            # and restart so the shots show the app filling the screen.
+            xcrun simctl spawn "$UDID" defaults write com.apple.springboard SBChamoisWindowingEnabled -bool false
+            xcrun simctl spawn "$UDID" defaults write com.apple.springboard SBMedusaMultitaskingEnabled -bool false
+            xcrun simctl shutdown "$UDID"
+            xcrun simctl boot "$UDID"
+            xcrun simctl bootstatus "$UDID" -b
             xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --wifiBars 3 || true
             xcrun simctl install "$UDID" "$APP"
             WAIT=20 shot 60-warmup-ipad today light
