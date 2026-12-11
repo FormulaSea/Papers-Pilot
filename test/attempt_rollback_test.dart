@@ -70,6 +70,24 @@ void main() {
     expect(left.single['status'], 'correct');
   });
 
+  test('rollback of an older attempt does not clobber a newer attempt on the same question', () async {
+    final first = await optimisticWrite();
+    await Future<void>.delayed(const Duration(milliseconds: 5));
+    // Second attempt on the same question lands before the first rejection arrives.
+    await store.updateOfflineQuestion(5, {'mastery_status': 'correct', 'attempts_count': 4});
+    final second = await store.recordLocalAttempt(qid: 5, subject: 'Math', topic: 'Vectors', status: 'correct');
+    expect(second, isNot(first));
+
+    await store.rollbackLocalAttempt(qid: 5, attemptAt: first, previousVaultFields: prev);
+
+    final log = await store.readLocalAttempts();
+    expect(log, hasLength(1));
+    expect(log.single['at'], second);
+    final q = (await store.readVaultQuestions()).single;
+    expect(q['mastery_status'], 'correct');
+    expect(q['attempts_count'], 4);
+  });
+
   test('without a rollback (offline / queued) the attempt and vault changes stay recorded', () async {
     await optimisticWrite();
     expect(await store.readLocalAttempts(), hasLength(1));

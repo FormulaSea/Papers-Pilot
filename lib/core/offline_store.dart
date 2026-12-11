@@ -650,12 +650,19 @@ class OfflineStore {
 
   /// Undo of an optimistic local attempt after the server definitively rejected it: drops the
   /// attempt-log entry and restores the vault question fields captured before the attempt.
+  /// If the same question was attempted again after this one, the vault already holds the newer
+  /// attempt's values, so only the log entry is removed and the vault is left alone.
   Future<void> rollbackLocalAttempt({
     required int qid,
     String? attemptAt,
     required Map<String, dynamic> previousVaultFields,
   }) async {
-    if (attemptAt != null) await removeLocalAttempt(qid, attemptAt);
+    var superseded = false;
+    if (attemptAt != null) {
+      superseded = (await readLocalAttempts()).any((m) => m['qid'] == qid && '${m['at']}'.compareTo(attemptAt) > 0);
+      await removeLocalAttempt(qid, attemptAt);
+    }
+    if (superseded) return;
     if (previousVaultFields.isNotEmpty) await updateOfflineQuestion(qid, previousVaultFields);
   }
 
