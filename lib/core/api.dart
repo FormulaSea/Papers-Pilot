@@ -16,6 +16,10 @@ class ApiException implements Exception {
   final int retryAfter;
   final Map<String, dynamic>? body;
 
+  /// True when the server definitively refused the request (4xx other than timeout/rate-limit), so
+  /// optimistic local state for it must be rolled back. Offline, 408, 429 and 5xx are transient/ambiguous.
+  bool get isDefinitiveRejection => !offline && status >= 400 && status < 500 && status != 408 && status != 429;
+
   ApiException(
     this.status,
     this.message, {

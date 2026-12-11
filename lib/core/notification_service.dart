@@ -101,6 +101,24 @@ class NotificationPrefs {
   }
 }
 
+/// One planned one-shot (or, for the last day, daily-repeating) reminder.
+class PlannedReminder {
+  final int id;
+  final bool morning;
+  final tz.TZDateTime when;
+  final String title;
+  final String body;
+  final bool repeating;
+  const PlannedReminder({
+    required this.id,
+    required this.morning,
+    required this.when,
+    required this.title,
+    required this.body,
+    required this.repeating,
+  });
+}
+
 /// Manages calm, gentle Android notifications:
 /// - Online: dynamically written by PaperPilot Cloud AI from live student progress
 ///   (`GET /api/notifications/coach`) — never static repetitive text pools.
@@ -161,7 +179,7 @@ class NotificationService extends ChangeNotifier {
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {
         tzdata.initializeTimeZones();
-        _configureLocalTimezone(DateTime.now().timeZoneOffset.inMinutes);
+        await _configureLocalTimezone();
 
         const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
         const darwinInit = DarwinInitializationSettings(
@@ -307,10 +325,34 @@ class NotificationService extends ChangeNotifier {
     return [];
   }
 
-  void _configureLocalTimezone(int offsetMinutes) {
+  /// Asks the platform for its real IANA zone id (Android: `TimeZone.getDefault().id`), validates it
+  /// against the bundled timezone database and falls back to the offset guess only if that fails.
+  Future<void> _configureLocalTimezone() async {
+    String? id;
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        id = await _powerChannel.invokeMethod<String>('timeZoneId');
+      } catch (_) {}
+    }
+    tz.setLocalLocation(resolveLocalLocation(id, DateTime.now().timeZoneOffset.inMinutes));
+  }
+
+  /// Pure zone resolution (testable): a valid IANA [ianaId] wins; otherwise guess from the UTC offset.
+  @visibleForTesting
+  static tz.Location resolveLocalLocation(String? ianaId, int offsetMinutes, {int? nowMs}) {
+    try {
+      final id = (ianaId ?? '').trim();
+      if (id.isNotEmpty) {
+        final loc = tz.timeZoneDatabase.locations[id];
+        if (loc != null) return loc;
+      }
+    } catch (_) {}
+    return _guessLocationByOffset(offsetMinutes, nowMs ?? DateTime.now().millisecondsSinceEpoch);
+  }
+
+  static tz.Location _guessLocationByOffset(int offsetMinutes, int nowMs) {
     try {
       final targetMs = offsetMinutes * 60 * 1000;
-      final nowMs = DateTime.now().millisecondsSinceEpoch;
       // Prefer canonical non-DST / high-population IANA zones first so offsets like UTC+3 (Türkiye)
       // never pick an unrelated zone with different DST rules.
       const preferredByOffset = <int, List<String>>{
@@ -329,20 +371,14 @@ class NotificationService extends ChangeNotifier {
       };
       for (final name in (preferredByOffset[offsetMinutes] ?? const <String>[])) {
         final loc = tz.timeZoneDatabase.locations[name];
-        if (loc != null && loc.timeZone(nowMs).offset == targetMs) {
-          tz.setLocalLocation(loc);
-          return;
-        }
+        if (loc != null && loc.timeZone(nowMs).offset == targetMs) return loc;
       }
       // Fallback: match any real IANA timezone whose actual current offset equals device offset.
       for (final loc in tz.timeZoneDatabase.locations.values) {
-        if (loc.timeZone(nowMs).offset == targetMs) {
-          tz.setLocalLocation(loc);
-          return;
-        }
+        if (loc.timeZone(nowMs).offset == targetMs) return loc;
       }
     } catch (_) {}
-    tz.setLocalLocation(tz.UTC);
+    return tz.UTC;
   }
 
   Future<bool> requestPermission() async {
@@ -403,15 +439,6 @@ class NotificationService extends ChangeNotifier {
       } catch (_) {}
     }
     notifyListeners();
-  }
-
-  tz.TZDateTime _nextInstanceOf(int hour, int minute) {
-    final now = tz.TZDateTime.now(tz.local);
-    var scheduled = tz.TZDateTime(tz.local, now.year, now.month, now.day, hour.clamp(0, 23), minute.clamp(0, 59));
-    if (!scheduled.isAfter(now)) {
-      scheduled = scheduled.add(const Duration(days: 1));
-    }
-    return scheduled;
   }
 
   /// Builds a rich, warm, Duolingo-style gentle offline reminder that directly calls the
@@ -549,9 +576,9 @@ class NotificationService extends ChangeNotifier {
     }
   }
 
-  /// Schedules a 7-day rolling sequence of autonomous gentle reminders (max 1 daily + 1 morning/day).
-  /// When online, all available days use fresh Cloud AI-written copy from `_aiDailySlots`/`_aiMorningSlots`;
-  /// when offline, upcoming days rotate cleanly through personal direct-address reminders from the local Vault.
+  /// Schedules a 7-day rolling sequence of one-shot gentle reminders (max 1 morning + 1 evening per day).
+  /// Day N uses the N-th Cloud AI slot from `_aiDailySlots`/`_aiMorningSlots`; once the AI list runs out
+  /// (or is unavailable) the remaining days use personal offline templates from the local Vault.
   Future<void> rescheduleAll() async {
     if (!_initialized) return;
     if (_rescheduling) {
@@ -569,9 +596,61 @@ class NotificationService extends ChangeNotifier {
     }
   }
 
+  /// Pure planner (testable). Expands the AI slots into one one-shot reminder per upcoming day
+  /// (at most one morning + one evening per day, `horizonDays` days ahead). Days beyond the AI list
+  /// use [offlineCopy]. The last planned occurrence of each kind is marked [PlannedReminder.repeating]
+  /// so reminders keep firing daily even if the app is not opened again within the horizon.
+  @visibleForTesting
+  static List<PlannedReminder> planSchedule({
+    required tz.TZDateTime now,
+    required NotificationPrefs prefs,
+    required List<(String, String)> aiDaily,
+    required List<(String, String)> aiMorning,
+    required (String, String) Function(bool morning, int dayIndex, tz.TZDateTime when) offlineCopy,
+    int horizonDays = _kHorizonDays,
+  }) {
+    if (!prefs.enabled) return const [];
+    final out = <PlannedReminder>[];
+    void expand(bool morning, int hour, int minute, List<(String, String)> ai) {
+      final base = morning ? _idMorningBase : _idDailyBase;
+      final planned = <PlannedReminder>[];
+      var aiIdx = 0;
+      for (var d = 0; d < horizonDays; d++) {
+        final when = tz.TZDateTime(now.location, now.year, now.month, now.day + d, hour.clamp(0, 23), minute.clamp(0, 59));
+        if (!when.isAfter(now)) continue; // today's slot already passed
+        final copy = aiIdx < ai.length ? ai[aiIdx] : offlineCopy(morning, d, when);
+        aiIdx++;
+        planned.add(PlannedReminder(
+          id: base + 1 + d,
+          morning: morning,
+          when: when,
+          title: copy.$1,
+          body: copy.$2,
+          repeating: false,
+        ));
+      }
+      if (planned.isNotEmpty) {
+        final last = planned.removeLast();
+        planned.add(PlannedReminder(
+          id: last.id,
+          morning: last.morning,
+          when: last.when,
+          title: last.title,
+          body: last.body,
+          repeating: true,
+        ));
+      }
+      out.addAll(planned);
+    }
+
+    if (prefs.examBriefing) expand(true, prefs.morningHour, prefs.morningMinute, aiMorning);
+    if (prefs.streakReminder) expand(false, prefs.reminderHour, prefs.reminderMinute, aiDaily);
+    return out;
+  }
+
   Future<void> _rescheduleAllLocked() async {
     try {
-      // Cancel all legacy 7-day rolling slots cleanly so upgrading users never get duplicates.
+      // Cancel the whole reserved range (incl. the legacy single repeating alarm at +1) before re-planning.
       for (var d = 1; d <= _kHorizonDays; d++) {
         await _plugin.cancel(_idDailyBase + d);
         await _plugin.cancel(_idMorningBase + d);
@@ -585,73 +664,50 @@ class NotificationService extends ChangeNotifier {
     }
 
     try {
-      final firstDaily = _nextInstanceOf(prefs.reminderHour, prefs.reminderMinute);
-      final firstMorning = _nextInstanceOf(prefs.morningHour, prefs.morningMinute);
       final ctx = await _readLocalStudentContext();
+      // "Due flashcards" toggle off -> never write due-card copy into scheduled reminders.
+      final dueForCopy = prefs.flashcardReminders ? ctx.dueCards : 0;
+      final lastIdx = <bool, int>{true: -1, false: -1};
+      final aiDaily = _aiDailySlots.isNotEmpty ? _aiDailySlots : [if (_aiDailyCopy != null) _aiDailyCopy!];
+      final aiMorning = _aiMorningSlots.isNotEmpty ? _aiMorningSlots : [if (_aiMorningCopy != null) _aiMorningCopy!];
 
-      // 1 permanent repeating daily alarm per enabled slot (stays active until manually toggled off).
-      if (prefs.streakReminder) {
-        final copy = _aiDailySlots.isNotEmpty
-            ? _aiDailySlots.first
-            : (_aiDailyCopy ??
-                pickOfflineReminder(
-                  firstName: ctx.firstName,
-                  weakTopic: ctx.weakTopic,
-                  weakSubject: ctx.weakSubject,
-                  mistakes: ctx.mistakes,
-                  dueCards: ctx.dueCards,
-                  streak: ctx.streak,
-                  morning: false,
-                  seed: firstDaily.day * 31 + firstDaily.month * 7,
-                ).$1);
+      final plan = planSchedule(
+        now: tz.TZDateTime.now(tz.local),
+        prefs: prefs,
+        aiDaily: aiDaily,
+        aiMorning: aiMorning,
+        offlineCopy: (morning, dayIndex, when) {
+          final (pair, idx) = pickOfflineReminder(
+            firstName: ctx.firstName,
+            weakTopic: ctx.weakTopic,
+            weakSubject: ctx.weakSubject,
+            mistakes: ctx.mistakes,
+            dueCards: dueForCopy,
+            streak: ctx.streak,
+            morning: morning,
+            lastIndex: lastIdx[morning]!,
+            seed: when.day * (morning ? 17 : 31) + when.month * (morning ? 13 : 7) + dayIndex,
+          );
+          lastIdx[morning] = idx;
+          return pair;
+        },
+      );
+
+      for (final r in plan) {
         await _zonedScheduleReliable(
-          id: _idDailyBase + 1,
-          title: copy.$1,
-          body: copy.$2,
-          when: firstDaily,
-          matchDateTimeComponents: DateTimeComponents.time,
+          id: r.id,
+          title: r.title,
+          body: r.body,
+          when: r.when,
+          matchDateTimeComponents: r.repeating ? DateTimeComponents.time : null,
           details: NotificationDetails(
             android: AndroidNotificationDetails(
-              _kChannelReminder,
-              'Daily Study Reminder',
-              channelDescription: 'Gentle daily study reminder',
+              r.morning ? _kChannelBriefing : _kChannelReminder,
+              r.morning ? 'Morning Study Briefing' : 'Daily Study Reminder',
+              channelDescription: r.morning ? 'Gentle morning study check-in' : 'Gentle daily study reminder',
               importance: Importance.high,
-              priority: Priority.high,
-              styleInformation: BigTextStyleInformation(copy.$2),
-            ),
-            iOS: const DarwinNotificationDetails(),
-          ),
-        );
-      }
-
-      if (prefs.examBriefing) {
-        final copy = _aiMorningSlots.isNotEmpty
-            ? _aiMorningSlots.first
-            : (_aiMorningCopy ??
-                pickOfflineReminder(
-                  firstName: ctx.firstName,
-                  weakTopic: ctx.weakTopic,
-                  weakSubject: ctx.weakSubject,
-                  mistakes: ctx.mistakes,
-                  dueCards: ctx.dueCards,
-                  streak: ctx.streak,
-                  morning: true,
-                  seed: firstMorning.day * 17 + firstMorning.month * 13,
-                ).$1);
-        await _zonedScheduleReliable(
-          id: _idMorningBase + 1,
-          title: copy.$1,
-          body: copy.$2,
-          when: firstMorning,
-          matchDateTimeComponents: DateTimeComponents.time,
-          details: NotificationDetails(
-            android: AndroidNotificationDetails(
-              _kChannelBriefing,
-              'Morning Study Briefing',
-              channelDescription: 'Gentle morning study check-in',
-              importance: Importance.high,
-              priority: Priority.defaultPriority,
-              styleInformation: BigTextStyleInformation(copy.$2),
+              priority: r.morning ? Priority.defaultPriority : Priority.high,
+              styleInformation: BigTextStyleInformation(r.body),
             ),
             iOS: const DarwinNotificationDetails(),
           ),

@@ -210,24 +210,34 @@ class _QuestionCardState extends State<QuestionCard> {
   Future<bool> _attempt(Map<String, dynamic> body, {String? newStatus}) async {
     final prev = q.status;
     final isUpdateLatest = body['update_latest'] == true;
+    // Snapshot of what the optimistic local writes below overwrite, so a definitive rejection can undo them.
+    final prevVault = <String, dynamic>{
+      'mastery_status': prev,
+      'error_tags': List<String>.from(q.errorTags),
+      'attempts_count': q.attempts,
+      'wrong_count': q.wrongCount,
+    };
+    String? localAttemptAt;
+    var touchedVault = false;
     if (newStatus != null) setState(() => q.status = newStatus);
     final effectiveStatus = newStatus ?? q.status;
     if (effectiveStatus.isNotEmpty) {
-      unawaited(s.store.updateOfflineQuestion(q.id, {
+      touchedVault = true;
+      await s.store.updateOfflineQuestion(q.id, {
         'mastery_status': effectiveStatus,
         'error_tags': q.errorTags,
         if (!isUpdateLatest) 'attempts_count': q.attempts + 1,
         if (!isUpdateLatest && (effectiveStatus == 'wrong' || effectiveStatus == 'partial')) 'wrong_count': q.wrongCount + 1,
-      }));
+      });
       if (!isUpdateLatest) {
-        unawaited(s.store.recordLocalAttempt(
+        localAttemptAt = await s.store.recordLocalAttempt(
           qid: q.id,
           subject: q.subject,
           topic: q.topic,
           status: effectiveStatus,
           marksAwarded: asInt(body['marks_earned']),
           maxMarks: q.marks,
-        ));
+        );
       }
     }
     try {
@@ -254,6 +264,14 @@ class _QuestionCardState extends State<QuestionCard> {
           toast(context, 'Saved offline. Will sync automatically.');
         }
         return true;
+      }
+      if (e.isDefinitiveRejection && touchedVault) {
+        // Server refused the attempt for good: do not keep it in local analytics / the offline vault.
+        unawaited(s.store.rollbackLocalAttempt(
+          qid: q.id,
+          attemptAt: localAttemptAt,
+          previousVaultFields: prevVault,
+        ));
       }
       if (mounted) {
         setState(() => q.status = prev);

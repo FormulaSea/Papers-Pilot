@@ -10,6 +10,7 @@ on:
     paths:
       - "PaperPilot-iOS/**"
       - ".github/workflows/ios.yml"
+      - ".github/scripts/check_ios_crypto.sh"
 
 permissions:
   contents: write
@@ -166,6 +167,9 @@ jobs:
           done
           kill "$CRYPTO" >/dev/null 2>&1 || true
           grep -E "PPCrypto:|PPOffline:" shots/crypto.log || echo "PPCrypto: no answer"
+          # Fail the job (after the screenshots are taken) unless the self-test reported success.
+          CRYPTO_RC=0
+          bash .github/scripts/check_ios_crypto.sh shots/crypto.log || CRYPTO_RC=1
 
           # One real request to the server, signed out.
           xcrun simctl ui "$UDID" content_size large || true
@@ -177,7 +181,7 @@ jobs:
             sleep 2
           done
           kill "$PROBE" >/dev/null 2>&1 || true
-          grep "PPProbe:" shots/probe.log || echo "PPProbe: no answer in 90 s"
+          grep "PPProbe:" shots/probe.log || echo "::warning::PPProbe: no answer in 90 s (informational, needs the live server)"
 
           # iPad: the side rail and two-column pages, upright and sideways.
           xcrun simctl shutdown "$UDID" || true
@@ -238,6 +242,7 @@ jobs:
           # Smaller files so the branch stays light.
           for f in shots/*.png; do sips -Z 1600 "$f" >/dev/null 2>&1 || true; done
           ls -la shots
+          exit "$CRYPTO_RC"
 
       - name: Publish PNGs to the ios-shots branch
         if: always()

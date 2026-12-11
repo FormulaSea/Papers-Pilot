@@ -600,7 +600,9 @@ class OfflineStore {
     return const [];
   }
 
-  Future<void> recordLocalAttempt({
+  /// Appends an attempt to the local log and returns its timestamp key (null when nothing was recorded),
+  /// so a definitively rejected attempt can be taken back with [removeLocalAttempt].
+  Future<String?> recordLocalAttempt({
     required int qid,
     required String subject,
     required String topic,
@@ -608,9 +610,10 @@ class OfflineStore {
     int? marksAwarded,
     int? maxMarks,
   }) async {
-    if (Api.tourSandboxActive) return;
-    if (_scope == 'anon' || qid <= 0) return;
+    if (Api.tourSandboxActive) return null;
+    if (_scope == 'anon' || qid <= 0) return null;
     final list = List<Map<String, dynamic>>.from(await readLocalAttempts());
+    final at = DateTime.now().toIso8601String();
     list.add({
       'qid': qid,
       'subject': subject,
@@ -618,7 +621,7 @@ class OfflineStore {
       'status': status,
       if (marksAwarded != null) 'marks_awarded': marksAwarded,
       if (maxMarks != null) 'max_marks': maxMarks,
-      'at': DateTime.now().toIso8601String(),
+      'at': at,
     });
     if (list.length > 2000) {
       list.removeRange(0, list.length - 2000);
@@ -628,6 +631,32 @@ class OfflineStore {
       final f = File('${(await _vaultDir()).path}/attempts_log.json');
       await _atomicWriteString(f, jsonEncode(list));
     } catch (_) {}
+    return at;
+  }
+
+  /// Removes the attempt recorded by [recordLocalAttempt] (matched by qid + timestamp).
+  Future<void> removeLocalAttempt(int qid, String at) async {
+    if (_scope == 'anon' || qid <= 0) return;
+    final list = List<Map<String, dynamic>>.from(await readLocalAttempts());
+    final idx = list.lastIndexWhere((m) => m['qid'] == qid && m['at'] == at);
+    if (idx < 0) return;
+    list.removeAt(idx);
+    _memLocalAttempts = list;
+    try {
+      final f = File('${(await _vaultDir()).path}/attempts_log.json');
+      await _atomicWriteString(f, jsonEncode(list));
+    } catch (_) {}
+  }
+
+  /// Undo of an optimistic local attempt after the server definitively rejected it: drops the
+  /// attempt-log entry and restores the vault question fields captured before the attempt.
+  Future<void> rollbackLocalAttempt({
+    required int qid,
+    String? attemptAt,
+    required Map<String, dynamic> previousVaultFields,
+  }) async {
+    if (attemptAt != null) await removeLocalAttempt(qid, attemptAt);
+    if (previousVaultFields.isNotEmpty) await updateOfflineQuestion(qid, previousVaultFields);
   }
 
   // ---------- Offline Local Query Engines (Same Contract as FastAPI Server) ----------

@@ -26,6 +26,7 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "deviceManufacturer" -> result.success(Build.MANUFACTURER ?: "")
+                    "timeZoneId" -> result.success(java.util.TimeZone.getDefault().id ?: "")
                     "networkInfo" -> {
                         try {
                             val cm = getSystemService(CONNECTIVITY_SERVICE) as? ConnectivityManager
