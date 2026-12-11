@@ -183,6 +183,7 @@ struct QuestionsView: View {
     @ObservedObject var bank: BankModel
     let open: (PagerRoute) -> Void
     @State private var demoOpened = false
+    @State private var recent: [Question] = []
 
     private let statuses: [(String, String)] = [
         ("", "All"), ("unseen", "New"), ("mistakes", "Mistakes"), ("correct", "Correct"), ("bookmarked", "Saved"),
@@ -199,14 +200,17 @@ struct QuestionsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 10) {
-                searchField
-                filterRow
-                if !bank.topic.isEmpty || !bank.paper.isEmpty { topicRow }
+            LazyVStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 10) {
+                    searchField
+                    filterMenu
+                }
+                if !bank.topic.isEmpty || !bank.paper.isEmpty || !bank.status.isEmpty { topicRow }
                 if app.api.demo && Launch.screen == "banners" {
                     bannerGallery
-                } else if bank.showsDirectory {
+                } else if bank.showsDirectory && layout.wide {
                     directory
+                    wideSections
                 } else {
                     if !bank.topic.isEmpty && (bank.matchMode == "unit" || bank.matchMode == "subtopic") && !bank.matchedLabel.isEmpty {
                         matchedNote
@@ -221,7 +225,17 @@ struct QuestionsView: View {
         }
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await bank.reload() }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            if !(bank.showsDirectory && layout.wide) && !bank.questions.isEmpty {
+                startBar
+            }
+        }
         .task {
+            if layout.wide && recent.isEmpty {
+                if let d = try? await app.api.get("/api/bank", query: ["status": "mistakes", "page_size": "4", "my_subjects_only": "true"]) {
+                    recent = d["questions"].list.map { Question($0) }
+                }
+            }
             if app.api.demo && Launch.screen == "questionlist" && !bank.loaded { bank.browseAll = true }
             if takeRequest() || !bank.loaded { await bank.reload() }
             demoJump()
@@ -280,60 +294,195 @@ struct QuestionsView: View {
         .ppField(c)
     }
 
-    private var filterRow: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 8) {
-                Menu {
-                    Button("All my subjects") {
-                        bank.subject = ""
+    /// Subject, status and order, behind one glass button next to search.
+    private var filterMenu: some View {
+        Menu {
+            Section("Subject") {
+                Button {
+                    bank.subject = ""
+                    bank.topic = ""
+                    bank.noteKey = ""
+                    bank.browseAll = false
+                    reload()
+                } label: { menuLabel("My subjects", on: bank.subject.isEmpty && !bank.browseAll) }
+                Button {
+                    bank.subject = ""
+                    bank.topic = ""
+                    bank.noteKey = ""
+                    bank.browseAll = true
+                    reload()
+                } label: { menuLabel("All IB", on: bank.subject.isEmpty && bank.browseAll) }
+                ForEach(subjectNames, id: \.self) { name in
+                    Button {
+                        bank.subject = name
                         bank.topic = ""
                         bank.noteKey = ""
-                        bank.browseAll = false
                         reload()
-                    }
-                    Button("Every question") {
-                        bank.subject = ""
-                        bank.topic = ""
-                        bank.noteKey = ""
-                        bank.browseAll = true
-                        reload()
-                    }
-                    ForEach(subjectNames, id: \.self) { name in
-                        Button(Syllabus.shortSubject(name)) {
-                            bank.subject = name
-                            bank.topic = ""
-                            bank.noteKey = ""
-                            reload()
-                        }
-                    }
-                } label: {
-                    ChipLabel(title: bank.subject.isEmpty ? "All subjects" : Syllabus.shortSubject(bank.subject), icon: "chevron.down", selected: !bank.subject.isEmpty)
-                }
-                ForEach(statuses, id: \.0) { item in
-                    Chip(item.1, selected: bank.status == item.0) {
-                        bank.status = item.0
-                        reload()
-                    }
-                }
-                Menu {
-                    ForEach(sorts, id: \.0) { item in
-                        Button {
-                            bank.sort = item.0
-                            reload()
-                        } label: {
-                            if bank.sort == item.0 {
-                                Label(item.1, systemImage: "checkmark")
-                            } else {
-                                Text(item.1)
-                            }
-                        }
-                    }
-                } label: {
-                    ChipLabel(title: "Sort", icon: "arrow.up.arrow.down", selected: false)
+                    } label: { menuLabel(Syllabus.shortSubject(name), on: Syllabus.sameSubject(bank.subject, name)) }
                 }
             }
-            .padding(.vertical, 2)
+            Section("Show") {
+                ForEach(statuses, id: \.0) { item in
+                    Button {
+                        bank.status = item.0
+                        reload()
+                    } label: { menuLabel(item.1, on: bank.status == item.0) }
+                }
+            }
+            Section("Order") {
+                ForEach(sorts, id: \.0) { item in
+                    Button {
+                        bank.sort = item.0
+                        reload()
+                    } label: { menuLabel(item.1, on: bank.sort == item.0) }
+                }
+            }
+        } label: {
+            Image(systemName: "line.3.horizontal.decrease")
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(c.ink)
+                .frame(width: 48, height: 48)
+                .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
+                .contentShape(Circle())
         }
+        .accessibilityLabel("Filters")
+    }
+
+    @ViewBuilder
+    private func menuLabel(_ title: String, on: Bool) -> some View {
+        if on {
+            Label(title, systemImage: "checkmark")
+        } else {
+            Text(title)
+        }
+    }
+
+    private func packButton(_ q: Question) -> some View {
+        let inPack = app.inPack(q)
+        return Button {
+            app.togglePack(q)
+        } label: {
+            Image(systemName: inPack ? "checkmark" : "plus")
+                .font(.system(size: 14, weight: .semibold))
+                .foregroundStyle(inPack ? c.onPrimary : c.ink)
+                .frame(width: 32, height: 32)
+                .background(inPack ? c.primary : Color.clear, in: Circle())
+                .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .buttonStyle(PressStyle())
+        .padding(4)
+        .accessibilityLabel(inPack ? "Remove from pack" : "Add to pack")
+    }
+
+    /// Pack count and "Start one at a time", floating over the list.
+    private var startBar: some View {
+        HStack(spacing: 10) {
+            Button {
+                app.practiceTab = 2
+            } label: {
+                HStack(spacing: 7) {
+                    Image(systemName: "tray.full").font(.system(size: 15, weight: .medium))
+                    Text("\(app.packItems.count)").font(PPFont.body(16, .semibold))
+                }
+                .foregroundStyle(c.ink)
+                .padding(.horizontal, 16)
+                .frame(height: 50)
+                .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel("Pack, \(app.packItems.count) questions")
+            PPButton("Start one at a time", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 50) {
+                open(PagerRoute(title: "Questions", questions: bank.questions, start: 0, timed: false))
+            }
+        }
+        .padding(.horizontal, layout.gutter)
+        .padding(.top, 8)
+        .padding(.bottom, 10)
+        .frame(maxWidth: layout.wide ? 560 : .infinity)
+        .frame(maxWidth: .infinity)
+    }
+
+    /// 15, 30 or 60 minutes of questions from the current list, about 90 s per mark.
+    private func timed(_ minutes: Int, from pool: [Question]) {
+        var picked: [Question] = []
+        var seconds = 0
+        for q in pool {
+            if seconds >= minutes * 60 { break }
+            picked.append(q)
+            seconds += max(1, q.marks) * 90
+        }
+        if picked.isEmpty { return }
+        open(PagerRoute(title: "\(minutes)-minute set", questions: picked, start: 0, timed: true))
+    }
+
+    private func timedChips(_ pool: [Question]) -> some View {
+        HStack(spacing: 8) {
+            MonoLabel("Timed practice")
+            ForEach([15, 30, 60], id: \.self) { m in
+                Button {
+                    timed(m, from: pool)
+                } label: {
+                    Text("\(m) min")
+                        .font(PPFont.body(13.5, .medium))
+                        .foregroundStyle(c.ink)
+                        .padding(.horizontal, 13)
+                        .frame(height: 36)
+                        .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line2)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Timed practice, \(m) minutes")
+            }
+            Spacer(minLength: 0)
+        }
+        .disabled(pool.isEmpty)
+    }
+
+    /// iPad, under the subject cards: recently missed and timed sets, as on the website.
+    private var wideSections: some View {
+        HStack(alignment: .top, spacing: 28) {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Recently missed").font(PPFont.display(19, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
+                if recent.isEmpty {
+                    Text("Nothing to redo. Questions you mark Partly or Review again show up here.")
+                        .font(PPFont.body(13.5)).foregroundStyle(c.muted).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, q in
+                        Button {
+                            open(PagerRoute(title: "Recently missed", questions: recent, start: index, timed: false))
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle().fill(c.bad).frame(width: 7, height: 7)
+                                Text([Syllabus.code(q.topic).isEmpty ? Syllabus.title(q.topic) : Syllabus.code(q.topic), q.paper, q.marks > 0 ? "\(q.marks) marks" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                                    .font(PPFont.body(14)).foregroundStyle(c.ink).lineLimit(1)
+                                Spacer(minLength: 4)
+                                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(c.line2)
+                            }
+                            .frame(minHeight: 44)
+                            .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .overlay(alignment: .bottom) { Rectangle().fill(c.line).frame(height: 1) }
+                    }
+                }
+            }
+            .padding(.top, 12)
+            .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 1) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Timed practice").font(PPFont.display(19, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
+                Text("A set under exam conditions from your subjects, about 90 seconds a mark.")
+                    .font(PPFont.body(13.5)).foregroundStyle(c.muted).fixedSize(horizontal: false, vertical: true)
+                timedChips(bank.questions)
+            }
+            .padding(.top, 12)
+            .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 1) }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.top, 8)
     }
 
     private var topicRow: some View {
@@ -344,6 +493,12 @@ struct QuestionsView: View {
                     Chip(bank.topic, selected: true, icon: "xmark") {
                         bank.topic = ""
                         bank.noteKey = ""
+                        reload()
+                    }
+                }
+                if !bank.status.isEmpty {
+                    Chip(statuses.first(where: { $0.0 == bank.status })?.1 ?? bank.status, selected: true, icon: "xmark") {
+                        bank.status = ""
                         reload()
                     }
                 }
@@ -472,21 +627,17 @@ struct QuestionsView: View {
     }
 
     private var summary: some View {
-        HStack {
-            MonoLabel(bank.loaded ? "\(bank.total) questions" : "Loading")
-            Spacer()
-            if !bank.questions.isEmpty {
-                Button {
-                    open(PagerRoute(title: "Timed practice", questions: bank.questions, start: 0, timed: true))
-                } label: {
-                    Label("Timed practice", systemImage: "timer")
-                        .font(PPFont.body(14, .semibold))
-                        .foregroundStyle(c.accent)
-                        .frame(minHeight: 44)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text(bank.subject.isEmpty ? (bank.browseAll ? "All IB" : "My subjects") : Syllabus.shortSubject(bank.subject))
+                    .font(PPFont.body(14, .medium))
+                    .foregroundStyle(c.ink2)
+                Spacer()
+                Text(bank.loaded ? "\(bank.total) found" : "Loading")
+                    .font(PPFont.body(14))
+                    .foregroundStyle(c.muted)
             }
+            timedChips(bank.questions)
         }
     }
 
@@ -517,6 +668,7 @@ struct QuestionsView: View {
                     QuestionRow(question: q)
                 }
                 .buttonStyle(PressStyle())
+                .overlay(alignment: .bottomTrailing) { packButton(q) }
                 .staggerIn(index, key: bank.contentKey)
                 .onAppear {
                     if index >= bank.questions.count - 3 { Task { await bank.loadMore() } }
@@ -614,35 +766,42 @@ struct QuestionRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 12) {
-            // Neutral indicator so previous right/wrong outcomes stay hidden on revisit.
-            Image(systemName: tried ? "circle.inset.filled" : "circle")
-                .font(.system(size: 18))
-                .foregroundStyle(tried ? c.muted : c.line2)
-                .padding(.top, 3)
-            VStack(alignment: .leading, spacing: 5) {
-                HStack(spacing: 6) {
-                    MonoLabel(question.sourceLine.isEmpty ? Syllabus.shortSubject(question.subject) : question.sourceLine)
-                    Spacer(minLength: 0)
-                    if question.bookmarked {
-                        Image(systemName: "bookmark.fill").font(.system(size: 12)).foregroundStyle(c.accent)
-                    }
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                MonoLabel(question.sourceLine.isEmpty ? Syllabus.shortSubject(question.subject) : question.sourceLine)
+                Spacer(minLength: 0)
+                if question.bookmarked {
+                    Image(systemName: "bookmark.fill").font(.system(size: 12)).foregroundStyle(c.accent)
                 }
-                Text(preview)
-                    .font(PPFont.body(15))
-                    .foregroundStyle(c.ink)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
+                // Neutral "Tried" so earlier right/wrong outcomes stay hidden on revisit.
+                if tried {
+                    Text("Tried")
+                        .font(PPFont.body(11, .semibold))
+                        .foregroundStyle(c.ink2)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 3)
+                        .background(c.surface2, in: Capsule())
+                }
+            }
+            Text(preview)
+                .font(PPFont.serif(16.5))
+                .foregroundStyle(c.ink)
+                .lineLimit(3)
+                .multilineTextAlignment(.leading)
+                .fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 6) {
+                Circle().fill(c.accent).frame(width: 6, height: 6)
                 Text(meta)
                     .font(PPFont.body(12.5))
                     .foregroundStyle(c.muted)
                     .lineLimit(1)
             }
+            .padding(.trailing, 40)
         }
-        .padding(14)
+        .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .background(c.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(tried ? "Attempted" : "New"). \(question.sourceLine). \(preview). \(meta)")

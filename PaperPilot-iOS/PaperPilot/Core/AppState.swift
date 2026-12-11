@@ -26,6 +26,8 @@ final class AppState: ObservableObject {
     @Published var noteReads: [Int: [String: Any]] = [:]
     @Published var tab: Int = 0
     @Published var practiceTab: Int = 0
+    /// Notes tab: 0 = the notes shelf, 1 = IA & EE samples.
+    @Published var notesShelf: Int = 0
     @Published var bankRequest: BankRequest?
     @Published var notesSubject: String?
     @Published var toast: String?
@@ -335,6 +337,13 @@ final class AppState: ObservableObject {
 
     func openNotes(subject: String?) {
         notesSubject = subject
+        notesShelf = 0
+        tab = 2
+    }
+
+    /// IA & EE lives inside Notes as its second shelf.
+    func openCoursework() {
+        notesShelf = 1
         tab = 2
     }
 

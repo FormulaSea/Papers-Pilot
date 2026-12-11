@@ -31,7 +31,11 @@ struct CourseworkView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 14) {
                 VStack(alignment: .leading, spacing: 4) {
-                    MonoLabel("Coursework · examiner-marked samples")
+                    HStack(alignment: .center, spacing: 10) {
+                        MonoLabel("Coursework · examiner-marked")
+                        Spacer(minLength: 4)
+                        ShelfSwitch()
+                    }
                     Text("Internal assessments & extended essays")
                         .font(PPFont.display(25, .semibold))
                         .foregroundStyle(c.ink)

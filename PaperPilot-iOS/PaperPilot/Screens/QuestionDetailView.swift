@@ -61,6 +61,7 @@ struct QuestionPagerView: View {
                 .background(c.paper)
                 .overlay(alignment: .bottom) { Rectangle().fill(c.line).frame(height: 1) }
             }
+            if count > 1 { progress }
             TabView(selection: $index) {
                 ForEach(Array(route.questions.enumerated()), id: \.offset) { i, q in
                     QuestionDetailView(question: q) { qid, status, earned, possible in
@@ -78,6 +79,20 @@ struct QuestionPagerView: View {
         .toolbar(.visible, for: .navigationBar)
         .toolbar(.hidden, for: .tabBar)
         .toolbar {
+            ToolbarItem(placement: .principal) {
+                VStack(spacing: 1) {
+                    Text(topicTitle)
+                        .font(PPFont.body(16, .semibold))
+                        .foregroundStyle(c.ink)
+                        .lineLimit(1)
+                    if count > 0 {
+                        Text("\(index + 1) of \(count)")
+                            .font(PPFont.mono(10.5))
+                            .foregroundStyle(c.muted)
+                    }
+                }
+                .accessibilityElement(children: .combine)
+            }
             ToolbarItemGroup(placement: .navigationBarTrailing) {
                 if let b = booklet {
                     Button {
@@ -106,6 +121,34 @@ struct QuestionPagerView: View {
                 Task { await handIn(silent: true) }
             }
         }
+    }
+
+    private var topicTitle: String {
+        guard index < count else { return route.title }
+        let t = Syllabus.title(route.questions[index].topic)
+        return t.isEmpty ? route.title : t
+    }
+
+    /// One segment per question (a plain bar past 20), filled up to the current one.
+    private var progress: some View {
+        Group {
+            if count <= 20 {
+                HStack(spacing: 4) {
+                    ForEach(0..<count, id: \.self) { i in
+                        Capsule()
+                            .fill(i <= index ? c.accent : c.line)
+                            .frame(height: 4)
+                    }
+                }
+            } else {
+                AccentBar(value: Double(index + 1) / Double(max(1, count)))
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+        .animation(.easeOut(duration: 0.2), value: index)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Question \(index + 1) of \(count)")
     }
 
     private func handIn(silent: Bool = false) async {
@@ -456,8 +499,8 @@ struct QuestionDetailView: View {
             }
             .foregroundStyle(on ? c.onPrimary : c.ink)
             .frame(maxWidth: .infinity, minHeight: 60)
-            .background(on ? tone : c.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(on ? Color.clear : tone, lineWidth: 1.5))
+            .background(on ? tone : tone.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(on ? Color.clear : tone.opacity(0.55), lineWidth: 1.5))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())

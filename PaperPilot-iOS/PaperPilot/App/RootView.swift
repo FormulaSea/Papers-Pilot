@@ -68,8 +68,9 @@ struct SplashView: View {
     }
 }
 
-/// The tabs: Today, Practice, Notes, IA & EE, You. (IA & EE is tag 4 so the older tab numbers stay put.)
-/// On a phone they are a tab bar; on an iPad, a rail down the left side.
+/// iPhone: four tabs (Today, Practice, Notes, You) plus Search, which iOS 26 draws as its own
+/// glass button beside the tab bar. IA & EE lives in Notes as a second shelf.
+/// iPad: a rail down the left side with every section, like the website.
 struct MainTabs: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
@@ -77,12 +78,23 @@ struct MainTabs: View {
     @State private var width: CGFloat = 390
     @State private var visited: Set<Int> = []
 
-    private let items: [RailItem] = [
-        RailItem(tag: 0, title: "Today", icon: "house"),
-        RailItem(tag: 1, title: "Practice", icon: "square.and.pencil"),
-        RailItem(tag: 2, title: "Notes", icon: "book"),
-        RailItem(tag: 4, title: "IA & EE", icon: "doc.text.magnifyingglass"),
-        RailItem(tag: 3, title: "You", icon: "person.crop.circle"),
+    static let searchTag = 9
+
+    private let phoneTabs: [RailItem] = [
+        RailItem(id: "today", tag: 0, title: "Today", icon: "house"),
+        RailItem(id: "practice", tag: 1, title: "Practice", icon: "square.and.pencil"),
+        RailItem(id: "notes", tag: 2, title: "Notes", icon: "book"),
+        RailItem(id: "you", tag: 3, title: "You", icon: "person.crop.circle"),
+    ]
+
+    private let railItems: [RailItem] = [
+        RailItem(id: "today", tag: 0, title: "Today", icon: "house"),
+        RailItem(id: "questions", tag: 1, title: "Questions", icon: "square.and.pencil", practice: 0),
+        RailItem(id: "cards", tag: 1, title: "Cards", icon: "rectangle.on.rectangle.angled", practice: 1),
+        RailItem(id: "packs", tag: 1, title: "Packs", icon: "tray.full", practice: 2),
+        RailItem(id: "notes", tag: 2, title: "Notes", icon: "book", shelf: 0),
+        RailItem(id: "iaee", tag: 2, title: "IA & EE", icon: "doc.text.magnifyingglass", shelf: 1),
+        RailItem(id: "search", tag: MainTabs.searchTag, title: "Search", icon: "magnifyingglass"),
     ]
 
     private var railMode: Bool { sizeClass == .regular && width >= 700 }
@@ -92,9 +104,33 @@ struct MainTabs: View {
         switch tag {
         case 0: NavigationStack { TodayView() }
         case 1: NavigationStack { PracticeView() }
-        case 2: NavigationStack { NotesView() }
-        case 4: NavigationStack { CourseworkView() }
+        case 2: NavigationStack { NotesRoot() }
+        case MainTabs.searchTag: NavigationStack { SearchScreen() }
         default: NavigationStack { YouView() }
+        }
+    }
+
+    @ViewBuilder
+    private var phoneTabView: some View {
+        if #available(iOS 18.0, *) {
+            TabView(selection: $app.tab) {
+                ForEach(phoneTabs) { item in
+                    Tab(item.title, systemImage: item.icon, value: item.tag) {
+                        root(item.tag)
+                    }
+                }
+                Tab(value: MainTabs.searchTag, role: .search) {
+                    root(MainTabs.searchTag)
+                }
+            }
+        } else {
+            TabView(selection: $app.tab) {
+                ForEach(phoneTabs) { item in
+                    root(item.tag)
+                        .tabItem { Label(item.title, systemImage: item.icon) }
+                        .tag(item.tag)
+                }
+            }
         }
     }
 
@@ -102,31 +138,25 @@ struct MainTabs: View {
         Group {
             if railMode {
                 HStack(spacing: 0) {
-                    SideRail(items: items)
+                    SideRail(items: railItems)
                     ZStack {
-                        ForEach(items) { item in
-                            if visited.contains(item.tag) || app.tab == item.tag {
-                                let on = app.tab == item.tag
-                                root(item.tag)
+                        ForEach([0, 1, 2, 3, MainTabs.searchTag], id: \.self) { tag in
+                            if visited.contains(tag) || app.tab == tag {
+                                let on = app.tab == tag
+                                root(tag)
                                     .opacity(on ? 1 : 0)
                                     .allowsHitTesting(on)
                                     .accessibilityHidden(!on)
                             }
                         }
                     }
-                    .environment(\.ppLayout, PPLayout(width: width - 92))
+                    .environment(\.ppLayout, PPLayout(width: width - SideRail.width))
                 }
                 .background(c.bg.ignoresSafeArea())
             } else {
-                TabView(selection: $app.tab) {
-                    ForEach(items) { item in
-                        root(item.tag)
-                            .tabItem { Label(item.title, systemImage: item.icon) }
-                            .tag(item.tag)
-                    }
-                }
-                .ppTabBarMinimizes()
-                .environment(\.ppLayout, PPLayout(width: width))
+                phoneTabView
+                    .ppTabBarMinimizes()
+                    .environment(\.ppLayout, PPLayout(width: width))
             }
         }
         .background(
@@ -136,7 +166,14 @@ struct MainTabs: View {
                     .onChange(of: geo.size.width) { w in width = w }
             }
         )
-        .onChange(of: app.tab) { tab in visited.insert(tab) }
+        .onChange(of: app.tab) { tab in
+            // Older links (and the tour) used tab 4 for IA & EE; it now lives in Notes.
+            if tab == 4 {
+                app.openCoursework()
+                return
+            }
+            visited.insert(tab)
+        }
         .task { await app.pullPackDraft() }
         .onAppear {
             switch Launch.screen {
@@ -149,10 +186,35 @@ struct MainTabs: View {
                 app.practiceTab = 2
                 app.tab = 1
             case "notes", "reader", "ink": app.tab = 2
+            case "search": app.tab = MainTabs.searchTag
             case "you", "settings", "topic": app.tab = 3
-            case "coursework", "cwreader", "cwnotes", "cwcheck": app.tab = 4
+            case "coursework", "cwreader", "cwnotes", "cwcheck": app.openCoursework()
             default: break
             }
         }
+    }
+}
+
+/// Notes tab: the notes shelf, or IA & EE samples, switched at the top of either page.
+struct NotesRoot: View {
+    @EnvironmentObject private var app: AppState
+
+    var body: some View {
+        if app.notesShelf == 1 {
+            CourseworkView()
+        } else {
+            NotesView()
+        }
+    }
+}
+
+/// "Notes | IA & EE" switch shown at the top of both shelves.
+struct ShelfSwitch: View {
+    @EnvironmentObject private var app: AppState
+
+    var body: some View {
+        Segmented(options: [(0, "Notes"), (1, "IA & EE")], value: $app.notesShelf)
+            .frame(width: 196)
+            .accessibilityLabel("Shelf")
     }
 }

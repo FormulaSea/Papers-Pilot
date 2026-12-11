@@ -52,12 +52,23 @@ struct TodayView: View {
                             UserDefaults.standard.set(Array(dismissed), forKey: dismissedKey)
                         }
                     }
-                    PPColumns {
+                    if layout.wide {
+                        // iPad: the website's layout. Next up, figures and subjects in the
+                        // main column; plan, streak and getting started beside it.
+                        PPColumns(rightWidth: layout.extraWide ? 380 : 330) {
+                            nextUp
+                            figures(h)
+                            subjects(h).id("subjects")
+                        } right: {
+                            planCard
+                            streakSection(h)
+                            gettingStarted(h).id("started")
+                        }
+                    } else {
                         planCard
                         nextUp
-                        quickStarts(h)
-                    } right: {
                         gettingStarted(h).id("started")
+                        quickStarts(h)
                         subjects(h).id("subjects")
                     }
                 } else if let error = error {
@@ -139,9 +150,19 @@ struct TodayView: View {
         let streak = home?["streak"]["current"].int ?? 0
         return HStack(alignment: .center) {
             VStack(alignment: .leading, spacing: 4) {
-                MonoLabel(f.string(from: Date()))
+                HStack(spacing: 8) {
+                    MonoLabel(f.string(from: Date()))
+                    HStack(spacing: 5) {
+                        Circle().fill(app.offline ? c.line2 : c.ok).frame(width: 7, height: 7)
+                        Text(app.offline ? "Offline" : "Online").font(PPFont.mono(11)).foregroundStyle(c.ink)
+                    }
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .ppGlass(in: Capsule(), fallback: c.paper, border: c.line)
+                    .accessibilityElement(children: .combine)
+                }
                 Text(greeting)
-                    .font(PPFont.display(28, .semibold))
+                    .font(PPFont.display(layout.wide ? 34 : 28, .semibold))
                     .foregroundStyle(c.ink)
                     .lineLimit(2)
                     .minimumScaleFactor(0.8)
@@ -259,54 +280,21 @@ struct TodayView: View {
             let row = stats(for: subject, topic: topic)
             let attempted = row?["attempted"].int ?? 0
             let mastery: Double? = attempted > 0 ? row?["mastery_pct"].double : nil
-            VStack(alignment: .leading, spacing: 0) {
-                HStack {
-                    Image(systemName: "airplane").font(.system(size: 11, weight: .semibold)).foregroundStyle(c.accent)
-                    MonoLabel("Next up · boarding pass", color: c.accent)
-                    Spacer()
-                    Text("\(Syllabus.airportCode(subject)) · \(b["allocated_minutes"].int)m")
-                        .font(PPFont.mono(11))
-                        .foregroundStyle(c.muted)
-                }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
-                .background(c.accentSoft)
-
-                VStack(alignment: .leading, spacing: 12) {
-                    HStack(alignment: .top, spacing: 12) {
-                        Image(systemName: Syllabus.symbol(subject))
-                            .font(.system(size: 18, weight: .medium))
-                            .foregroundStyle(c.ink)
-                            .frame(width: 40, height: 40)
-                            .background(c.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(topic.isEmpty ? Syllabus.shortSubject(subject) : topic)
-                                .font(PPFont.display(20, .semibold))
-                                .foregroundStyle(c.ink)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Text("\(Syllabus.shortSubject(subject)) · \(b["recommended_action"].string("Practice"))")
-                                .font(PPFont.body(13))
-                                .foregroundStyle(c.muted)
-                        }
-                    }
-                    HStack(alignment: .top) {
-                        stat("Mastery", mastery == nil ? "—" : "\(Int((mastery ?? 0).rounded()))%")
-                        stat("Tried", "\(attempted)")
-                        stat("Flight time", "\(b["allocated_minutes"].int) min")
-                    }
-                }
-                .padding(16)
-
-                Perforation(notch: c.bg)
-
-                PPButton("Board and practise", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 48) {
-                    launchPlanBlock(b)
-                }
-                .padding(EdgeInsets(top: 6, leading: 16, bottom: 16, trailing: 16))
-            }
-            .background(c.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            let done = blocks.filter { isDone($0) }.count
+            let level = app.user?.subjects.first(where: { Syllabus.sameSubject($0.subject, subject) })?.level ?? ""
+            BoardingPass(
+                subject: subject,
+                topic: topic,
+                action: b["recommended_action"].string("Practice"),
+                minutes: b["allocated_minutes"].int,
+                mastery: mastery == nil ? "—" : "\(Int((mastery ?? 0).rounded()))%",
+                tried: attempted,
+                flight: "PP-\(101 + done)",
+                level: level,
+                sideways: layout.wide,
+                onBoard: { launchPlanBlock(b) },
+                onNotes: { app.openNotes(subject: subject) }
+            )
         } else {
             PPCard {
                 VStack(alignment: .leading, spacing: 10) {
@@ -329,6 +317,82 @@ struct TodayView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .accessibilityElement(children: .combine)
+    }
+
+    // MARK: iPad: figures in columns, and the streak (as on the website)
+
+    private func figures(_ h: J) -> some View {
+        let mistakes = h["totals"]["mistakes"].int
+        let due = h["totals"]["cards_due"].int(h["cards_due"].int)
+        let tried = h["totals"]["attempted"].int
+        return HStack(spacing: 0) {
+            figureCell("Mistakes to redo", "\(mistakes)", mistakes > 0 ? "Drill them" : "Nothing to redo", first: true) {
+                app.openBank(BankRequest(status: "mistakes"))
+            }
+            figureCell("Cards to review", "\(due)", due > 0 ? "Review now" : "Learn new") {
+                app.practiceTab = 1
+                app.tab = 1
+            }
+            figureCell("Questions tried", "\(tried)", "See progress") {
+                app.tab = 3
+            }
+        }
+        .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 1) }
+        .overlay(alignment: .bottom) { Rectangle().fill(c.line).frame(height: 1) }
+    }
+
+    private func figureCell(_ label: String, _ value: String, _ link: String, first: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text(label).font(PPFont.body(13)).foregroundStyle(c.muted)
+                Text(value).font(PPFont.display(30, .semibold)).foregroundStyle(c.ink)
+                Label(link, systemImage: "arrow.right")
+                    .labelStyle(TrailingIconLabel())
+                    .font(PPFont.body(13.5, .semibold))
+                    .foregroundStyle(c.ink)
+            }
+            .padding(.vertical, 14)
+            .padding(.leading, first ? 0 : 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .overlay(alignment: .leading) {
+                if !first { Rectangle().fill(c.line).frame(width: 1) }
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label): \(value). \(link)")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func streakSection(_ h: J) -> some View {
+        let st = h["streak"]
+        let current = st["current"].int
+        let goal = max(1, st["daily_goal_questions"].int(5))
+        let today = st["today_distinct_questions"].int(st["today_attempts"].int)
+        let done = st["today_done"].bool
+        let left = max(0, goal - today)
+        let days = Array(h["calendar"].list.suffix(7))
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("Streak").font(PPFont.display(21, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
+                Spacer()
+                Text(done ? "\(current) days · today counts" : "\(current) days · in progress")
+                    .font(PPFont.body(11.5, .semibold))
+                    .foregroundStyle(c.accent)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 4)
+                    .background(c.accentSoft, in: Capsule())
+            }
+            Text(done ? "Today counts · best \(st["best"].int)" : "\(today) of \(goal) today\(left > 0 ? " · \(left) more to keep it alive" : "")")
+                .font(PPFont.body(13))
+                .foregroundStyle(c.muted)
+            if !days.isEmpty {
+                WeekDots(days: days)
+            }
+        }
+        .padding(.top, 12)
+        .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 1) }
     }
 
     // MARK: Getting started
@@ -453,10 +517,18 @@ struct TodayView: View {
         if !cards.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 SectionHead("Your subjects", actionLabel: "Edit") { showSubjects = true }
-                PPCard(padding: 0) {
-                    VStack(spacing: 0) {
-                        ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
-                            subjectRow(card, first: index == 0)
+                if layout.wide {
+                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 12) {
+                        ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                            PPCard(padding: 0) { subjectRow(card, first: true) }
+                        }
+                    }
+                } else {
+                    PPCard(padding: 0) {
+                        VStack(spacing: 0) {
+                            ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
+                                subjectRow(card, first: index == 0)
+                            }
                         }
                     }
                 }

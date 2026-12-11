@@ -91,13 +91,17 @@ struct YouView: View {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 if let h = home {
+                    tiles
                     PPColumns {
-                        overview(h)
-                        activity(h)
+                        streakCard(h)
+                        figures(h)
+                        if layout.wide { activity(h) }
                     } right: {
+                        planCard
                         if !focus.isEmpty { focusNext.id("focus") }
                         if !mistakePatterns.isEmpty { mistakePatternsCard }
                     }
+                    if !layout.wide { activity(h) }
                     topicMap.id("map")
                 } else if let error = error {
                     MessageView(title: "Couldn't load your progress", message: error, actionLabel: "Try again") {
@@ -181,21 +185,30 @@ struct YouView: View {
     // MARK: Header
 
     private var header: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 14) {
             Text(app.user?.initial ?? "U")
-                .font(PPFont.display(20, .bold))
-                .foregroundStyle(c.onAccent)
-                .frame(width: 48, height: 48)
-                .background(c.accent, in: Circle())
+                .font(PPFont.display(24, .semibold))
+                .foregroundStyle(c.onPrimary)
+                .frame(width: 58, height: 58)
+                .background(c.primary, in: Circle())
+                .overlay(alignment: .bottomTrailing) {
+                    Circle()
+                        .fill(app.offline ? c.line2 : c.ok)
+                        .frame(width: 14, height: 14)
+                        .overlay(Circle().strokeBorder(c.bg, lineWidth: 2.5))
+                }
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 1) {
                 Text(app.user?.name ?? "You")
-                    .font(PPFont.display(24, .semibold))
+                    .font(PPFont.display(layout.wide ? 32 : 28, .semibold))
                     .foregroundStyle(c.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                     .accessibilityAddTraits(.isHeader)
-                Text(subjectLine).font(PPFont.body(13)).foregroundStyle(c.muted).lineLimit(1)
+                Text("@\(app.user?.username ?? "you") · \(app.offline ? "Offline" : "Synced")")
+                    .font(PPFont.body(14))
+                    .foregroundStyle(c.muted)
+                    .lineLimit(1)
             }
             Spacer(minLength: 4)
             Button {
@@ -204,12 +217,139 @@ struct YouView: View {
                 Image(systemName: "gearshape")
                     .font(.system(size: 19))
                     .foregroundStyle(c.ink)
-                    .frame(width: 44, height: 44)
+                    .frame(width: 46, height: 46)
                     .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel("Settings")
         }
+    }
+
+    // MARK: Android-style pieces: tiles, streak, figures, study plan
+
+    private var tiles: some View {
+        HStack(spacing: 10) {
+            let notes = Offline.shared.usage().notes
+            tile("Offline downloads", notes > 0 ? "\(notes) note\(notes == 1 ? "" : "s") saved" : "Not downloaded", icon: "arrow.down.circle")
+            tile("Notifications", Reminders.isOn ? "Daily · \(String(format: "%02d:%02d", Reminders.hour, Reminders.minute))" : "Off", icon: "bell")
+        }
+    }
+
+    private func tile(_ title: String, _ sub: String, icon: String) -> some View {
+        Button {
+            showSettings = true
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(c.accent)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(PPFont.body(14, .semibold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
+                    Text(sub).font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(12)
+            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
+            .background(c.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(title): \(sub)")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private func streakCard(_ h: J) -> some View {
+        let st = h["streak"]
+        let current = st["current"].int
+        let goal = max(1, st["daily_goal_questions"].int(5))
+        let today = st["today_distinct_questions"].int(st["today_attempts"].int)
+        let done = st["today_done"].bool
+        let left = max(0, goal - today)
+        let days = Array(h["calendar"].list.suffix(7))
+        return PPCard {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 10) {
+                    Image(systemName: "flame.fill").font(.system(size: 22)).foregroundStyle(current > 0 ? c.accent : c.line2)
+                    Text("\(current)-day streak").font(PPFont.display(21, .semibold)).foregroundStyle(c.ink)
+                    Text(done ? "Done today" : "In progress")
+                        .font(PPFont.mono(10))
+                        .foregroundStyle(c.accent)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 3)
+                        .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    Spacer(minLength: 0)
+                }
+                Text(done ? "Today counts · best \(st["best"].int)" : "\(today) of \(goal) today\(left > 0 ? " · \(left) more to keep it alive" : "")")
+                    .font(PPFont.body(13.5))
+                    .foregroundStyle(c.muted)
+                if !days.isEmpty { WeekDots(days: days, size: 28) }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func figures(_ h: J) -> some View {
+        let attempted = h["totals"]["attempted"].int
+        let overall: Double? = attempted > 0 ? h["totals"]["overall_mastery_pct"].double : nil
+        let week = Array(h["calendar"].list.suffix(7)).map { $0["attempts"].int($0["count"].int) }
+        let weekTotal = week.reduce(0, +)
+        let covered = stats.filter { $0.attempted > 0 }.count
+        let coveredPct: Int? = stats.isEmpty ? nil : Int((Double(covered) / Double(stats.count) * 100).rounded())
+        let mistakes = h["totals"]["mistakes"].int
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)], alignment: .leading, spacing: 16) {
+            figureCell("Mastery", overall == nil ? "—" : "\(Int((overall ?? 0).rounded()))%")
+            figureCell("This week", "\(weekTotal)", bars: week)
+            figureCell("Syllabus covered", coveredPct == nil ? "—" : "\(coveredPct ?? 0)%")
+            figureCell("To review", "\(mistakes)", color: mistakes > 0 ? c.bad : nil)
+        }
+    }
+
+    private func figureCell(_ label: String, _ value: String, bars: [Int] = [], color: Color? = nil) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            MonoLabel(label)
+            HStack(alignment: .bottom, spacing: 10) {
+                Text(value).font(PPFont.display(30, .semibold)).foregroundStyle(color ?? c.ink).lineLimit(1)
+                if !bars.isEmpty {
+                    let top = max(1, bars.max() ?? 1)
+                    HStack(alignment: .bottom, spacing: 3) {
+                        ForEach(Array(bars.enumerated()), id: \.offset) { i, v in
+                            Rectangle()
+                                .fill(v == 0 ? c.line : (i == bars.count - 1 ? c.accent : c.accent.opacity(0.4)))
+                                .frame(width: 8, height: max(2, 22 * CGFloat(v) / CGFloat(top)))
+                        }
+                    }
+                    .padding(.bottom, 6)
+                    .accessibilityHidden(true)
+                }
+            }
+        }
+        .padding(.top, 8)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 2) }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var planCard: some View {
+        Button {
+            showSettings = true
+        } label: {
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Set your exam dates").font(PPFont.body(16, .semibold))
+                    Text("A daily plan for your weakest topics").font(PPFont.body(13)).opacity(0.75)
+                }
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+            }
+            .foregroundStyle(c.onPrimary)
+            .padding(.horizontal, 20)
+            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
+            .background(c.primary, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Set your exam dates. Opens settings.")
     }
 
     private var subjectLine: String {

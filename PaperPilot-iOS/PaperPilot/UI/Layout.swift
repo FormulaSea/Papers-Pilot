@@ -106,33 +106,55 @@ func ppGridColumns(_ layout: PPLayout, minimum: CGFloat = 340, spacing: CGFloat 
 // MARK: Side rail (iPad)
 
 struct RailItem: Identifiable {
+    let id: String
     let tag: Int
     let title: String
     let icon: String
-    var id: Int { tag }
+    /// Practice segment this item opens (Questions, Cards, Packs), if any.
+    var practice: Int? = nil
+    /// Notes shelf this item opens (Notes, IA & EE), if any.
+    var shelf: Int? = nil
 }
 
-/// The iPad's navigation: a narrow rail down the left side, like the website and the
-/// Android tablet app, instead of a tab bar.
+/// The iPad's navigation: a rail down the left side with every section, like the
+/// website. On iOS 26 it floats in glass.
 struct SideRail: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     let items: [RailItem]
 
+    static let width: CGFloat = 96
+
+    private func isOn(_ item: RailItem) -> Bool {
+        guard app.tab == item.tag else { return false }
+        if let p = item.practice, app.practiceTab != p { return false }
+        if let s = item.shelf, app.notesShelf != s { return false }
+        return true
+    }
+
+    private func go(_ item: RailItem) {
+        if isOn(item) {
+            NotificationCenter.default.post(name: .ppTabReselected, object: item.tag)
+        }
+        if let p = item.practice { app.practiceTab = p }
+        if let s = item.shelf { app.notesShelf = s }
+        app.tab = item.tag
+    }
+
     var body: some View {
         if PPGlass.isOn {
-            // iOS 26: a floating glass column, inset from the screen edges.
-            column(itemWidth: 72)
-                .padding(.bottom, 10)
+            column
+                .padding(.bottom, 12)
                 .frame(width: 80)
                 .frame(maxHeight: .infinity)
-                .ppGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous), fallback: c.paper)
-                .padding(.horizontal, 6)
-                .padding(.vertical, 8)
-                .frame(width: 92)
+                .ppGlass(in: RoundedRectangle(cornerRadius: 30, style: .continuous), fallback: c.paper)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 10)
+                .frame(width: SideRail.width)
         } else {
-            column(itemWidth: 80)
-                .frame(width: 92)
+            column
+                .padding(.bottom, 12)
+                .frame(width: SideRail.width)
                 .frame(maxHeight: .infinity)
                 .background(c.paper.ignoresSafeArea())
                 .overlay(alignment: .trailing) {
@@ -141,42 +163,74 @@ struct SideRail: View {
         }
     }
 
-    private func column(itemWidth: CGFloat) -> some View {
-        VStack(spacing: 6) {
-            BrandMark(size: 38)
+    private var column: some View {
+        VStack(spacing: 4) {
+            BrandMark(size: 36)
                 .padding(.top, 14)
-                .padding(.bottom, 14)
+                .padding(.bottom, 10)
                 .accessibilityHidden(true)
             ForEach(items) { item in
-                let on = app.tab == item.tag
-                Button {
-                    if app.tab == item.tag {
-                        NotificationCenter.default.post(name: .ppTabReselected, object: item.tag)
-                    }
-                    app.tab = item.tag
-                } label: {
-                    VStack(spacing: 4) {
-                        Image(systemName: item.icon)
-                            .font(.system(size: 19, weight: on ? .semibold : .regular))
-                            .foregroundStyle(on ? c.accent : c.muted)
-                            .frame(width: 54, height: 32)
-                            .background(on ? (PPGlass.isOn ? c.accent.opacity(0.14) : c.surface2) : Color.clear, in: Capsule())
-                        Text(item.title)
-                            .font(PPFont.body(11, on ? .semibold : .medium))
-                            .foregroundStyle(on ? c.ink : c.muted)
-                            .lineLimit(1)
-                            .minimumScaleFactor(0.8)
-                    }
-                    .frame(width: itemWidth)
-                    .padding(.vertical, 6)
-                    .contentShape(Rectangle())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel(item.title)
-                .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+                railButton(item)
             }
             Spacer(minLength: 0)
+            youButton
         }
+    }
+
+    private func railButton(_ item: RailItem) -> some View {
+        let on = isOn(item)
+        return Button {
+            go(item)
+        } label: {
+            VStack(spacing: 3) {
+                Image(systemName: item.icon)
+                    .font(.system(size: 18, weight: on ? .semibold : .regular))
+                    .frame(height: 24)
+                Text(item.title)
+                    .font(PPFont.body(10.5, on ? .semibold : .medium))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+            }
+            .foregroundStyle(on ? c.ink : c.muted)
+            .frame(width: 66)
+            .padding(.vertical, 7)
+            .background(on ? c.ink.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(item.title)
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
+    }
+
+    private var youButton: some View {
+        let on = app.tab == 3
+        let name = app.user?.firstName ?? ""
+        let initial = name.isEmpty ? "Y" : String(name.prefix(1)).uppercased()
+        return Button {
+            go(RailItem(id: "you", tag: 3, title: "You", icon: "person"))
+        } label: {
+            VStack(spacing: 3) {
+                Text(initial)
+                    .font(PPFont.display(14, .semibold))
+                    .foregroundStyle(c.onPrimary)
+                    .frame(width: 34, height: 34)
+                    .background(c.primary, in: Circle())
+                    .overlay(alignment: .bottomTrailing) {
+                        Circle()
+                            .fill(app.offline ? c.line2 : c.ok)
+                            .frame(width: 10, height: 10)
+                            .overlay(Circle().strokeBorder(c.paper, lineWidth: 2))
+                    }
+                Text("You").font(PPFont.body(10.5, on ? .semibold : .medium)).foregroundStyle(on ? c.ink : c.muted)
+            }
+            .frame(width: 66)
+            .padding(.vertical, 7)
+            .background(on ? c.ink.opacity(0.07) : Color.clear, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("You")
+        .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
 

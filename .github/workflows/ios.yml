@@ -102,6 +102,7 @@ jobs:
           shot 03-today-started today light started
           shot 04-today-subjects today light subjects
           shot 05-questions questions light
+          shot 05b-search search light
           shot 06-question question light
           shot 07-timed timed light
           shot 08-flashcards flashcards light
@@ -211,6 +212,7 @@ jobs:
             WAIT=20 shot 60-warmup-ipad today light
             rm -f shots/60-warmup-ipad.png
             shot 61-ipad-today today light
+            shot 69-ipad-search search light
             shot 62-ipad-questions questions light
             shot 63-ipad-question question light
             shot 64-ipad-notes notes light

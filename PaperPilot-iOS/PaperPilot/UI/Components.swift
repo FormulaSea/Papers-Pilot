@@ -602,3 +602,54 @@ struct PageScroll<Content: View>: View {
         }
     }
 }
+
+
+/// A label with its icon after the text ("Drill them →").
+struct TrailingIconLabel: LabelStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        HStack(spacing: 5) {
+            configuration.title
+            configuration.icon.imageScale(.small)
+        }
+    }
+}
+
+/// The last seven days as dots, darker for busier days, with today ringed.
+struct WeekDots: View {
+    @Environment(\.pp) private var c
+    let days: [J]
+    var size: CGFloat = 24
+
+    var body: some View {
+        let letters = ["S", "M", "T", "W", "T", "F", "S"]
+        let alphas: [Double] = [0.0, 0.3, 0.55, 0.8, 1.0]
+        HStack(spacing: 0) {
+            ForEach(Array(days.enumerated()), id: \.offset) { idx, day in
+                let count = day["attempts"].int(day["count"].int)
+                let wp = day["weighted_points"].int(count)
+                let rawLvl = day["level"].exists ? day["level"].int : (wp <= 0 ? 0 : (wp < 5 ? 1 : (wp < 12 ? 2 : (wp < 24 ? 3 : 4))))
+                let lvl = min(4, max(count > 0 ? 1 : 0, rawLvl))
+                let isToday = day["is_today"].bool || idx == days.count - 1
+                let wd: String = {
+                    guard let dt = Dates.parse(day["date"].string) else { return "" }
+                    let w = Calendar.current.component(.weekday, from: dt) - 1
+                    return (w >= 0 && w < letters.count) ? letters[w] : ""
+                }()
+                VStack(spacing: 5) {
+                    Circle()
+                        .fill(lvl == 0 ? c.paper : c.accent.opacity(alphas[lvl]))
+                        .frame(width: size, height: size)
+                        .overlay(
+                            Circle().strokeBorder(isToday ? c.ink : (lvl == 0 ? c.line2 : Color.clear), lineWidth: isToday ? 2 : 1.4)
+                        )
+                    Text(wd)
+                        .font(PPFont.body(11, isToday ? .semibold : .regular))
+                        .foregroundStyle(isToday ? c.ink : c.muted)
+                }
+                .frame(maxWidth: .infinity)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Last seven days of practice")
+    }
+}

@@ -30,6 +30,9 @@ struct NotesView: View {
     @State private var downloading = ""
     @State private var downloadDone = 0
     @State private var downloadTotal = 0
+    @State private var query = ""
+    /// Mastery per note, keyed by subject and syllabus code, from /api/analytics.
+    @State private var mastery: [String: Double] = [:]
 
     private func refreshSaved() {
         saved = Set(notes.filter { Offline.shared.hasNotePDF($0.id) }.map { $0.id })
@@ -108,7 +111,10 @@ struct NotesView: View {
 
     private var shelves: [SubjectShelf] {
         var out: [SubjectShelf] = []
-        let pool = visibleNotes
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        let pool = q.isEmpty ? visibleNotes : visibleNotes.filter {
+            "\($0.code) \($0.title) \($0.unit)".lowercased().contains(q)
+        }
         for name in subjects where subject.isEmpty || Syllabus.sameSubject(subject, name) {
             let mine = pool.filter { Syllabus.sameSubject($0.subject, name) }
             var unitNames: [String] = []
@@ -130,7 +136,7 @@ struct NotesView: View {
                 }
                 units.append(UnitShelf(id: name + "|" + u, unit: u, notes: rows))
             }
-            out.append(SubjectShelf(id: name, subject: name, units: units))
+            if !units.isEmpty { out.append(SubjectShelf(id: name, subject: name, units: units)) }
         }
         return out
     }
@@ -161,22 +167,7 @@ struct NotesView: View {
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 16) {
-                HStack(alignment: .center, spacing: 10) {
-                    Text("Notes")
-                        .font(PPFont.display(layout.wide ? 30 : 28, .semibold))
-                        .foregroundStyle(c.ink)
-                        .accessibilityAddTraits(.isHeader)
-                    Spacer(minLength: 4)
-                    if app.hasSubjects {
-                        Segmented(options: [(true, "My subjects"), (false, "All IB")], value: $mySubjectsOnly)
-                            .frame(width: 196)
-                            .onChange(of: mySubjectsOnly) { _ in
-                                if !subject.isEmpty && !subjects.contains(where: { Syllabus.sameSubject($0, subject) }) {
-                                    subject = ""
-                                }
-                            }
-                    }
-                }
+                header
                 if loading && notes.isEmpty {
                     LoadingView()
                 } else if let error = error, notes.isEmpty {
@@ -191,8 +182,11 @@ struct NotesView: View {
                         action: mySubjectsOnly && app.hasSubjects ? { mySubjectsOnly = false } : nil
                     )
                 } else {
-                    if subjects.count > 1 { subjectChips }
-                    if let n = resume { resumeCard(n) }
+                    searchField
+                    subjectChips
+                    if query.isEmpty, let n = resume { resumeCard(n) }
+                    if query.isEmpty { readNext }
+                    legend
                     ForEach(shelves) { shelf in
                         shelfView(shelf)
                     }
@@ -255,6 +249,16 @@ struct NotesView: View {
             notes = d["notes"].list.map { Note($0) }
             error = nil
             refreshSaved()
+            if let a = try? await app.api.get("/api/analytics", query: ["my_subjects_only": "false"]) {
+                var m: [String: Double] = [:]
+                for row in a["analytics"].list where row["attempted"].int > 0 {
+                    let subj = row["subject_name"].string(row["subject"].string)
+                    let code = row["syllabus_code"].string(Syllabus.code(row["topic"].string))
+                    if code.isEmpty { continue }
+                    m[Syllabus.canonicalSubjectKey(subj) + "|" + code.uppercased()] = row["mastery_pct"].double
+                }
+                mastery = m
+            }
         } catch is CancellationError {
             return
         } catch {
@@ -282,145 +286,386 @@ struct NotesView: View {
 
     // MARK: Parts
 
+    // MARK: Header
+
+    private var openedCount: Int {
+        visibleNotes.filter { isOpened($0) }.count
+    }
+
+    private func isOpened(_ n: Note) -> Bool {
+        let r = readState(n)
+        return r["last_page"].int > 0 || !r["opened_at"].string.isEmpty
+    }
+
+    private var shelfTitle: String {
+        if !subject.isEmpty { return "\(Syllabus.shortSubject(subject)) shelf" }
+        return mySubjectsOnly && app.hasSubjects ? "Your shelf" : "IB shelf"
+    }
+
+    private var header: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .center, spacing: 10) {
+                MonoLabel(notes.isEmpty ? "Revision notes" : "\(visibleNotes.count) notebooks · \(openedCount) opened")
+                Spacer(minLength: 4)
+                ShelfSwitch()
+            }
+            Text(shelfTitle)
+                .font(PPFont.display(layout.wide ? 32 : 30, .semibold))
+                .foregroundStyle(c.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .accessibilityAddTraits(.isHeader)
+        }
+    }
+
+    private var searchField: some View {
+        HStack(spacing: 8) {
+            Image(systemName: "magnifyingglass").foregroundStyle(c.muted)
+            TextField("Search notes", text: $query)
+                .submitLabel(.search)
+                .autocorrectionDisabled()
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill").foregroundStyle(c.muted).frame(width: 44, height: 44)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Clear search")
+            }
+        }
+        .ppField(c)
+    }
+
     private var subjectChips: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                Chip("All", selected: subject.isEmpty) { subject = "" }
+                if app.hasSubjects {
+                    Chip("My subjects", selected: mySubjectsOnly && subject.isEmpty) {
+                        mySubjectsOnly = true
+                        subject = ""
+                    }
+                }
                 ForEach(subjects, id: \.self) { name in
-                    Chip(Syllabus.shortSubject(name), selected: Syllabus.sameSubject(subject, name), icon: Syllabus.symbol(name)) { subject = name }
+                    Chip(Syllabus.shortSubject(name), selected: Syllabus.sameSubject(subject, name)) { subject = name }
+                }
+                Chip("All IB", selected: !mySubjectsOnly && subject.isEmpty) {
+                    mySubjectsOnly = false
+                    subject = ""
                 }
             }
             .padding(.vertical, 2)
         }
     }
 
+    // MARK: Pick up where you left off (a notebook page)
+
     private func resumeCard(_ note: Note) -> some View {
         let r = readState(note)
         let total = max(r["page_count"].int, note.pageCount)
         let last = r["last_page"].int
-        return PPCard {
+        let left = total > 0 ? max(1, (total - last) * 2 + 1) : 0
+        return VStack(alignment: .leading, spacing: 0) {
+            Text("Pick up where you left off · page \(last)\(total > 0 ? " of \(total)" : "")")
+                .font(PPFont.mono(10.5))
+                .tracking(1.2)
+                .textCase(.uppercase)
+                .foregroundStyle(c.accent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .frame(height: 30, alignment: .bottomLeading)
+            Text(Syllabus.title(note.title).isEmpty ? note.title : "\(note.code) \(Syllabus.title(note.title))")
+                .font(PPFont.display(21, .semibold))
+                .foregroundStyle(c.ink)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(height: 34, alignment: .leading)
+            Text("Opened \(Dates.agoText(Dates.daysAgo(r["opened_at"].string)).lowercased())\(left > 0 ? " · about \(left) minutes left" : "")")
+                .font(PPFont.body(14))
+                .foregroundStyle(c.muted)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+                .frame(height: 34, alignment: .leading)
+            HStack(spacing: 14) {
+                PPButton("Continue reading", kind: .primary, trailingIcon: "arrow.right", height: 44) { open(note) }
+                if total > 0 { AccentBar(value: Double(last) / Double(total)).frame(maxWidth: 180) }
+            }
+            .padding(.vertical, 6)
+        }
+        .padding(.leading, 58)
+        .padding(.trailing, 16)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            Canvas { ctx, size in
+                var y: CGFloat = 36
+                while y < size.height {
+                    var line = Path()
+                    line.move(to: CGPoint(x: 0, y: y))
+                    line.addLine(to: CGPoint(x: size.width, y: y))
+                    ctx.stroke(line, with: .color(c.line), lineWidth: 1)
+                    y += 34
+                }
+                var margin = Path()
+                margin.move(to: CGPoint(x: 44, y: 0))
+                margin.addLine(to: CGPoint(x: 44, y: size.height))
+                ctx.stroke(margin, with: .color(c.bad.opacity(0.35)), lineWidth: 1)
+                for hole in stride(from: CGFloat(28), to: size.height - 10, by: 52) {
+                    ctx.fill(Path(ellipseIn: CGRect(x: 16, y: hole, width: 12, height: 12)), with: .color(c.surface2))
+                }
+            }
+            .background(c.paper)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .accessibilityElement(children: .contain)
+    }
+
+    // MARK: Read next
+
+    private func masteryOf(_ n: Note) -> Double? {
+        if n.code.isEmpty { return nil }
+        return mastery[Syllabus.canonicalSubjectKey(n.subject) + "|" + n.code.uppercased()]
+    }
+
+    private func band(_ m: Double?) -> String {
+        guard let m = m else { return "" }
+        return m < 50 ? "weak" : (m < 75 ? "building" : "strong")
+    }
+
+    private var scopedNotes: [Note] {
+        subject.isEmpty ? visibleNotes : visibleNotes.filter { Syllabus.sameSubject($0.subject, subject) }
+    }
+
+    @ViewBuilder
+    private var readNext: some View {
+        let pool = scopedNotes.filter { $0.hasPDF }
+        let weakest = pool.compactMap { n -> (Note, Double)? in
+            guard let m = masteryOf(n), m < 75 else { return nil }
+            return (n, m)
+        }.min { $0.1 < $1.1 }
+        let unopened = pool.first { !isOpened($0) && $0.id != weakest?.0.id }
+        if weakest != nil || unopened != nil {
             VStack(alignment: .leading, spacing: 10) {
-                MonoLabel("Continue reading", color: c.accent)
-                Text(Syllabus.title(note.title).isEmpty ? note.title : Syllabus.title(note.title))
-                    .font(PPFont.display(20, .semibold))
-                    .foregroundStyle(c.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text("\(Syllabus.shortSubject(note.subject)) · page \(last)\(total > 0 ? " of \(total)" : "") · \(Dates.agoText(Dates.daysAgo(r["opened_at"].string)))")
-                    .font(PPFont.body(13))
-                    .foregroundStyle(c.muted)
-                if total > 0 { AccentBar(value: Double(last) / Double(total)) }
-                PPButton("Continue", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 48) { open(note) }
+                Text("Read next").font(PPFont.display(19, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
+                HStack(alignment: .top, spacing: 10) {
+                    if let w = weakest { nextCard(w.0, kicker: "Weakest · \(Int(w.1.rounded()))%") }
+                    if let u = unopened { nextCard(u, kicker: "Not opened yet") }
+                }
             }
         }
     }
+
+    private func nextCard(_ n: Note, kicker: String) -> some View {
+        Button {
+            open(n)
+        } label: {
+            VStack(alignment: .leading, spacing: 8) {
+                MonoLabel(kicker)
+                Text("\(n.code) \(Syllabus.title(n.title).isEmpty ? n.title : Syllabus.title(n.title))")
+                    .font(PPFont.body(15.5, .semibold))
+                    .foregroundStyle(c.ink)
+                    .lineLimit(3)
+                    .multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+                HStack { Spacer(); Image(systemName: "arrow.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(c.ink) }
+            }
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
+            .background(c.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(kicker). \(n.code) \(n.title)")
+        .accessibilityAddTraits(.isButton)
+    }
+
+    private var legend: some View {
+        HStack(spacing: 12) {
+            legendItem(c.paper, border: c.line2, "No practice")
+            legendItem(spineFill("weak"), "Weak")
+            legendItem(spineFill("building"), "Building")
+            legendItem(spineFill("strong"), "Strong")
+            HStack(spacing: 5) {
+                Rectangle().fill(c.ink).frame(width: 5, height: 12)
+                Text("Partly read").font(PPFont.body(12)).foregroundStyle(c.muted)
+            }
+        }
+        .lineLimit(1)
+        .minimumScaleFactor(0.75)
+        .accessibilityHidden(true)
+    }
+
+    private func legendItem(_ fill: Color, border: Color? = nil, _ label: String) -> some View {
+        HStack(spacing: 5) {
+            RoundedRectangle(cornerRadius: 3).fill(fill).frame(width: 13, height: 13)
+                .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(border ?? .clear, lineWidth: 1))
+            Text(label).font(PPFont.body(12)).foregroundStyle(c.muted)
+        }
+    }
+
+    private func spineFill(_ band: String) -> Color {
+        switch band {
+        case "weak": return c.accent.opacity(0.2)
+        case "building": return c.accent.opacity(0.45)
+        case "strong": return c.accent
+        default: return c.paper
+        }
+    }
+
+    // MARK: Shelves of books
 
     private func shelfView(_ shelf: SubjectShelf) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
-                    Image(systemName: Syllabus.symbol(shelf.subject)).font(.system(size: 15, weight: .medium)).foregroundStyle(c.ink)
-                    Text(Syllabus.shortSubject(shelf.subject)).font(PPFont.display(19, .semibold)).foregroundStyle(c.ink)
-                }
-                .accessibilityElement(children: .combine)
-                .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 4)
-                if downloading == shelf.subject {
-                    HStack(spacing: 6) {
-                        ProgressView().tint(c.accent)
-                        Text("\(downloadDone)/\(downloadTotal)").font(PPFont.mono(11)).foregroundStyle(c.muted)
+                    HStack(spacing: 8) {
+                        Image(systemName: Syllabus.symbol(shelf.subject)).font(.system(size: 15, weight: .medium)).foregroundStyle(c.ink)
+                        Text(Syllabus.shortSubject(shelf.subject)).font(PPFont.display(19, .semibold)).foregroundStyle(c.ink)
                     }
-                    .frame(minHeight: 44)
-                } else {
-                    Button {
-                        Task { await download(shelf.subject) }
-                    } label: {
-                        Label("Save offline", systemImage: "arrow.down.circle")
-                            .font(PPFont.body(13.5))
-                            .foregroundStyle(c.muted)
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                    .accessibilityElement(children: .combine)
+                    .accessibilityAddTraits(.isHeader)
+                    Spacer(minLength: 4)
+                    if downloading == shelf.subject {
+                        HStack(spacing: 6) {
+                            ProgressView().tint(c.accent)
+                            Text("\(downloadDone)/\(downloadTotal)").font(PPFont.mono(11)).foregroundStyle(c.muted)
+                        }
+                        .frame(minHeight: 44)
+                    } else {
+                        Button {
+                            Task { await download(shelf.subject) }
+                        } label: {
+                            Label("Save offline", systemImage: "arrow.down.circle")
+                                .font(PPFont.body(13.5))
+                                .foregroundStyle(c.muted)
+                                .frame(minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(!downloading.isEmpty)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(!downloading.isEmpty)
                 }
-            }
-            LazyVGrid(columns: shelf.units.count > 1 ? ppGridColumns(layout, minimum: 360) : [GridItem(.flexible())], alignment: .leading, spacing: 14) {
             ForEach(shelf.units) { unit in
-                VStack(alignment: .leading, spacing: 6) {
-                    MonoLabel(unit.unit)
-                    PPCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(unit.notes.enumerated()), id: \.element.id) { index, note in
-                                noteRow(note, first: index == 0)
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(unit.unit)
+                            .font(PPFont.display(16.5, .semibold))
+                            .foregroundStyle(c.ink)
+                            .lineLimit(2)
+                        Spacer(minLength: 8)
+                        Text("\(unit.notes.filter { isOpened($0) }.count) of \(unit.notes.count) opened")
+                            .font(PPFont.body(12.5))
+                            .foregroundStyle(c.muted)
+                            .lineLimit(1)
+                    }
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(alignment: .top, spacing: 12) {
+                            ForEach(unit.notes) { note in
+                                book(note)
                             }
                         }
+                        .padding(.vertical, 2)
                     }
                 }
-            }
             }
         }
     }
 
-    private func noteRow(_ note: Note, first: Bool) -> some View {
+    private func book(_ note: Note) -> some View {
         let r = readState(note)
         let total = max(r["page_count"].int, note.pageCount)
         let last = r["last_page"].int
         let reached = max(r["max_page"].int, last)
         let finished = total > 0 && reached >= total
+        let m = masteryOf(note)
+        let b = band(m)
         let title = Syllabus.title(note.title).isEmpty ? note.title : Syllabus.title(note.title)
-        var sub = total > 0 ? "\(total) pages" : "PDF"
-        if !note.hasPDF { sub = "Coming soon" }
-        if note.marginNotes > 0 { sub += " · \(note.marginNotes) margin notes" }
-        var state = "not started"
-        if finished {
-            state = "finished"
+        let ink: Color = b == "strong" ? c.onAccent : c.ink
+        var status = "not opened"
+        if !note.hasPDF {
+            status = "coming soon"
+        } else if finished {
+            status = "finished"
         } else if last > 0 {
-            state = "on page \(last)"
+            status = "p. \(last)\(total > 0 ? " of \(total)" : "")"
+        } else if let d = Dates.daysAgo(r["opened_at"].string) {
+            status = "read \(Dates.agoText(d).lowercased())"
         }
+        let level = m == nil ? "No practice" : "\(b.capitalized) \(Int((m ?? 0).rounded()))%"
         return Button {
             open(note)
         } label: {
-            HStack(spacing: 12) {
-                Text(note.code.isEmpty ? "·" : note.code)
-                    .font(PPFont.mono(11.5, .semibold))
-                    .foregroundStyle(c.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                    .frame(width: 52, alignment: .leading)
-                VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 6) {
+                ZStack(alignment: .topLeading) {
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(spineFill(b))
+                        .overlay(alignment: .leading) {
+                            Rectangle().fill(Color.black.opacity(b.isEmpty ? 0.04 : 0.16)).frame(width: 7)
+                        }
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                .strokeBorder(b.isEmpty ? c.line2 : Color.clear, lineWidth: 1)
+                        )
+                    Text(note.code.isEmpty ? "·" : note.code)
+                        .font(PPFont.mono(10.5, .semibold))
+                        .foregroundStyle(c.ink)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 3)
+                        .background(Color.white, in: RoundedRectangle(cornerRadius: 5))
+                        .padding(.leading, 16)
+                        .padding(.top, 10)
+                    if last > 0 && !finished {
+                        BookRibbon()
+                            .fill(c.ink)
+                            .frame(width: 11, height: 24)
+                            .offset(x: 112 - 26, y: -1)
+                    }
                     Text(title)
-                        .font(PPFont.body(15, .medium))
-                        .foregroundStyle(note.hasPDF ? c.ink : c.muted)
-                        .lineLimit(2)
+                        .font(PPFont.body(14, .semibold))
+                        .foregroundStyle(ink)
+                        .lineLimit(4)
                         .multilineTextAlignment(.leading)
-                    Text(sub).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(1)
+                        .frame(width: 112 - 26, alignment: .bottomLeading)
+                        .frame(maxHeight: .infinity, alignment: .bottomLeading)
+                        .padding(.leading, 16)
+                        .padding(.bottom, 12)
                 }
-                Spacer(minLength: 4)
-                if saved.contains(note.id) {
-                    Image(systemName: "arrow.down.circle.fill")
-                        .font(.system(size: 13))
-                        .foregroundStyle(c.muted)
-                        .accessibilityLabel("Saved on this \(PPDevice.noun)")
-                }
-                if finished {
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(c.ok)
-                } else if last > 0 && total > 0 {
-                    Text("\(last)/\(total)").font(PPFont.mono(11)).foregroundStyle(c.muted)
-                } else {
-                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.line2)
-                }
+                .frame(width: 112, height: 148)
+                Text(status).font(PPFont.body(12)).foregroundStyle(c.ink2).lineLimit(1)
+                Text(level).font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(1)
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 8)
-            .frame(minHeight: 58)
+            .frame(width: 112, alignment: .leading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .overlay(alignment: .top) {
-            if !first { Rectangle().fill(c.line).frame(height: 1) }
+        .overlay(alignment: .topTrailing) {
+            if saved.contains(note.id) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .font(.system(size: 13))
+                    .foregroundStyle(ink.opacity(0.8))
+                    .padding(8)
+                    .padding(.top, 108)
+                    .accessibilityHidden(true)
+            }
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(note.code) \(title), \(sub), \(state)")
+        .accessibilityLabel("\(note.code) \(title), \(status), \(level)\(saved.contains(note.id) ? ", saved on this \(PPDevice.noun)" : "")")
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// The bookmark ribbon on a partly read book.
+private struct BookRibbon: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        p.move(to: CGPoint(x: rect.minX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.midX, y: rect.maxY - rect.width * 0.5))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.maxY))
+        p.closeSubpath()
+        return p
     }
 }
