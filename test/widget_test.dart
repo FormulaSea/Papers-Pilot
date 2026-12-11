@@ -22,6 +22,12 @@ import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/ink.dart';
 import 'package:paperpilot/widgets/tearable_boarding_pass.dart';
 
+/// setSurfaceSize no longer drives MediaQuery; size the view itself at 1x.
+void _setView(WidgetTester tester, Size size) {
+  tester.view.devicePixelRatio = 1.0;
+  tester.view.physicalSize = size;
+}
+
 void main() {
   test('every theme has the same six accent ids', () {
     final ids = kAccents[PPTheme.light]!.map((a) => a.id).toSet();
@@ -264,8 +270,8 @@ void main() {
       });
 
     // 1) Landscape Tablet (1280x800) — AppShell uses left rail without bottom nav overflow
-    await tester.binding.setSurfaceSize(const Size(1280, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    _setView(tester, const Size(1280, 800));
+    addTearDown(tester.view.reset);
     await tester.pumpWidget(
       MultiProvider(
         providers: [
@@ -280,16 +286,17 @@ void main() {
     );
     await tester.pump();
     expect(find.text('Today'), findsOneWidget);
-    expect(find.text('Practice'), findsOneWidget);
+    // Tablet rail splits Practice into Questions / Cards / Packs.
+    expect(find.text('Questions'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // 2) Compact split-screen tablet (700x500) — scrollable rail does not overflow
-    await tester.binding.setSurfaceSize(const Size(700, 500));
+    _setView(tester, const Size(700, 500));
     await tester.pump();
     expect(tester.takeException(), isNull);
 
     // 3) Cloud & Offline Vault + Notifications on 1280x800 landscape
-    await tester.binding.setSurfaceSize(const Size(1280, 800));
+    _setView(tester, const Size(1280, 800));
     await tester.pumpWidget(
       ChangeNotifierProvider.value(
         value: state,
@@ -317,7 +324,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // 4) QuestionCard MCQ renders 2x2 grid cleanly on 800x1280 portrait tablet
-    await tester.binding.setSurfaceSize(const Size(800, 1280));
+    _setView(tester, const Size(800, 1280));
     final mcq = Question({
       'db_id': 77,
       'subject_name': 'Physics',
@@ -493,8 +500,8 @@ void main() {
         ],
       });
 
-    await tester.binding.setSurfaceSize(const Size(412, 915));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    _setView(tester, const Size(412, 915));
+    addTearDown(tester.view.reset);
 
     await tester.pumpWidget(
       MultiProvider(
@@ -520,8 +527,8 @@ void main() {
   });
 
   testWidgets('InkLayer in unbounded ListView normalizes touch to exact live RenderBox height (no vertical offset)', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(400, 900));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    _setView(tester, const Size(400, 900));
+    addTearDown(tester.view.reset);
 
     final tools = InkTools()..tool = InkTool.pen;
     final doc = InkDoc();
@@ -560,8 +567,8 @@ void main() {
   });
 
   testWidgets('TearableBoardingPass tracks midway tear, continues tearing, navigates on full tear, and resets on generation bump', (tester) async {
-    await tester.binding.setSurfaceSize(const Size(400, 800));
-    addTearDown(() => tester.binding.setSurfaceSize(null));
+    _setView(tester, const Size(400, 800));
+    addTearDown(tester.view.reset);
 
     var tornCount = 0;
     var gen = 0;

@@ -79,8 +79,10 @@ void main() {
 
     for (final entry in viewports.entries) {
       testWidgets('AppShell + Today/Practice/Notes/You on ${entry.key}', (tester) async {
-        await tester.binding.setSurfaceSize(entry.value);
-        addTearDown(() => tester.binding.setSurfaceSize(null));
+        // setSurfaceSize no longer drives MediaQuery; size the view itself at 1x.
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = entry.value;
+        addTearDown(tester.view.reset);
 
         final state = _makeSignedInState();
         await tester.pumpWidget(_wrap(const AppShell(), state: state, theme: PPTheme.midnight, accent: 'violet'));
@@ -88,7 +90,9 @@ void main() {
         expect(tester.takeException(), isNull);
         expect(find.byType(AtmosphericBackdrop), findsWidgets);
 
-        for (final tab in const ['Practice', 'Notes', 'You', 'Today']) {
+        // Tablet rail (>= 700 dp wide) lists Questions/Cards/Packs instead of one Practice tab.
+        final practiceLabel = entry.value.width >= 700 ? 'Questions' : 'Practice';
+        for (final tab in [practiceLabel, 'Notes', 'You', 'Today']) {
           final finder = find.text(tab);
           expect(finder, findsWidgets, reason: 'Missing nav tab $tab on ${entry.key}');
           await tester.tap(finder.last);
