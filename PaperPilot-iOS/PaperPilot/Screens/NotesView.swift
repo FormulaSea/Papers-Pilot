@@ -305,7 +305,9 @@ struct NotesView: View {
     private var header: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 10) {
-                MonoLabel(notes.isEmpty ? "Revision notes" : "\(visibleNotes.count) notebooks · \(openedCount) opened")
+                MonoLabel(notes.isEmpty ? "Revision notes" : "\(visibleNotes.count) books · \(openedCount) opened")
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
                 Spacer(minLength: 4)
                 ShelfSwitch()
             }
@@ -388,7 +390,9 @@ struct NotesView: View {
                 .frame(height: 34, alignment: .leading)
             HStack(spacing: 14) {
                 PPButton("Continue reading", kind: .primary, trailingIcon: "arrow.right", height: 44) { open(note) }
-                if total > 0 { AccentBar(value: Double(last) / Double(total)).frame(maxWidth: 180) }
+                    .fixedSize()
+                    .layoutPriority(1)
+                if total > 0 { AccentBar(value: Double(last) / Double(total)).frame(minWidth: 40, maxWidth: 180) }
             }
             .padding(.vertical, 6)
         }

@@ -33,9 +33,9 @@ struct BoardingPass: View {
                     }
                     .frame(maxWidth: .infinity)
                     VerticalPerforation(notch: c.bg)
-                    stub
+                    sideStub
                         .padding(16)
-                        .frame(width: 220)
+                        .frame(width: 250)
                         .offset(x: tear)
                 }
             } else {
@@ -138,6 +138,55 @@ struct BoardingPass: View {
         .accessibilityElement(children: .combine)
     }
 
+    /// The stub when the pass lies sideways: button across the full width, notes and
+    /// barcode underneath.
+    private var sideStub: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Label("Slide to tear", systemImage: "scissors")
+                    .font(PPFont.mono(10.5))
+                    .foregroundStyle(c.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 4)
+                MonoLabel("Gate · \(minutes)m")
+            }
+            .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            PPButton("Board & Practice", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 50, action: onBoard)
+            HStack(spacing: 10) {
+                Button(action: onNotes) {
+                    Label("Notes", systemImage: "book")
+                        .font(PPFont.body(14, .medium))
+                        .foregroundStyle(c.ink)
+                        .padding(.horizontal, 14)
+                        .frame(height: 40)
+                        .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Open notes for \(Syllabus.shortSubject(subject))")
+                TicketBarcode(seed: flight + topic)
+                    .frame(height: 22)
+                    .accessibilityHidden(true)
+            }
+        }
+        .contentShape(Rectangle())
+        .gesture(tearGesture)
+    }
+
+    private var tearGesture: some Gesture {
+        DragGesture(minimumDistance: 12)
+            .onChanged { v in tear = max(0, min(140, v.translation.width)) }
+            .onEnded { v in
+                if v.translation.width > 110 {
+                    UIImpactFeedbackGenerator(style: .medium).impactOccurred()
+                    onBoard()
+                }
+                withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { tear = 0 }
+            }
+    }
+
     private var stub: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
@@ -170,17 +219,7 @@ struct BoardingPass: View {
             }
         }
         .contentShape(Rectangle())
-        .gesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { v in tear = max(0, min(140, v.translation.width)) }
-                .onEnded { v in
-                    if v.translation.width > 110 {
-                        UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-                        onBoard()
-                    }
-                    withAnimation(reduceMotion ? nil : .spring(response: 0.35, dampingFraction: 0.8)) { tear = 0 }
-                }
-        )
+        .gesture(tearGesture)
     }
 }
 

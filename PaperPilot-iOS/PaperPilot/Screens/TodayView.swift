@@ -55,7 +55,7 @@ struct TodayView: View {
                     if layout.wide {
                         // iPad: the website's layout. Next up, figures and subjects in the
                         // main column; plan, streak and getting started beside it.
-                        PPColumns(rightWidth: layout.extraWide ? 380 : 330) {
+                        PPColumns(rightWidth: layout.extraWide ? 340 : 300) {
                             nextUp
                             figures(h)
                             subjects(h).id("subjects")
