@@ -408,7 +408,7 @@ class _TodayScreenState extends State<TodayScreen> {
       enabled: nav.index == 0,
       child: AtmosphericBackdrop(
         child: PageBody(
-          maxWidth: screenW >= 960 ? 960 : 680,
+          maxWidth: screenW >= 1200 ? 1120 : (screenW >= 960 ? 960 : 680),
           onRefresh: _refreshToday,
           padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 14, wide ? 36 : 16, 28),
           children: children,

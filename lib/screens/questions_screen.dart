@@ -525,8 +525,12 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) => _load());
       }
     }
-    final wide = MediaQuery.of(context).size.width >= 700;
+    final screenW = MediaQuery.of(context).size.width;
+    final wide = screenW >= 700;
     final hp = wide ? 40.0 : 16.0;
+    // Tablets: two columns of question cards, as on the website.
+    final twoCol = screenW >= 1100 && s.bankView != 'feed';
+    final listMax = twoCol ? 1120.0 : 840.0;
     final chips = _activeChips();
     final feed = s.bankView == 'feed';
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
@@ -546,7 +550,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       titleSpacing: 0,
       title: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 840),
+          constraints: BoxConstraints(maxWidth: listMax),
           child: Padding(
             padding: EdgeInsets.fromLTRB(hp, 8, hp, 4),
             child: Row(children: [
@@ -597,7 +601,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final statusSliver = SliverToBoxAdapter(
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 840),
+          constraints: BoxConstraints(maxWidth: listMax),
           child: Padding(
             key: AppTourTargets.questionsFilter,
             padding: EdgeInsets.fromLTRB(hp, 2, hp, 6),
@@ -713,6 +717,39 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               ..bookmarked = false
               ..subject = '';
             _load();
+          },
+        ),
+      );
+    } else if (twoCol) {
+      final rows = (questions.length + 1) ~/ 2;
+      contentSliver = SliverPadding(
+        padding: EdgeInsets.fromLTRB(hp, 4, hp, 18),
+        sliver: SliverList.separated(
+          itemCount: rows + 1,
+          separatorBuilder: (_, __) => const SizedBox(height: 12),
+          itemBuilder: (context, r) {
+            if (r == rows) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Center(
+                  child: loadingMore
+                      ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
+                      : Text(page >= totalPages ? 'That\'s all $total' : '', style: PPType.body(context, size: 12.5, color: c.muted)),
+                ),
+              );
+            }
+            final a = r * 2;
+            final b = a + 1;
+            return Center(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: listMax),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(child: _row(context, c, s, a)),
+                  const SizedBox(width: 12),
+                  Expanded(child: b < questions.length ? _row(context, c, s, b) : const SizedBox.shrink()),
+                ]),
+              ),
+            );
           },
         ),
       );

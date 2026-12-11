@@ -185,10 +185,55 @@ class _AppShellState extends State<AppShell> {
           );
         }
 
+        // Tablet rail: every section, like the website. Practice's Questions, Cards and
+        // Packs get their own entries; You sits at the bottom.
+        Widget railItem({required int tab, int? practice, required String label, String iconName = '', Key? key}) {
+          final on = n.index == tab && (practice == null || n.practiceTab == practice);
+          final Widget glyph = tab == 3
+              ? icon(3, on)
+              : (practice == null || practice == 0)
+                  ? icon(tab, on)
+                  : PPIcon(iconName, size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8);
+          return Semantics(
+            key: key,
+            button: true,
+            selected: on,
+            label: label,
+            excludeSemantics: true,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () {
+                if (practice != null) {
+                  n.goPractice(practice);
+                } else {
+                  n.go(tab);
+                }
+                AppTourController.instance.notifyTabTapped(tab);
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 180),
+                    width: 52,
+                    height: 30,
+                    decoration: BoxDecoration(color: on ? c.surface2 : Colors.transparent, borderRadius: BorderRadius.circular(15)),
+                    alignment: Alignment.center,
+                    child: glyph,
+                  ),
+                  const SizedBox(height: 3),
+                  Text(label,
+                      style: PPType.body(context, size: 11, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.ink : c.muted, height: 1.1)),
+                ]),
+              ),
+            ),
+          );
+        }
+
         final Widget shellScaffold;
         if (wide) {
           shellScaffold = Scaffold(
-            body: Row(children: [
+            body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Container(
                 width: railWidth,
                 decoration: BoxDecoration(border: Border(right: BorderSide(color: c.line))),
@@ -199,7 +244,20 @@ class _AppShellState extends State<AppShell> {
                     child: Column(children: [
                       BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
                       const SizedBox(height: 24),
-                      for (var i = 0; i < 4; i++) Padding(padding: const EdgeInsets.only(bottom: 10), child: item(i)),
+                      railItem(tab: 0, label: 'Today', key: _tabKeys[0]),
+                      const SizedBox(height: 6),
+                      railItem(tab: 1, practice: 0, label: 'Questions', key: _tabKeys[1]),
+                      const SizedBox(height: 6),
+                      railItem(tab: 1, practice: 1, label: 'Cards', iconName: 'cards'),
+                      const SizedBox(height: 6),
+                      railItem(tab: 1, practice: 2, label: 'Packs', iconName: 'pack'),
+                      const SizedBox(height: 6),
+                      railItem(tab: 2, label: 'Notes', key: _tabKeys[2]),
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        child: Container(width: 32, height: 1, color: c.line),
+                      ),
+                      railItem(tab: 3, label: 'You', key: _tabKeys[3]),
                     ]),
                   ),
                 ),

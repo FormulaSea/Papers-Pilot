@@ -16,13 +16,16 @@ class PracticeScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final nav = context.watch<NavController>();
     final s = context.watch<AppState>();
-    final wide = MediaQuery.of(context).size.width >= 700;
+    final screenW = MediaQuery.of(context).size.width;
+    final wide = screenW >= 700;
+    // Matches the two-column question list on tablets.
+    final headerMax = screenW >= 1100 ? 1120.0 : 860.0;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 860),
+          constraints: BoxConstraints(maxWidth: headerMax),
           child: Padding(
-            padding: EdgeInsets.fromLTRB(wide ? 32 : 16, wide ? 20 : 4, wide ? 32 : 16, 0),
+            padding: EdgeInsets.fromLTRB(wide ? 40 : 16, wide ? 20 : 4, wide ? 40 : 16, 0),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (wide) ...[
                 const PageTitle('Practice'),
