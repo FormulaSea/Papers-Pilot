@@ -1,0 +1,17 @@
+PPCrypto: kek aba3bd83877e1f55a9b6972494eeac718b6ee00bfb6da320c79a4e5c785329a7
+PPCrypto: recKek 0abe0461344257c9b32d60a1ccb920b4175daf90ddb74dd8f05a1b4c31214870
+PPCrypto: edPub 9ceebd1d338111bf4bd959d788caebc34149a8e9d75d1b610c60fceb1f341630
+PPCrypto: rk 000G-40R4-0M30-E209-185G-R38E-1W81-24GK-2GAH-C5RR-34D1-P70X-3RFG
+PPCrypto: rkRoundTrip true
+PPCrypto: openPython true
+PPCrypto: sealed {"alg":"A256GCM","ct":"Tc+B7mFJlrg1vhldXoW18vbZyh6xpO2sTE5+wv8YYtLgQU1sNt6k0TJtmDVaSLz5","e2ee":1,"iv":"OHYIbv7KNVgsDjUE","kid":3}
+PPCrypto: sig dH7PBVJNkZy8bhxbrju2b5vrdUnjENpwWvrbcO4URLmILeYdxZng7xgapaJK6x80bXOYb7mnsmIu8Losg0oOCg==
+PPOffline: cache true
+PPOffline: queue true lastPage true
+PPOffline: persisted true
+PPOffline: usage true
+PPOffline: removeKeepsQueue true
+PPOffline: purged true
+PPOffline: rules true
+PPCrypto: done
+org.paperpilot.paperpilot: 37377
