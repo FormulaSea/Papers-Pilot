@@ -633,17 +633,20 @@ class AppState extends ChangeNotifier {
                 authAborted = true;
               } else if (mergeErr.offline || mergeErr.status == 408 || mergeErr.status == 429 || mergeErr.status >= 500) {
                 hitOffline = true;
-              } else if (mergeErr.status == 400 || mergeErr.status == 404 || mergeErr.status == 413 || mergeErr.status == 422) {
+              } else if (mergeErr.status >= 400 && mergeErr.status < 500) {
+                // Permanent client error (400/403/404/409/413/422...): drop so the queue never wedges.
                 completedIds.add(e.id);
+              } else {
+                hitOffline = true;
               }
             } catch (_) {
               hitOffline = true;
             }
-          } else if (err.status == 400 || err.status == 404 || err.status == 413 || err.status == 422) {
-            // Permanent validation/not-found errors -> drop so queue doesn't wedge forever.
+          } else if (err.status >= 400 && err.status < 500) {
+            // Permanent client errors (400/403/404/413/422...) -> drop so one bad entry
+            // never blocks every later write (matches the web and iOS clients).
             completedIds.add(e.id);
           } else {
-            // Transient/unknown errors (403/etc.): keep safely in outbox for retry.
             hitOffline = true;
           }
         } catch (_) {

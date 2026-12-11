@@ -135,6 +135,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned: the version the test suite last passed on. Bump deliberately, never implicitly.
+          flutter-version: 3.50.1
           cache: true
 
       # Android project files around lib/. The package name must never change,
@@ -144,6 +146,7 @@ jobs:
       - run: python3 tool/patch_signing.py
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - run: flutter test
 
       - name: Build signed universal and per-ABI APKs (identical versionCode across all ABIs)
         shell: bash

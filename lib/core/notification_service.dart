@@ -859,7 +859,8 @@ class NotificationService extends ChangeNotifier {
         'tz_offset': '$tzMin',
         'reminder_hour': '${prefs.reminderHour}',
         'reminder_minute': '${prefs.reminderMinute}',
-        'morning_hour': '8',
+        'morning_hour': '${prefs.morningHour}',
+        'morning_minute': '${prefs.morningMinute}',
         'fresh': '1',
       }));
       lastCloudCoachData = res;

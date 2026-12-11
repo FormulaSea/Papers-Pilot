@@ -27,6 +27,8 @@ jobs:
       - uses: subosito/flutter-action@v2
         with:
           channel: stable
+          # Pinned: the version the test suite last passed on. Bump deliberately, never implicitly.
+          flutter-version: 3.50.1
           cache: true
       - run: flutter create . --org org.paperpilot --project-name paperpilot --platforms android
       - run: python3 tool/patch_desugaring.py
