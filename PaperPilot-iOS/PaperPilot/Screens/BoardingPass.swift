@@ -163,7 +163,7 @@ struct BoardingPass: View {
                 .accessibilityLabel("Open notes for \(Syllabus.shortSubject(subject))")
             }
             HStack(spacing: 10) {
-                Barcode(seed: flight + topic)
+                TicketBarcode(seed: flight + topic)
                     .frame(height: 22)
                     .accessibilityHidden(true)
                 Text(flight).font(PPFont.mono(10.5)).foregroundStyle(c.muted).accessibilityHidden(true)
@@ -210,7 +210,7 @@ private struct RouteLine: View {
 }
 
 /// A barcode that is always the same for the same flight.
-struct Barcode: View {
+struct TicketBarcode: View {
     @Environment(\.pp) private var c
     let seed: String
 
