@@ -440,6 +440,22 @@ class InkDoc extends ChangeNotifier {
     changed();
   }
 
+  /// After a save that the server merged while the user kept drawing: add the strokes the server kept from
+  /// other devices (e.g. after a Clear) that this device doesn't have, unless the user erased them meanwhile.
+  /// The follow-up save uses the fresh base and would otherwise overwrite them. Returns how many were added.
+  int adoptServerExtras(List<Map<String, dynamic>> serverObjects) {
+    final have = objects.map((o) => '${o['id']}').toSet();
+    final extra = serverObjects
+        .where((o) => o['id'] != null && !have.contains('${o['id']}') && !deletedIds.contains('${o['id']}'))
+        .map((o) => Map<String, dynamic>.from(o))
+        .toList();
+    if (extra.isEmpty) return 0;
+    objects = [...extra, ...objects];
+    version++;
+    notifyListeners();
+    return extra.length;
+  }
+
   void replaceFromCloud(List<Map<String, dynamic>> next, String updatedAt) {
     objects = next.map((e) => Map<String, dynamic>.from(e)).toList();
     baseUpdatedAt = updatedAt;

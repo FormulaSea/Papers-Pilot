@@ -528,6 +528,9 @@ class _QuestionCardState extends State<QuestionCard> {
       } else {
         // Newer local edit arrived while PUT was in flight: advance baseUpdatedAt and flush next sequentially!
         doc.deletedIds.removeAll(sentDeletedIds);
+        if (asBool(r['merged']) && r['objects'] is List) {
+          doc.adoptServerExtras(asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList());
+        }
         doc.dirty = true;
         _spSaveQueued = true;
       }

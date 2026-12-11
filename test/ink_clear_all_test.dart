@@ -1,8 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paperpilot/widgets/ink.dart';
 
-/// Regression (2026-12-11): the server now treats `clear_all` as a deliberate wipe that beats newer
-/// cloud strokes, so only the explicit "Clear layer" action may send it.
+/// Regression (2026-12-11): `clear_all` marks an empty page as deliberate, so only the explicit
+/// "Clear layer" action may send it; strokes the server keeps from other devices must be adopted.
 void main() {
   Map<String, dynamic> stroke(String id, String surface) => {
         'id': id,
@@ -41,5 +41,17 @@ void main() {
     doc.replaceFromCloud([], '2026-12-11T00:00:00Z');
     expect(doc.clearRequested, isFalse);
     expect(doc.sendClearAll, isFalse);
+  });
+
+  test('server-kept strokes are adopted after an in-flight edit, unless erased meanwhile', () {
+    final doc = InkDoc(objects: [stroke('mine_new', 'sp')]);
+    doc.deletedIds.add('erased_now');
+    final added = doc.adoptServerExtras([
+      stroke('phone_1', 'sp'),
+      stroke('mine_new', 'sp'),
+      stroke('erased_now', 'sp'),
+    ]);
+    expect(added, 1);
+    expect(doc.objects.map((o) => o['id']).toList(), ['phone_1', 'mine_new']);
   });
 }
