@@ -377,9 +377,8 @@ struct LiveTourOverlay: View {
             }
             .padding(18)
             .frame(maxWidth: 520)
-            .background(c.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
-            .shadow(color: Color.black.opacity(0.22), radius: 18, y: 6)
+            .ppGlass(in: RoundedRectangle(cornerRadius: 24, style: .continuous), fallback: c.paper, border: c.line)
+            .ppFloatShadow(0.22, radius: 18, y: 6)
             .padding(.horizontal, 16)
             .padding(.bottom, 64)
         }

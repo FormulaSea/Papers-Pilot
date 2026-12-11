@@ -120,6 +120,28 @@ struct SideRail: View {
     let items: [RailItem]
 
     var body: some View {
+        if PPGlass.isOn {
+            // iOS 26: a floating glass column, inset from the screen edges.
+            column(itemWidth: 72)
+                .padding(.bottom, 10)
+                .frame(width: 80)
+                .frame(maxHeight: .infinity)
+                .ppGlass(in: RoundedRectangle(cornerRadius: 28, style: .continuous), fallback: c.paper)
+                .padding(.horizontal, 6)
+                .padding(.vertical, 8)
+                .frame(width: 92)
+        } else {
+            column(itemWidth: 80)
+                .frame(width: 92)
+                .frame(maxHeight: .infinity)
+                .background(c.paper.ignoresSafeArea())
+                .overlay(alignment: .trailing) {
+                    Rectangle().fill(c.line).frame(width: 1).ignoresSafeArea()
+                }
+        }
+    }
+
+    private func column(itemWidth: CGFloat) -> some View {
         VStack(spacing: 6) {
             BrandMark(size: 38)
                 .padding(.top, 14)
@@ -138,14 +160,14 @@ struct SideRail: View {
                             .font(.system(size: 19, weight: on ? .semibold : .regular))
                             .foregroundStyle(on ? c.accent : c.muted)
                             .frame(width: 54, height: 32)
-                            .background(on ? c.surface2 : Color.clear, in: Capsule())
+                            .background(on ? (PPGlass.isOn ? c.accent.opacity(0.14) : c.surface2) : Color.clear, in: Capsule())
                         Text(item.title)
                             .font(PPFont.body(11, on ? .semibold : .medium))
                             .foregroundStyle(on ? c.ink : c.muted)
                             .lineLimit(1)
                             .minimumScaleFactor(0.8)
                     }
-                    .frame(width: 80)
+                    .frame(width: itemWidth)
                     .padding(.vertical, 6)
                     .contentShape(Rectangle())
                 }
@@ -154,12 +176,6 @@ struct SideRail: View {
                 .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
             }
             Spacer(minLength: 0)
-        }
-        .frame(width: 92)
-        .frame(maxHeight: .infinity)
-        .background(c.paper.ignoresSafeArea())
-        .overlay(alignment: .trailing) {
-            Rectangle().fill(c.line).frame(width: 1).ignoresSafeArea()
         }
     }
 }

@@ -40,7 +40,7 @@ struct NotesView: View {
         if !downloading.isEmpty { return }
         let wanted = visibleNotes.filter { Syllabus.sameSubject($0.subject, subject) && $0.hasPDF && !saved.contains($0.id) }
         if wanted.isEmpty {
-            app.show("These notes are already saved on this phone.")
+            app.show("These notes are already saved on this \(PPDevice.noun).")
             return
         }
         downloading = subject
@@ -400,7 +400,7 @@ struct NotesView: View {
                     Image(systemName: "arrow.down.circle.fill")
                         .font(.system(size: 13))
                         .foregroundStyle(c.muted)
-                        .accessibilityLabel("Saved on this phone")
+                        .accessibilityLabel("Saved on this \(PPDevice.noun)")
                 }
                 if finished {
                     Image(systemName: "checkmark.circle.fill").foregroundStyle(c.ok)

@@ -205,8 +205,7 @@ struct YouView: View {
                     .font(.system(size: 19))
                     .foregroundStyle(c.ink)
                     .frame(width: 44, height: 44)
-                    .background(c.paper, in: Circle())
-                    .overlay(Circle().strokeBorder(c.line, lineWidth: 1))
+                    .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
             }
             .buttonStyle(PressStyle())
             .accessibilityLabel("Settings")

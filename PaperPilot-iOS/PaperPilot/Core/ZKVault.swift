@@ -158,7 +158,7 @@ enum ZK {
     static func passwordKey(_ password: String, salt: Data, params: J) throws -> Data {
         let iterations = params["iterations"].int(600000)
         guard let seed = pbkdf2(password, salt: salt, iterations: iterations) else {
-            throw Failure(message: "Couldn't prepare the password key on this phone.")
+            throw Failure(message: "Couldn't prepare the password key on this device.")
         }
         return hkdf(seed, info: "pp-kek-pw-v1", salt: salt)
     }

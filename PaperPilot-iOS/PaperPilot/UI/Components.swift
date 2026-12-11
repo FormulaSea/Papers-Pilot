@@ -127,6 +127,9 @@ struct PPButton: View {
         }
     }
 
+    /// Primary and secondary buttons become glass capsules on iOS 26.
+    private var glassy: Bool { PPGlass.isOn && (kind == .primary || kind == .secondary) }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
@@ -146,13 +149,45 @@ struct PPButton: View {
             .foregroundStyle(fg)
             .padding(.horizontal, 16)
             .frame(maxWidth: expand ? .infinity : nil, minHeight: height)
-            .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(border, lineWidth: 1))
+            .modifier(ButtonSurface(glassy: glassy, prominent: kind == .primary, bg: bg, border: border))
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.45)
         }
         .buttonStyle(PressStyle())
         .disabled(busy)
+    }
+}
+
+/// A chosen chip stays solid; the others are clear glass on iOS 26.
+private struct ChipSurface: ViewModifier {
+    @Environment(\.pp) private var c
+    let selected: Bool
+
+    func body(content: Content) -> some View {
+        if selected {
+            content.background(c.primary, in: Capsule())
+        } else {
+            content.ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line2)
+        }
+    }
+}
+
+/// The fill behind a PPButton: glass on iOS 26, the old rounded fill before.
+private struct ButtonSurface: ViewModifier {
+    @Environment(\.pp) private var c
+    let glassy: Bool
+    let prominent: Bool
+    let bg: Color
+    let border: Color
+
+    func body(content: Content) -> some View {
+        if glassy {
+            content.ppGlass(in: Capsule(), tint: prominent ? c.primary : nil, interactive: true, fallback: bg)
+        } else {
+            content
+                .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(border, lineWidth: 1))
+        }
     }
 }
 
@@ -182,8 +217,7 @@ struct Chip: View {
             .foregroundStyle(selected ? c.onPrimary : c.ink)
             .padding(.horizontal, 14)
             .frame(minHeight: 40)
-            .background(selected ? c.primary : c.paper, in: Capsule())
-            .overlay(Capsule().strokeBorder(selected ? Color.clear : c.line2, lineWidth: 1))
+            .modifier(ChipSurface(selected: selected))
             .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
@@ -210,7 +244,15 @@ struct Segmented<T: Hashable>: View {
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(on ? c.paper : Color.clear, in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+                        .background {
+                            if on {
+                                if PPGlass.isOn {
+                                    Capsule().fill(c.paper)
+                                } else {
+                                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(c.paper)
+                                }
+                            }
+                        }
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
@@ -218,7 +260,20 @@ struct Segmented<T: Hashable>: View {
             }
         }
         .padding(4)
-        .background(c.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .modifier(SegmentTrack())
+    }
+}
+
+/// Glass capsule track on iOS 26; the old grey rounded track before.
+private struct SegmentTrack: ViewModifier {
+    @Environment(\.pp) private var c
+
+    func body(content: Content) -> some View {
+        if PPGlass.isOn {
+            content.ppGlass(in: Capsule(), fallback: c.surface2)
+        } else {
+            content.background(c.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
     }
 }
 
@@ -387,8 +442,8 @@ struct ToastView: View {
             .foregroundStyle(c.onPrimary)
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
-            .background(c.primary, in: Capsule())
-            .shadow(color: Color.black.opacity(0.2), radius: 12, y: 4)
+            .ppGlass(in: Capsule(), tint: c.primary, fallback: c.primary)
+            .ppFloatShadow(0.2, radius: 12, y: 4)
             .padding(.horizontal, 20)
             .accessibilityAddTraits(.updatesFrequently)
     }

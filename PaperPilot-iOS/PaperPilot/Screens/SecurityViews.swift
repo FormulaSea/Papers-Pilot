@@ -239,7 +239,7 @@ struct RecoveryKeySheet: View {
                         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
                 }
             }
-            Text("Keep it somewhere safe that isn't only this phone: a password manager, or written down at home. It won't be shown again.")
+            Text("Keep it somewhere safe that isn't only this \(PPDevice.noun): a password manager, or written down at home. It won't be shown again.")
                 .font(PPFont.body(14))
                 .foregroundStyle(c.ink2)
                 .fixedSize(horizontal: false, vertical: true)

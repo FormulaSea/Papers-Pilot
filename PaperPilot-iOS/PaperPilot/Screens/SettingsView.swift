@@ -93,8 +93,8 @@ struct SettingsView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text(pendingChanges > 0
-                ? "\(pendingChanges) changes made offline haven't synced yet and will be lost. Downloads on this phone are removed too."
-                : "Downloads on this phone are removed. Your progress stays in your account.")
+                ? "\(pendingChanges) changes made offline haven't synced yet and will be lost. Downloads on this \(PPDevice.noun) are removed too."
+                : "Downloads on this \(PPDevice.noun) are removed. Your progress stays in your account.")
         }
     }
 
@@ -428,7 +428,7 @@ struct SettingsView: View {
             PPCard {
                 VStack(alignment: .leading, spacing: 12) {
                     HStack {
-                        Text("Saved on this phone").font(PPFont.body(15)).foregroundStyle(c.ink)
+                        Text("Saved on this \(PPDevice.noun)").font(PPFont.body(15)).foregroundStyle(c.ink)
                         Spacer()
                         Text(usage.notes == 0 ? sizeText : "\(usage.notes) notes · \(sizeText)")
                             .font(PPFont.body(14))

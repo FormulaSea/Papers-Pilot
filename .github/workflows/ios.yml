@@ -20,13 +20,15 @@ concurrency:
 
 jobs:
   build:
-    runs-on: macos-15
+    # Xcode 26.6 (iOS 26.5 SDK) so the app is built with Liquid Glass.
+    runs-on: macos-26
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Tools
         run: |
+          if [ -d /Applications/Xcode_26.6.app ]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi
           xcodebuild -version
           swift --version
 
@@ -60,14 +62,18 @@ jobs:
           UDID=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
-          phones = [d for runtime, items in devices.items() if "iOS" in runtime for d in items if d["name"].startswith("iPhone")]
-          for want in ("iPhone 16", "iPhone 16 Pro", "iPhone 15", "iPhone 17"):
+          def ver(runtime):
+              return [int(x) for x in runtime.rsplit("iOS-", 1)[-1].split("-") if x.isdigit()]
+          runtimes = sorted((r for r in devices if "iOS" in r), key=ver, reverse=True)
+          phones = [d for r in runtimes[:1] for d in devices[r] if d["name"].startswith("iPhone")]
+          for want in ("iPhone 17", "iPhone 17 Pro", "iPhone 16", "iPhone 16 Pro"):
               for d in phones:
                   if d["name"] == want:
                       print(d["udid"]); sys.exit(0)
           print(phones[0]["udid"])
           ')
           echo "Simulator: $UDID"
+          xcrun simctl list devices available | grep -B1 "$UDID" | head -3
           xcrun simctl boot "$UDID"
           xcrun simctl bootstatus "$UDID" -b
           xcrun simctl status_bar "$UDID" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularBars 4 --wifiBars 3 || true
@@ -177,8 +183,11 @@ jobs:
           PAD=$(xcrun simctl list devices available -j | python3 -c '
           import json, sys
           devices = json.load(sys.stdin)["devices"]
-          pads = [d for runtime, items in devices.items() if "iOS" in runtime for d in items if d["name"].startswith("iPad")]
-          for want in ("iPad Air 11-inch (M2)", "iPad Air 11-inch (M3)", "iPad Pro 11-inch (M4)", "iPad (10th generation)"):
+          def ver(runtime):
+              return [int(x) for x in runtime.rsplit("iOS-", 1)[-1].split("-") if x.isdigit()]
+          runtimes = sorted((r for r in devices if "iOS" in r), key=ver, reverse=True)
+          pads = [d for r in runtimes[:1] for d in devices[r] if d["name"].startswith("iPad")]
+          for want in ("iPad Air 11-inch (M3)", "iPad Air 11-inch (M2)", "iPad Pro 11-inch (M4)", "iPad (A16)"):
               for d in pads:
                   if d["name"] == want:
                       print(d["udid"]); sys.exit(0)

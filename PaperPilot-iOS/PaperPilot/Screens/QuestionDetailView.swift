@@ -70,7 +70,7 @@ struct QuestionPagerView: View {
                 }
             }
             .tabViewStyle(.page(indexDisplayMode: .never))
-            bottomBar
+            .ppBottomBar { bottomBar }
         }
         .ppPage(c)
         .navigationTitle(count == 0 ? route.title : "\(index + 1) of \(count)")
@@ -145,6 +145,7 @@ struct QuestionPagerView: View {
     }
 
     private var bottomBar: some View {
+        PPGlassGroup {
         HStack(spacing: 12) {
             PPButton("Back", icon: "chevron.left") {
                 withAnimation { index = max(0, index - 1) }
@@ -155,6 +156,9 @@ struct QuestionPagerView: View {
             Text(count == 0 ? "" : "\(index + 1) / \(count)")
                 .font(PPFont.mono(12))
                 .foregroundStyle(c.muted)
+                .padding(.horizontal, 12)
+                .frame(minHeight: 34)
+                .ppGlass(in: Capsule(), fallback: .clear)
             Spacer(minLength: 0)
             PPButton("Next", kind: .primary, trailingIcon: "chevron.right") {
                 withAnimation { index = min(count - 1, index + 1) }
@@ -162,10 +166,16 @@ struct QuestionPagerView: View {
             .disabled(index >= count - 1)
             .opacity(index >= count - 1 ? 0.4 : 1)
         }
+        }
         .padding(.horizontal, 20)
         .padding(.vertical, 10)
-        .background(c.paper)
-        .overlay(alignment: .top) { Rectangle().fill(c.line).frame(height: 1) }
+        .background {
+            // iOS 26 floats the buttons in glass over the page; before that
+            // they sit on a paper strip.
+            if !PPGlass.isOn {
+                c.paper.overlay(alignment: .top) { Rectangle().fill(c.line).frame(height: 1) }
+            }
+        }
     }
 }
 

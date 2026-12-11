@@ -29,7 +29,7 @@ struct RootView: View {
         }
         .overlay(alignment: .top) {
             if app.offline && app.auth == .signedIn {
-                Label("Offline. Showing what's saved on this phone.", systemImage: "wifi.slash")
+                Label("Offline. Showing what's saved on this \(PPDevice.noun).", systemImage: "wifi.slash")
                     .font(PPFont.body(12.5, .medium))
                     .foregroundStyle(c.onPrimary)
                     .padding(.horizontal, 12)
@@ -116,6 +116,7 @@ struct MainTabs: View {
                     }
                     .environment(\.ppLayout, PPLayout(width: width - 92))
                 }
+                .background(c.bg.ignoresSafeArea())
             } else {
                 TabView(selection: $app.tab) {
                     ForEach(items) { item in
@@ -124,6 +125,7 @@ struct MainTabs: View {
                             .tag(item.tag)
                     }
                 }
+                .ppTabBarMinimizes()
                 .environment(\.ppLayout, PPLayout(width: width))
             }
         }

@@ -498,7 +498,7 @@ struct CourseworkReaderView: View {
                         PPButton(checklist ? "Checklist for your draft" : "Examiner notes (\(sample.notes.count))", kind: .primary, icon: checklist ? "checklist" : "text.bubble") {
                             showNotes = true
                         }
-                        .shadow(color: .black.opacity(0.18), radius: 12, y: 6)
+                        .ppFloatShadow()
                         .padding(.bottom, 14)
                     }
             }
@@ -937,6 +937,6 @@ struct CWRailList: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.line, lineWidth: 1))
             }
         }
-        Text("Ticks are kept on this phone.").font(PPFont.body(12)).foregroundStyle(c.muted)
+        Text("Ticks are kept on this \(PPDevice.noun).").font(PPFont.body(12)).foregroundStyle(c.muted)
     }
 }

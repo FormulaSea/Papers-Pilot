@@ -155,8 +155,7 @@ struct TodayView: View {
                 }
                 .padding(.horizontal, 12)
                 .frame(minHeight: 40)
-                .background(c.paper, in: Capsule())
-                .overlay(Capsule().strokeBorder(c.line, lineWidth: 1))
+                .ppGlass(in: Capsule(), fallback: c.paper, border: c.line)
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(streak) day streak")
             }
