@@ -52,6 +52,18 @@ enum Launch {
     static var anchor: String? { UserDefaults.standard.string(forKey: "PPAnchor") }
 
     /// `-PPOrient landscape` turns an iPad sideways for screenshots (sample data only).
+    /// Screenshot runs only: iPadOS 26 may open the app as a smaller,
+    /// resizable window. Ask for a window the size of the screen so the
+    /// review shots show the full-size layout. Users' windows are untouched.
+    @MainActor
+    static func fillScreenForShots() {
+        guard UserDefaults.standard.bool(forKey: "PPDemo"),
+              UIDevice.current.userInterfaceIdiom == .pad else { return }
+        for case let scene as UIWindowScene in UIApplication.shared.connectedScenes {
+            scene.sizeRestrictions?.minimumSize = scene.screen.bounds.size
+        }
+    }
+
     @MainActor
     /// Screenshot runs only: iPads ignore an app's own rotation request, so
     /// `-PPOrient landscape` draws the app at the landscape size, turned a
