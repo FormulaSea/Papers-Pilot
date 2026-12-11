@@ -82,6 +82,7 @@ void main() {
     expect(ApiException(404, 'gone').isDefinitiveRejection, isTrue);
     expect(ApiException(422, 'invalid').isDefinitiveRejection, isTrue);
     expect(ApiException(0, 'offline', offline: true).isDefinitiveRejection, isFalse);
+    expect(ApiException(401, 'session expired').isDefinitiveRejection, isFalse);
     expect(ApiException(408, 'timeout').isDefinitiveRejection, isFalse);
     expect(ApiException(429, 'slow down').isDefinitiveRejection, isFalse);
     expect(ApiException(503, 'down').isDefinitiveRejection, isFalse);
