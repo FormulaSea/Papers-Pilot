@@ -424,4 +424,26 @@ void main() {
       debugDisableShadows = true;
     }, skip: !_enabled);
   }
+
+  // Tablet (landscape): the rail with every section and the wide layouts.
+  testWidgets('screens · tablet', (tester) async {
+    debugDisableShadows = false;
+    tester.view.physicalSize = const Size(1280 * 2.0, 800 * 2.0);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+    final s = _state();
+    await tester.pumpWidget(_wrap(const AppShell(), s, PPTheme.light));
+    await _shot(tester, 'tablet_02_today');
+    await _tapText(tester, 'Questions');
+    await _shot(tester, 'tablet_04_questions');
+    await _tapText(tester, 'Cards');
+    await _shot(tester, 'tablet_05_cards');
+    await _tapText(tester, 'Notes');
+    await _shot(tester, 'tablet_07_notes');
+    await _tapText(tester, 'You');
+    await _shot(tester, 'tablet_08_you');
+    await tester.pumpWidget(const SizedBox());
+    await _settle(tester);
+    debugDisableShadows = true;
+  }, skip: !_enabled);
 }
