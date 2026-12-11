@@ -156,7 +156,7 @@ class _QuestionCardState extends State<QuestionCard> {
         // with the updated base_updated_at instead of firing a racing duplicate PUT!
         _spSaveQueued = true;
       } else {
-        final body = doc.payload()..['clear_all'] = doc.objects.isEmpty;
+        final body = doc.payload()..['clear_all'] = doc.sendClearAll;
         final qId = q.id;
         final stableK = q.stableKey;
         final appRef = s;
@@ -493,7 +493,7 @@ class _QuestionCardState extends State<QuestionCard> {
     _spSaveQueued = false;
     final sentVersion = doc.version;
     final sentDeletedIds = Set<String>.from(doc.deletedIds);
-    final body = doc.payload()..['clear_all'] = doc.objects.isEmpty;
+    final body = doc.payload()..['clear_all'] = doc.sendClearAll;
     if (forceOverwrite) {
       body['force_resolution'] = 'local';
       body['force_overwrite'] = true;
@@ -520,6 +520,7 @@ class _QuestionCardState extends State<QuestionCard> {
           );
         } else {
           doc.deletedIds.clear();
+          doc.clearRequested = false;
           doc.dirty = false;
         }
         unawaited(appRef.removeOutboxKey('sp2:$stableK'));
@@ -567,7 +568,7 @@ class _QuestionCardState extends State<QuestionCard> {
       _spSaveQueued = false;
       if (_disposed) {
         // Flush final post-dispose snapshot once with the fresh baseUpdatedAt
-        final finalBody = doc.payload()..['clear_all'] = doc.objects.isEmpty;
+        final finalBody = doc.payload()..['clear_all'] = doc.sendClearAll;
         unawaited(
           appRef.api.put('/api/bank/question/$qId/scratchpad', finalBody).then((r) {
             final res = asMap(r);

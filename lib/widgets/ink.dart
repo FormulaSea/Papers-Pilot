@@ -310,6 +310,11 @@ class InkDoc extends ChangeNotifier {
 
   List<Map<String, dynamic>> objects;
   final Set<String> deletedIds = {};
+  /// Set only by an explicit "Clear layer" action. With `clear_all` the server removes everything this device
+  /// could see and keeps strokes another device added after our last sync; merely erasing the last stroke
+  /// must not send it (erased ids already go in `deleted_ids`).
+  bool clearRequested = false;
+  bool get sendClearAll => clearRequested && objects.isEmpty;
   String baseUpdatedAt;
   final List<List<Map<String, dynamic>>> _undo = [];
   final List<List<Map<String, dynamic>>> _redo = [];
@@ -431,6 +436,7 @@ class InkDoc extends ChangeNotifier {
     }
     objects.removeWhere((o) => surface == null || (o['surface'] ?? 'sp') == surface);
     selectedId = null;
+    clearRequested = true;
     changed();
   }
 
@@ -438,6 +444,7 @@ class InkDoc extends ChangeNotifier {
     objects = next.map((e) => Map<String, dynamic>.from(e)).toList();
     baseUpdatedAt = updatedAt;
     deletedIds.clear();
+    clearRequested = false;
     dirty = false;
     selectedId = null;
     version++;
