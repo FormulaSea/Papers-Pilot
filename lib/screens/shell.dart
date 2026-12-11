@@ -233,7 +233,7 @@ class _AppShellState extends State<AppShell> {
         final Widget shellScaffold;
         if (wide) {
           shellScaffold = Scaffold(
-            body: Row(children: [
+            body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Container(
                 width: railWidth,
                 decoration: BoxDecoration(border: Border(right: BorderSide(color: c.line))),
