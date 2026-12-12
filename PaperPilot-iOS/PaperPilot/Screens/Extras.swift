@@ -109,7 +109,11 @@ struct ScratchpadSheet: View {
                 doc.accept(d, sentVersion: snap.version, sentDeleted: snap.deleted)
             } catch {
                 doc.dirty = true
-                app.show("Couldn't save the scratchpad. It will try again.")
+                if let e = error as? APIError, e.status == 413 {
+                    app.show("This page is full. Erase some strokes, then try again.")
+                } else {
+                    app.show("Couldn't save the scratchpad. It will try again.")
+                }
                 return
             }
         }

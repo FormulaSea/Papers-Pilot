@@ -56,14 +56,17 @@ void main() {
     expect(await OfflineStore.instance.readOutbox(), isEmpty);
   });
 
-  test('5xx keeps the entry queued and stops the drain', () async {
+  test('5xx keeps the entry queued with back-off; later writes still sync', () async {
     final s = await signedIn({'/api/bank/question/1/attempt': 503});
     await s.queueOfflineWrite(method: 'POST', path: '/api/bank/question/1/attempt', body: {'status': 'correct'});
     await s.queueOfflineWrite(method: 'POST', path: '/api/bank/question/2/attempt', body: {'status': 'correct'});
 
     await s.drainOutbox();
 
-    expect(hits, isNot(contains('/api/bank/question/2/attempt')));
-    expect((await OfflineStore.instance.readOutbox()).length, 2);
+    expect(hits, contains('/api/bank/question/2/attempt'));
+    final left = await OfflineStore.instance.readOutbox();
+    expect(left.length, 1);
+    expect(left.single.path, '/api/bank/question/1/attempt');
+    expect(left.single.attempts, 1);
   });
 }
