@@ -5,6 +5,8 @@ import PDFKit
 final class NoteInk: ObservableObject {
     let noteID: Int
     @Published var revision = 0
+    /// Shows a short message to the student (set by the reader).
+    var onNotice: (@MainActor (String) -> Void)?
     private var pages: [Int: InkDoc] = [:]
     private var timers: [Int: Task<Void, Never>] = [:]
 
@@ -68,7 +70,11 @@ final class NoteInk: ObservableObject {
                 target.accept(d, sentVersion: snap.version, sentDeleted: snap.deleted)
                 revision += 1
             } catch {
+                // The strokes stay on the page and in `target`; the server just won't take more.
                 target.dirty = true
+                if let e = error as? APIError, e.status == 413 {
+                    onNotice?("This page is full. Erase some strokes, then try again.")
+                }
                 return
             }
         }
@@ -228,6 +234,8 @@ struct NoteReaderView: View {
                 .environment(\.pp, c)
         }
         .task {
+            let state = app
+            ink.onNotice = { message in state.show(message) }
             if document == nil { await load() }
             booklets = await Booklets.all(app.api)
             if !app.offline && NoteVideoCatalog.family(for: note.subject) != nil {

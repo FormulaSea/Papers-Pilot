@@ -168,6 +168,101 @@ final class Offline {
         saveOutbox(list)
     }
 
+    // MARK: Failed changes
+
+    /// Failed sends before a change moves to the dead-letter list.
+    static let maxAttempts = 10
+    /// Seconds a change must have been failing before temporary failures can dead-letter it (24 h).
+    static let deadAfter: TimeInterval = 24 * 60 * 60
+
+    /// Seconds to wait before an entry that failed `attempts` times is tried again (5 s, doubling, capped at 15 min).
+    private static func backoff(_ attempts: Int) -> TimeInterval {
+        min(900, 5 * pow(2, Double(max(0, attempts - 1))))
+    }
+
+    /// Whether an entry may be sent now (it has not failed recently).
+    static func isDue(_ entry: [String: Any], now: Date = Date()) -> Bool {
+        guard let at = entry["retry_at"] as? Double else { return true }
+        return at <= now.timeIntervalSince1970
+    }
+
+    /// Whether any queued change is ready to send. Used so a stuck entry cannot cause a retry loop.
+    var hasDue: Bool {
+        let now = Date()
+        return pending.contains(where: { Offline.isDue($0, now: now) })
+    }
+
+    private func loadDead() -> [[String: Any]] {
+        if let data = read("state", "deadletter.json"),
+           let obj = try? JSONSerialization.jsonObject(with: data),
+           let saved = obj as? [[String: Any]] {
+            return saved
+        }
+        return []
+    }
+
+    private func saveDead(_ list: [[String: Any]]) {
+        if let data = try? JSONSerialization.data(withJSONObject: list) {
+            write("state", "deadletter.json", data)
+        }
+    }
+
+    /// Changes the server kept refusing. They stay on the phone until retried.
+    var deadLetters: [[String: Any]] {
+        if userID <= 0 { return [] }
+        lock.lock()
+        defer { lock.unlock() }
+        return loadDead()
+    }
+
+    /// Counts a failed send on one entry and returns true if it moved to the dead-letter list.
+    /// `permanent` (the server refused it for good) dead-letters at once. A temporary failure only does so after
+    /// `maxAttempts` tries AND once the first failure is at least a day old, so a long outage never dead-letters everything.
+    @discardableResult
+    func recordFailure(id: String, permanent: Bool = false) -> Bool {
+        if userID <= 0 { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        var list = loadOutbox()
+        guard let index = list.firstIndex(where: { ($0["id"] as? String) == id }) else { return false }
+        var entry = list[index]
+        let now = Date().timeIntervalSince1970
+        let attempts = ((entry["attempts"] as? Int) ?? 0) + 1
+        let first = (entry["first_failed_at"] as? Double) ?? now
+        entry["attempts"] = attempts
+        entry["first_failed_at"] = first
+        if permanent || (attempts >= Offline.maxAttempts && now - first >= Offline.deadAfter) {
+            list.remove(at: index)
+            saveOutbox(list)
+            var dead = loadDead()
+            dead.append(entry)
+            saveDead(dead)
+            return true
+        }
+        entry["retry_at"] = now + Offline.backoff(attempts)
+        list[index] = entry
+        saveOutbox(list)
+        return false
+    }
+
+    /// Puts every dead-letter change back in the queue with a fresh attempt count.
+    func retryDeadLetters() {
+        if userID <= 0 { return }
+        lock.lock()
+        defer { lock.unlock() }
+        let dead = loadDead()
+        if dead.isEmpty { return }
+        var list = loadOutbox()
+        for var entry in dead {
+            entry["attempts"] = nil
+            entry["retry_at"] = nil
+            entry["first_failed_at"] = nil
+            list.append(entry)
+        }
+        saveOutbox(list)
+        saveDead([])
+    }
+
     /// Returns the newest queued offline write matching method + path (e.g. unsynced ink canvas).
     func pendingEntry(method: String, path: String) -> [String: Any]? {
         if userID <= 0 { return nil }

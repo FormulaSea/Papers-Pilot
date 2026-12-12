@@ -574,7 +574,8 @@ class _QuestionCardState extends State<QuestionCard> {
         );
         if (mounted) setState(() => _spLabel = 'Saved offline');
       } else if (mounted) {
-        setState(() => _spLabel = 'Not saved');
+        setState(() => _spLabel = e.isPageFull ? 'Page full' : 'Not saved');
+        if (e.isPageFull) toast(context, kPageFullMessage);
       }
     } finally {
       _spSaving = false;

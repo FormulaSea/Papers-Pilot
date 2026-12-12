@@ -54,6 +54,9 @@ class LocalPackPdf {
 }
 
 /// Queued mutation waiting to sync when connectivity returns.
+///
+/// `attempts`, `firstFailedAt` and `retryAt` track server-side failures (5xx/408/429) of this entry only.
+/// They are optional in the JSON so outbox files written by older builds still load.
 class OutboxEntry {
   final String id;
   final String method; // POST | PUT | PATCH | DELETE
@@ -61,6 +64,12 @@ class OutboxEntry {
   final Map<String, dynamic>? body;
   final String dedupeKey;
   final DateTime createdAt;
+  final int attempts;
+  final DateTime? firstFailedAt;
+  final DateTime? retryAt;
+
+  /// Bumped when a queued fresh attempt absorbs a later update, so a drain that already sent the old body can tell.
+  final int rev;
 
   const OutboxEntry({
     required this.id,
@@ -69,7 +78,40 @@ class OutboxEntry {
     this.body,
     required this.dedupeKey,
     required this.createdAt,
+    this.attempts = 0,
+    this.firstFailedAt,
+    this.retryAt,
+    this.rev = 0,
   });
+
+  /// Requests that target the same resource; a failing entry blocks later ones for the same target.
+  String get target => '${method.toUpperCase()} $path';
+
+  bool isDue(DateTime now) => retryAt == null || !retryAt!.isAfter(now);
+
+  OutboxEntry copyWith({Map<String, dynamic>? body, int? attempts, DateTime? firstFailedAt, DateTime? retryAt, int? rev}) => OutboxEntry(
+        id: id,
+        method: method,
+        path: path,
+        body: body ?? this.body,
+        dedupeKey: dedupeKey,
+        createdAt: createdAt,
+        attempts: attempts ?? this.attempts,
+        firstFailedAt: firstFailedAt ?? this.firstFailedAt,
+        retryAt: retryAt ?? this.retryAt,
+        rev: rev ?? this.rev,
+      );
+
+  /// Same request with fresh retry counters (used when the user retries dead-lettered changes).
+  OutboxEntry resetCounters() => OutboxEntry(
+        id: id,
+        method: method,
+        path: path,
+        body: body,
+        dedupeKey: dedupeKey,
+        createdAt: createdAt,
+        rev: rev,
+      );
 
   factory OutboxEntry.fromJson(Map<String, dynamic> m) => OutboxEntry(
         id: '${m['id'] ?? ''}',
@@ -78,6 +120,10 @@ class OutboxEntry {
         body: m['body'] is Map ? Map<String, dynamic>.from(m['body'] as Map) : null,
         dedupeKey: '${m['dedupe_key'] ?? ''}',
         createdAt: DateTime.tryParse('${m['created_at'] ?? ''}') ?? DateTime.now(),
+        attempts: (m['attempts'] as num?)?.toInt() ?? 0,
+        firstFailedAt: DateTime.tryParse('${m['first_failed_at'] ?? ''}'),
+        retryAt: DateTime.tryParse('${m['retry_at'] ?? ''}'),
+        rev: (m['rev'] as num?)?.toInt() ?? 0,
       );
 
   Map<String, dynamic> toJson() => {
@@ -87,6 +133,12 @@ class OutboxEntry {
         'body': body,
         'dedupe_key': dedupeKey,
         'created_at': createdAt.toIso8601String(),
+        if (attempts > 0) 'attempts': attempts,
+        // UTC with offset so a timezone or DST change cannot shift back-off or the 24 h rule. Old values without an
+        // offset parse as local time, which is what they were written in.
+        if (firstFailedAt != null) 'first_failed_at': firstFailedAt!.toUtc().toIso8601String(),
+        if (retryAt != null) 'retry_at': retryAt!.toUtc().toIso8601String(),
+        if (rev > 0) 'rev': rev,
       };
 }
 
@@ -187,6 +239,34 @@ class OfflineStore {
     _tempDir = Directory('${base.path}/temp')..createSync(recursive: true);
   }
 
+  /// User ids that own data already on disk, read from the `u_<id>` scope names used by the
+  /// cache, outbox, vault and downloaded packs. Lets sign-in detect a previous owner even when
+  /// no preference marker survived (devices hit by the pre-fix sign-out bug).
+  Future<Set<int>> diskOwnerIds() async {
+    final ids = <int>{};
+    void add(String name) {
+      final m = RegExp(r'^u_(\d+)(?:\.dead)?(?:\.json)?$').firstMatch(name);
+      final id = m == null ? null : int.tryParse(m.group(1)!);
+      if (id != null && id > 0) ids.add(id);
+    }
+
+    try {
+      final sup = (await _support()).path;
+      final docs = (await _docs()).path;
+      for (final base in ['$sup/pp_cache', '$sup/pp_vault', '$sup/pp_outbox', '$docs/pp_packs']) {
+        final d = Directory(base);
+        if (!await d.exists()) continue;
+        await for (final e in d.list()) {
+          // Empty scope dirs carry no data (only created on access); ignore them.
+          if (e is Directory && await e.list().isEmpty) continue;
+          if (e is File && await e.length() <= 2) continue; // "[]"
+          add(e.uri.pathSegments.where((x) => x.isNotEmpty).last);
+        }
+      }
+    } catch (_) {}
+    return ids;
+  }
+
   void setUserScope(int? userId) {
     final next = (userId != null && userId > 0) ? 'u_$userId' : 'anon';
     if (_scope != next) {
@@ -257,10 +337,10 @@ class OfflineStore {
   }
 
   // ---------- Per-user Write Outbox ----------
-  Future<File> _outboxFile() async {
+  Future<File> _outboxFile([String? scope]) async {
     final dir = Directory('${(await _support()).path}/pp_outbox');
     if (!await dir.exists()) await dir.create(recursive: true);
-    return File('${dir.path}/$_scope.json');
+    return File('${dir.path}/${scope ?? _scope}.json');
   }
 
   Future<void> _outboxLock = Future.value();
@@ -277,10 +357,10 @@ class OfflineStore {
     return completer.future;
   }
 
-  Future<List<OutboxEntry>> readOutbox() async {
-    if (_scope == 'anon') return const [];
+  Future<List<OutboxEntry>> readOutbox({String? scope}) async {
+    if ((scope ?? _scope) == 'anon') return const [];
     try {
-      final f = await _outboxFile();
+      final f = await _outboxFile(scope);
       if (!await f.exists()) return const [];
       final raw = jsonDecode(await f.readAsString());
       if (raw is! List) return const [];
@@ -290,13 +370,16 @@ class OfflineStore {
     }
   }
 
-  Future<void> _saveOutbox(List<OutboxEntry> entries) async {
-    if (_scope == 'anon') return;
+  Future<void> _saveOutbox(List<OutboxEntry> entries, {String? scope}) async {
+    if ((scope ?? _scope) == 'anon') return;
     try {
-      final f = await _outboxFile();
+      final f = await _outboxFile(scope);
       await _atomicWriteString(f, jsonEncode(entries.map((e) => e.toJson()).toList()));
     } catch (_) {}
   }
+
+  /// Attempt writes are history, not state: several can be queued for one question and must replay in order.
+  static bool _isAttemptPath(String path) => path.endsWith('/attempt');
 
   Future<int> enqueueWrite({
     required String method,
@@ -308,7 +391,30 @@ class OfflineStore {
         if (_scope == 'anon') return 0;
         final list = List<OutboxEntry>.from(await readOutbox());
         final key = dedupeKey ?? '$method:$path';
-        list.removeWhere((e) => e.dedupeKey == key);
+        if (_isAttemptPath(path)) {
+          final isUpdate = body?['update_latest'] == true;
+          if (isUpdate) {
+            // A re-mark / error-tag on an attempt that is still queued belongs to that attempt: fold it in
+            // and keep it a fresh attempt. (The server's update_latest rewrites the user's LATEST attempt,
+            // which would be the previous pass's, and the new attempt would never be recorded.)
+            final i = list.lastIndexWhere((e) => e.dedupeKey == key && _isAttemptPath(e.path) && e.body?['update_latest'] != true);
+            if (i >= 0) {
+              final merged = Map<String, dynamic>.from(list[i].body ?? const {});
+              body!.forEach((k, v) {
+                // A tag tap sends duration 0; keep the time the real attempt recorded.
+                if (k == 'duration_sec' && (v == null || v == 0) && merged[k] != null) return;
+                merged[k] = v;
+              });
+              merged['update_latest'] = false;
+              list[i] = list[i].copyWith(body: merged, rev: list[i].rev + 1);
+              await _saveOutbox(list);
+              return list.length;
+            }
+          }
+          // Otherwise append in order; never collapse attempt writes.
+        } else {
+          list.removeWhere((e) => e.dedupeKey == key);
+        }
         list.add(OutboxEntry(
           id: '${DateTime.now().microsecondsSinceEpoch}',
           method: method,
@@ -330,15 +436,124 @@ class OfflineStore {
         return list.length;
       });
 
-  /// Removes only the exact entry IDs that succeeded or were permanently dropped,
-  /// preserving any new writes enqueued concurrently while drainOutbox() was in flight!
-  Future<int> reconcileOutboxAfterDrain(Set<String> completedIds) => _withOutboxLock(() async {
+  /// Called after the server accepted entry [id] (sent at revision [sentRev]); [scope] is the user it belongs to,
+  /// which may no longer be the active one. Removes it, unless a later update was folded into it while the send
+  /// was in flight: then the fresh attempt exists server-side, so the stored entry becomes an `update_latest`
+  /// write carrying the merged fields (same position, fresh counters). Returns the new outbox size.
+  /// Never creates a file: after a purge the entry is simply gone.
+  Future<int> completeOutboxEntry(String id, int sentRev, {String? scope}) => _withOutboxLock(() async {
+        final sc = scope ?? _scope;
+        if (sc == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox(scope: sc));
+        final i = list.indexWhere((e) => e.id == id);
+        if (i < 0) return list.length;
+        if (list[i].rev == sentRev) {
+          list.removeAt(i);
+        } else {
+          final e = list[i];
+          list[i] = OutboxEntry(
+            id: e.id,
+            method: e.method,
+            path: e.path,
+            body: {...?e.body, 'update_latest': true},
+            dedupeKey: e.dedupeKey,
+            createdAt: e.createdAt,
+            rev: e.rev,
+          );
+        }
+        await _saveOutbox(list, scope: sc);
+        return list.length;
+      });
+
+  /// Removes one entry whose target is gone (404/410), keeping entries enqueued meanwhile.
+  Future<int> removeOutboxById(String id) => _withOutboxLock(() async {
         if (_scope == 'anon') return 0;
         final list = List<OutboxEntry>.from(await readOutbox());
-        if (completedIds.isNotEmpty) {
-          list.removeWhere((e) => completedIds.contains(e.id));
+        final before = list.length;
+        list.removeWhere((e) => e.id == id);
+        if (list.length != before) await _saveOutbox(list);
+        return list.length;
+      });
+
+  /// Outbox policy constants shared with the iOS app.
+  static const int outboxMaxAttempts = 10;
+  static const Duration outboxDeadAfter = Duration(hours: 24);
+
+  /// Back-off before an entry that failed [attempts] times is retried: 5 s, doubling, capped at 15 min.
+  static Duration outboxBackoff(int attempts) {
+    final secs = 5 * (1 << (attempts - 1).clamp(0, 20));
+    return Duration(seconds: secs > 900 ? 900 : secs);
+  }
+
+  /// Counts a server-side failure on one entry. Returns true when it moved to the dead-letter list:
+  /// at once when [permanent], otherwise only after [outboxMaxAttempts] failures AND 24 h since the first.
+  Future<bool> recordOutboxFailure(String id, {bool permanent = false, DateTime? now}) => _withOutboxLock(() async {
+        if (_scope == 'anon') return false;
+        final at = now ?? DateTime.now();
+        final list = List<OutboxEntry>.from(await readOutbox());
+        final i = list.indexWhere((e) => e.id == id);
+        if (i < 0) return false;
+        final attempts = list[i].attempts + 1;
+        final first = list[i].firstFailedAt ?? at;
+        final dead = permanent || (attempts >= outboxMaxAttempts && at.difference(first) >= outboxDeadAfter);
+        if (dead) {
+          final entry = list.removeAt(i).copyWith(attempts: attempts, firstFailedAt: first);
+          final deadList = List<OutboxEntry>.from(await readDeadLetters())..add(entry);
+          if (_isAttemptPath(entry.path) && entry.body?['update_latest'] != true) {
+            // Later re-marks/tags for this attempt would rewrite the previous pass's attempt: dead-letter them too.
+            final dependents = list.where((e) => e.dedupeKey == entry.dedupeKey && _isAttemptPath(e.path) && e.body?['update_latest'] == true).toList();
+            for (final d in dependents) {
+              list.remove(d);
+              deadList.add(d);
+            }
+          }
+          // Write the dead-letter list first so a crash in between duplicates rather than loses the change.
+          await _saveDeadLetters(deadList);
           await _saveOutbox(list);
+          return true;
         }
+        list[i] = list[i].copyWith(attempts: attempts, firstFailedAt: first, retryAt: at.add(outboxBackoff(attempts)));
+        await _saveOutbox(list);
+        return false;
+      });
+
+  // ---------- Dead letters (changes the server refused; kept until retried) ----------
+  Future<File> _deadFile() async {
+    final dir = Directory('${(await _support()).path}/pp_outbox');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return File('${dir.path}/$_scope.dead.json');
+  }
+
+  Future<List<OutboxEntry>> readDeadLetters() async {
+    if (_scope == 'anon') return const [];
+    try {
+      final f = await _deadFile();
+      if (!await f.exists()) return const [];
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is! List) return const [];
+      return raw.whereType<Map>().map((e) => OutboxEntry.fromJson(Map<String, dynamic>.from(e))).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> _saveDeadLetters(List<OutboxEntry> entries) async {
+    if (_scope == 'anon') return;
+    try {
+      final f = await _deadFile();
+      await _atomicWriteString(f, jsonEncode(entries.map((e) => e.toJson()).toList()));
+    } catch (_) {}
+  }
+
+  /// Puts every dead-lettered change back in the outbox with fresh counters. Returns the new outbox size.
+  Future<int> retryDeadLetters() => _withOutboxLock(() async {
+        if (_scope == 'anon') return 0;
+        final dead = await readDeadLetters();
+        final list = List<OutboxEntry>.from(await readOutbox());
+        if (dead.isEmpty) return list.length;
+        list.addAll(dead.map((e) => e.resetCounters()));
+        await _saveOutbox(list);
+        await _saveDeadLetters(const []);
         return list.length;
       });
 
