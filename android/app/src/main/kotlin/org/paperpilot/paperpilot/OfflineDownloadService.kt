@@ -10,8 +10,11 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 
 /**
  * Foreground dataSync service that keeps offline vault downloads alive when the user
@@ -37,6 +40,16 @@ class OfflineDownloadService : Service() {
         const val EXTRA_INDETERMINATE = "indeterminate"
         const val EXTRA_NOTIFY_RESULT = "notify_result"
 
+        /** Stop if Dart sends no ACTION_UPDATE for this long (Dart crashed, was killed, or forgot to stop us). */
+        const val IDLE_TIMEOUT_MS = 10 * 60 * 1000L
+
+        /** Hard cap on how long one service run may hold the wake and wifi locks. */
+        const val MAX_TOTAL_MS = 2 * 60 * 60 * 1000L
+
+        /** True between an accepted ACTION_START and any stop. A late UPDATE outside that window is ignored. */
+        @Volatile
+        var active = false
+
         @Volatile
         var onCancelRequested: (() -> Unit)? = null
     }
@@ -44,6 +57,12 @@ class OfflineDownloadService : Service() {
     private var wakeLock: PowerManager.WakeLock? = null
     private var wifiLock: WifiManager.WifiLock? = null
     private var isInForeground = false
+    private val handler = Handler(Looper.getMainLooper())
+    private var startedAt = 0L
+    private val watchdog = Runnable {
+        stopDownloadForeground()
+        stopSelf()
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -80,12 +99,28 @@ class OfflineDownloadService : Service() {
                 return START_NOT_STICKY
             }
             ACTION_START, ACTION_UPDATE -> {
+                if (action == ACTION_START) {
+                    active = true
+                } else if (!active) {
+                    // Late update after a stop (or task removal): do not start a new foreground service.
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
                 val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Downloading offline files"
                 val body = intent?.getStringExtra(EXTRA_BODY) ?: "Preparing…"
                 val progress = intent?.getIntExtra(EXTRA_PROGRESS, 0) ?: 0
                 val max = intent?.getIntExtra(EXTRA_MAX, 1000) ?: 1000
                 val indeterminate = intent?.getBooleanExtra(EXTRA_INDETERMINATE, true) ?: true
-                acquireLocks()
+                if (startedAt == 0L) startedAt = SystemClock.elapsedRealtime()
+                val remaining = MAX_TOTAL_MS - (SystemClock.elapsedRealtime() - startedAt)
+                if (remaining <= 0L) {
+                    stopDownloadForeground()
+                    stopSelf()
+                    return START_NOT_STICKY
+                }
+                acquireLocks(remaining)
+                handler.removeCallbacks(watchdog)
+                handler.postDelayed(watchdog, minOf(IDLE_TIMEOUT_MS, remaining))
                 val notif = buildProgressNotification(title, body, progress, max, indeterminate)
                 if (!isInForeground || action == ACTION_START) {
                     try {
@@ -96,7 +131,10 @@ class OfflineDownloadService : Service() {
                         }
                         isInForeground = true
                     } catch (_: Throwable) {
-                        notifySafely(NOTIF_ID, notif)
+                        // Not allowed to run in the foreground (e.g. Android 12+ background start): give up cleanly.
+                        stopDownloadForeground()
+                        stopSelf()
+                        return START_NOT_STICKY
                     }
                 } else {
                     notifySafely(NOTIF_ID, notif)
@@ -106,7 +144,15 @@ class OfflineDownloadService : Service() {
         return START_NOT_STICKY
     }
 
+    /** The user swiped the app away: nothing is left to download for, so release everything. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        stopDownloadForeground()
+        stopSelf()
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        handler.removeCallbacks(watchdog)
         releaseLocks()
         isInForeground = false
         super.onDestroy()
@@ -222,6 +268,9 @@ class OfflineDownloadService : Service() {
     }
 
     private fun stopDownloadForeground() {
+        active = false
+        handler.removeCallbacks(watchdog)
+        startedAt = 0L
         releaseLocks()
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
@@ -238,7 +287,7 @@ class OfflineDownloadService : Service() {
         isInForeground = false
     }
 
-    private fun acquireLocks() {
+    private fun acquireLocks(remainingMs: Long) {
         try {
             if (wakeLock == null) {
                 val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -247,7 +296,7 @@ class OfflineDownloadService : Service() {
                 }
             }
             if (wakeLock?.isHeld == false) {
-                wakeLock?.acquire(30 * 60 * 1000L) // 30 min max safety timeout
+                wakeLock?.acquire(minOf(30 * 60 * 1000L, remainingMs)) // never past the overall cap
             }
         } catch (_: Throwable) {}
         try {
@@ -263,6 +312,7 @@ class OfflineDownloadService : Service() {
                     setReferenceCounted(false)
                 }
             }
+            // No timeout API for wifi locks: the watchdog and the overall cap release it.
             if (wifiLock?.isHeld == false) {
                 wifiLock?.acquire()
             }

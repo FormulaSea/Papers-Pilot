@@ -159,7 +159,7 @@ class _YouScreenState extends State<YouScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(u?.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 22, weight: FontWeight.w600)),
             Text(
-              '@${u?.username ?? ''} · ${_syncText(s.sync)}${s.outboxCount > 0 ? ' (${s.outboxCount} queued)' : ''}',
+              '@${u?.username ?? ''} · ${_syncText(s.sync)}${s.outboxCount > 0 ? ' (${s.outboxCount} queued)' : ''}${s.deadLetterCount > 0 ? " (couldn't sync ${s.deadLetterCount})" : ''}',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: PPType.body(context, size: 12.5, color: c.muted, height: 1.25),

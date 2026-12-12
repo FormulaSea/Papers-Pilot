@@ -30,9 +30,15 @@ class ApiException implements Exception {
     this.body,
   });
 
+  /// The server refuses an ink/scratchpad save over its stroke cap with 413 ("page is full").
+  bool get isPageFull => !offline && status == 413;
+
   @override
   String toString() => message;
 }
+
+/// Shown when a stroke/ink save is refused for size. Local strokes are kept; erasing some lets the save go through.
+const String kPageFullMessage = 'This page is full. Erase some strokes, then try again.';
 
 /// Talks to the PaperPilot server the same way the website does:
 /// JSON in and out, signed in with the session cookie that login sets.
@@ -213,6 +219,7 @@ class Api {
       };
     }
     if (baseUrl.isEmpty) baseUrl = kDefaultServer;
+    final reqEpoch = _sessionEpoch;
     final req = http.Request(method, uri(path, query));
     req.headers.addAll(authHeaders);
     if (body != null) {
@@ -260,7 +267,7 @@ class Api {
         if (_slowCount == 0) onSlow?.call(false);
       }
     }
-    _storeCookies(resp);
+    _storeCookies(resp, epoch: reqEpoch);
     dynamic data;
     final ct = resp.headers['content-type'] ?? '';
     if (resp.bodyBytes.isNotEmpty && ct.contains('json')) {
@@ -414,8 +421,13 @@ class Api {
           }
           if (streamed.statusCode == 401) {
             await streamed.stream.drain<void>();
-            onUnauthorized?.call();
-            throw ApiException(401, 'Session expired. Please sign in again.');
+            // Only our own server's 401 means the session ended; an expired
+            // signed link on external storage (B2/R2/S3) must not sign us out.
+            if (isSameOrigin(currentUri.toString())) {
+              onUnauthorized?.call();
+              throw ApiException(401, 'Session expired. Please sign in again.');
+            }
+            throw ApiException(403, 'This download link has expired. Please try again.');
           }
           if (streamed.statusCode < 200 || streamed.statusCode >= 300) {
             await streamed.stream.drain<void>();
@@ -479,6 +491,7 @@ class Api {
     void Function(int chunkBytes, int? contentLength)? onProgress,
   }) async {
     final resolveUri = uri('/api/notes/$noteId/pdf', {'resolve': '1'});
+    final reqEpoch = _sessionEpoch;
     try {
       final req = http.Request('GET', resolveUri)
         ..followRedirects = false
@@ -494,7 +507,7 @@ class Api {
         }
       }
       final resp = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 75));
-      _storeCookies(resp);
+      _storeCookies(resp, epoch: reqEpoch);
       if (resp.statusCode == 401) {
         onUnauthorized?.call();
         throw ApiException(401, 'Session expired. Please sign in again.');

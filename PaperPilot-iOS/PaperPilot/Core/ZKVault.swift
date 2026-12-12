@@ -243,13 +243,24 @@ enum ZK {
     /// When rotating an already-enrolled vault, preserves the existing VMK so encrypted containers stay readable.
     static func enroll(api: API, username: String, password: String) async throws -> String {
         let name = normalizedUsername(username)
-        let status = try? await api.get("/api/auth/zk/status")
-        let existingVault = (status?["enrolled"].bool == true) ? status?["vault"] : nil
+        // A failed status read must abort: treating it as "not enrolled" would replace an existing vault key.
+        let status = try await api.get("/api/auth/zk/status")
+        if !status["enrolled"].exists {
+            throw Failure(message: "Couldn't check your recovery key status. Nothing was changed. Please try again.")
+        }
+        let enrolled = status["enrolled"].bool
+        if enrolled && !status["vault"].exists {
+            throw Failure(message: "Couldn't read your saved key. Nothing was changed. Please try again.")
+        }
+        let existingVault: J? = enrolled ? status["vault"] : nil
         let prepared = try await Task.detached(priority: .userInitiated) { () throws -> (String, [String: Any]) in
             var vaultKey = random(32)
             var nextEpoch = 1
-            if let vault = existingVault,
-               let oldSalt = Data(base64Encoded: vault["kdf_salt_b64"].string) {
+            if let vault = existingVault {
+                // Enrolled but unreadable: never fall back to a fresh random key.
+                guard let oldSalt = Data(base64Encoded: vault["kdf_salt_b64"].string), !oldSalt.isEmpty else {
+                    throw Failure(message: "Couldn't read your saved key. Nothing was changed. Please try again.")
+                }
                 let oldKey = try passwordKey(password, salt: oldSalt, params: vault["kdf_params"])
                 do {
                     vaultKey = try open(oldKey, vault["wrapped_vmk_pw"], aad: "pp-vmk-pw-v1|\(name)")

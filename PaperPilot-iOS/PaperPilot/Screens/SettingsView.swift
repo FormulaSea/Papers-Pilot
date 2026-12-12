@@ -16,6 +16,7 @@ struct SettingsView: View {
     @State private var reminderTime = Reminders.time
     @State private var usage: (bytes: Int, notes: Int) = (0, 0)
     @State private var pendingChanges = 0
+    @State private var failedChanges = 0
     @State private var estimate: J?
     @State private var loadingEstimate = false
     @State private var downloadingAll = false
@@ -92,8 +93,8 @@ struct SettingsView: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(pendingChanges > 0
-                ? "\(pendingChanges) changes made offline haven't synced yet and will be lost. Downloads on this \(PPDevice.noun) are removed too."
+            Text(pendingChanges + failedChanges > 0
+                ? "\(pendingChanges + failedChanges) changes made offline haven't synced yet and will be lost. Downloads on this \(PPDevice.noun) are removed too."
                 : "Downloads on this \(PPDevice.noun) are removed. Your progress stays in your account.")
         }
     }
@@ -273,10 +274,11 @@ struct SettingsView: View {
     private func refreshUsage() {
         Task {
             let result = await Task.detached(priority: .utility) {
-                (Offline.shared.usage(), Offline.shared.pending.count)
+                (Offline.shared.usage(), Offline.shared.pending.count, Offline.shared.deadLetters.count)
             }.value
             usage = result.0
             pendingChanges = result.1
+            failedChanges = result.2
         }
     }
 
@@ -470,9 +472,24 @@ struct SettingsView: View {
                         }
                         PPButton("Sync now", icon: "arrow.triangle.2.circlepath", expand: true) {
                             Task {
-                                await app.api.flushOutbox()
+                                await app.api.flushOutbox(force: true)
                                 refreshUsage()
                                 app.show(Offline.shared.pending.isEmpty ? "Everything is synced" : "Still offline. It will sync when you're connected.")
+                            }
+                        }
+                    }
+                    if failedChanges > 0 {
+                        HStack {
+                            Text("Couldn't sync").font(PPFont.body(15)).foregroundStyle(c.ink)
+                            Spacer()
+                            Text("\(failedChanges) changes").font(PPFont.body(14)).foregroundStyle(c.warn)
+                        }
+                        PPButton("Retry", icon: "arrow.clockwise", expand: true) {
+                            Task {
+                                Offline.shared.retryDeadLetters()
+                                await app.api.flushOutbox(force: true)
+                                refreshUsage()
+                                app.show(Offline.shared.pending.isEmpty ? "Everything is synced" : "Some changes still couldn't sync.")
                             }
                         }
                     }

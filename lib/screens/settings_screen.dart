@@ -46,7 +46,20 @@ class _SettingsScreenState extends State<SettingsScreen> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadPlan();
       OfflineVaultSync.instance.refreshStats();
+      _loadZkState();
     });
+  }
+
+  Future<void> _loadZkState() async {
+    await ZkVaultSession.instance.refreshEnrolled(context.read<AppState>().api);
+    if (mounted) setState(() {});
+  }
+
+  /// Recovery key row value: reflects the server, neutral while unknown.
+  String _zkRowValue() {
+    final e = ZkVaultSession.instance.enrolled;
+    if (e == null) return ZkVaultSession.instance.isUnlocked ? 'Active' : '';
+    return e ? 'Active' : 'Not set up';
   }
 
   Future<void> _loadPlan() async {
@@ -140,14 +153,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 Map<String, dynamic>? zkRewrap;
                 final uname = s.user?.username ?? '';
                 if (uname.isNotEmpty) {
-                  try {
-                    zkRewrap = await ZkVaultSession.instance.preparePasswordRewrap(
-                      api: s.api,
-                      username: uname,
-                      currentPassword: cur.text,
-                      newPassword: nw.text,
-                    );
-                  } catch (_) {}
+                  // Enrolled accounts must re-wrap the vault key under the new password; a failure here
+                  // must stop the change (the server refuses it with 409 otherwise), never be swallowed.
+                  zkRewrap = await ZkVaultSession.instance.preparePasswordRewrap(
+                    api: s.api,
+                    username: uname,
+                    currentPassword: cur.text,
+                    newPassword: nw.text,
+                  );
                 }
                 final body = <String, dynamic>{
                   'current_password': cur.text,
@@ -160,7 +173,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
               } on ApiException catch (e) {
                 if (ctx.mounted) {
                   setSt(() {
-                    err = e.message;
+                    err = e.status == 409
+                        ? 'Your password was not changed because your private notes could not be re-secured. Please try again.'
+                        : e.message;
+                    busy = false;
+                  });
+                }
+              } catch (_) {
+                if (ctx.mounted) {
+                  setSt(() {
+                    err = 'Could not change your password. Check your current password and try again.';
                     busy = false;
                   });
                 }
@@ -232,7 +254,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
               Text('Recovery key', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
               const SizedBox(height: 6),
               Text(
-                'Encrypts your notes so only you can read them or reset your password with your recovery key.',
+                ZkVaultSession.instance.enrolled == true
+                    ? 'You already have a recovery key. Creating a new one stops your old key from working, so save the new one.'
+                    : 'Encrypts your notes so only you can read them or reset your password with your recovery key.',
                 style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
               ),
               const SizedBox(height: 14),
@@ -273,7 +297,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ],
                 const SizedBox(height: 14),
                 PPButton(
-                  'Create recovery key',
+                  ZkVaultSession.instance.enrolled == true ? 'Create a new recovery key' : 'Create recovery key',
                   kind: BtnKind.primary,
                   expand: true,
                   height: 40,
@@ -294,6 +318,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         currentPassword: pwCtl.text,
                       );
                       if (ctx.mounted) setSt(() => generatedKey = out.recoveryKey);
+                      if (mounted) setState(() {});
                     } on ApiException catch (e) {
                       if (ctx.mounted) setSt(() => err = e.message);
                     } catch (e) {
@@ -443,13 +468,25 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           'Sync offline changes',
                           value: '${s.outboxCount} queued',
                           onTap: () async {
-                            final synced = await s.drainOutbox();
+                            final synced = await s.drainOutbox(force: true);
                             if (context.mounted) {
                               toast(context, synced > 0 ? 'Synced $synced changes' : 'Still offline. Changes stay queued.');
                             }
                           },
                         ),
-                      SettingsRow('Export encrypted backup', value: '.ppenc', onTap: () => _exportBackup(s)),
+                      if (s.deadLetterCount > 0)
+                        SettingsRow(
+                          "Couldn't sync, ${s.deadLetterCount} change${s.deadLetterCount == 1 ? '' : 's'}",
+                          value: 'Retry',
+                          labelColor: c.warn,
+                          onTap: () async {
+                            final synced = await s.retryDeadLetters();
+                            if (context.mounted) {
+                              toast(context, synced > 0 ? 'Synced $synced change${synced == 1 ? '' : 's'}' : 'Queued again. We will keep trying.');
+                            }
+                          },
+                        ),
+      SettingsRow('Export encrypted backup', value: '.ppenc', onTap: () => _exportBackup(s)),
                       SettingsRow('Reset study stats', labelColor: c.warn, onTap: () => _resetStats(s)),
                     ]),
                     ] else ...[
@@ -465,7 +502,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                     SettingsGroup(title: 'Account', rows: [
                       SettingsRow(
                         'Recovery key',
-                        value: ZkVaultSession.instance.isUnlocked ? 'Active' : 'Set up',
+                        value: _zkRowValue(),
                         onTap: () => _openZkVaultSheet(s),
                       ),
                       SettingsRow('Change password', onTap: () => _changePassword(s)),

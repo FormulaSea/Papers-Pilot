@@ -494,6 +494,13 @@ class _NoteReaderState extends State<NoteReader> {
         if (!_disposed && mounted) setState(() => _saveLabel = 'Saved offline');
       } else if (_disposed) {
         return;
+      } else if (e.isPageFull) {
+        // Keep the strokes on the device (still dirty, snapshot saved) and do not retry until the user erases some.
+        d.dirty = true;
+        if (mounted) {
+          setState(() => _saveLabel = 'Page full');
+          toast(context, kPageFullMessage);
+        }
       } else if (e.status == 409) {
         // Multi-device conflict: read nested body['cloud']['objects'] (plus legacy fallback) and union-merge.
         final body = e.body ?? const <String, dynamic>{};

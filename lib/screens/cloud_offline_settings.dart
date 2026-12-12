@@ -158,7 +158,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                 height: 34,
                                 kind: BtnKind.primary,
                                 onPressed: () async {
-                                  final n = await s.drainOutbox();
+                                  final n = await s.drainOutbox(force: true);
                                   if (context.mounted) {
                                     toast(context, n > 0 ? 'Synced $n change${n == 1 ? '' : 's'}' : 'Still offline');
                                   }

@@ -10,6 +10,14 @@ import 'models.dart';
 import 'notification_service.dart';
 import 'offline_store.dart';
 
+/// Result of [OfflineVaultSync.paginateBank].
+class BankPages {
+  final List<Map<String, dynamic>> items;
+  final int total;
+  final bool shortfall;
+  const BankPages(this.items, this.total, this.shortfall);
+}
+
 /// Tiered Lossless Offline Study Vault downloader & incremental refresher.
 /// Preserves 100% original lossless exam scans and PDFs, streams real-time byte
 /// progress, and runs under an Android `dataSync` foreground service so minimizing
@@ -305,6 +313,32 @@ class OfflineVaultSync extends ChangeNotifier {
         forceRedownloadPdfs: forceRedownloadPdfs,
       );
 
+  /// Pages through `/api/bank` until the reported total is reached or an empty page arrives.
+  /// [maxPages] is only a safety net; hitting it, or ending short of the reported total, sets `shortfall`.
+  @visibleForTesting
+  static Future<BankPages> paginateBank({
+    required Future<Map<String, dynamic>> Function(int page) fetchPage,
+    required int pageSize,
+    int maxPages = 200,
+    bool Function()? aborted,
+    void Function(int count, int total, List<Map<String, dynamic>> items)? onProgress,
+  }) async {
+    final all = <Map<String, dynamic>>[];
+    var total = 0;
+    for (var page = 1; page <= maxPages; page++) {
+      if (aborted?.call() ?? false) break;
+      final res = await fetchPage(page);
+      total = asInt(res['total_matching'], asInt(res['total']));
+      final items = asList(res['questions'] ?? res['items']).map((e) => asMap(e)).toList();
+      if (items.isEmpty) break;
+      all.addAll(items);
+      onProgress?.call(all.length, total, items);
+      // With a reported total, keep going until it is reached; without one, a short page is the end.
+      if (total > 0 ? all.length >= total : items.length < pageSize) break;
+    }
+    return BankPages(all, total, total > 0 && all.length < total && !(aborted?.call() ?? false));
+  }
+
   /// Tier 2: Pin a specific IB subject offline at 100% original lossless quality.
   Future<bool> pinSubjectOffline({
     required User? user,
@@ -349,13 +383,9 @@ class OfflineVaultSync extends ChangeNotifier {
         for (final m in existing) ((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0: m,
       }..remove(0);
 
-      final subjQuestions = <Map<String, dynamic>>[];
-      var page = 1;
-      var totalQ = 1;
       const pageSize = 100;
-      while (page <= 20 && subjQuestions.length < totalQ) {
-        if (aborted()) return _abort();
-        final res = await _retryOp(
+      final bank = await paginateBank(
+        fetchPage: (page) => _retryOp(
           () async => asMap(await api.get('/api/bank', query: {
             'subject': subjectName,
             'page': '$page',
@@ -363,24 +393,25 @@ class OfflineVaultSync extends ChangeNotifier {
             'sort': 'year_desc',
           })),
           aborted,
-        );
-        totalQ = asInt(res['total_matching'], asInt(res['total']));
-        final items = asList(res['questions'] ?? res['items']).map((e) => asMap(e)).toList();
-        if (items.isEmpty) break;
-        subjQuestions.addAll(items);
-        for (final m in items) {
-          final id = ((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0;
-          if (id > 0) byId[id] = m;
-        }
-        _addBytes(items.length * 1400, notify: false);
-        stage = '$subjectName questions (${subjQuestions.length}${totalQ > 0 ? ' / $totalQ' : ''})';
-        final pStep = 0.05 + 0.20 * (totalQ > 0 ? (subjQuestions.length / totalQ).clamp(0.0, 1.0) : 0.5);
-        if (pStep > progress) progress = pStep;
-        notifyListeners();
-        _pushForegroundNotification();
-        if (items.length < pageSize) break;
-        page++;
-      }
+        ),
+        pageSize: pageSize,
+        aborted: aborted,
+        onProgress: (count, totalQ, items) {
+          for (final m in items) {
+            final id = ((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0;
+            if (id > 0) byId[id] = m;
+          }
+          _addBytes(items.length * 1400, notify: false);
+          stage = '$subjectName questions ($count${totalQ > 0 ? ' / $totalQ' : ''})';
+          final pStep = 0.05 + 0.20 * (totalQ > 0 ? (count / totalQ).clamp(0.0, 1.0) : 0.5);
+          if (pStep > progress) progress = pStep;
+          notifyListeners();
+          _pushForegroundNotification();
+        },
+      );
+      if (aborted()) return _abort();
+      // Fewer questions than the server reported (page cap or an early empty page): never call it complete.
+      if (bank.shortfall) failedItems++;
       final mergedQuestions = byId.values.toList();
       if (aborted()) return _abort();
       await store.writeVaultQuestions(mergedQuestions);
@@ -454,7 +485,7 @@ class OfflineVaultSync extends ChangeNotifier {
 
       // 3. Download untouched original exam & markscheme PNGs for this subject
       final urlSet = <String>{};
-      for (final m in subjQuestions) {
+      for (final m in bank.items) {
         for (final u in [...asList(m['question_urls']), ...asList(m['markscheme_urls'])]) {
           final s = '$u'.trim();
           if (s.isNotEmpty && !s.startsWith('data:')) urlSet.add(s);
@@ -618,34 +649,32 @@ class OfflineVaultSync extends ChangeNotifier {
       if (progress < 0.08) progress = 0.08;
       notifyListeners();
       _pushForegroundNotification();
-      final allQuestions = <Map<String, dynamic>>[];
-      var page = 1;
-      var totalQ = 1;
       const pageSize = 100;
-      const maxPages = 35;
-      while (page <= maxPages && allQuestions.length < totalQ) {
-        if (aborted()) return _abort();
-        final q = <String, String>{
-          'page': '$page',
-          'page_size': '$pageSize',
-          'sort': 'year_desc',
-          if (myOnly) 'my_subjects_only': 'true',
-        };
-        final res = await _retryOp(() async => asMap(await api.get('/api/bank', query: q)), aborted);
-        totalQ = asInt(res['total_matching'], asInt(res['total']));
-        final items = asList(res['questions'] ?? res['items']).map((e) => asMap(e)).toList();
-        if (items.isEmpty) break;
-        allQuestions.addAll(items);
-        _addBytes(items.length * 1400, notify: false);
-        stage = 'Questions (${allQuestions.length}${totalQ > 0 ? ' / $totalQ' : ''})';
-        final pStep = 0.08 + 0.18 * (totalQ > 0 ? (allQuestions.length / totalQ).clamp(0.0, 1.0) : 0.5);
-        if (pStep > progress) progress = pStep;
-        notifyListeners();
-        _pushForegroundNotification();
-        if (items.length < pageSize) break;
-        page++;
-      }
+      final bank = await paginateBank(
+        fetchPage: (page) {
+          final q = <String, String>{
+            'page': '$page',
+            'page_size': '$pageSize',
+            'sort': 'year_desc',
+            if (myOnly) 'my_subjects_only': 'true',
+          };
+          return _retryOp(() async => asMap(await api.get('/api/bank', query: q)), aborted);
+        },
+        pageSize: pageSize,
+        aborted: aborted,
+        onProgress: (count, totalQ, items) {
+          _addBytes(items.length * 1400, notify: false);
+          stage = 'Questions ($count${totalQ > 0 ? ' / $totalQ' : ''})';
+          final pStep = 0.08 + 0.18 * (totalQ > 0 ? (count / totalQ).clamp(0.0, 1.0) : 0.5);
+          if (pStep > progress) progress = pStep;
+          notifyListeners();
+          _pushForegroundNotification();
+        },
+      );
+      final allQuestions = bank.items;
       if (aborted()) return _abort();
+      // Fewer questions than the server reported (page cap or an early empty page): never mark the vault complete.
+      if (bank.shortfall) failedItems++;
       if (myOnly) {
         final prevMetaCheck = await store.readVaultMeta();
         final pinnedLow = prevMetaCheck.pinnedSubjects.map((s) => s.trim().toLowerCase()).toSet();

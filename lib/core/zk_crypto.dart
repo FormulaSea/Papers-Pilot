@@ -196,6 +196,21 @@ class ZkVaultSession {
   String _username = '';
 
   bool get isUnlocked => _vmk != null;
+
+  /// Server-side enrolment state for this session: null = unknown (not checked or check failed).
+  bool? enrolled;
+
+  /// Asks the server whether the account is enrolled; null on any failure. Cached until [lock].
+  Future<bool?> refreshEnrolled(Api api, {bool force = false}) async {
+    if (enrolled != null && !force) return enrolled;
+    try {
+      final r = asMap(await api.get('/api/auth/zk/status'));
+      enrolled = asBool(r['enrolled']);
+    } catch (_) {
+      enrolled = null;
+    }
+    return enrolled;
+  }
   int get keyEpoch => _keyEpoch;
 
   void lock() {
@@ -205,6 +220,7 @@ class ZkVaultSession {
     }
     _username = '';
     _keyEpoch = 1;
+    enrolled = null;
   }
 
   /// Enrolls the signed-in student in Zero-Knowledge E2EE & generates a 256-bit Recovery Kit.
@@ -215,7 +231,31 @@ class ZkVaultSession {
     required String currentPassword,
   }) async {
     final uname = username.trim().toLowerCase();
-    final vmk = ZkCrypto.randomBytes(32);
+    if (uname.isEmpty) throw ApiException(400, 'Could not tell which account you are signed in as.');
+    // An enrolled account must keep its existing VMK: every container is encrypted under keys derived
+    // from it. A fresh VMK would make saved data permanently unreadable (mirrors web enrollNewVault).
+    // If the status check fails we do NOT know whether the account is enrolled, so abort.
+    final Map<String, dynamic> st;
+    try {
+      st = asMap(await api.get('/api/auth/zk/status'));
+    } on ApiException catch (e) {
+      if (e.status == 401) rethrow;
+      throw ApiException(e.status, 'Could not check your recovery key status. Try again.', offline: e.offline);
+    }
+    Uint8List vmk;
+    if (asBool(st['enrolled'])) {
+      final v = asMap(st['vault']);
+      try {
+        final salt = base64Decode(asStr(v['kdf_salt_b64']));
+        if (salt.length != 16 || v['wrapped_vmk_pw'] is! Map) throw const FormatException('bad vault');
+        final curKek = await ZkCrypto.derivePasswordKek(currentPassword, salt, asMap(v['kdf_params']));
+        vmk = await ZkCrypto.aeadDecrypt(curKek, asMap(v['wrapped_vmk_pw']), 'pp-vmk-pw-v1|$uname');
+      } catch (_) {
+        throw ApiException(400, 'Current password is incorrect.');
+      }
+    } else {
+      vmk = ZkCrypto.randomBytes(32);
+    }
     final recSeed = ZkCrypto.randomBytes(32);
     final salt = ZkCrypto.randomBytes(16);
     final kekPw = await ZkCrypto.derivePasswordKek(currentPassword, salt, ZkCrypto.defaultKdfParams);
@@ -236,6 +276,7 @@ class ZkVaultSession {
     _vmk = vmk;
     _keyEpoch = asInt(vault['key_epoch'], 1);
     _username = uname;
+    enrolled = true;
     return (recoveryKey: ZkCrypto.formatRecoveryKey(recSeed), vault: vault);
   }
 
@@ -271,11 +312,14 @@ class ZkVaultSession {
     final res = asMap(await api.get('/api/auth/zk/status'));
     if (!asBool(res['enrolled'])) return null;
     final v = asMap(res['vault']);
-    var vmk = (_vmk != null && _username == uname) ? _vmk : null;
-    if (vmk == null) {
+    // Always unwrap with the OLD password (never trust a cached key): proves it opens the vault.
+    final Uint8List vmk;
+    try {
       final salt = base64Decode(asStr(v['kdf_salt_b64']));
       final curKek = await ZkCrypto.derivePasswordKek(currentPassword, salt, asMap(v['kdf_params']));
       vmk = await ZkCrypto.aeadDecrypt(curKek, asMap(v['wrapped_vmk_pw']), 'pp-vmk-pw-v1|$uname');
+    } catch (_) {
+      throw ApiException(400, 'Current password is incorrect.');
     }
     final newSalt = ZkCrypto.randomBytes(16);
     final newKek = await ZkCrypto.derivePasswordKek(newPassword, newSalt, ZkCrypto.defaultKdfParams);

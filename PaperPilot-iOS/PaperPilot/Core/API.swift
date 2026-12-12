@@ -131,7 +131,8 @@ final class API: NSObject, URLSessionTaskDelegate {
         return cookies.map { "\($0.key)=\($0.value)" }.joined(separator: "; ")
     }
 
-    private func storeCookies(_ resp: HTTPURLResponse) {
+    /// Ignores cookies from a response that arrived after the session changed (sign-out or account switch).
+    private func storeCookies(_ resp: HTTPURLResponse, epoch: Int) {
         guard let url = resp.url, sameOrigin(url) else { return }
         var fields: [String: String] = [:]
         for (k, v) in resp.allHeaderFields {
@@ -140,6 +141,10 @@ final class API: NSObject, URLSessionTaskDelegate {
         let list = HTTPCookie.cookies(withResponseHeaderFields: fields, for: url)
         if list.isEmpty { return }
         lock.lock()
+        if sessionEpoch != epoch {
+            lock.unlock()
+            return
+        }
         var changed = false
         for c in list {
             let expired = (c.expiresDate.map { $0 < Date() } ?? false) || c.value.isEmpty
@@ -249,7 +254,8 @@ final class API: NSObject, URLSessionTaskDelegate {
                 Offline.shared.storeResponse(API.cacheKey(path, query), data)
             }
             setOffline(false)
-            if !Offline.shared.pending.isEmpty {
+            // Only when something is ready: entries that are waiting out a back-off or are dead never re-trigger this.
+            if Offline.shared.hasDue {
                 Task { await self.flushOutbox() }
             }
             return json
@@ -270,27 +276,43 @@ final class API: NSObject, URLSessionTaskDelegate {
 
     /// Sends the changes that were made without a connection, oldest first.
     /// Captures the session epoch & user ID so switching accounts mid-flush never replays across users.
-    func flushOutbox() async {
+    /// Going offline stops the flush without counting. Any other failure counts against that entry only: the
+    /// entry (and later ones for the same request) is skipped and the rest continue. Permanent 4xx refusals
+    /// dead-letter at once; temporary ones only after 10 failures over 24 h; 404/410 are dropped. `force` (Sync now) ignores the back-off wait.
+    func flushOutbox(force: Bool = false) async {
         if demo { return }
         let startEpoch = currentSessionEpoch
         let startUser = Offline.shared.userID
         if startUser <= 0 { return }
         if !claimFlush() { return }
         defer { releaseFlush() }
+        var skipped = Set<String>()
         for entry in Offline.shared.pending {
             if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
             guard let id = entry["id"] as? String,
                   let method = entry["method"] as? String,
                   let path = entry["path"] as? String else { continue }
+            let target = method + " " + path
+            if skipped.contains(target) { continue }
+            if !force && !Offline.isDue(entry) {
+                skipped.insert(target)
+                continue
+            }
             do {
                 _ = try await sendLive(method, path, query: [:], body: entry["body"] as? [String: Any])
                 if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
                 Offline.shared.removePending(id: id)
             } catch let e as APIError {
-                if e.offline || e.status == 401 || e.status == 408 || e.status == 429 || e.status >= 500 { return }
+                if e.offline || e.status == 401 { return }
                 if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
-                // The server permanently refused it (for example 400/404): don't retry forever.
-                Offline.shared.removePending(id: id)
+                if e.status == 404 || e.status == 410 {
+                    // The target is gone: nothing left to sync.
+                    Offline.shared.removePending(id: id)
+                    continue
+                }
+                let transient = e.status >= 500 || e.status == 408 || e.status == 429
+                Offline.shared.recordFailure(id: id, permanent: !transient)
+                skipped.insert(target)
             } catch {
                 return
             }
@@ -309,6 +331,7 @@ final class API: NSObject, URLSessionTaskDelegate {
             comps.queryItems = items
         }
         guard let url = comps.url else { throw APIError(status: 0, message: "Bad address") }
+        let startEpoch = currentSessionEpoch
         var req = URLRequest(url: url)
         req.httpMethod = method
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -356,7 +379,7 @@ final class API: NSObject, URLSessionTaskDelegate {
             }
         }
         guard let resp = http else { throw APIError(status: 0, message: "No response") }
-        storeCookies(resp)
+        storeCookies(resp, epoch: startEpoch)
         let obj = try? JSONSerialization.jsonObject(with: data)
         if resp.statusCode >= 200 && resp.statusCode < 300 {
             return (J(obj ?? [String: Any]()), data)

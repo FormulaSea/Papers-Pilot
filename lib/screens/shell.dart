@@ -104,12 +104,37 @@ class _AppShellState extends State<AppShell> {
                 ),
                 TextButton(
                   onPressed: () async {
-                    final synced = await s.drainOutbox();
+                    final synced = await s.drainOutbox(force: true);
                     if (context.mounted) {
                       toast(context, synced > 0 ? 'Synced $synced change${synced == 1 ? '' : 's'}' : 'Still offline. Changes stay queued.');
                     }
                   },
                   child: Text('Sync now', style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: c.accent)),
+                ),
+              ]),
+            ),
+          if (s.deadLetterCount > 0)
+            Container(
+              width: double.infinity,
+              color: c.warnSoft,
+              padding: const EdgeInsets.fromLTRB(14, 6, 10, 6),
+              child: Row(children: [
+                PPIcon('wifi-off', size: 15, color: c.warn),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    "Couldn't sync, ${s.deadLetterCount} change${s.deadLetterCount == 1 ? '' : 's'}",
+                    style: PPType.body(context, size: 12.5, color: c.ink2),
+                  ),
+                ),
+                TextButton(
+                  onPressed: () async {
+                    final synced = await s.retryDeadLetters();
+                    if (context.mounted) {
+                      toast(context, synced > 0 ? 'Synced $synced change${synced == 1 ? '' : 's'}' : 'Queued again. We will keep trying.');
+                    }
+                  },
+                  child: Text('Retry', style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: c.accent)),
                 ),
               ]),
             ),

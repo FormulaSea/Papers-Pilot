@@ -27,6 +27,56 @@ class AppState extends ChangeNotifier {
 
   static const _kCachedUser = 'pp_cached_user';
 
+  /// Id of the last account whose data is on this device. Unlike [_kCachedUser] it is NOT cleared
+  /// when the session merely ends (expired cookie, `/me` says unauthenticated); only an explicit
+  /// sign-out clears it, after the user's data was purged. Sign-in compares against it so the next
+  /// student never inherits the previous student's local data.
+  static const _kLastUserId = 'pp_last_user_id';
+
+  Future<int?> _previousUserId(SharedPreferences p) async {
+    final id = p.getInt(_kLastUserId);
+    if (id != null && id != 0) return id;
+    // Legacy installs: fall back to the cached user written by older builds.
+    final raw = p.getString(_kCachedUser);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final u = User.fromJson(jsonDecode(raw));
+        if (u.id != 0) return u.id;
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// True when local data may belong to someone other than [next]. Order of evidence: the explicit
+  /// last-user marker, the legacy cached user, then the `u_<id>` scopes found on disk (covers devices
+  /// where the old sign-out bug already removed both markers). With no owner determinable, the
+  /// low-risk UI prefs are purged but the (empty-by-definition) offline stores are left alone.
+  Future<bool> _isDifferentOwner(SharedPreferences p, int next) async {
+    final prev = await _previousUserId(p);
+    if (prev != null) return prev != next;
+    final owners = await store.diskOwnerIds();
+    if (owners.isNotEmpty) return owners.any((id) => id != next);
+    for (final k in const ['pp_pack_items', 'pp_last_note', 'pp_dismissed_ann']) {
+      await p.remove(k);
+    }
+    return false;
+  }
+
+  Future<void> _wipeLocalUserData(SharedPreferences p) async {
+    OfflineVaultSync.instance.cancel();
+    ZkVaultSession.instance.lock();
+    await store.purgeAllUserData();
+    await NotificationService.instance.cancelAll();
+    await p.remove('pp_pack_items');
+    await p.remove('pp_last_note');
+    await p.remove('pp_dismissed_ann');
+    packItems.clear();
+    _clearNoteState();
+    localPdfs = const [];
+    outboxCount = 0;
+    deadLetterCount = 0;
+  }
+
   AuthStatus auth = AuthStatus.unknown;
   User? user;
 
@@ -115,6 +165,7 @@ class AppState extends ChangeNotifier {
         _clearNoteState();
         localPdfs = const [];
         outboxCount = 0;
+        deadLetterCount = 0;
         unawaited(api.clearSession());
         unawaited(NotificationService.instance.cancelAll());
         notifyListeners();
@@ -151,6 +202,7 @@ class AppState extends ChangeNotifier {
   Future<void> _postBootSync() async {
     await refreshLocalPdfs();
     await _refreshOutboxCount();
+    await refreshDeadLetters();
     unawaited(OfflineVaultSync.instance.refreshStats());
     await refreshMe();
     if (auth == AuthStatus.signedIn) {
@@ -346,10 +398,13 @@ class AppState extends ChangeNotifier {
       final d = asMap(await api.get('/api/auth/me'));
       if (asBool(d['authenticated']) && d['user'] != null) {
         final nextUser = User.fromJson(d['user']);
+        final p = _prefs ??= await SharedPreferences.getInstance();
         // If a different user somehow replaced the cookie, isolate immediately.
-        if (user != null && user!.id != 0 && user!.id != nextUser.id) {
-          await store.purgeAllUserData();
+        if ((user != null && user!.id != 0 && user!.id != nextUser.id) ||
+            await _isDifferentOwner(p, nextUser.id)) {
+          await _wipeLocalUserData(p);
         }
+        await p.setInt(_kLastUserId, nextUser.id);
         user = nextUser;
         store.setUserScope(nextUser.id);
         _cacheUser(nextUser);
@@ -370,6 +425,7 @@ class AppState extends ChangeNotifier {
         _clearNoteState();
         localPdfs = const [];
         outboxCount = 0;
+        deadLetterCount = 0;
         _cacheUser(null);
         unawaited(NotificationService.instance.cancelAll());
       }
@@ -385,6 +441,7 @@ class AppState extends ChangeNotifier {
         _clearNoteState();
         localPdfs = const [];
         outboxCount = 0;
+        deadLetterCount = 0;
       } else {
         auth = AuthStatus.signedIn;
         if (e.offline || e.status >= 500 || e.status == 429) sync = SyncState.offline;
@@ -416,33 +473,14 @@ class AppState extends ChangeNotifier {
     }
     // Cross-user privacy guard: if a different account signs in (e.g. after a 401 session expiry),
     // cancel any in-flight sync, lock ZK vault, and wipe the previous user's local downloads & prefs.
-    final p = _prefs ?? await SharedPreferences.getInstance();
-    final prevCachedRaw = p.getString(_kCachedUser);
-    var switchedAccount = false;
-    if (prevCachedRaw != null && prevCachedRaw.isNotEmpty) {
-      try {
-        final prevU = User.fromJson(jsonDecode(prevCachedRaw));
-        if (prevU.id != 0 && prevU.id != nextUser.id) {
-          switchedAccount = true;
-        }
-      } catch (_) {}
-    }
-    if (switchedAccount) {
-      OfflineVaultSync.instance.cancel();
-      ZkVaultSession.instance.lock();
-      await store.purgeAllUserData();
-      await NotificationService.instance.cancelAll();
-      await p.remove('pp_pack_items');
-      await p.remove('pp_last_note');
-      await p.remove('pp_dismissed_ann');
-      packItems.clear();
-      _clearNoteState();
-      localPdfs = const [];
-      outboxCount = 0;
+    final p = _prefs ??= await SharedPreferences.getInstance();
+    if (await _isDifferentOwner(p, nextUser.id)) {
+      await _wipeLocalUserData(p);
     } else {
       // Always lock any prior RAM VMK before unlocking under the signing-in user
       ZkVaultSession.instance.lock();
     }
+    await p.setInt(_kLastUserId, nextUser.id);
     user = nextUser;
     store.setUserScope(user!.id);
     _cacheUser(user);
@@ -481,6 +519,7 @@ class AppState extends ChangeNotifier {
 
     final p = _prefs ?? await SharedPreferences.getInstance();
     await p.remove(_kCachedUser);
+    await p.remove(_kLastUserId);
     await p.remove('pp_pack_items');
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
@@ -489,6 +528,7 @@ class AppState extends ChangeNotifier {
     _clearNoteState();
     localPdfs = const [];
     outboxCount = 0;
+    deadLetterCount = 0;
     pdfBuilding = false;
     _localAvatar = null;
     maintenance = '';
@@ -581,44 +621,71 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Changes the server refused for good (kept on the phone until the user retries them).
+  int deadLetterCount = 0;
+
+  /// Test hook: clock used for back-off and the 24 h dead-letter rule.
+  DateTime Function() clock = DateTime.now;
+
+  Future<void> refreshDeadLetters() async {
+    final n = (await store.readDeadLetters()).length;
+    if (n != deadLetterCount) {
+      deadLetterCount = n;
+      notifyListeners();
+    }
+  }
+
+  /// Requeues every dead-lettered change with fresh counters and tries to send them now.
+  Future<int> retryDeadLetters() async {
+    outboxCount = await store.retryDeadLetters();
+    deadLetterCount = 0;
+    notifyListeners();
+    return drainOutbox(force: true);
+  }
+
   /// Drains queued offline mutations in FIFO order when connectivity is back.
-  Future<int> drainOutbox() async {
+  ///
+  /// Policy (same as iOS): offline errors and 401 stop the drain without counting; 404/410 drop the entry;
+  /// 5xx/408/429 back off that entry (and later entries for the same target) and the drain continues;
+  /// other 4xx dead-letter at once. Each success is removed immediately. [force] ignores back-off waits.
+  Future<int> drainOutbox({bool force = false}) async {
     final startUid = user?.id;
     if (_drainingOutbox || auth != AuthStatus.signedIn || startUid == null || startUid <= 0) return 0;
+    final startScope = store.userScope;
     final entries = await store.readOutbox();
     if (entries.isEmpty) {
       if (outboxCount != 0) {
         outboxCount = 0;
         notifyListeners();
       }
+      await refreshDeadLetters();
       return 0;
     }
     _drainingOutbox = true;
     var synced = 0;
-    final completedIds = <String>{};
     var hitOffline = false;
     var authAborted = false;
+    final blocked = <String>{};
+    bool stale() => auth != AuthStatus.signedIn || user?.id != startUid;
     try {
       for (final e in entries) {
         if (hitOffline || authAborted) break;
-        if (auth != AuthStatus.signedIn || user?.id != startUid) {
+        if (stale()) {
           authAborted = true;
           break;
         }
+        if (blocked.contains(e.target) || blocked.contains('key:${e.dedupeKey}')) continue;
+        if (!force && !e.isDue(clock())) {
+          blocked..add(e.target)..add('key:${e.dedupeKey}');
+          continue;
+        }
         try {
-          await api.request(e.method, e.path, body: e.body);
-          completedIds.add(e.id);
-          synced++;
-        } on ApiException catch (err) {
-          if (err.status == 401) {
-            authAborted = true;
-            break;
-          } else if (err.offline || err.status == 408 || err.status == 429 || err.status >= 500) {
-            hitOffline = true;
-          } else if (err.status == 409 && e.method.toUpperCase() == 'PUT' && e.body is Map) {
-            // Non-destructive auto-merge for concurrent offline canvas/scratchpad edits instead of silently dropping!
-            try {
-              if (auth != AuthStatus.signedIn || user?.id != startUid) {
+          try {
+            await api.request(e.method, e.path, body: e.body);
+          } on ApiException catch (err) {
+            if (err.status == 409 && e.method.toUpperCase() == 'PUT' && e.body is Map) {
+              // Non-destructive auto-merge for concurrent offline canvas/scratchpad edits.
+              if (stale()) {
                 authAborted = true;
                 break;
               }
@@ -626,37 +693,46 @@ class AppState extends ChangeNotifier {
                 ..['force_resolution'] = 'merge'
                 ..['client_id'] = InkDoc.clientId;
               await api.request(e.method, e.path, body: mergedBody);
-              completedIds.add(e.id);
-              synced++;
-            } on ApiException catch (mergeErr) {
-              if (mergeErr.status == 401) {
-                authAborted = true;
-              } else if (mergeErr.offline || mergeErr.status == 408 || mergeErr.status == 429 || mergeErr.status >= 500) {
-                hitOffline = true;
-              } else if (mergeErr.status >= 400 && mergeErr.status < 500) {
-                // Permanent client error (400/403/404/409/413/422...): drop so the queue never wedges.
-                completedIds.add(e.id);
-              } else {
-                hitOffline = true;
-              }
-            } catch (_) {
-              hitOffline = true;
+            } else {
+              rethrow;
             }
-          } else if (err.status >= 400 && err.status < 500) {
-            // Permanent client errors (400/403/404/413/422...) -> drop so one bad entry
-            // never blocks every later write (matches the web and iOS clients).
-            completedIds.add(e.id);
-          } else {
-            hitOffline = true;
           }
+          // Remove right away (from the scope the drain started in, even if the account changed meanwhile) so an
+          // abort or a kill never replays an entry the server already accepted.
+          final left = await store.completeOutboxEntry(e.id, e.rev, scope: startScope);
+          synced++;
+          if (stale()) {
+            authAborted = true;
+            break;
+          }
+          outboxCount = left;
+        } on ApiException catch (err) {
+          if (err.offline || err.status == 401) {
+            if (err.status == 401) authAborted = true;
+            hitOffline = err.offline;
+            continue;
+          }
+          if (stale()) {
+            authAborted = true;
+            break;
+          }
+          if (err.status == 404 || err.status == 410) {
+            outboxCount = await store.removeOutboxById(e.id);
+            continue;
+          }
+          final transient = err.status >= 500 || err.status == 408 || err.status == 429;
+          await store.recordOutboxFailure(e.id, permanent: !transient, now: clock());
+          blocked..add(e.target)..add('key:${e.dedupeKey}');
         } catch (_) {
+          // Not an HTTP answer (unexpected client error): treat like losing the connection, count nothing.
           hitOffline = true;
         }
       }
-      if (!authAborted && auth == AuthStatus.signedIn && user?.id == startUid) {
-        final remainingCount = await store.reconcileOutboxAfterDrain(completedIds);
-        outboxCount = remainingCount;
-        if (remainingCount == 0 && sync != SyncState.synced) {
+      if (!authAborted && !stale()) {
+        final remaining = await store.readOutbox();
+        outboxCount = remaining.length;
+        deadLetterCount = (await store.readDeadLetters()).length;
+        if (remaining.isEmpty && sync != SyncState.synced) {
           sync = SyncState.synced;
         } else if (hitOffline) {
           sync = SyncState.offline;
