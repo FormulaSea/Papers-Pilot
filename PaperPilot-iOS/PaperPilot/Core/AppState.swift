@@ -138,8 +138,7 @@ final class AppState: ObservableObject {
     }
 
     func signOut() async {
-        _ = try? await api.post("/api/auth/logout")
-        api.clearSession()
+        api.logoutInBackground()
         clearLocalState()
         Booklets.invalidate()
         Offline.shared.purgeUser()
@@ -172,6 +171,10 @@ final class AppState: ObservableObject {
         packTask?.cancel()
         bankRequest = nil
         notesSubject = nil
+        notesShelf = 0
+        practiceTab = 0
+        showTour = false
+        CourseworkStore.shared.reset()
     }
 
     func applyUser(_ u: User) {

@@ -536,6 +536,7 @@ class OfflineVaultSync extends ChangeNotifier {
       );
       return failedItems == 0;
     } on ApiException catch (e) {
+      if (aborted()) return _abort();
       error = e.message;
       running = false;
       activeSubjectPin = null;
@@ -875,6 +876,7 @@ class OfflineVaultSync extends ChangeNotifier {
       );
       return failedItems == 0;
     } on ApiException catch (e) {
+      if (aborted()) return _abort();
       error = e.message;
       running = false;
       stage = '';

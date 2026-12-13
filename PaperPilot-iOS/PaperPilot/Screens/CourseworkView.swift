@@ -36,13 +36,13 @@ struct CourseworkView: View {
                         Spacer(minLength: 4)
                         ShelfSwitch()
                     }
-                    Text("Internal assessments & extended essays")
+                    Text("IA, EE & TOK samples")
                         .font(PPFont.display(25, .semibold))
                         .foregroundStyle(c.ink)
                         .fixedSize(horizontal: false, vertical: true)
                         .accessibilityAddTraits(.isHeader)
                 }
-                Segmented(options: [("IA", "Internal assessment"), ("EE", "Extended essay")], value: $kind)
+                Segmented(options: [("IA", "IA"), ("EE", "EE"), ("TOK", "TOK")], value: $kind)
                     .frame(maxWidth: layout.wide ? 460 : .infinity, alignment: .leading)
                 if let d = store.data {
                     library(d)
@@ -56,7 +56,7 @@ struct CourseworkView: View {
             .ppContentWidth()
         }
         .scrollDismissesKeyboard(.immediately)
-        .refreshable { await store.load() }
+        .refreshable { await store.load(force: true) }
         .ppPage(c)
         .toolbar(.hidden, for: .navigationBar)
         .navigationDestination(isPresented: $showReader) {
@@ -67,6 +67,9 @@ struct CourseworkView: View {
         .onChange(of: kind) { _ in
             subject = ""
             grade = ""
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .ppTabReselected)) { n in
+            if (n.object as? Int) == 2 { showReader = false }
         }
         .task {
             await store.load()
@@ -100,7 +103,9 @@ struct CourseworkView: View {
     @ViewBuilder
     private func libraryMain(_ d: CWData) -> some View {
         let list = filtered(d)
-        let subjects = Array(Set(d.samples.filter { $0.kind == kind }.map { $0.subject })).sorted()
+        let kindSamples = d.samples.filter { $0.kind == kind }
+        let subjects = Array(Set(kindSamples.map { $0.subject })).sorted()
+        let hasGrades = kindSamples.contains { !$0.grade.isEmpty }
         if d.placeholder {
             HStack(alignment: .top, spacing: 8) {
                 Image(systemName: "info.circle").foregroundStyle(c.warn).padding(.top, 1)
@@ -121,22 +126,24 @@ struct CourseworkView: View {
                     .submitLabel(.search)
             }
             .ppField(c)
-            Menu {
-                ForEach(CWData.gradeOptions(kind), id: \.0) { option in
-                    Button {
-                        grade = option.0
-                    } label: {
-                        if grade == option.0 {
-                            Label(option.1, systemImage: "checkmark")
-                        } else {
-                            Text(option.1)
+            if hasGrades {
+                Menu {
+                    ForEach(CWData.gradeOptions(kind), id: \.0) { option in
+                        Button {
+                            grade = option.0
+                        } label: {
+                            if grade == option.0 {
+                                Label(option.1, systemImage: "checkmark")
+                            } else {
+                                Text(option.1)
+                            }
                         }
                     }
+                } label: {
+                    ChipLabel(title: grade.isEmpty ? "Grade" : (CWData.gradeOptions(kind).first(where: { $0.0 == grade })?.1 ?? grade), icon: "chevron.down", selected: !grade.isEmpty)
                 }
-            } label: {
-                ChipLabel(title: grade.isEmpty ? "Grade" : (CWData.gradeOptions(kind).first(where: { $0.0 == grade })?.1 ?? grade), icon: "chevron.down", selected: !grade.isEmpty)
+                .accessibilityLabel("Grade filter")
             }
-            .accessibilityLabel("Grade filter")
         }
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
@@ -176,7 +183,11 @@ struct CourseworkView: View {
     }
 
     private func markingGuide(_ d: CWData) -> some View {
-        let keys = kind == "EE" ? ["ee"] : ["sci", "math"]
+        let defaults: [String] = kind == "EE" ? ["ee"] : (kind == "TOK" ? ["tok_essay", "tok_exh"] : ["sci", "math"])
+        var keys = defaults
+        for s in d.samples where s.kind == kind && !keys.contains(s.scheme) && d.schemes[s.scheme] != nil {
+            keys.append(s.scheme)
+        }
         return VStack(alignment: .leading, spacing: 12) {
             PPCard {
                 VStack(alignment: .leading, spacing: 12) {
@@ -201,7 +212,7 @@ struct CourseworkView: View {
                             }
                         }
                     }
-                    Text(kind == "EE" ? "Marks become a grade from A to E. Boundaries are set each session." : "Marks become a grade from 1 to 7. Boundaries are set each session.")
+                    Text((kind == "EE" || kind == "TOK") ? "Marks become a grade from A to E. Boundaries are set each session." : "Marks become a grade from 1 to 7. Boundaries are set each session.")
                         .font(PPFont.body(12.5))
                         .foregroundStyle(c.muted)
                         .fixedSize(horizontal: false, vertical: true)
@@ -243,7 +254,7 @@ struct CWStamp: View {
         let pen = sample.isLearnFrom ? c.warn : CWLook.pen(dark: c.dark)
         let small = size * 0.115
         VStack(spacing: 0) {
-            Text(sample.kind == "EE" ? "EE GRADE" : "IA GRADE")
+            Text("\(sample.kind) GRADE")
                 .font(.custom("JetBrainsMono-SemiBold", fixedSize: small))
             Text(sample.grade)
                 .font(.custom("InterTight-Bold", fixedSize: size * 0.4))
@@ -322,7 +333,7 @@ struct CWCard: View {
             HStack(alignment: .top, spacing: 14) {
                 thumb
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("\(sample.subject) · \(sample.kind) · \(sample.session)")
+                    Text([sample.subject, sample.kind, sample.session].filter { !$0.isEmpty }.joined(separator: " · "))
                         .font(PPFont.mono(11))
                         .foregroundStyle(c.muted)
                         .lineLimit(2)
@@ -332,7 +343,17 @@ struct CWCard: View {
                         .multilineTextAlignment(.leading)
                         .lineLimit(4)
                         .fixedSize(horizontal: false, vertical: true)
-                    CWTag(learn: sample.isLearnFrom)
+                    HStack(spacing: 6) {
+                        CWTag(learn: sample.isLearnFrom)
+                        if sample.official {
+                            Text("Official IB sample")
+                                .font(PPFont.mono(10, .semibold))
+                                .foregroundStyle(c.accent)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 3)
+                                .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        }
+                    }
                 }
             }
             Text(sample.lede)
@@ -357,7 +378,7 @@ struct CWCard: View {
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(c.line, lineWidth: 1))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(sample.title). \(sample.subject) \(sample.kindLabel), \(sample.session), grade \(sample.grade), \(sample.total) of \(sch.max) marks, \(sample.isLearnFrom ? "learn from" : "exemplar"). \(sample.notes.count) examiner notes.")
+        .accessibilityLabel("\(sample.title). \(sample.subject) \(sample.kindLabel)\(sample.session.isEmpty ? "" : ", \(sample.session)")\(sample.grade.isEmpty ? "" : ", grade \(sample.grade)"), \(sample.total) of \(sch.max) marks, \(sample.isLearnFrom ? "learn from" : "exemplar"). \(sample.notes.count) examiner notes.")
         .accessibilityAddTraits(.isButton)
     }
 
@@ -379,8 +400,10 @@ struct CWCard: View {
             }
             .frame(width: 70, height: 100)
             .padding(.trailing, 8)
-            CWStamp(sample: sample, size: 48)
-                .offset(x: 2, y: -4)
+            if !sample.grade.isEmpty {
+                CWStamp(sample: sample, size: 48)
+                    .offset(x: 2, y: -4)
+            }
         }
         .frame(width: 78, height: 104)
     }
@@ -593,16 +616,26 @@ struct CourseworkReaderView: View {
 
     private func scoreCard(_ sch: CWScheme) -> some View {
         HStack(spacing: 16) {
-            CWStamp(sample: sample, size: 76)
-                .scaleEffect(stamped ? 1 : 1.5)
-                .rotationEffect(.degrees(stamped ? 0 : -5))
-                .opacity(stamped ? 1 : 0)
+            if !sample.grade.isEmpty {
+                CWStamp(sample: sample, size: 76)
+                    .scaleEffect(stamped ? 1 : 1.5)
+                    .rotationEffect(.degrees(stamped ? 0 : -5))
+                    .opacity(stamped ? 1 : 0)
+            }
             VStack(alignment: .leading, spacing: 4) {
                 (Text("\(sample.total)").font(PPFont.display(30, .semibold)) + Text("/\(sch.max)").font(PPFont.body(15)))
                     .foregroundStyle(c.ink)
                 Text(sch.label).font(PPFont.body(13.5)).foregroundStyle(c.muted)
                 HStack(spacing: 6) {
                     CWTag(learn: sample.isLearnFrom)
+                    if sample.official {
+                        Text("OFFICIAL IB")
+                            .font(PPFont.mono(10, .semibold))
+                            .foregroundStyle(c.accent)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 4)
+                            .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
                     if data.placeholder {
                         Text("PLACEHOLDER")
                             .font(PPFont.mono(10, .semibold))
@@ -619,7 +652,7 @@ struct CourseworkReaderView: View {
         .background(c.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(c.line, lineWidth: 1))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Grade \(sample.grade), \(sample.total) of \(sch.max) marks, \(sch.label), \(sample.session). \(sample.isLearnFrom ? "Learn from" : "Exemplar").")
+        .accessibilityLabel("\(sample.grade.isEmpty ? "" : "Grade \(sample.grade), ")\(sample.total) of \(sch.max) marks, \(sch.label)\(sample.session.isEmpty ? "" : ", \(sample.session)"). \(sample.isLearnFrom ? "Learn from" : "Exemplar").")
     }
 
     private func criteriaFilter(_ sch: CWScheme) -> some View {
@@ -851,10 +884,12 @@ struct CWRailList: View {
         if notes.isEmpty {
             Text("No notes for this filter.").font(PPFont.body(14)).foregroundStyle(c.muted)
         }
+        let holistic = data.scheme(sample).criteria.count <= 1
         ForEach(notes) { note in
             let crit = data.criterion(sample, note.crit)
             let colour = CWLook.criterion(crit.colour, dark: c.dark)
             let on = note.n == active
+            let badgeText = holistic ? (note.lost ? "− Weakness" : "+ Strength") : (note.lost ? "− Mark lost" : "+ Mark earned")
             Button {
                 onPick(note.n)
             } label: {
@@ -865,9 +900,9 @@ struct CWRailList: View {
                             .foregroundStyle(c.ink)
                             .frame(minWidth: 22, minHeight: 22)
                             .background(colour.opacity(0.35), in: Capsule())
-                        Text(crit.name).font(PPFont.body(12.5, .semibold)).foregroundStyle(colour).lineLimit(1)
+                        Text(note.src == "on-script annotation" ? "Margin comment" : crit.name).font(PPFont.body(12.5, .semibold)).foregroundStyle(colour).lineLimit(1)
                         Spacer(minLength: 4)
-                        Text(note.lost ? "− Mark lost" : "+ Mark earned")
+                        Text(badgeText)
                             .font(PPFont.mono(10.5, .semibold))
                             .foregroundStyle(note.lost ? c.bad : c.ok)
                             .padding(.horizontal, 6)

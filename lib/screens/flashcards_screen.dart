@@ -238,21 +238,28 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       'pass_id': passId,
     };
     setState(() => p1Busy = true);
+    final prev = q.status;
+    final prevVault = <String, dynamic>{
+      'mastery_status': prev,
+      'error_tags': List<String>.from(q.errorTags),
+      'attempts_count': q.attempts,
+      'wrong_count': q.wrongCount,
+    };
     final newSt = ok ? 'correct' : 'wrong';
     q.status = newSt;
-    unawaited(s.store.updateOfflineQuestion(q.id, {
+    await s.store.updateOfflineQuestion(q.id, {
       'mastery_status': newSt,
       'attempts_count': q.attempts + 1,
       if (!ok) 'wrong_count': q.wrongCount + 1,
-    }));
-    unawaited(s.store.recordLocalAttempt(
+    });
+    final localAttemptAt = await s.store.recordLocalAttempt(
       qid: q.id,
       subject: q.subject,
       topic: q.topic,
       status: newSt,
       marksAwarded: ok ? math.max(1, q.marks) : 0,
       maxMarks: math.max(1, q.marks),
-    ));
+    );
     try {
       final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body)));
       if (r['question'] != null) q.raw.addAll(asMap(r['question']));
@@ -264,8 +271,16 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           body: body,
           dedupeKey: 'attempt:${q.id}:$passId',
         );
-      } else if (mounted) {
-        toast(context, e.message);
+      } else {
+        if (e.isDefinitiveRejection) {
+          unawaited(s.store.rollbackLocalAttempt(
+            qid: q.id,
+            attemptAt: localAttemptAt,
+            previousVaultFields: prevVault,
+          ));
+          q.status = prev;
+        }
+        if (mounted) toast(context, e.message);
       }
     } finally {
       if (mounted) setState(() => p1Busy = false);

@@ -723,7 +723,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     } else if (twoCol) {
       final rows = (questions.length + 1) ~/ 2;
       contentSliver = SliverPadding(
-        padding: EdgeInsets.fromLTRB(hp, 4, hp, 18),
+        padding: const EdgeInsets.fromLTRB(0, 4, 0, 18),
         sliver: SliverList.separated(
           itemCount: rows + 1,
           separatorBuilder: (_, __) => const SizedBox(height: 12),
@@ -743,11 +743,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             return Center(
               child: ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: listMax),
-                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Expanded(child: _row(context, c, s, a)),
-                  const SizedBox(width: 12),
-                  Expanded(child: b < questions.length ? _row(context, c, s, b) : const SizedBox.shrink()),
-                ]),
+                child: Padding(
+                  padding: EdgeInsets.symmetric(horizontal: hp),
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Expanded(child: _row(context, c, s, a)),
+                    const SizedBox(width: 12),
+                    Expanded(child: b < questions.length ? _row(context, c, s, b) : const SizedBox.shrink()),
+                  ]),
+                ),
               ),
             );
           },

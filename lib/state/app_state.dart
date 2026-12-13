@@ -160,6 +160,7 @@ class AppState extends ChangeNotifier {
         ZkVaultSession.instance.lock();
         auth = AuthStatus.signedOut;
         user = null;
+        _localAvatar = null;
         store.setUserScope(null);
         packItems.clear();
         _clearNoteState();
@@ -394,8 +395,10 @@ class AppState extends ChangeNotifier {
 
   // ---------- Auth ----------
   Future<void> refreshMe() async {
+    final reqEpoch = api.sessionEpoch;
     try {
       final d = asMap(await api.get('/api/auth/me'));
+      if (reqEpoch != api.sessionEpoch) return;
       if (asBool(d['authenticated']) && d['user'] != null) {
         final nextUser = User.fromJson(d['user']);
         final p = _prefs ??= await SharedPreferences.getInstance();
@@ -420,6 +423,7 @@ class AppState extends ChangeNotifier {
         ZkVaultSession.instance.lock();
         auth = AuthStatus.signedOut;
         user = null;
+        _localAvatar = null;
         store.setUserScope(null);
         packItems.clear();
         _clearNoteState();
@@ -436,6 +440,7 @@ class AppState extends ChangeNotifier {
         ZkVaultSession.instance.lock();
         auth = AuthStatus.signedOut;
         user = null;
+        _localAvatar = null;
         store.setUserScope(null);
         packItems.clear();
         _clearNoteState();
@@ -486,6 +491,7 @@ class AppState extends ChangeNotifier {
     _cacheUser(user);
     _applyUiPrefsFromUser(user);
     auth = AuthStatus.signedIn;
+    _localAvatar = null;
     sync = SyncState.synced;
     maintenance = '';
     unawaited(refreshLocalPdfs());

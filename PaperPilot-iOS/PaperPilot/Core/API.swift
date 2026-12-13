@@ -110,6 +110,24 @@ final class API: NSObject, URLSessionTaskDelegate {
         Keychain.remove(API.cookieKey)
     }
 
+    /// Snapshots the current session cookie, clears local credentials immediately, and revokes the server
+    /// session in the background so sign-out never stalls on a cold or unreachable server.
+    func logoutInBackground() {
+        let header = cookieHeader()
+        clearSession()
+        guard !demo, let header = header, let url = URL(string: API.server + "/api/auth/logout"), let urlSession = self.session else { return }
+        var req = URLRequest(url: url, timeoutInterval: 10)
+        req.httpMethod = "POST"
+        req.httpShouldHandleCookies = false
+        req.setValue("XMLHttpRequest", forHTTPHeaderField: "X-Requested-With")
+        req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        req.setValue(header, forHTTPHeaderField: "Cookie")
+        req.httpBody = Data("{}".utf8)
+        Task.detached {
+            _ = try? await urlSession.data(for: req)
+        }
+    }
+
     private var host: String { URL(string: API.server)?.host?.lowercased() ?? "" }
 
     private func sameOrigin(_ url: URL) -> Bool {
@@ -247,7 +265,7 @@ final class API: NSObject, URLSessionTaskDelegate {
     /// write (marking, notes, reading position, handwriting) wait in a queue instead of failing.
     private func send(_ method: String, _ path: String, query: [String: String], body: [String: Any]?) async throws -> J {
         if demo { return Demo.respond(method: method, path: path, query: query) }
-        let secret = path.hasPrefix("/api/auth/zk") || path.hasPrefix("/api/auth/recovery")
+        let secret = path.hasPrefix("/api/auth/zk") || path.hasPrefix("/api/auth/recovery") || path.hasPrefix("/api/coursework")
         do {
             let (json, data) = try await sendLive(method, path, query: query, body: body)
             if method == "GET" && !secret {

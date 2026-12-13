@@ -266,7 +266,8 @@ class _NoteReaderState extends State<NoteReader> {
       final page = e.key;
       final payload = e.value;
       unawaited(
-        _app.api.put('/api/notes/${note.id}/canvas/$page', payload).catchError((_) async {
+        _app.api.put('/api/notes/${note.id}/canvas/$page', payload).catchError((Object err) async {
+          if (err is ApiException && (err.isDefinitiveRejection || err.isPageFull)) return null;
           await _app.queueOfflineWrite(
             method: 'PUT',
             path: '/api/notes/${note.id}/canvas/$page',
@@ -479,6 +480,9 @@ class _NoteReaderState extends State<NoteReader> {
         // CRITICAL: User resized/edited another object while PUT was in flight!
         // Never overwrite d.objects with pre-edit server snapshot — keep d.dirty = true and flush next!
         d.deletedIds.removeAll(sentDeletedIds);
+        if (asBool(r['merged']) && r['objects'] is List) {
+          d.adoptServerExtras(asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList());
+        }
         d.dirty = true;
         unawaited(_persistLocalCanvasSnapshot());
         _queuedSavePages.add(page);

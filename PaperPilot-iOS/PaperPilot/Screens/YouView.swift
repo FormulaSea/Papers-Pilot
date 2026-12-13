@@ -85,6 +85,7 @@ struct YouView: View {
     @State private var demoOpened = false
     @State private var mySubjectsOnly = true
     @State private var expandedUnits: Set<String> = []
+    @State private var savedNotesCount = 0
 
     var body: some View {
         PageScroll {
@@ -133,6 +134,11 @@ struct YouView: View {
         .onChange(of: app.tab) { tab in
             if tab == 3 { Task { await load() } }
         }
+        .onChange(of: showSettings) { open in
+            if !open {
+                Task { savedNotesCount = await Task.detached { Offline.shared.usage().notes }.value }
+            }
+        }
     }
 
     private func demoJump() {
@@ -150,6 +156,9 @@ struct YouView: View {
         if loading { return }
         loading = true
         defer { loading = false }
+        Task {
+            savedNotesCount = await Task.detached { Offline.shared.usage().notes }.value
+        }
         let tz = TimeZone.current.secondsFromGMT() / 60
         do {
             home = try await app.api.get("/api/home", query: ["tz_offset": "\(tz)"])
@@ -229,8 +238,7 @@ struct YouView: View {
 
     private var tiles: some View {
         HStack(spacing: 10) {
-            let notes = Offline.shared.usage().notes
-            tile("Offline downloads", notes > 0 ? "\(notes) note\(notes == 1 ? "" : "s") saved" : "Not downloaded", icon: "arrow.down.circle")
+            tile("Offline downloads", savedNotesCount > 0 ? "\(savedNotesCount) note\(savedNotesCount == 1 ? "" : "s") saved" : "Not downloaded", icon: "arrow.down.circle")
             tile("Notifications", Reminders.isOn ? "Daily · \(String(format: "%02d:%02d", Reminders.hour, Reminders.minute))" : "Off", icon: "bell")
         }
     }

@@ -76,7 +76,7 @@ struct MainTabs: View {
     @Environment(\.pp) private var c
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var width: CGFloat = 390
-    @State private var visited: Set<Int> = []
+    @State private var visited: Set<Int> = [0]
 
     static let searchTag = 9
 
@@ -104,7 +104,7 @@ struct MainTabs: View {
         switch tag {
         case 0: NavigationStack { TodayView() }
         case 1: NavigationStack { PracticeView() }
-        case 2: NavigationStack { NotesRoot() }
+        case 2: NavigationStack { NotesRoot() }.id(app.notesShelf)
         case MainTabs.searchTag: NavigationStack { SearchScreen() }
         default: NavigationStack { YouView() }
         }
@@ -130,6 +130,9 @@ struct MainTabs: View {
                         .tabItem { Label(item.title, systemImage: item.icon) }
                         .tag(item.tag)
                 }
+                root(MainTabs.searchTag)
+                    .tabItem { Label("Search", systemImage: "magnifyingglass") }
+                    .tag(MainTabs.searchTag)
             }
         }
     }

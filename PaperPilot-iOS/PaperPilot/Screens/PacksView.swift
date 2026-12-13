@@ -60,6 +60,10 @@ struct PacksView: View {
                 PackPDFView(title: packTitle, data: data)
             }
         }
+        .onChange(of: app.practiceTab) { _ in showPDF = false }
+        .onReceive(NotificationCenter.default.publisher(for: .ppTabReselected)) { n in
+            if (n.object as? Int) == 1 { showPDF = false }
+        }
         .confirmationDialog("Delete this saved pack?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete", role: .destructive) {
                 if let p = deleteTarget { Task { await delete(p) } }
