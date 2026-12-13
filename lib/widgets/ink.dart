@@ -355,6 +355,11 @@ class InkDoc extends ChangeNotifier {
     _redo.add(_copy());
     _markRemoved(objects, _undo.last);
     objects = _undo.removeLast();
+    for (final o in objects) {
+      final id = '${o['id'] ?? ''}';
+      if (id.isNotEmpty) deletedIds.remove(id);
+    }
+    if (objects.isNotEmpty) clearRequested = false;
     selectedId = null;
     changed();
   }
@@ -364,6 +369,11 @@ class InkDoc extends ChangeNotifier {
     _undo.add(_copy());
     _markRemoved(objects, _redo.last);
     objects = _redo.removeLast();
+    for (final o in objects) {
+      final id = '${o['id'] ?? ''}';
+      if (id.isNotEmpty) deletedIds.remove(id);
+    }
+    if (objects.isNotEmpty) clearRequested = false;
     selectedId = null;
     changed();
   }

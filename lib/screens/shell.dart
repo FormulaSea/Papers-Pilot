@@ -214,11 +214,29 @@ class _AppShellState extends State<AppShell> {
         // Packs get their own entries; You sits at the bottom.
         Widget railItem({required int tab, int? practice, required String label, String iconName = '', Key? key}) {
           final on = n.index == tab && (practice == null || n.practiceTab == practice);
-          final Widget glyph = tab == 3
-              ? icon(3, on)
-              : (practice == null || practice == 0)
-                  ? icon(tab, on)
-                  : PPIcon(iconName, size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8);
+          final Widget glyph;
+          if (tab == 3) {
+            glyph = icon(3, on);
+          } else if (practice == null) {
+            glyph = icon(tab, on);
+          } else if (practice == 0) {
+            glyph = PPIcon('bank', size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8);
+          } else if (practice == 2 && (s.pdfBuilding || pdfReady)) {
+            glyph = Stack(clipBehavior: Clip.none, children: [
+              PPIcon(iconName, size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8),
+              Positioned(
+                right: -3,
+                top: -2,
+                child: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(color: pdfReady ? c.accent : c.warn, shape: BoxShape.circle, border: Border.all(color: c.bg, width: 2)),
+                ),
+              ),
+            ]);
+          } else {
+            glyph = PPIcon(iconName, size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8);
+          }
           return Semantics(
             key: key,
             button: true,

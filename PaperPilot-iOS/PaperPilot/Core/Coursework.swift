@@ -25,6 +25,7 @@ struct CWNote: Identifiable {
     let lost: Bool
     let title: String
     let text: String
+    let src: String
     var id: Int { n }
 }
 
@@ -37,6 +38,8 @@ struct CWSample: Identifiable {
     let grade: String
     let words: Int
     let isLearnFrom: Bool
+    let official: Bool
+    let syllabus: String
     let title: String
     let lede: String
     let scores: [String: Int]
@@ -47,13 +50,16 @@ struct CWSample: Identifiable {
 
     init(_ j: J) {
         id = j["id"].string
-        kind = j["kind"].string == "EE" ? "EE" : "IA"
+        let rawKind = j["kind"].string.uppercased()
+        kind = (rawKind == "EE" || rawKind == "TOK") ? rawKind : "IA"
         subject = j["subject"].string
         scheme = j["scheme"].string
         session = j["session"].string
         grade = j["grade"].string
         words = j["words"].int
         isLearnFrom = j["tag"].string == "learn"
+        official = j["official"].bool
+        syllabus = j["syllabus"].string
         title = j["title"].string
         lede = j["lede"].string
         var sc: [String: Int] = [:]
@@ -66,16 +72,30 @@ struct CWSample: Identifiable {
             return (head, Array(parts.dropFirst()))
         }
         notes = j["notes"].list.map { n in
-            CWNote(n: n["n"].int, crit: n["crit"].string, lost: n["impact"].string == "-", title: n["title"].string, text: n["text"].string)
+            CWNote(
+                n: n["n"].int,
+                crit: n["crit"].string,
+                lost: n["impact"].string == "-",
+                title: n["title"].string,
+                text: n["text"].string,
+                src: n["src"].string
+            )
         }
     }
 
     var total: Int { scores.values.reduce(0, +) }
-    var kindLabel: String { kind == "EE" ? "Extended essay" : "Internal assessment" }
+    var kindLabel: String {
+        switch kind {
+        case "EE": return "Extended essay"
+        case "TOK": return "Theory of Knowledge"
+        default: return "Internal assessment"
+        }
+    }
 
     /// Grade bands used by the grade filter, as on the website.
     var gradeBand: String {
-        if kind == "EE" { return grade == "D" || grade == "E" ? "DE" : grade }
+        if grade.isEmpty { return "" }
+        if kind == "EE" || kind == "TOK" { return grade == "D" || grade == "E" ? "DE" : grade }
         return (Int(grade) ?? 0) <= 4 ? "low" : grade
     }
 }
@@ -88,10 +108,6 @@ struct CWData {
 
     init?(_ j: J) {
         let list = j["samples"].list.map { CWSample($0) }.filter { !$0.id.isEmpty }
-        if list.isEmpty { return nil }
-        samples = list
-        placeholder = j["placeholder"].bool
-        notice = j["notice"].string
         var out: [String: CWScheme] = [:]
         for (key, value) in j["schemes"].dict {
             let s = J(value)
@@ -101,6 +117,10 @@ struct CWData {
                 criteria: s["criteria"].list.map { CWCriterion(k: $0["k"].string, name: $0["name"].string, max: $0["max"].int, colour: $0["c"].int(1), hint: $0["hint"].string) }
             )
         }
+        if list.isEmpty && out.isEmpty { return nil }
+        samples = list
+        placeholder = j["placeholder"].bool
+        notice = j["notice"].string
         schemes = out
     }
 
@@ -113,7 +133,7 @@ struct CWData {
     }
 
     static func gradeOptions(_ kind: String) -> [(String, String)] {
-        kind == "EE"
+        (kind == "EE" || kind == "TOK")
             ? [("", "All grades"), ("A", "A"), ("B", "B"), ("C", "C"), ("DE", "D – E")]
             : [("", "All grades"), ("7", "7"), ("6", "6"), ("5", "5"), ("low", "4 or below")]
     }
@@ -127,38 +147,41 @@ final class CourseworkStore: ObservableObject {
     @Published var refreshing = false
     private var fetchedAt = Date.distantPast
 
-    private var cacheURL: URL? {
-        FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("pp-coursework.json")
-    }
-
     private static func decode(_ data: Data) -> CWData? {
         guard let obj = try? JSONSerialization.jsonObject(with: data) else { return nil }
         return CWData(J(obj))
     }
 
-    /// Shows what is on the phone straight away, then fetches the website's copy.
-    func load() async {
-        if data == nil {
-            if let url = cacheURL, let saved = try? Data(contentsOf: url), let d = CourseworkStore.decode(saved) {
-                data = d
-            } else if let url = Bundle.main.url(forResource: "coursework_samples", withExtension: "json"),
-                      let bundled = try? Data(contentsOf: url) {
-                data = CourseworkStore.decode(bundled)
-            }
+    private static func loadBundled() -> CWData? {
+        guard let url = Bundle.main.url(forResource: "coursework_samples", withExtension: "json"),
+              let bundled = try? Data(contentsOf: url) else { return nil }
+        return CourseworkStore.decode(bundled)
+    }
+
+    func reset() {
+        data = nil
+        fetchedAt = Date.distantPast
+    }
+
+    /// Loads published examiner-marked samples from the authenticated API (never cached on disk).
+    func load(force: Bool = false) async {
+        if API.shared.demo {
+            if data == nil { data = CourseworkStore.loadBundled() }
+            return
         }
-        if API.shared.demo || refreshing || Date().timeIntervalSince(fetchedAt) < 600 { return }
+        if refreshing { return }
+        if !force && data != nil && Date().timeIntervalSince(fetchedAt) < 600 { return }
         refreshing = true
         defer { refreshing = false }
-        guard let url = URL(string: API.server + "/static/coursework_samples.json") else { return }
-        var request = URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData, timeoutInterval: 30)
-        request.httpShouldHandleCookies = false
-        guard let result = try? await URLSession.shared.data(for: request),
-              let http = result.1 as? HTTPURLResponse, http.statusCode == 200,
-              let fresh = CourseworkStore.decode(result.0) else { return }
-        let body = result.0
-        fetchedAt = Date()
-        data = fresh
-        if let file = cacheURL { try? body.write(to: file, options: .atomic) }
+        if let json = try? await API.shared.get("/api/coursework/samples"),
+           let fresh = CWData(json) {
+            fetchedAt = Date()
+            data = fresh
+            return
+        }
+        if data == nil {
+            data = CourseworkStore.loadBundled()
+        }
     }
 
     // MARK: Checklist ticks, kept on this phone per account

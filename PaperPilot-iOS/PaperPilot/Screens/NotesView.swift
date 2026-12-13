@@ -214,6 +214,9 @@ struct NotesView: View {
         .onChange(of: showReader) { open in
             if !open { refreshSaved() }
         }
+        .onReceive(NotificationCenter.default.publisher(for: .ppTabReselected)) { n in
+            if (n.object as? Int) == 2 { showReader = false }
+        }
     }
 
     private func takeSubject() {

@@ -68,9 +68,9 @@ final class BankModel: ObservableObject {
             "sort": sort,
             "include_facets": "1",
         ]
-        if subject.isEmpty {
+        if subject.isEmpty && !browseAll {
             q["my_subjects_only"] = "true"
-        } else {
+        } else if !subject.isEmpty {
             q["subject"] = subject
         }
         if !topic.isEmpty { q["topic"] = topic }
@@ -164,6 +164,10 @@ struct PracticeView: View {
             if let r = route {
                 QuestionPagerView(route: r)
             }
+        }
+        .onChange(of: app.practiceTab) { _ in showPager = false }
+        .onReceive(NotificationCenter.default.publisher(for: .ppTabReselected)) { n in
+            if (n.object as? Int) == 1 { showPager = false }
         }
     }
 

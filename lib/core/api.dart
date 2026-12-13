@@ -103,6 +103,7 @@ class Api {
   }
 
   int _sessionEpoch = 0;
+  int get sessionEpoch => _sessionEpoch;
 
   Future<void> clearSession() async {
     _sessionEpoch++;

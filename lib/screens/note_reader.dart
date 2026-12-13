@@ -23,6 +23,29 @@ import '../widgets/icons.dart';
 import '../widgets/ink.dart';
 import 'practice_session.dart';
 
+/// Flushes one dirty note-canvas page during [NoteReader] dispose.
+/// Queues to the offline outbox on offline or transient errors (5xx/401/408/429/409);
+/// skips queueing only on definitive client rejection (400/403/404/422) or 413 page-full.
+@visibleForTesting
+Future<void> flushDisposeCanvasPage(
+  AppState app,
+  int noteId,
+  int page,
+  Map<String, dynamic> payload,
+) async {
+  try {
+    await app.api.put('/api/notes/$noteId/canvas/$page', payload);
+  } catch (err) {
+    if (err is ApiException && err.status != 409 && (err.isDefinitiveRejection || err.isPageFull)) return;
+    await app.queueOfflineWrite(
+      method: 'PUT',
+      path: '/api/notes/$noteId/canvas/$page',
+      body: payload,
+      dedupeKey: 'note_canvas:$noteId:$page',
+    );
+  }
+}
+
 /// Reads one revision note with edge-to-edge PDF rendering, native 2-finger pinch-to-zoom & pan
 /// (works seamlessly even while Annotating without breaking strokes), bounded LRU bitmap caching,
 /// and synced margin notes + vector annotations.
@@ -263,19 +286,7 @@ class _NoteReaderState extends State<NoteReader> {
     }
     _queuedSavePages.clear();
     for (final e in pendingFlushes.entries) {
-      final page = e.key;
-      final payload = e.value;
-      unawaited(
-        _app.api.put('/api/notes/${note.id}/canvas/$page', payload).catchError((_) async {
-          await _app.queueOfflineWrite(
-            method: 'PUT',
-            path: '/api/notes/${note.id}/canvas/$page',
-            body: payload,
-            dedupeKey: 'note_canvas:${note.id}:$page',
-          );
-          return null;
-        }),
-      );
+      unawaited(flushDisposeCanvasPage(_app, note.id, e.key, e.value));
     }
     for (final d in _docs.values) {
       d.dispose();
@@ -479,6 +490,9 @@ class _NoteReaderState extends State<NoteReader> {
         // CRITICAL: User resized/edited another object while PUT was in flight!
         // Never overwrite d.objects with pre-edit server snapshot — keep d.dirty = true and flush next!
         d.deletedIds.removeAll(sentDeletedIds);
+        if (asBool(r['merged']) && r['objects'] is List) {
+          d.adoptServerExtras(asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList());
+        }
         d.dirty = true;
         unawaited(_persistLocalCanvasSnapshot());
         _queuedSavePages.add(page);

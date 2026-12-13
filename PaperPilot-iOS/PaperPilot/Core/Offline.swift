@@ -186,10 +186,18 @@ final class Offline {
         return at <= now.timeIntervalSince1970
     }
 
-    /// Whether any queued change is ready to send. Used so a stuck entry cannot cause a retry loop.
+    /// Whether any queued change is ready to send (respecting per-target ordering).
+    /// Used so a backed-off entry ahead of another entry for the same target cannot spin-trigger flushes.
     var hasDue: Bool {
         let now = Date()
-        return pending.contains(where: { Offline.isDue($0, now: now) })
+        var blockedTargets = Set<String>()
+        for entry in pending {
+            let target = "\(entry["method"] as? String ?? "") \(entry["path"] as? String ?? "")"
+            if blockedTargets.contains(target) { continue }
+            if Offline.isDue(entry, now: now) { return true }
+            blockedTargets.insert(target)
+        }
+        return false
     }
 
     private func loadDead() -> [[String: Any]] {
