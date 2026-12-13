@@ -36,7 +36,7 @@ Future<void> flushDisposeCanvasPage(
   try {
     await app.api.put('/api/notes/$noteId/canvas/$page', payload);
   } catch (err) {
-    if (err is ApiException && (err.isDefinitiveRejection || err.isPageFull)) return;
+    if (err is ApiException && err.status != 409 && (err.isDefinitiveRejection || err.isPageFull)) return;
     await app.queueOfflineWrite(
       method: 'PUT',
       path: '/api/notes/$noteId/canvas/$page',

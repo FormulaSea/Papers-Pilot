@@ -80,7 +80,7 @@ void main() {
     expect(app.user, isNull);
   });
 
-  test('flushDisposeCanvasPage queues transient 503/401/408/429 errors and drops 403/413', () async {
+  test('flushDisposeCanvasPage queues transient 503/401/408/429 and 409 conflict, drops 403/400/413', () async {
     SharedPreferences.setMockInitialValues({});
     final tmp = await Directory.systemTemp.createTemp('pp_dispose_reg_');
     addTearDown(() async {
@@ -93,8 +93,8 @@ void main() {
     final app = AppState();
     final payload = {'objects': [{'id': 'p1', 'type': 'pen'}]};
 
-    // Transient errors (503, 429, 408, 401) must queue strokes in the outbox so nothing is lost.
-    for (final code in [503, 429, 408, 401]) {
+    // Transient errors (503, 429, 408, 401) and 409 multi-device conflict (auto-merged by outbox) must queue strokes.
+    for (final code in [503, 429, 408, 401, 409]) {
       Api.instance.testClient = MockClient((_) async => http.Response(
             jsonEncode({'detail': 'transient $code'}),
             code,
