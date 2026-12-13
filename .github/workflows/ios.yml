@@ -5,6 +5,12 @@ name: iOS build
 # ios-shots branch for review. Nothing here is signed or sent to students.
 on:
   workflow_dispatch:
+  pull_request:
+    branches: [ios-native, main]
+    paths:
+      - "PaperPilot-iOS/**"
+      - ".github/workflows/ios.yml"
+      - ".github/scripts/check_ios_crypto.sh"
   push:
     branches: [ios-native, main]
     paths:
@@ -56,7 +62,41 @@ jobs:
       - name: What is in the app
         run: ls "build/Debug-iphonesimulator/PaperPilot.app" | head -60
 
+      - name: PR simulator crypto & offline self-test
+        if: github.event_name == 'pull_request'
+        run: |
+          APP="$PWD/build/Debug-iphonesimulator/PaperPilot.app"
+          BUNDLE=org.paperpilot.paperpilot
+          UDID=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          devices = json.load(sys.stdin)["devices"]
+          def ver(runtime):
+              return [int(x) for x in runtime.rsplit("iOS-", 1)[-1].split("-") if x.isdigit()]
+          runtimes = sorted((r for r in devices if "iOS" in r), key=ver, reverse=True)
+          phones = [d for r in runtimes[:1] for d in devices[r] if d["name"].startswith("iPhone")]
+          for want in ("iPhone 17", "iPhone 17 Pro", "iPhone 16", "iPhone 16 Pro"):
+              for d in phones:
+                  if d["name"] == want:
+                      print(d["udid"]); sys.exit(0)
+          print(phones[0]["udid"])
+          ')
+          echo "PR Simulator: $UDID"
+          xcrun simctl boot "$UDID"
+          xcrun simctl bootstatus "$UDID" -b
+          xcrun simctl install "$UDID" "$APP"
+          mkdir -p shots
+          xcrun simctl launch --console-pty "$UDID" "$BUNDLE" -PPCryptoTest YES > shots/crypto.log 2>&1 &
+          CRYPTO=$!
+          for i in $(seq 1 40); do
+            if grep -q "PPCrypto: done" shots/crypto.log 2>/dev/null; then break; fi
+            sleep 2
+          done
+          kill "$CRYPTO" >/dev/null 2>&1 || true
+          grep -E "PPCrypto:|PPOffline:" shots/crypto.log || echo "PPCrypto: no answer"
+          bash .github/scripts/check_ios_crypto.sh shots/crypto.log
+
       - name: Screenshots
+        if: github.event_name != 'pull_request'
         run: |
           APP="$PWD/build/Debug-iphonesimulator/PaperPilot.app"
           BUNDLE=org.paperpilot.paperpilot
@@ -245,7 +285,7 @@ jobs:
           exit "$CRYPTO_RC"
 
       - name: Publish PNGs to the ios-shots branch
-        if: always()
+        if: always() && github.event_name != 'pull_request'
         run: |
           mkdir -p shots
           cp build.log shots/build.log 2>/dev/null || true
