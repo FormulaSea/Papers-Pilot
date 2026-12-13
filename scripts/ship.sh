@@ -85,36 +85,43 @@ if [ "$DRY_RUN" -eq 1 ]; then
   exit 0
 fi
 
-echo "[2/5] Pushing '$BRANCH' to origin ..."
+ORIGIN_URL="$(git remote get-url origin)"
+GH_REPO="$(printf '%s\n' "$ORIGIN_URL" | sed -E 's#^.*github\.com[:/]##; s#\.git$##')"
+if [ -z "$GH_REPO" ] || [ "$GH_REPO" = "$ORIGIN_URL" ]; then
+  echo "Could not determine GitHub owner/repo from origin URL: $ORIGIN_URL" >&2
+  exit 1
+fi
+
+echo "[2/5] Pushing '$BRANCH' to origin ($GH_REPO) ..."
 git push -u origin "$BRANCH"
 
 echo "[3/5] Opening or reusing Pull Request against main ..."
-PR_NUM="$(gh pr view "$BRANCH" --json number -q .number 2>/dev/null || true)"
+PR_NUM="$(gh pr view "$BRANCH" -R "$GH_REPO" --json number -q .number 2>/dev/null || true)"
 if [ -z "$PR_NUM" ]; then
   if [ -n "$PR_TITLE" ]; then
-    gh pr create --base main --head "$BRANCH" --title "$PR_TITLE" --body "Automated terminal ship after passing local Flutter checks."
+    gh pr create -R "$GH_REPO" --base main --head "$BRANCH" --title "$PR_TITLE" --body "Automated terminal ship after passing local Flutter checks."
   else
-    gh pr create --base main --head "$BRANCH" --fill
+    gh pr create -R "$GH_REPO" --base main --head "$BRANCH" --fill
   fi
-  PR_NUM="$(gh pr view "$BRANCH" --json number -q .number)"
+  PR_NUM="$(gh pr view "$BRANCH" -R "$GH_REPO" --json number -q .number)"
 fi
-PR_URL="$(gh pr view "$PR_NUM" --json url -q .url)"
+PR_URL="$(gh pr view "$PR_NUM" -R "$GH_REPO" --json url -q .url)"
 echo "PR #$PR_NUM: $PR_URL"
 
 echo "[4/5] Waiting for GitHub Actions CI checks ..."
 for _ in 1 2 3 4 5 6; do
-  if gh pr checks "$PR_NUM" >/dev/null 2>&1; then
+  if gh pr checks "$PR_NUM" -R "$GH_REPO" >/dev/null 2>&1; then
     break
   fi
   sleep 5
 done
 
-if ! gh pr checks "$PR_NUM" --watch; then
+if ! gh pr checks "$PR_NUM" -R "$GH_REPO" --watch; then
   echo "CI failed for PR #$PR_NUM. Leaving main untouched." >&2
-  FAILED_ID="$(gh run list --branch "$BRANCH" --limit 5 --json databaseId,conclusion -q '[.[] | select(.conclusion=="failure")][0].databaseId' 2>/dev/null || true)"
+  FAILED_ID="$(gh run list -R "$GH_REPO" --branch "$BRANCH" --limit 5 --json databaseId,conclusion -q '[.[] | select(.conclusion=="failure")][0].databaseId' 2>/dev/null || true)"
   if [ -n "$FAILED_ID" ] && [ "$FAILED_ID" != "null" ]; then
     echo "--- Failed job log (run $FAILED_ID) ---" >&2
-    gh run view "$FAILED_ID" --log-failed | tail -n 80 >&2 || true
+    gh run view "$FAILED_ID" -R "$GH_REPO" --log-failed | tail -n 80 >&2 || true
   fi
   exit 1
 fi
@@ -122,14 +129,14 @@ fi
 # Safety net: if PaperPilot-iOS changed and no iOS check ran on the PR (e.g. if PR workflow wasn't registered yet),
 # run ios.yml explicitly via workflow_dispatch and require it to pass before merging.
 if [ "$IOS_CHANGED" -eq 1 ]; then
-  if ! gh pr checks "$PR_NUM" --json workflow -q '.[].workflow' 2>/dev/null | grep -Fxq "iOS build"; then
+  if ! gh pr checks "$PR_NUM" -R "$GH_REPO" --json workflow -q '.[].workflow' 2>/dev/null | grep -Fxq "iOS build"; then
     echo "iOS files changed and no iOS PR check was detected; dispatching ios.yml on '$BRANCH' ..."
-    gh workflow run ios.yml --ref "$BRANCH"
+    gh workflow run ios.yml -R "$GH_REPO" --ref "$BRANCH"
     sleep 5
-    RUN_ID="$(gh run list --workflow ios.yml --branch "$BRANCH" --limit 1 --json databaseId -q '.[0].databaseId')"
-    if ! gh run watch "$RUN_ID" --exit-status; then
+    RUN_ID="$(gh run list -R "$GH_REPO" --workflow ios.yml --branch "$BRANCH" --limit 1 --json databaseId -q '.[0].databaseId')"
+    if ! gh run watch "$RUN_ID" -R "$GH_REPO" --exit-status; then
       echo "iOS build failed (run $RUN_ID). Leaving main untouched." >&2
-      gh run view "$RUN_ID" --log-failed | tail -n 80 >&2 || true
+      gh run view "$RUN_ID" -R "$GH_REPO" --log-failed | tail -n 80 >&2 || true
       exit 1
     fi
   fi
@@ -141,7 +148,7 @@ if [ "$NO_MERGE" -eq 1 ]; then
 fi
 
 echo "[5/5] All CI checks passed. Merging PR #$PR_NUM into main ..."
-gh pr merge "$PR_NUM" --merge --delete-branch
+gh pr merge "$PR_NUM" -R "$GH_REPO" --merge --delete-branch
 git checkout main
 git pull --ff-only origin main
 echo "Shipped and synced local main."
