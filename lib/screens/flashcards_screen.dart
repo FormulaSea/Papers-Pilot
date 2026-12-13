@@ -18,6 +18,74 @@ import '../widgets/icons.dart';
 import '../widgets/math_text.dart';
 import '../widgets/net_image.dart';
 
+/// Submits a Paper 1 MCQ flashcard attempt with optimistic local writes and
+/// definitive-rejection rollback matching [QuestionCard]. Returns an error toast
+/// message if the request failed online, or null on success / offline queue.
+@visibleForTesting
+Future<String?> submitP1FlashcardAttempt({
+  required AppState app,
+  required Question question,
+  required String letter,
+  required int durationSec,
+  required String passId,
+}) async {
+  final official = question.mcqAnswer;
+  final ok = letter == official;
+  final body = {
+    'status': ok ? 'correct' : 'wrong',
+    'marks_earned': ok ? math.max(1, question.marks) : 0,
+    'duration_sec': durationSec,
+    'notes': 'MCQ:$letter',
+    'pass_id': passId,
+  };
+  final prev = question.status;
+  final prevVault = <String, dynamic>{
+    'mastery_status': prev,
+    'error_tags': List<String>.from(question.errorTags),
+    'attempts_count': question.attempts,
+    'wrong_count': question.wrongCount,
+  };
+  final newSt = ok ? 'correct' : 'wrong';
+  question.status = newSt;
+  await app.store.updateOfflineQuestion(question.id, {
+    'mastery_status': newSt,
+    'attempts_count': question.attempts + 1,
+    if (!ok) 'wrong_count': question.wrongCount + 1,
+  });
+  final localAttemptAt = await app.store.recordLocalAttempt(
+    qid: question.id,
+    subject: question.subject,
+    topic: question.topic,
+    status: newSt,
+    marksAwarded: ok ? math.max(1, question.marks) : 0,
+    maxMarks: math.max(1, question.marks),
+  );
+  try {
+    final r = asMap(await app.write(() => app.api.post('/api/bank/question/${question.id}/attempt', body)));
+    if (r['question'] != null) question.raw.addAll(asMap(r['question']));
+    return null;
+  } on ApiException catch (e) {
+    if (e.offline) {
+      await app.queueOfflineWrite(
+        method: 'POST',
+        path: '/api/bank/question/${question.id}/attempt',
+        body: body,
+        dedupeKey: 'attempt:${question.id}:$passId',
+      );
+      return null;
+    }
+    if (e.isDefinitiveRejection) {
+      await app.store.rollbackLocalAttempt(
+        qid: question.id,
+        attemptAt: localAttemptAt,
+        previousVaultFields: prevVault,
+      );
+      question.status = prev;
+    }
+    return e.message;
+  }
+}
+
 /// Concept flashcards (FSRS review). The website dropped the Paper 1 MCQ deck,
 /// so the app shows concept cards only; the MCQ code stays for older links.
 class FlashcardsScreen extends StatefulWidget {
@@ -227,61 +295,18 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     });
     if (!RegExp(r'^[ABCD]$').hasMatch(official)) return;
     final s = context.read<AppState>();
-    final ok = letter == official;
     final dur = DateTime.now().difference(_p1ShownAt).inSeconds.clamp(1, 3600);
     final passId = 'p1fc-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-${q.id}';
-    final body = {
-      'status': ok ? 'correct' : 'wrong',
-      'marks_earned': ok ? math.max(1, q.marks) : 0,
-      'duration_sec': dur,
-      'notes': 'MCQ:$letter',
-      'pass_id': passId,
-    };
     setState(() => p1Busy = true);
-    final prev = q.status;
-    final prevVault = <String, dynamic>{
-      'mastery_status': prev,
-      'error_tags': List<String>.from(q.errorTags),
-      'attempts_count': q.attempts,
-      'wrong_count': q.wrongCount,
-    };
-    final newSt = ok ? 'correct' : 'wrong';
-    q.status = newSt;
-    await s.store.updateOfflineQuestion(q.id, {
-      'mastery_status': newSt,
-      'attempts_count': q.attempts + 1,
-      if (!ok) 'wrong_count': q.wrongCount + 1,
-    });
-    final localAttemptAt = await s.store.recordLocalAttempt(
-      qid: q.id,
-      subject: q.subject,
-      topic: q.topic,
-      status: newSt,
-      marksAwarded: ok ? math.max(1, q.marks) : 0,
-      maxMarks: math.max(1, q.marks),
-    );
     try {
-      final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body)));
-      if (r['question'] != null) q.raw.addAll(asMap(r['question']));
-    } on ApiException catch (e) {
-      if (e.offline) {
-        await s.queueOfflineWrite(
-          method: 'POST',
-          path: '/api/bank/question/${q.id}/attempt',
-          body: body,
-          dedupeKey: 'attempt:${q.id}:$passId',
-        );
-      } else {
-        if (e.isDefinitiveRejection) {
-          unawaited(s.store.rollbackLocalAttempt(
-            qid: q.id,
-            attemptAt: localAttemptAt,
-            previousVaultFields: prevVault,
-          ));
-          q.status = prev;
-        }
-        if (mounted) toast(context, e.message);
-      }
+      final errMsg = await submitP1FlashcardAttempt(
+        app: s,
+        question: q,
+        letter: letter,
+        durationSec: dur,
+        passId: passId,
+      );
+      if (errMsg != null && mounted) toast(context, errMsg);
     } finally {
       if (mounted) setState(() => p1Busy = false);
     }

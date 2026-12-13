@@ -123,8 +123,9 @@ final class API: NSObject, URLSessionTaskDelegate {
         req.setValue("application/json", forHTTPHeaderField: "Content-Type")
         req.setValue(header, forHTTPHeaderField: "Cookie")
         req.httpBody = Data("{}".utf8)
+        let request = req
         Task.detached {
-            _ = try? await urlSession.data(for: req)
+            _ = try? await urlSession.data(for: request)
         }
     }
 
