@@ -220,6 +220,11 @@ class OfflineStore {
   OfflineStore._();
   static final OfflineStore instance = OfflineStore._();
 
+  /// 'attempt' after an answered question is recorded, 'home' after a fresh /api/home is saved.
+  /// The notification service listens, to stop today's streak alerts once the streak is locked.
+  final StreamController<String> _progress = StreamController<String>.broadcast();
+  Stream<String> get progressEvents => _progress.stream;
+
   String _scope = 'anon';
   String get userScope => _scope;
   Directory? _supportDir;
@@ -334,6 +339,7 @@ class OfflineStore {
       final f = await _jsonFile(key);
       await _atomicWriteString(f, jsonEncode(value));
     } catch (_) {}
+    if (key == 'home') _progress.add('home');
   }
 
   // ---------- Per-user Write Outbox ----------
@@ -846,6 +852,7 @@ class OfflineStore {
       final f = File('${(await _vaultDir()).path}/attempts_log.json');
       await _atomicWriteString(f, jsonEncode(list));
     } catch (_) {}
+    _progress.add('attempt');
     return at;
   }
 

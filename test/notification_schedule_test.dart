@@ -4,7 +4,10 @@ import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 /// Regression (2026-12-11): the AI coach returns several days of copy but only the first slot was
-/// scheduled (one repeating alarm); the device zone was guessed from the UTC offset (UK -> UTC).
+/// scheduled; the device zone was guessed from the UTC offset (UK -> UTC).
+/// Regression (2026-12-14, double notifications): the last reminder repeated daily, and with
+/// matchDateTimeComponents the plugin moves its first fire to the next matching time, so it rang next to
+/// that day's one-shot. Now nothing repeats, and streak alerts stop once today's streak is locked.
 void main() {
   setUpAll(tzdata.initializeTimeZones);
 
@@ -16,6 +19,8 @@ void main() {
     List<(String, String)> aiDaily = const [],
     List<(String, String)> aiMorning = const [],
     tz.TZDateTime? now,
+    bool todayDone = false,
+    int streak = 4,
   }) =>
       NotificationService.planSchedule(
         now: now ?? tz.TZDateTime(london(), 2026, 12, 11, 10, 0),
@@ -23,95 +28,124 @@ void main() {
         aiDaily: aiDaily,
         aiMorning: aiMorning,
         offlineCopy: offline,
+        todayDone: todayDone,
+        streak: streak,
       );
 
-  group('planSchedule', () {
-    test('7 days, max 2 per day, morning and evening at the configured times', () {
-      final r = plan(const NotificationPrefs(morningHour: 7, morningMinute: 45, reminderHour: 20, reminderMinute: 5));
-      // 10:00 now: today's 07:45 already passed, so 6 mornings + 7 evenings.
-      expect(r.where((e) => e.morning).length, 6);
-      expect(r.where((e) => !e.morning).length, 7);
-      final perDay = <String, int>{};
-      for (final e in r) {
-        perDay.update('${e.when.year}-${e.when.month}-${e.when.day}', (v) => v + 1, ifAbsent: () => 1);
+  List<PlannedReminder> on(List<PlannedReminder> r, int day) => r.where((e) => e.when.day == day).toList();
+  const prefs = NotificationPrefs(morningHour: 7, morningMinute: 45, reminderHour: 20, reminderMinute: 5);
+
+  group('planSchedule (streak reminders, Duolingo-style)', () {
+    test('streak not locked today: main reminder, then at risk 22:00 and last call 23:15', () {
+      final today = on(plan(prefs), 11);
+      expect(today.map((e) => (e.kind, e.when.hour, e.when.minute)).toList(),
+          [('main', 20, 5), ('risk', 22, 0), ('last', 23, 15)],
+          reason: '07:45 already passed at 10:00, so no morning today');
+      final last = today.firstWhere((e) => e.kind == 'last');
+      expect(last.title, contains('45 minutes'));
+      expect(last.body, contains('4-day streak'));
+      expect(today.firstWhere((e) => e.kind == 'risk').title, contains('4-day streak'));
+    });
+
+    test('streak locked today: nothing more today, tomorrow plans normally', () {
+      final r = plan(prefs, todayDone: true);
+      expect(on(r, 11), isEmpty);
+      expect(on(r, 12).map((e) => e.kind).toList(), ['morning', 'main', 'risk', 'last']);
+    });
+
+    test('no streak to lose today: only the main reminder today, no alarm about a streak', () {
+      final r = plan(prefs, streak: 0);
+      expect(on(r, 11).map((e) => e.kind).toList(), ['main']);
+      expect(r.where((e) => e.kind == 'risk' || e.kind == 'last'), isEmpty,
+          reason: 'with no streak and nothing done today, later days have no streak to lose either');
+    });
+
+    test('later days do not claim a streak count they cannot know', () {
+      for (final e in plan(prefs).where((e) => e.when.day > 11 && (e.kind == 'risk' || e.kind == 'last'))) {
+        expect('${e.title} ${e.body}', isNot(contains('-day')));
       }
-      expect(perDay.values.every((n) => n <= 2), isTrue);
-      expect(perDay.length, 7);
-      for (final e in r.where((e) => e.morning)) {
-        expect((e.when.hour, e.when.minute), (7, 45));
+    });
+
+    test('never two alarms at the same minute, at most one of each kind per day', () {
+      final r = plan(prefs);
+      final at = r.map((e) => e.when.millisecondsSinceEpoch).toList();
+      expect(at.toSet().length, at.length);
+      for (var d = 11; d <= 17; d++) {
+        final kinds = on(r, d).map((e) => e.kind).toList();
+        expect(kinds.toSet().length, kinds.length);
       }
-      for (final e in r.where((e) => !e.morning)) {
-        expect((e.when.hour, e.when.minute), (20, 5));
-      }
+    });
+
+    test('nothing repeats: a week ahead, then it stops with a pause notice', () {
+      final r = plan(prefs);
+      expect(r.map((e) => e.when.day).reduce((a, b) => a > b ? a : b), 17);
+      final lastMain = r.where((e) => e.kind == 'main').reduce((a, b) => a.when.isAfter(b.when) ? a : b);
+      expect(lastMain.title, 'Reminders are pausing');
+      expect(on(r, 17).where((e) => e.kind == 'risk' || e.kind == 'last'), isEmpty);
+    });
+
+    test('a late reminder time drops alerts closer than 30 minutes after it', () {
+      final r = plan(const NotificationPrefs(reminderHour: 22, reminderMinute: 50, examBriefing: false));
+      expect(on(r, 11).map((e) => e.kind).toList(), ['main']);
+    });
+
+    test('alerts already past today are skipped', () {
+      final r = plan(prefs, now: tz.TZDateTime(london(), 2026, 12, 11, 22, 30));
+      expect(on(r, 11).map((e) => e.kind).toList(), ['last']);
     });
 
     test('ids are distinct and inside the reserved ranges', () {
-      final r = plan(const NotificationPrefs());
+      final r = plan(prefs);
       final ids = r.map((e) => e.id).toList();
       expect(ids.toSet().length, ids.length);
       for (final e in r) {
-        expect(e.id, e.morning ? inInclusiveRange(4201, 4207) : inInclusiveRange(4101, 4107));
+        expect(e.id, e.morning ? inInclusiveRange(4201, 4207) : inInclusiveRange(4500, 4562));
       }
     });
 
-    test('AI slots map to consecutive days, then offline templates fill the rest', () {
-      final r = plan(
-        const NotificationPrefs(),
-        aiDaily: [('a1', 'x'), ('a2', 'x'), ('a3', 'x'), ('a4', 'x')],
-        aiMorning: [('m1', 'x')],
-      );
-      final eve = r.where((e) => !e.morning).toList()..sort((a, b) => a.when.compareTo(b.when));
-      expect(eve.take(4).map((e) => e.title), ['a1', 'a2', 'a3', 'a4']);
-      expect(eve.skip(4).map((e) => e.title), everyElement(startsWith('off-d-')));
-      expect(eve.length, 7, reason: 'reminders never stop: remaining days use offline copy');
+    test('AI slots fill the main reminders in order, offline templates the rest', () {
+      final r = plan(prefs, aiDaily: [('a1', 'x'), ('a2', 'x')], aiMorning: [('m1', 'x')]);
+      final mains = r.where((e) => e.kind == 'main').toList()..sort((a, b) => a.when.compareTo(b.when));
+      expect(mains.take(2).map((e) => e.title), ['a1', 'a2']);
+      expect(mains.skip(2).take(4).map((e) => e.title), everyElement(startsWith('off-d-')));
       final morn = r.where((e) => e.morning).toList()..sort((a, b) => a.when.compareTo(b.when));
       expect(morn.first.title, 'm1');
-      expect(morn.skip(1).map((e) => e.title), everyElement(startsWith('off-m-')));
     });
 
-    test('no AI data at all -> every day uses offline templates', () {
-      final r = plan(const NotificationPrefs());
-      expect(r, isNotEmpty);
-      expect(r.map((e) => e.title), everyElement(startsWith('off-')));
-    });
-
-    test('a slot that already passed today is skipped, a later one is kept', () {
-      final r = plan(const NotificationPrefs(reminderHour: 23, reminderMinute: 0, morningHour: 6, morningMinute: 0));
-      final todayEve = r.where((e) => !e.morning && e.when.day == 11);
-      final todayMorn = r.where((e) => e.morning && e.when.day == 11);
-      expect(todayEve.length, 1);
-      expect(todayMorn, isEmpty);
-    });
-
-    test('last occurrence of each kind repeats daily so reminders survive a closed app', () {
-      final r = plan(const NotificationPrefs());
-      for (final morning in [true, false]) {
-        final of = r.where((e) => e.morning == morning).toList()..sort((a, b) => a.when.compareTo(b.when));
-        expect(of.last.repeating, isTrue);
-        expect(of.take(of.length - 1).any((e) => e.repeating), isFalse);
-      }
-    });
-
-    test('master toggle off schedules nothing', () {
+    test('master toggle off schedules nothing; per-kind toggles drop only that kind', () {
       expect(plan(const NotificationPrefs(enabled: false), aiDaily: [('a', 'b')]), isEmpty);
-    });
-
-    test('per-kind off toggles drop only that kind', () {
-      final noStreak = plan(const NotificationPrefs(streakReminder: false));
-      expect(noStreak.any((e) => !e.morning), isFalse);
-      expect(noStreak.any((e) => e.morning), isTrue);
-      final noBrief = plan(const NotificationPrefs(examBriefing: false));
-      expect(noBrief.any((e) => e.morning), isFalse);
-      expect(noBrief.any((e) => !e.morning), isTrue);
-      expect(plan(const NotificationPrefs(streakReminder: false, examBriefing: false)), isEmpty);
+      expect(plan(const NotificationPrefs(streakReminder: false)).every((e) => e.morning), isTrue);
+      expect(plan(const NotificationPrefs(examBriefing: false)).any((e) => e.morning), isFalse);
     });
 
     test('wall-clock time is kept across a DST change (London, last Sunday of March)', () {
       final r = plan(const NotificationPrefs(streakReminder: false, morningHour: 8, morningMinute: 15),
           now: tz.TZDateTime(london(), 2027, 3, 25, 12, 0));
       expect(r.map((e) => (e.when.hour, e.when.minute)).toSet(), {(8, 15)});
-      final offsets = r.map((e) => e.when.timeZoneOffset.inHours).toSet();
-      expect(offsets, {0, 1}, reason: 'GMT before 28 Mar, BST after');
+      expect(r.map((e) => e.when.timeZoneOffset.inHours).toSet(), {0, 1}, reason: 'GMT before 28 Mar, BST after');
+    });
+  });
+
+  group('streakDoneToday', () {
+    final now = DateTime(2026, 12, 11, 18, 0);
+    Map<String, dynamic> home(bool done) => {'streak': {'today_done': done, 'daily_goal_questions': 5}};
+    List<Map<String, dynamic>> answered(int n, {String day = '2026-12-11'}) =>
+        [for (var i = 0; i < n; i++) {'qid': 100 + i, 'at': '${day}T1$i:00:00.000'}];
+
+    test('a fresh /api/home saying today is done locks it', () {
+      expect(NotificationService.streakDoneToday(home: home(true), homeFresh: true, localAttempts: const [], now: now), isTrue);
+    });
+    test('a cached /api/home may be yesterday\'s, so it is not trusted', () {
+      expect(NotificationService.streakDoneToday(home: home(true), homeFresh: false, localAttempts: const [], now: now), isFalse);
+    });
+    test('enough distinct questions answered on this device today lock it', () {
+      expect(NotificationService.streakDoneToday(home: home(false), homeFresh: true, localAttempts: answered(5), now: now), isTrue);
+      expect(NotificationService.streakDoneToday(home: home(false), homeFresh: true, localAttempts: answered(4), now: now), isFalse);
+      final dup = [...answered(4), {'qid': 100, 'at': '2026-12-11T19:00:00.000'}];
+      expect(NotificationService.streakDoneToday(home: home(false), homeFresh: true, localAttempts: dup, now: now), isFalse,
+          reason: 'the same question twice counts once');
+      expect(NotificationService.streakDoneToday(home: home(false), homeFresh: true, localAttempts: answered(9, day: '2026-12-10'), now: now), isFalse,
+          reason: 'yesterday does not count');
     });
   });
 
