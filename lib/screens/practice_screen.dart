@@ -4,11 +4,12 @@ import 'package:provider/provider.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import 'flashcards_screen.dart';
 import 'packs_screen.dart';
 import 'questions_screen.dart';
 
-/// Practice tab: Questions, Flashcards and Packs as tabs along the top.
+/// Practice tab: Questions, Cards and Packs as tabs along the top.
 class PracticeScreen extends StatelessWidget {
   const PracticeScreen({super.key});
 
@@ -25,14 +26,14 @@ class PracticeScreen extends StatelessWidget {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: headerMax),
           child: Padding(
-            padding: EdgeInsets.fromLTRB(wide ? 40 : 16, wide ? 20 : 4, wide ? 40 : 16, 0),
+            padding: EdgeInsets.fromLTRB(wide ? 40 : 16, wide ? 20 : 10, wide ? 40 : 16, 0),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               if (wide) ...[
                 const PageTitle('Practice'),
                 const SizedBox(height: 8),
               ],
-              UnderlineTabs(
-                labels: const ['Questions', 'Flashcards', 'Packs'],
+              GlassSegmented(
+                labels: const ['Questions', 'Cards', 'Packs'],
                 index: nav.practiceTab,
                 dots: s.readyPdfs > 0 ? const <int>{2} : const <int>{},
                 onChanged: nav.goPractice,

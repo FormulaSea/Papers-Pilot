@@ -99,7 +99,7 @@ class AppTourController extends ChangeNotifier {
     MobileTourStep(
       id: 'flashcards',
       code: 'CRD',
-      tabLabel: 'Flashcards',
+      tabLabel: 'Cards',
       title: 'Quick active recall',
       body: 'Short cards built from your revision notes. Flip and rate yourself so harder ideas come back sooner.',
       navTab: 1,

@@ -15,10 +15,10 @@ import '../widgets/app_tour.dart';
 import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
-import '../widgets/tearable_boarding_pass.dart';
-import '../widgets/topic_map.dart' show MasteryRingPainter;
 import '../widgets/brand_details.dart';
+import '../widgets/subject_art.dart';
 import '../widgets/update_ui.dart';
+import '../widgets/glass.dart';
 import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
 import 'practice_session.dart';
@@ -245,12 +245,11 @@ class _TodayScreenState extends State<TodayScreen> {
     }
   }
 
-  String _greeting(String name) => TodayScreen.greetingForHour(DateTime.now().hour, name);
-
   String _dateLine() {
-    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
     final d = DateTime.now();
-    return '${days[d.weekday - 1]} ${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+    return '${days[d.weekday - 1]} ${d.day} ${months[d.month - 1]}';
   }
 
   List<Map<String, dynamic>> get _blocks {
@@ -332,76 +331,89 @@ class _TodayScreenState extends State<TodayScreen> {
 
     final screenW = MediaQuery.sizeOf(context).width;
     final wide = screenW >= 700;
-    final children = <Widget>[
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              MonoLabel(_dateLine()),
-              GestureDetector(
-                onTap: isOffline ? () => openOfflineVaultSettings(context) : null,
-                child: FlightMoodPill(label: moodLabel, dotColor: moodDot),
-              ),
-            ]),
-            const SizedBox(height: 4),
-            Text(
-              _greeting(s.user?.name ?? ''),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: PPType.display(context, size: wide ? 28 : 23, weight: FontWeight.w600),
+    final subjN = (s.user?.subjects ?? const <SubjectPref>[]).length;
+    final weekQ = asList(h?['calendar']).map(asMap).toList().reversed.take(7).fold<int>(0, (a, d) => a + asInt(d['count']));
+    final header = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            MonoLabel(_dateLine()),
+            GestureDetector(
+              onTap: isOffline ? () => openOfflineVaultSettings(context) : null,
+              child: FlightMoodPill(label: moodLabel, dotColor: moodDot),
             ),
           ]),
-        ),
-        if (streak.isNotEmpty) _streakChip(context, c, nav, streak),
-      ]),
+          const SizedBox(height: 6),
+          Text(
+            'Welcome, ${(s.user?.name ?? '').split(' ').first}'.trim().replaceAll(RegExp(r',$'), ''),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: PPType.display(context, size: wide ? 34 : 30, weight: FontWeight.w700),
+          ),
+          const SizedBox(height: 2),
+          Text(
+            '$subjN subject${subjN == 1 ? '' : 's'} · $weekQ tried this week',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: PPType.body(context, size: 13, color: c.muted),
+          ),
+        ]),
+      ),
+      if (streak.isNotEmpty) _streakChip(context, c, nav, streak),
+    ]);
+    final subjectsHead = SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context));
+    final noSubjects = Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted));
+    final children = <Widget>[
+      header,
       const UpdateCard(),
       if (ann.isNotEmpty) ...[
         const SizedBox(height: 12),
         _announcement(context, c, ann.first),
       ],
-      const SizedBox(height: 12),
+      const SizedBox(height: 14),
       if (screenW >= 960)
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
-            flex: 11,
+            flex: 12,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              _flight(context, c, nav),
-              const SizedBox(height: 18),
               if (h == null && error == null) const LoadingView(),
               if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
-              if (h != null) _boardingPass(context, c, nav),
+              if (h != null) _nextUp(context, c, nav, wide: true),
+              const SizedBox(height: 14),
+              _quick(context, c, nav, s),
+              const SizedBox(height: 20),
+              subjectsHead,
+              const SizedBox(height: 10),
+              if (h != null && cards.isEmpty) noSubjects,
+              if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards, grid: true),
             ]),
           ),
-          const SizedBox(width: 22),
+          const SizedBox(width: 20),
           Expanded(
-            flex: 9,
+            flex: 5,
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 12)],
+              _flight(context, c, nav),
+              const SizedBox(height: 12),
               if (h != null) ..._gettingStarted(context, c, nav, s, h, top: false),
-              _quick(context, c, nav, s),
-              const SizedBox(height: 22),
-              SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
-              const SizedBox(height: 10),
-              if (h != null && cards.isEmpty)
-                Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
-              if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards),
             ]),
           ),
         ])
       else ...[
-        _flight(context, c, nav),
-        const SizedBox(height: 12),
         if (h == null && error == null) const LoadingView(),
         if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
-        if (h != null) _boardingPass(context, c, nav),
-        if (h != null) ..._gettingStarted(context, c, nav, s, h),
-        const SizedBox(height: 14),
+        if (h != null) _nextUp(context, c, nav, wide: screenW >= 640),
+        const SizedBox(height: 12),
         _quick(context, c, nav, s),
-        const SizedBox(height: 18),
-        SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context)),
-        const SizedBox(height: 8),
-        if (h != null && cards.isEmpty)
-          Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
-        if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards),
+        if (streak.isNotEmpty) ...[const SizedBox(height: 12), _streakCard(context, c, streak)],
+        const SizedBox(height: 12),
+        _flight(context, c, nav),
+        if (h != null) ..._gettingStarted(context, c, nav, s, h),
+        const SizedBox(height: 20),
+        subjectsHead,
+        const SizedBox(height: 10),
+        if (h != null && cards.isEmpty) noSubjects,
+        if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards, grid: wide),
       ],
     ];
     return TickerMode(
@@ -427,9 +439,9 @@ class _TodayScreenState extends State<TodayScreen> {
       button: true,
       label: '${asInt(st['current'])}-day streak',
       excludeSemantics: true,
-      child: Material(
-        color: c.paper,
-        shape: StadiumBorder(side: BorderSide(color: c.line)),
+      child: PPGlass(
+        child: Material(
+        type: MaterialType.transparency,
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: () => nav.go(3),
@@ -442,6 +454,7 @@ class _TodayScreenState extends State<TodayScreen> {
             ]),
           ),
         ),
+      ),
       ),
     );
   }
@@ -662,221 +675,133 @@ class _TodayScreenState extends State<TodayScreen> {
     );
   }
 
-  // ---------- Next up ----------
-  Widget _boardingPass(BuildContext context, PPColors c, NavController nav) {
-    final blocks = _blocks;
-    final next = blocks.where((b) => !blockDone(b)).toList();
+  // ---------- Next up (the website's card: subject banner with a stack of paper) ----------
+  ({String topic, String subject, String reason, int minutes}) _next() {
+    final next = _blocks.where((b) => !blockDone(b)).toList();
     final r = rec ?? const <String, dynamic>{};
-    String topic = '', subject = '', reason = '';
-    int minutes = 0;
     if (next.isNotEmpty) {
-      topic = asStr(next.first['topic']);
-      subject = asStr(next.first['subject']);
-      minutes = asInt(next.first['allocated_minutes']);
-      reason = asStr(next.first['recommended_action']);
-    } else if (rec != null && asStr(r['topic']).isNotEmpty) {
-      topic = asStr(r['topic']);
-      subject = asStr(r['subject_name'], asStr(r['subject']));
-      reason = asStr(r['recommended_activity'], asStr(r['reason']));
+      return (
+        topic: asStr(next.first['topic']),
+        subject: asStr(next.first['subject']),
+        reason: asStr(next.first['recommended_action']),
+        minutes: asInt(next.first['allocated_minutes']),
+      );
     }
-    final hasTopic = topic.isNotEmpty;
-    // Topic stats: the analytics row for the same topic, if there is one.
-    final sameRec = rec != null && asStr(r['topic']) == topic ? r : const <String, dynamic>{};
-    final mastery = asDoubleOrNull(sameRec['mastery_pct']);
-    final attempted = asInt(sameRec['attempted'], asInt(sameRec['attempts']));
-    var level = '';
-    final canonSubj = canonicalSubjectName(subject).toLowerCase();
-    for (final p in context.read<AppState>().user?.subjects ?? <SubjectPref>[]) {
-      if (canonicalSubjectName(p.subject).toLowerCase() == canonSubj) {
-        level = p.level;
-        break;
-      }
+    if (rec != null && asStr(r['topic']).isNotEmpty) {
+      return (
+        topic: asStr(r['topic']),
+        subject: asStr(r['subject_name'], asStr(r['subject'])),
+        reason: asStr(r['recommended_activity'], asStr(r['reason'])),
+        minutes: 0,
+      );
     }
+    return (topic: '', subject: '', reason: '', minutes: 0);
+  }
 
-    String subjectIata(String s) {
-      final low = s.toLowerCase();
-      if (low.contains('math')) return low.contains('ai') ? 'MAI' : 'MAA';
-      if (low.contains('chem')) return 'CHM';
-      if (low.contains('phys')) return 'PHY';
-      if (low.contains('bio')) return 'BIO';
-      if (low.contains('econ')) return 'ECN';
-      if (low.contains('psych')) return 'PSY';
-      if (low.contains('politic')) return 'GPO';
-      if (low.contains('hist')) return 'HIS';
-      if (low.contains('comp')) return 'CSC';
-      if (low.contains('geo')) return 'GEO';
-      if (low.contains('bus')) return 'BUS';
-      final clean = shortSubject(s).replaceAll(RegExp(r'[^A-Za-z]'), '').toUpperCase();
-      return clean.length >= 3 ? clean.substring(0, 3) : (clean.isEmpty ? 'IBD' : clean);
-    }
-
-    String topicDestCode(String t) {
-      final m = RegExp(r'^([A-Za-z]?\d+(?:\.\d+)?)').firstMatch(t.trim());
-      if (m != null) return m.group(1)!.toUpperCase();
-      return hasTopic ? subjectIata(subject) : 'MIX';
-    }
-
-    final originCode = hasTopic ? subjectIata(subject) : 'NOW';
-    final destCode = topicDestCode(topic);
-    final flightNum = 'PP-${(topic.hashCode.abs() % 890) + 100}';
-    final cabin = level.isNotEmpty ? level : 'IB';
-
-    Widget col(String label, String value) => Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            MonoLabel(label, size: 9.5),
-            const SizedBox(height: 2),
-            Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 16, weight: FontWeight.w600)),
-          ]),
-        );
-
-    void launchPractice() {
+  Widget _nextUp(BuildContext context, PPColors c, NavController nav, {bool wide = false}) {
+    final n = _next();
+    final hasTopic = n.topic.isNotEmpty;
+    final firstSubject = (context.read<AppState>().user?.subjects ?? const <SubjectPref>[]).map((e) => e.subject).firstOrNull ?? '';
+    final subject = hasTopic ? n.subject : firstSubject;
+    final name = subject.isEmpty ? '' : shortSubject(subject);
+    void launch() {
       if (hasTopic) {
-        nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest'));
+        nav.openBank(BankRequest(subject: n.subject, topic: n.topic, sort: 'weakest'));
       } else {
         _startPack('unseen');
       }
     }
 
-    return TearableBoardingPass(
-      key: AppTourTargets.todayNextUp,
-      resetGeneration: _ticketGen,
-      onTearComplete: launchPractice,
-      flightCode: flightNum,
-      cabinClass: cabin,
-      gateLabel: minutes > 0 ? '${minutes}M SESSION' : 'NEXT UP',
-      topContent: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // Iconic airplane boarding-pass IATA route strip (ORIGIN ---✈---> DEST)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Flexible(
-                flex: 3,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(originCode, style: PPType.display(context, size: 25, weight: FontWeight.w700)),
-                  ),
-                  Text(
-                    hasTopic ? shortSubject(subject) : 'Study Mix',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: PPType.body(context, size: 11.5, color: c.muted, height: 1.15),
-                  ),
-                ]),
-              ),
-              Expanded(
-                flex: 4,
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Column(
-                    children: [
-                      Row(
-                        children: [
-                          Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, border: Border.all(color: c.muted, width: 1.2))),
-                          Expanded(child: Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 3), color: c.line2)),
-                          Transform.rotate(
-                            angle: math.pi / 2,
-                            child: Icon(Icons.flight_rounded, size: 15, color: c.accent),
-                          ),
-                          Expanded(child: Container(height: 1, margin: const EdgeInsets.symmetric(horizontal: 3), color: c.line2)),
-                          Container(width: 5, height: 5, decoration: BoxDecoration(shape: BoxShape.circle, color: c.accent)),
-                        ],
-                      ),
-                      const SizedBox(height: 3),
-                      Text(
-                        minutes > 0 ? '${minutes}m session' : 'NEXT UP',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: PPType.mono(context, size: 9.0, color: c.muted),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-              Flexible(
-                flex: 3,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerRight,
-                    child: Text(destCode, style: PPType.display(context, size: 25, weight: FontWeight.w700, color: c.accent)),
-                  ),
-                  Text(
-                    hasTopic ? 'TARGET' : 'UNSEEN',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: PPType.mono(context, size: 9.0, color: c.muted),
-                  ),
-                ]),
-              ),
-            ],
+    final artStack = Stack(fit: StackFit.expand, children: [
+      SubjectBanner(subject: subject.isEmpty ? 'default' : subject, artOpacity: .55, fade: !wide),
+      Center(child: _PaperStack(subject: subject, label: name.isEmpty ? 'Your subjects' : name)),
+    ]);
+    final art = wide ? artStack : SizedBox(height: 150, child: artStack);
+    final reason = n.reason.isNotEmpty && n.reason != '—'
+        ? n.reason
+        : (hasTopic ? 'Your next topic. A pack of 3 keeps the streak alive.' : 'Picked from your subjects. Finishing a pack of 3 or more keeps your streak alive.');
+    final text = Padding(
+      padding: EdgeInsets.fromLTRB(18, wide ? 22 : 4, 18, 18),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text('NEXT UP${name.isNotEmpty ? ' · ${name.toUpperCase()}' : ''}${n.minutes > 0 ? ' · ${n.minutes} MIN' : ''}',
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8)),
+        const SizedBox(height: 6),
+        Text(hasTopic ? n.topic : 'A fresh set of unseen questions',
+            maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: wide ? 26 : 22, weight: FontWeight.w700)),
+        const SizedBox(height: 6),
+        Text(reason, maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, color: c.muted, height: 1.45)),
+        const SizedBox(height: 14),
+        Wrap(spacing: 14, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          IntrinsicWidth(child: PPButton('Start', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 46, onPressed: launch)),
+          TextButton(
+            onPressed: () => hasTopic ? nav.openNote(subject: n.subject, topic: n.topic) : nav.go(2),
+            style: TextButton.styleFrom(foregroundColor: c.ink, minimumSize: const Size(48, 44)),
+            child: Text('Revision notes', style: PPType.body(context, size: 14, weight: FontWeight.w500).copyWith(decoration: TextDecoration.underline)),
           ),
-          const SizedBox(height: 12),
-          // Mission / Destination title block
-          Row(children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(11)),
-              alignment: Alignment.center,
-              child: hasTopic ? SubjectIcon(subject, size: 22, color: c.ink) : PPIcon('shuffle', size: 20, color: c.ink),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(
-                  hasTopic ? topic : 'Unseen questions',
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: PPType.display(context, size: 19, weight: FontWeight.w600),
-                ),
-                if (reason.isNotEmpty && reason != '—') ...[
-                  const SizedBox(height: 2),
-                  Text(
-                    reason,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: PPType.body(context, size: 12.5, color: c.muted, height: 1.3),
-                  ),
-                ],
-              ]),
-            ),
-          ]),
-          if (hasTopic) ...[
-            const SizedBox(height: 12),
-            Container(
-              padding: const EdgeInsets.only(top: 10),
-              decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line.withValues(alpha: 0.75)))),
-              child: Row(children: [
-                col('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
-                const SizedBox(width: 10),
-                col('Tried', attempted > 0 ? '$attempted' : '—'),
-                const SizedBox(width: 10),
-                col('Est. time', minutes > 0 ? '$minutes min' : '—'),
-              ]),
-            ),
-          ],
         ]),
-      ),
-      stubContent: Padding(
-        padding: const EdgeInsets.fromLTRB(18, 2, 18, 10),
-        child: Row(children: [
-          Expanded(
-            child: PPButton(
-              'Start practice',
-              kind: BtnKind.primary,
-              trailingIcon: 'arrow-right',
-              expand: true,
-              height: 38,
-              onPressed: launchPractice,
-            ),
+      ]),
+    );
+    return Material(
+      key: AppTourTargets.todayNextUp,
+      color: c.paper,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26), side: BorderSide(color: c.line)),
+      child: wide
+          ? SizedBox(
+              height: 270,
+              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Expanded(child: text),
+                SizedBox(width: 280, child: art),
+              ]),
+            )
+          : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [art, text]),
+    );
+  }
+
+  /// The week as seven dots: filled when you studied that day, a ring on today.
+  Widget _streakCard(BuildContext context, PPColors c, Map<String, dynamic> st) {
+    final cal = asList(home?['calendar']).map(asMap).toList();
+    final last = cal.length > 7 ? cal.sublist(cal.length - 7) : cal;
+    final goal = math.max(1, asInt(st['daily_goal_questions'], 5));
+    final today = asInt(st['today_distinct_questions'], asInt(st['today_attempts']));
+    const names = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+    final days = <Widget>[];
+    for (var i = 0; i < last.length; i++) {
+      final d = DateTime.tryParse(asStr(last[i]['date']));
+      final isToday = i == last.length - 1;
+      final on = asInt(last[i]['count']) > 0 || asBool(last[i]['pack_completed']);
+      days.add(Column(mainAxisSize: MainAxisSize.min, children: [
+        Text(d == null ? '' : names[d.weekday - 1], style: PPType.body(context, size: 10.5, weight: FontWeight.w500, color: c.muted)),
+        const SizedBox(height: 5),
+        Container(
+          width: 24,
+          height: 24,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: on && !isToday ? c.accent : Colors.transparent,
+            border: isToday ? Border.all(color: c.ink, width: 2) : (on ? null : Border.all(color: c.line2, width: 1.5)),
           ),
-          if (hasTopic) ...[
-            const SizedBox(width: 8),
-            PPIconButton('notes', tooltip: 'Open note', size: 38, onPressed: () => nav.openNote(subject: subject, topic: topic)),
+          alignment: Alignment.center,
+          child: isToday
+              ? Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: on ? c.accent : c.line2))
+              : (on ? PPIcon('check', size: 12, color: c.onAccent, stroke: 3) : null),
+        ),
+      ]));
+    }
+    return Semantics(
+      label: '${asInt(st['current'])}-day streak, $today of $goal questions today',
+      excludeSemantics: true,
+      child: PPCard(
+        radius: 22,
+        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(children: [
+            Expanded(child: Text('Streak · ${asInt(st['current'])} day${asInt(st['current']) == 1 ? '' : 's'}', style: PPType.body(context, size: 16, weight: FontWeight.w600))),
+            Text('${math.min(today, goal)} OF $goal TODAY', style: PPType.mono(context, size: 10, color: c.accent).copyWith(letterSpacing: .8)),
+          ]),
+          if (days.isNotEmpty) ...[
+            const SizedBox(height: 10),
+            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: days),
           ],
         ]),
       ),
@@ -962,31 +887,39 @@ class _TodayScreenState extends State<TodayScreen> {
     return top ? [const SizedBox(height: 18), card] : [card, const SizedBox(height: 22)];
   }
 
-  // ---------- Quick starts ----------
+  // ---------- Quick starts: three small cards with a number, like the website ----------
   Widget _quick(BuildContext context, PPColors c, NavController nav, AppState s) {
     final last = s.lastNote;
-    Widget tile(String icon, String title, String sub, VoidCallback onTap) => Expanded(
-          child: PPCard(
-            radius: 16,
-            padding: const EdgeInsets.fromLTRB(12, 14, 12, 14),
-            onTap: onTap,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              PPIcon(icon, size: 20, color: c.ink),
-              const SizedBox(height: 8),
-              Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, weight: FontWeight.w600, height: 1.25)),
-              const SizedBox(height: 4),
-              MonoLabel(sub, size: 10),
-            ]),
+    Widget tile(String label, String value, String action, Widget art, VoidCallback onTap) => Expanded(
+          child: Semantics(
+            button: true,
+            label: '$label $value, $action',
+            excludeSemantics: true,
+            child: PPCard(
+              radius: 18,
+              padding: const EdgeInsets.fromLTRB(12, 12, 10, 10),
+              onTap: onTap,
+              child: Stack(children: [
+                Positioned(right: 0, top: 0, child: art),
+                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, weight: FontWeight.w500, color: c.muted)),
+                  const SizedBox(height: 2),
+                  Text(value, style: PPType.display(context, size: 26, weight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text('$action →', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, weight: FontWeight.w500)),
+                ]),
+              ]),
+            ),
           ),
         );
     return Row(key: AppTourTargets.todayQuickActions, children: [
-      tile('refresh', 'Mistake drill', mistakes == null ? '—' : '$mistakes to redo', () => _startPack('mistakes')),
-      const SizedBox(width: 10),
-      tile('cards', 'Flashcards', dueCards == null ? 'Review' : (dueCards == 0 ? 'None due' : '$dueCards due'), nav.openFlashcards),
-      const SizedBox(width: 10),
+      tile('Mistakes', mistakes == null ? '–' : '$mistakes', 'Redo them', _MiniArt.mistakes(c), () => _startPack('mistakes')),
+      const SizedBox(width: 8),
+      tile('Cards', dueCards == null ? '–' : '$dueCards', dueCards == 0 ? 'Learn new' : 'Review', _MiniArt.cards(c), nav.openFlashcards),
+      const SizedBox(width: 8),
       last.isEmpty
-          ? tile('notes', 'Notes', 'Browse', () => nav.go(2))
-          : tile('notes', 'Keep reading', asStr(last['code'], asStr(last['title'])).isEmpty ? 'Note' : asStr(last['code'], 'Note'), () {
+          ? tile('Notes', '–', 'Browse', _MiniArt.note(c), () => nav.go(2))
+          : tile('Notes', asStr(last['code'], '1'), 'Resume', _MiniArt.note(c), () {
               final raw = asMap(last['raw']);
               if (raw.isEmpty) {
                 nav.openNote(id: asInt(last['id']));
@@ -997,73 +930,203 @@ class _TodayScreenState extends State<TodayScreen> {
     ]);
   }
 
-  /// Your subjects as one compact list: ring, progress in words, today's focus,
-  /// tap to practise, notes button. Uses far less space than the old tiles.
-  Widget _subjectsPanel(BuildContext context, PPColors c, NavController nav, List<Map<String, dynamic>> cards) {
-    final focus = <String, String>{};
-    for (final b in _blocks) {
-      if (blockDone(b)) continue;
-      final cs = canonicalSubjectName(asStr(b['subject'])).toLowerCase();
-      if (cs.isNotEmpty) focus.putIfAbsent(cs, () => asStr(b['topic']));
-    }
-    final rows = <Widget>[];
-    for (var i = 0; i < cards.length; i++) {
-      final card = cards[i];
+  /// Your subjects as cards with their banners; a row that scrolls on phones, a grid on tablets.
+  Widget _subjectsPanel(BuildContext context, PPColors c, NavController nav, List<Map<String, dynamic>> cards, {bool grid = false}) {
+    Widget tile(Map<String, dynamic> card) {
       final subject = asStr(card['subject'], asStr(card['subject_name']));
       final level = asStr(card['level']);
       final att = asInt(card['attempted']);
       final tot = asInt(card['total_questions']);
-      final mis = asInt(card['mistakes']);
-      final pct = att > 0 ? asDoubleOrNull(card['mastery_pct']) : null;
-      final f = focus[canonicalSubjectName(subject).toLowerCase()] ?? '';
-      final name = '${shortSubject(subject)}${level.isNotEmpty ? ' $level' : ''}';
-      final line = att == 0
-          ? (tot > 0 ? 'Not started · $tot questions' : 'Not started')
-          : '$att${tot > 0 ? ' of $tot' : ''} tried${mis > 0 ? ' · $mis to redo' : ''}';
-      rows.add(Semantics(
+      final pct = att > 0 ? (asDoubleOrNull(card['mastery_pct']) ?? 0) : 0.0;
+      final tone = subjectTone(subject, dark: c.dark);
+      return Semantics(
         button: true,
-        label: '$name, ${pct == null ? 'not started' : '${pct.round()}% mastery'}, $line${f.isNotEmpty ? ', today: $f' : ''}. Practise.',
+        label: '${shortSubject(subject)} $level, ${att == 0 ? 'not started' : '${pct.round()}% mastery'}. Practise.',
         excludeSemantics: true,
-        child: InkWell(
-          onTap: () => nav.openBank(BankRequest(subject: subject)),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 64),
-            padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
-            decoration: BoxDecoration(border: i == 0 ? null : Border(top: BorderSide(color: c.line))),
-            child: Row(children: [
-              SizedBox(
-                width: 44,
-                height: 44,
-                child: Stack(alignment: Alignment.center, children: [
-                  CustomPaint(size: const Size(44, 44), painter: MasteryRingPainter(pct == null ? null : pct / 100, c.accent, c.line, label: false)),
-                  SubjectIcon(subject, size: 18, color: c.ink),
-                ]),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        child: Material(
+          color: c.paper,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
+          child: InkWell(
+            onTap: () => nav.openBank(BankRequest(subject: subject)),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SubjectBanner(subject: subject, height: grid ? 96 : 72),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Row(children: [
-                    Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.25))),
-                    const SizedBox(width: 8),
-                    Text(pct == null ? '—' : '${pct.round()}%', style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.accent, height: 1.25)),
+                    SubjectIcon(subject, size: 15, color: tone),
+                    const SizedBox(width: 6),
+                    Flexible(child: Text(shortSubject(subject), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2))),
+                    if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
                   ]),
-                  Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, color: c.muted, height: 1.3)),
-                  if (f.isNotEmpty)
-                    Text('Today: $f', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, color: c.ink2, height: 1.3)),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(value: pct / 100, minHeight: 4, color: tone, backgroundColor: c.line),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(children: [
+                    Expanded(
+                      child: Text(att == 0 ? (tot > 0 ? 'Not started · $tot' : 'Not started') : '${pct.round()}% · $att of $tot tried',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, color: c.muted)),
+                    ),
+                    InkWell(
+                      onTap: () => nav.openNote(subject: subject),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                        child: Text('Notes', style: PPType.body(context, size: 11.5, weight: FontWeight.w600)),
+                      ),
+                    ),
+                  ]),
                 ]),
-              ),
-              IconButton(
-                tooltip: 'Notes for ${shortSubject(subject)}',
-                onPressed: () => nav.openNote(subject: subject),
-                icon: PPIcon('notes', size: 19, color: c.muted),
               ),
             ]),
           ),
         ),
-      ));
+      );
     }
-    return PPCard(radius: 16, padding: EdgeInsets.zero, child: Column(children: rows));
+
+    if (grid) {
+      return LayoutBuilder(builder: (context, bc) {
+        final cols = bc.maxWidth >= 640 ? 3 : 2;
+        final w = (bc.maxWidth - 12 * (cols - 1)) / cols;
+        return Wrap(spacing: 12, runSpacing: 12, children: [for (final card in cards) SizedBox(width: w, child: tile(card))]);
+      });
+    }
+    return SizedBox(
+      height: 176,
+      child: ListView.separated(
+        scrollDirection: Axis.horizontal,
+        clipBehavior: Clip.none,
+        itemCount: cards.length,
+        separatorBuilder: (_, __) => const SizedBox(width: 10),
+        itemBuilder: (context, i) => SizedBox(width: 160, child: tile(cards[i])),
+      ),
+    );
   }
+}
+
+/// A small stack of paper on the Next up banner, with the subject on top.
+class _PaperStack extends StatelessWidget {
+  final String subject;
+  final String label;
+  const _PaperStack({required this.subject, required this.label});
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    Widget line(double w) => Container(height: 6, width: w, margin: const EdgeInsets.only(top: 8), decoration: BoxDecoration(color: c.line, borderRadius: BorderRadius.circular(3)));
+    return ExcludeSemantics(
+      child: SizedBox(
+        width: 170,
+        height: 112,
+        child: Stack(clipBehavior: Clip.none, children: [
+          Positioned(
+            left: 12,
+            top: 8,
+            child: Transform.rotate(
+              angle: .12,
+              child: Container(width: 150, height: 96, decoration: BoxDecoration(color: c.paper.withValues(alpha: .7), borderRadius: BorderRadius.circular(10))),
+            ),
+          ),
+          Positioned(
+            left: 4,
+            top: 4,
+            child: Transform.rotate(
+              angle: -.07,
+              child: Container(
+                width: 156,
+                height: 100,
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                decoration: BoxDecoration(
+                  color: c.paper,
+                  borderRadius: BorderRadius.circular(10),
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .16), blurRadius: 28, offset: const Offset(0, 14))],
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    if (subject.isNotEmpty) ...[SubjectIcon(subject, size: 13, color: subjectTone(subject, dark: c.dark)), const SizedBox(width: 6)],
+                    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11, weight: FontWeight.w600))),
+                  ]),
+                  line(128),
+                  line(100),
+                  line(114),
+                ]),
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Little drawings on the quick-start cards.
+class _MiniArt {
+  static Widget mistakes(PPColors c) => SizedBox(
+        width: 30,
+        height: 30,
+        child: CustomPaint(painter: _MiniPainter(0, c)),
+      );
+  static Widget cards(PPColors c) => SizedBox(width: 30, height: 30, child: CustomPaint(painter: _MiniPainter(1, c)));
+  static Widget note(PPColors c) => SizedBox(width: 30, height: 30, child: CustomPaint(painter: _MiniPainter(2, c)));
+}
+
+class _MiniPainter extends CustomPainter {
+  final int kind;
+  final PPColors c;
+  _MiniPainter(this.kind, this.c);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    final fill = Paint();
+    switch (kind) {
+      case 0:
+        final sheet = RRect.fromRectAndRadius(const Rect.fromLTWH(5, 3, 18, 24), const Radius.circular(2));
+        canvas.drawRRect(sheet, fill..color = c.paper);
+        canvas.drawRRect(sheet, stroke..color = c.muted);
+        canvas.drawLine(const Offset(9, 10), const Offset(19, 10), stroke..color = c.line2);
+        canvas.drawLine(const Offset(9, 14), const Offset(16, 14), stroke);
+        stroke
+          ..color = c.bad
+          ..strokeWidth = 2.4;
+        canvas.drawLine(const Offset(17, 18), const Offset(25, 26), stroke);
+        canvas.drawLine(const Offset(25, 18), const Offset(17, 26), stroke);
+        break;
+      case 1:
+        canvas.save();
+        canvas.translate(10, 17);
+        canvas.rotate(-.18);
+        final a = RRect.fromRectAndRadius(const Rect.fromLTWH(-8, -10, 15, 19), const Radius.circular(3));
+        canvas.drawRRect(a, fill..color = const Color(0xFF7B4AE2).withValues(alpha: .18));
+        canvas.drawRRect(a, stroke..color = const Color(0xFF7B4AE2));
+        canvas.restore();
+        canvas.save();
+        canvas.translate(19, 13);
+        canvas.rotate(.14);
+        final b = RRect.fromRectAndRadius(const Rect.fromLTWH(-8, -10, 15, 19), const Radius.circular(3));
+        canvas.drawRRect(b, fill..color = c.paper);
+        canvas.drawRRect(b, stroke..color = const Color(0xFF3B63E0));
+        canvas.restore();
+        break;
+      default:
+        const book = Rect.fromLTWH(5, 3, 20, 24);
+        canvas.drawRect(book, fill..color = const Color(0xFFD9521C).withValues(alpha: .12));
+        canvas.drawRect(book, stroke..color = const Color(0xFFD9521C));
+        canvas.drawLine(const Offset(5, 3), const Offset(5, 27), stroke..strokeWidth = 3.5);
+        final wave = Path()
+          ..moveTo(10, 19)
+          ..cubicTo(12, 12, 15, 12, 17, 19)
+          ..cubicTo(19, 24, 21, 21, 23, 15);
+        canvas.drawPath(wave, stroke..strokeWidth = 1.6);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_MiniPainter old) => old.kind != kind || old.c != c;
 }
 
 /// Today's plan as a dotted flight path: done stops filled, the plane heading to the next one.

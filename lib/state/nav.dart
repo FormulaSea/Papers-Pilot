@@ -55,6 +55,14 @@ class NavController extends ChangeNotifier {
     go(2);
   }
 
+  /// Bumps when the search button in the tab bar is tapped; Questions focuses its search box.
+  int searchRequest = 0;
+
+  void openSearch() {
+    searchRequest++;
+    goPractice(0);
+  }
+
   void openPacks({int step = 0}) {
     packStep = step;
     goPractice(2);

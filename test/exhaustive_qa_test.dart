@@ -143,7 +143,7 @@ void main() {
       expect(tester.takeException(), isNull);
 
       // Tap Flashcards sub-tab
-      await tester.tap(find.text('Flashcards'));
+      await tester.tap(find.text('Cards'));
       await tester.pump(const Duration(milliseconds: 80));
       expect(tester.takeException(), isNull);
 
@@ -280,12 +280,12 @@ void main() {
       // Must NOT show prior pick/outcome or spammy Try again button on revisit!
       expect(find.text('Try again'), findsNothing);
       expect(find.textContaining('Previously'), findsNothing);
-      expect(find.text('Review again'), findsNothing);
+      expect(find.text('Review it'), findsNothing);
       // Opening Markscheme reveals clean neutral self-grade controls
       await tester.tap(find.text('Markscheme'));
       await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('HOW DID IT GO?'), findsOneWidget);
-      expect(find.text('Got it'), findsOneWidget);
+      expect(find.text('How did it go?'), findsOneWidget);
+      expect(find.text('Full marks'), findsOneWidget);
       expect(tester.takeException(), isNull);
     });
 

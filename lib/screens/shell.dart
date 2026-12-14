@@ -7,6 +7,7 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import '../widgets/icons.dart';
 import 'notes_screen.dart';
 import 'practice_screen.dart';
@@ -160,7 +161,7 @@ class _AppShellState extends State<AppShell> {
           }
           const names = ['home', 'bank', 'notes'];
           return Stack(clipBehavior: Clip.none, children: [
-            PPIcon(names[i], size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8),
+            PPIcon(names[i], size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
             if (i == 1 && (pdfReady || s.pdfBuilding))
               Positioned(
                 top: -3,
@@ -185,25 +186,23 @@ class _AppShellState extends State<AppShell> {
             label: semantic,
             excludeSemantics: true,
             child: InkWell(
-              borderRadius: BorderRadius.circular(14),
+              customBorder: const StadiumBorder(),
               onTap: () {
                 n.go(i);
                 AppTourController.instance.notifyTabTapped(i);
               },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
-                child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    width: 52,
-                    height: 30,
-                    decoration: BoxDecoration(color: on ? c.surface2 : Colors.transparent, borderRadius: BorderRadius.circular(15)),
-                    alignment: Alignment.center,
-                    child: icon(i, on),
-                  ),
-                  const SizedBox(height: 3),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                height: 54,
+                decoration: ShapeDecoration(shape: const StadiumBorder(), color: on ? c.ink.withValues(alpha: c.dark ? .14 : .07) : Colors.transparent),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  icon(i, on),
+                  const SizedBox(height: 2),
                   Text(labels[i],
-                      style: PPType.body(context, size: 11, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.ink : c.muted, height: 1.1)),
+                      maxLines: 1,
+                      overflow: TextOverflow.fade,
+                      softWrap: false,
+                      style: PPType.body(context, size: 10.5, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.accent : c.ink, height: 1.1)),
                 ]),
               ),
             ),
@@ -220,10 +219,10 @@ class _AppShellState extends State<AppShell> {
           } else if (practice == null) {
             glyph = icon(tab, on);
           } else if (practice == 0) {
-            glyph = PPIcon('bank', size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8);
+            glyph = PPIcon('bank', size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
           } else if (practice == 2 && (s.pdfBuilding || pdfReady)) {
             glyph = Stack(clipBehavior: Clip.none, children: [
-              PPIcon(iconName, size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8),
+              PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
               Positioned(
                 right: -3,
                 top: -2,
@@ -235,7 +234,7 @@ class _AppShellState extends State<AppShell> {
               ),
             ]);
           } else {
-            glyph = PPIcon(iconName, size: 22, color: on ? c.ink : c.muted, stroke: on ? 2 : 1.8);
+            glyph = PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
           }
           return Semantics(
             key: key,
@@ -253,20 +252,19 @@ class _AppShellState extends State<AppShell> {
                 }
                 AppTourController.instance.notifyTabTapped(tab);
               },
-              child: Padding(
-                padding: const EdgeInsets.symmetric(vertical: 6),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                width: 72,
+                padding: const EdgeInsets.symmetric(vertical: 9),
+                decoration: BoxDecoration(color: on ? c.ink.withValues(alpha: c.dark ? .14 : .07) : Colors.transparent, borderRadius: BorderRadius.circular(18)),
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
-                  AnimatedContainer(
-                    duration: const Duration(milliseconds: 180),
-                    width: 52,
-                    height: 30,
-                    decoration: BoxDecoration(color: on ? c.surface2 : Colors.transparent, borderRadius: BorderRadius.circular(15)),
-                    alignment: Alignment.center,
-                    child: glyph,
-                  ),
-                  const SizedBox(height: 3),
+                  glyph,
+                  const SizedBox(height: 4),
                   Text(label,
-                      style: PPType.body(context, size: 11, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.ink : c.muted, height: 1.1)),
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.fade,
+                      style: PPType.body(context, size: 11, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.accent : c.ink, height: 1.1)),
                 ]),
               ),
             ),
@@ -275,50 +273,96 @@ class _AppShellState extends State<AppShell> {
 
         final Widget shellScaffold;
         if (wide) {
+          // Tablets: a floating glass rail with every section, like the iPad app.
           shellScaffold = Scaffold(
-            body: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Container(
+            body: Stack(children: [
+              Positioned.fill(
+                left: railWidth + 24,
+                child: SafeArea(left: false, child: body),
+              ),
+              Positioned(
+                left: 12,
+                top: 0,
+                bottom: 0,
                 width: railWidth,
-                decoration: BoxDecoration(border: Border(right: BorderSide(color: c.line))),
                 child: SafeArea(
                   right: false,
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Column(children: [
-                      BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
-                      const SizedBox(height: 24),
-                      railItem(tab: 0, label: 'Today', key: _tabKeys[0]),
-                      const SizedBox(height: 6),
-                      railItem(tab: 1, practice: 0, label: 'Questions', key: _tabKeys[1]),
-                      const SizedBox(height: 6),
-                      railItem(tab: 1, practice: 1, label: 'Cards', iconName: 'cards'),
-                      const SizedBox(height: 6),
-                      railItem(tab: 1, practice: 2, label: 'Packs', iconName: 'pack'),
-                      const SizedBox(height: 6),
-                      railItem(tab: 2, label: 'Notes', key: _tabKeys[2]),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        child: Container(width: 32, height: 1, color: c.line),
-                      ),
-                      railItem(tab: 3, label: 'You', key: _tabKeys[3]),
-                    ]),
+                  minimum: const EdgeInsets.symmetric(vertical: 14),
+                  child: PPGlass(
+                    borderRadius: BorderRadius.circular(30),
+                    child: SingleChildScrollView(
+                      padding: const EdgeInsets.symmetric(vertical: 14),
+                      child: Column(children: [
+                        BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                        const SizedBox(height: 14),
+                        railItem(tab: 0, label: 'Today', key: _tabKeys[0]),
+                        const SizedBox(height: 4),
+                        railItem(tab: 1, practice: 0, label: 'Questions', key: _tabKeys[1]),
+                        const SizedBox(height: 4),
+                        railItem(tab: 1, practice: 1, label: 'Cards', iconName: 'cards'),
+                        const SizedBox(height: 4),
+                        railItem(tab: 1, practice: 2, label: 'Packs', iconName: 'pack'),
+                        const SizedBox(height: 4),
+                        railItem(tab: 2, label: 'Notes', key: _tabKeys[2]),
+                        const SizedBox(height: 4),
+                        Semantics(
+                          button: true,
+                          label: 'Search',
+                          excludeSemantics: true,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(18),
+                            onTap: n.openSearch,
+                            child: SizedBox(
+                              width: 72,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(vertical: 9),
+                                child: Column(children: [
+                                  PPIcon('search', size: 22, color: c.ink, stroke: 1.8),
+                                  const SizedBox(height: 4),
+                                  Text('Search', style: PPType.body(context, size: 11, weight: FontWeight.w500, color: c.ink, height: 1.1)),
+                                ]),
+                              ),
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 10),
+                          child: Container(width: 32, height: 1, color: c.line),
+                        ),
+                        railItem(tab: 3, label: 'You', key: _tabKeys[3]),
+                      ]),
+                    ),
                   ),
                 ),
               ),
-              Expanded(child: SafeArea(left: false, child: body)),
             ]),
           );
         } else {
+          // Phones: content runs under a floating glass tab bar with a search button beside it.
           shellScaffold = Scaffold(
+            extendBody: true,
             body: SafeArea(bottom: false, child: body),
-            bottomNavigationBar: Container(
-              decoration: BoxDecoration(color: c.bg, border: Border(top: BorderSide(color: c.line))),
-              child: SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(8, 4, 8, 4),
-                  child: Row(children: [for (var i = 0; i < 4; i++) Expanded(child: item(i))]),
-                ),
+            bottomNavigationBar: SafeArea(
+              top: false,
+              minimum: const EdgeInsets.only(bottom: 10),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+                child: Row(children: [
+                  Expanded(
+                    child: PPGlass(
+                      padding: const EdgeInsets.all(4),
+                      child: Row(children: [for (var i = 0; i < 4; i++) Expanded(child: item(i))]),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  PPGlass.circle(
+                    context: context,
+                    size: 62,
+                    label: 'Search questions',
+                    icon: PPIcon('search', size: 22, color: c.ink),
+                    onTap: n.openSearch,
+                  ),
+                ]),
               ),
             ),
           );

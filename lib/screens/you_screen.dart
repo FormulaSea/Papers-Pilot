@@ -14,6 +14,7 @@ import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import '../widgets/icons.dart';
 import '../widgets/topic_map.dart';
 import '../core/models.dart';
@@ -153,11 +154,11 @@ class _YouScreenState extends State<YouScreen> {
 
     final children = <Widget>[
       Row(children: [
-        AvatarCircle(avatarId: s.avatar, initial: u?.initial ?? 'U', size: 46, dot: syncColor(c, _syncIndex(s.sync))),
+        AvatarCircle(avatarId: s.avatar, initial: u?.initial ?? 'U', size: 56, dot: syncColor(c, _syncIndex(s.sync))),
         const SizedBox(width: 12),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(u?.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 22, weight: FontWeight.w600)),
+            Text(u?.name ?? '', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 28, weight: FontWeight.w700)),
             Text(
               '@${u?.username ?? ''} · ${_syncText(s.sync)}${s.outboxCount > 0 ? ' (${s.outboxCount} queued)' : ''}${s.deadLetterCount > 0 ? " (couldn't sync ${s.deadLetterCount})" : ''}',
               maxLines: 1,
@@ -166,7 +167,7 @@ class _YouScreenState extends State<YouScreen> {
             ),
           ]),
         ),
-        PPIconButton('settings', tooltip: 'Settings', size: 40, onPressed: () => openSettings(context)),
+        PPGlass.circle(context: context, label: 'Settings', icon: PPIcon('settings', size: 20, color: c.ink), onTap: () => openSettings(context)),
       ]),
       const SizedBox(height: 10),
       ListenableBuilder(
@@ -287,6 +288,10 @@ class _YouScreenState extends State<YouScreen> {
         const SizedBox(height: 10),
       ],
       if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 10)],
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text('MASTERY & PROGRESS', style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8)),
+      ),
       if (data == null && error == null) const LoadingView(),
       if (error != null && data == null) MessageView(title: 'Couldn\'t load your progress', body: error, actionLabel: 'Try again', onAction: _load),
       if (data != null && MediaQuery.sizeOf(context).width >= 960)
@@ -391,29 +396,25 @@ class _YouScreenState extends State<YouScreen> {
     final covered = topics.where((t) => asInt(t['attempted']) > 0).length;
     final coveredPct = topics.isEmpty ? null : (100 * covered / topics.length).round();
 
-    Widget cell(String label, String value, {Widget? extra, Color? color, String? semantics}) => Semantics(
+    Widget cell(String label, String value, {Widget? extra, Widget? art, String sub = '', Color? color, String? semantics}) => Semantics(
           label: semantics ?? '$label: $value',
           excludeSemantics: true,
           child: Container(
-            padding: const EdgeInsets.fromLTRB(0, 7, 8, 8),
-            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.ink, width: 1.3))),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              MonoLabel(label, size: 10),
-              const SizedBox(height: 4),
-              Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-                Flexible(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    alignment: Alignment.centerLeft,
-                    child: Text(value, maxLines: 1, style: PPType.display(context, size: 22, weight: FontWeight.w600, color: color)),
-                  ),
-                ),
-                if (extra != null) ...[const SizedBox(width: 8), Expanded(child: extra)],
+            constraints: const BoxConstraints(minHeight: 100),
+            padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+            decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(20), border: Border.all(color: c.line)),
+            child: Stack(children: [
+              if (art != null) Positioned(right: 0, top: 2, child: art),
+              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(label, style: PPType.body(context, size: 12, weight: FontWeight.w500, color: c.muted)),
+                const SizedBox(height: 2),
+                Text(value, maxLines: 1, style: PPType.display(context, size: 28, weight: FontWeight.w700, color: color)),
+                if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.muted)),
+                if (extra != null) ...[const SizedBox(height: 6), extra],
               ]),
             ]),
           ),
         );
-
     final maxDay = week.isEmpty ? 1 : math.max(1, week.reduce(math.max));
     final bars = SizedBox(
       height: 26,
@@ -432,22 +433,43 @@ class _YouScreenState extends State<YouScreen> {
         ],
       ]),
     );
+    final ring = SizedBox(
+      width: 38,
+      height: 38,
+      child: CircularProgressIndicator(value: (mastery ?? 0) / 100, strokeWidth: 6, color: c.accent, backgroundColor: c.line),
+    );
+    final grid = SizedBox(
+      width: 40,
+      height: 26,
+      child: Wrap(spacing: 2, runSpacing: 2, children: [
+        for (var i = 0; i < 18; i++)
+          Container(
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(
+              color: coveredPct != null && i < (18 * coveredPct / 100).round() ? const Color(0xFF0B8A68) : c.line,
+              borderRadius: BorderRadius.circular(1.2),
+            ),
+          ),
+      ]),
+    );
     final cells = [
-      cell('Mastery', mastery == null ? '—' : '${mastery.round()}%'),
-      cell('This week', '$weekTotal', extra: week.isEmpty ? null : bars, semantics: 'This week: $weekTotal questions'),
-      cell('Syllabus covered', coveredPct == null ? '—' : '$coveredPct%', semantics: 'Syllabus covered: $covered of ${topics.length} topics'),
-      cell('To review', '$mistakes', color: mistakes > 0 ? c.bad : null),
+      cell('Mastery', mastery == null ? '—' : '${mastery.round()}%', art: ring, sub: topics.isEmpty ? 'appears once you mark' : 'across your subjects'),
+      cell('This week', '$weekTotal', extra: week.isEmpty ? null : SizedBox(width: 90, child: bars), sub: 'questions', semantics: 'This week: $weekTotal questions'),
+      cell('Syllabus', coveredPct == null ? '—' : '$coveredPct%', art: grid, sub: '$covered of ${topics.length} topics', semantics: 'Syllabus covered: $covered of ${topics.length} topics'),
+      cell('Mistakes', '$mistakes', color: mistakes > 0 ? c.bad : null, sub: 'to review', art: Icon(Icons.assignment_late_outlined, size: 26, color: c.bad.withValues(alpha: .8))),
     ];
-    final wide = MediaQuery.sizeOf(context).width >= 600;
+    // Four in a row only where each card has room for its drawing.
+    final wide = MediaQuery.sizeOf(context).width >= 1400;
     if (wide) {
       return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        for (var i = 0; i < cells.length; i++) ...[if (i > 0) const SizedBox(width: 14), Expanded(child: cells[i])],
+        for (var i = 0; i < cells.length; i++) ...[if (i > 0) const SizedBox(width: 10), Expanded(child: cells[i])],
       ]);
     }
     return Column(children: [
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cells[0]), const SizedBox(width: 14), Expanded(child: cells[1])]),
-      const SizedBox(height: 6),
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cells[2]), const SizedBox(width: 14), Expanded(child: cells[3])]),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cells[0]), const SizedBox(width: 8), Expanded(child: cells[1])]),
+      const SizedBox(height: 8),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [Expanded(child: cells[2]), const SizedBox(width: 8), Expanded(child: cells[3])]),
     ]);
   }
 
@@ -469,14 +491,13 @@ class _YouScreenState extends State<YouScreen> {
             Container(
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
               decoration: BoxDecoration(
-                color: c.paper,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: c.line),
+                color: c.surface2,
+                borderRadius: BorderRadius.circular(999),
               ),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(child: Text(r.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w500))),
                 const SizedBox(width: 6),
-                Text('${r.$2}', style: PPType.mono(context, size: 11, color: c.bad, weight: FontWeight.w700)),
+                Text('${r.$2}', style: PPType.body(context, size: 13, weight: FontWeight.w700)),
               ]),
             ),
         ],
