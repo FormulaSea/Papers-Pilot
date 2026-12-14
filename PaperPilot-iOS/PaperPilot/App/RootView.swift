@@ -68,8 +68,8 @@ struct SplashView: View {
     }
 }
 
-/// iPhone: four tabs (Today, Practice, Notes, You) plus Search, which iOS 26 draws as its own
-/// glass button beside the tab bar. IA & EE lives in Notes as a second shelf.
+/// iPhone: four tabs (Today, Practice, Notes, You); search lives inside Practice and Notes.
+/// IA & EE lives in Notes as a second shelf.
 /// iPad: a rail down the left side with every section, like the website.
 struct MainTabs: View {
     @EnvironmentObject private var app: AppState
@@ -77,8 +77,6 @@ struct MainTabs: View {
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var width: CGFloat = 390
     @State private var visited: Set<Int> = [0]
-
-    static let searchTag = 9
 
     private let phoneTabs: [RailItem] = [
         RailItem(id: "today", tag: 0, title: "Today", icon: "house"),
@@ -94,7 +92,6 @@ struct MainTabs: View {
         RailItem(id: "packs", tag: 1, title: "Packs", icon: "tray.full", practice: 2),
         RailItem(id: "notes", tag: 2, title: "Notes", icon: "book", shelf: 0),
         RailItem(id: "iaee", tag: 2, title: "IA & EE", icon: "doc.text.magnifyingglass", shelf: 1),
-        RailItem(id: "search", tag: MainTabs.searchTag, title: "Search", icon: "magnifyingglass"),
     ]
 
     private var railMode: Bool { sizeClass == .regular && width >= 700 }
@@ -105,7 +102,6 @@ struct MainTabs: View {
         case 0: NavigationStack { TodayView() }
         case 1: NavigationStack { PracticeView() }
         case 2: NavigationStack { NotesRoot() }.id(app.notesShelf)
-        case MainTabs.searchTag: NavigationStack { SearchScreen() }
         default: NavigationStack { YouView() }
         }
     }
@@ -119,9 +115,6 @@ struct MainTabs: View {
                         root(item.tag)
                     }
                 }
-                Tab(value: MainTabs.searchTag, role: .search) {
-                    root(MainTabs.searchTag)
-                }
             }
         } else {
             TabView(selection: $app.tab) {
@@ -130,9 +123,6 @@ struct MainTabs: View {
                         .tabItem { Label(item.title, systemImage: item.icon) }
                         .tag(item.tag)
                 }
-                root(MainTabs.searchTag)
-                    .tabItem { Label("Search", systemImage: "magnifyingglass") }
-                    .tag(MainTabs.searchTag)
             }
         }
     }
@@ -143,7 +133,7 @@ struct MainTabs: View {
                 HStack(spacing: 0) {
                     SideRail(items: railItems)
                     ZStack {
-                        ForEach([0, 1, 2, 3, MainTabs.searchTag], id: \.self) { tag in
+                        ForEach([0, 1, 2, 3], id: \.self) { tag in
                             if visited.contains(tag) || app.tab == tag {
                                 let on = app.tab == tag
                                 root(tag)
@@ -189,7 +179,7 @@ struct MainTabs: View {
                 app.practiceTab = 2
                 app.tab = 1
             case "notes", "reader", "ink": app.tab = 2
-            case "search": app.tab = MainTabs.searchTag
+            case "search": app.tab = 1
             case "you", "settings", "topic": app.tab = 3
             case "coursework", "cwreader", "cwnotes", "cwcheck": app.openCoursework()
             default: break

@@ -164,6 +164,8 @@ class NotificationService extends ChangeNotifier {
   // Streak alerts after the main reminder, Duolingo-style, only while the streak is not locked today.
   static const _kRiskHour = 22, _kRiskMinute = 0, _kLastHour = 23, _kLastMinute = 15;
   static const _kStreakDoneDay = 'pp_notif_streak_done_day'; // yyyy-mm-dd the streak was locked on this device
+  static const _kPaused = 'pp_notif_paused'; // set on sign-out/disable so cold boot never schedules while signed out
+  static const _kLastTimeZoneId = 'pp_notif_tz_id'; // remembered: the device channel is missing in a background engine
   static const _kXiaomi = 'pp_device_xiaomi'; // remembered: the device channel is missing in a background engine
   static const _kCheckTag = 'pp_streak_check';
   static const _kCheckLead = Duration(minutes: 15); // the server check runs this long before a late alert
@@ -172,6 +174,7 @@ class NotificationService extends ChangeNotifier {
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   static const MethodChannel _powerChannel = MethodChannel('org.paperpilot/device_power');
   bool _initialized = false;
+  bool _cancelledDuringBoot = false;
   bool _rescheduling = false;
   bool _rescheduleAgain = false;
   Future<bool>? _coachCheck; // boot, resume and sign-in can all ask at once: share one check
@@ -252,7 +255,14 @@ class NotificationService extends ChangeNotifier {
             unawaited(onStudyProgress(homeFresh: fresh));
           });
         });
-        if (prefs.enabled) {
+        if (_cancelledDuringBoot) {
+          _cancelledDuringBoot = false;
+          try {
+            await _plugin.cancelAll();
+          } catch (_) {}
+          await _scheduleStreakChecks(const []);
+          scheduledCount = 0;
+        } else if (prefs.enabled && !(sp.getBool(_kPaused) ?? false)) {
           unawaited(rescheduleAll());
         }
       } catch (_) {}
@@ -387,12 +397,25 @@ class NotificationService extends ChangeNotifier {
   /// against the bundled timezone database and falls back to the offset guess only if that fails.
   Future<void> _configureLocalTimezone() async {
     String? id;
+    final offsetMin = DateTime.now().timeZoneOffset.inMinutes;
     if (!kIsWeb && Platform.isAndroid) {
       try {
         id = await _powerChannel.invokeMethod<String>('timeZoneId');
       } catch (_) {}
     }
-    tz.setLocalLocation(resolveLocalLocation(id, DateTime.now().timeZoneOffset.inMinutes));
+    try {
+      final sp = await SharedPreferences.getInstance();
+      if (id != null && id.trim().isNotEmpty && tz.timeZoneDatabase.locations.containsKey(id.trim())) {
+        await sp.setString(_kLastTimeZoneId, id.trim());
+      } else {
+        final saved = (sp.getString(_kLastTimeZoneId) ?? '').trim();
+        final loc = saved.isNotEmpty ? tz.timeZoneDatabase.locations[saved] : null;
+        if (loc != null && loc.timeZone(DateTime.now().millisecondsSinceEpoch).offset == offsetMin * 60 * 1000) {
+          id = saved;
+        }
+      }
+    } catch (_) {}
+    tz.setLocalLocation(resolveLocalLocation(id, offsetMin));
   }
 
   /// Pure zone resolution (testable): a valid IANA [ianaId] wins; otherwise guess from the UTC offset.
@@ -469,6 +492,10 @@ class NotificationService extends ChangeNotifier {
       await sp.setString(_kPrefsKey, jsonEncode(next.toJson()));
     } catch (_) {}
     if (next.enabled) {
+      try {
+        final sp = await SharedPreferences.getInstance();
+        await sp.remove(_kPaused);
+      } catch (_) {}
       await requestPermission();
       await rescheduleAll();
     } else {
@@ -485,6 +512,7 @@ class NotificationService extends ChangeNotifier {
     scheduledCount = 0;
     try {
       final sp = await SharedPreferences.getInstance();
+      await sp.setBool(_kPaused, true);
       await sp.remove(_kCachedAiDaily);
       await sp.remove(_kCachedAiMorning);
       await sp.remove(_kCachedAiDailySlots);
@@ -496,6 +524,8 @@ class NotificationService extends ChangeNotifier {
       try {
         await _plugin.cancelAll();
       } catch (_) {}
+    } else {
+      _cancelledDuringBoot = true;
     }
     await _scheduleStreakChecks(const []);
     notifyListeners();
@@ -757,12 +787,17 @@ class NotificationService extends ChangeNotifier {
     if (qids.length >= goal) return true;
     if (qids.length < 3) return false;
     final paper = <int, String>{
-      for (final q in vaultQuestions) asInt(q['id'], asInt(q['db_id'])): asStr(q['paper']).toLowerCase(),
+      for (final a in localAttempts)
+        if (asInt(a['qid']) > 0 && asStr(a['paper']).isNotEmpty) asInt(a['qid']): asStr(a['paper']).toLowerCase(),
+      for (final q in vaultQuestions)
+        if (asStr(q['paper']).isNotEmpty) asInt(q['id'], asInt(q['db_id'])): asStr(q['paper']).toLowerCase(),
     };
     var points = 0;
     for (final id in qids) {
       final pap = paper[id] ?? '';
-      points += pap.contains('paper 1') && !pap.contains('1b') ? 1 : 3;
+      // Conservative when paper is unknown (no offline vault): count as 1 pt so 3 Paper 1 MCQs never
+      // prematurely cancel tonight's streak alerts; online onStudyProgress still confirms via /api/home.
+      points += (pap.isEmpty || (pap.contains('paper 1') && !pap.contains('1b'))) ? 1 : 3;
     }
     return points >= 5;
   }
@@ -786,6 +821,9 @@ class NotificationService extends ChangeNotifier {
     if (!_initialized || !prefs.enabled) return;
     try {
       final sp = await SharedPreferences.getInstance();
+      try {
+        await sp.reload();
+      } catch (_) {}
       final now = DateTime.now();
       if (sp.getString(_kStreakDoneDay) == _dayKey(now)) return; // already locked and re-planned
       final store = OfflineStore.instance;
@@ -843,6 +881,9 @@ class NotificationService extends ChangeNotifier {
       final aiMorning = _aiMorningSlots.isNotEmpty ? _aiMorningSlots : [if (_aiMorningCopy != null) _aiMorningCopy!];
 
       final sp = await SharedPreferences.getInstance();
+      try {
+        await sp.reload();
+      } catch (_) {}
       final plan = planSchedule(
         now: tz.TZDateTime.now(tz.local),
         prefs: prefs,
@@ -935,6 +976,17 @@ class NotificationService extends ChangeNotifier {
   }) async {
     if (!prefs.enabled || !prefs.streakReminder) return false;
     final sp = await SharedPreferences.getInstance();
+    try {
+      await sp.reload();
+    } catch (_) {}
+    if (sp.getBool(_kPaused) ?? false) return false;
+    try {
+      final rawU = sp.getString('pp_cached_user');
+      if (rawU != null && rawU.isNotEmpty) {
+        final uid = asInt(asMap(jsonDecode(rawU))['id']);
+        if (uid > 0) OfflineStore.instance.setUserScope(uid);
+      }
+    } catch (_) {}
     final now = DateTime.now();
     if (sp.getString(_kStreakDoneDay) == _dayKey(now)) return true;
     Map<String, dynamic> home;
@@ -1033,6 +1085,10 @@ class NotificationService extends ChangeNotifier {
     if (!_initialized) await init();
     if (!prefs.enabled || !api.hasSession) return false;
     final sp = await SharedPreferences.getInstance();
+    if (sp.getBool(_kPaused) ?? false) {
+      await sp.remove(_kPaused);
+      unawaited(rescheduleAll());
+    }
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final lastMs = sp.getInt(_kLastCoachCheck) ?? 0;
     if (!force && (nowMs - lastMs) < const Duration(hours: 6).inMilliseconds) {

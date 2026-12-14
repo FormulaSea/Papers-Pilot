@@ -619,6 +619,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: listMax),
           child: Padding(
+            key: AppTourTargets.questionsFilter,
             padding: EdgeInsets.fromLTRB(hp, 8, hp, 4),
             child: Row(children: [
               Expanded(
@@ -671,7 +672,6 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         child: ConstrainedBox(
           constraints: BoxConstraints(maxWidth: listMax),
           child: Padding(
-            key: AppTourTargets.questionsFilter,
             padding: EdgeInsets.fromLTRB(hp, 2, hp, 6),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               SizedBox(
@@ -1066,74 +1066,69 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: c.line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         SubjectBanner(subject: e.name, height: 92),
-        Transform.translate(
-          offset: const Offset(0, -16),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Row(children: [
-                SubjectThumb(e.name, size: 40, radius: 12),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    MonoLabel(subjectGroupLabel(e.name), size: 9.5),
-                    Row(children: [
-                      Flexible(
-                        child: Text(shortSubject(e.name),
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 17, weight: FontWeight.w700, height: 1.2)),
-                      ),
-                      if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
-                    ]),
-                    Text('${e.count} question${e.count == 1 ? '' : 's'}', style: PPType.body(context, size: 12, color: c.muted)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Row(children: [
+              SubjectThumb(e.name, size: 40, radius: 12),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Row(children: [
+                    Flexible(
+                      child: Text(shortSubject(e.name),
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 17, weight: FontWeight.w700, height: 1.2)),
+                    ),
+                    if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
+                  ]),
+                  Text('${e.count} question${e.count == 1 ? '' : 's'}', style: PPType.body(context, size: 12, color: c.muted)),
+                ]),
+              ),
+              Semantics(
+                label: ring == null ? 'Not started' : '${ring.round()} percent mastered',
+                excludeSemantics: true,
+                child: SizedBox(
+                  width: 42,
+                  height: 42,
+                  child: Stack(alignment: Alignment.center, children: [
+                    CircularProgressIndicator(value: (ring ?? 0) / 100, strokeWidth: 4, color: tone, backgroundColor: c.line),
+                    Text(ring == null ? '–' : '${ring.round()}%', style: PPType.body(context, size: 10.5, weight: FontWeight.w600)),
                   ]),
                 ),
-                Semantics(
-                  label: ring == null ? 'Not started' : '${ring.round()} percent mastered',
-                  excludeSemantics: true,
-                  child: SizedBox(
-                    width: 42,
-                    height: 42,
-                    child: Stack(alignment: Alignment.center, children: [
-                      CircularProgressIndicator(value: (ring ?? 0) / 100, strokeWidth: 4, color: tone, backgroundColor: c.line),
-                      Text(ring == null ? '–' : '${ring.round()}%', style: PPType.body(context, size: 10.5, weight: FontWeight.w600)),
-                    ]),
-                  ),
-                ),
-              ]),
-              const SizedBox(height: 6),
-              for (final t in shown)
-                InkWell(
-                  onTap: () => browse(topic: t.$1),
-                  child: Container(
-                    constraints: const BoxConstraints(minHeight: 44),
-                    decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
-                    child: Row(children: [
-                      Expanded(
-                        child: Text(t.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, height: 1.3)),
-                      ),
-                      const SizedBox(width: 8),
-                      MasteryTicks(pct: _topicMastery[t.$1], color: tone),
-                      SizedBox(width: 26, child: Text('${t.$2}', textAlign: TextAlign.right, style: PPType.body(context, size: 12, color: c.muted))),
-                    ]),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              Row(children: [
-                PPButton('Start ${shortSubject(e.name)}', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 40, onPressed: () {
-                  browse();
-                  WidgetsBinding.instance.addPostFrameCallback((_) async {
-                    for (var i = 0; i < 40 && (loading || questions.isEmpty); i++) {
-                      await Future<void>.delayed(const Duration(milliseconds: 100));
-                      if (!mounted) return;
-                    }
-                    if (mounted && questions.isNotEmpty) _openPager(0);
-                  });
-                }),
-                const SizedBox(width: 6),
-                PPButton('Browse all ${e.count}', kind: BtnKind.ghost, height: 40, onPressed: browse),
-              ]),
+              ),
             ]),
-          ),
+            const SizedBox(height: 6),
+            for (final t in shown)
+              InkWell(
+                onTap: () => browse(topic: t.$1),
+                child: Container(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+                  child: Row(children: [
+                    Expanded(
+                      child: Text(t.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, height: 1.3)),
+                    ),
+                    const SizedBox(width: 8),
+                    MasteryTicks(pct: _topicMastery[t.$1], color: tone),
+                    SizedBox(width: 26, child: Text('${t.$2}', textAlign: TextAlign.right, style: PPType.body(context, size: 12, color: c.muted))),
+                  ]),
+                ),
+              ),
+            const SizedBox(height: 8),
+            Wrap(spacing: 6, runSpacing: 6, children: [
+              PPButton('Start ${shortSubject(e.name)}', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 40, onPressed: () {
+                browse();
+                WidgetsBinding.instance.addPostFrameCallback((_) async {
+                  for (var i = 0; i < 40 && (loading || questions.isEmpty); i++) {
+                    await Future<void>.delayed(const Duration(milliseconds: 100));
+                    if (!mounted) return;
+                  }
+                  if (mounted && questions.isNotEmpty) _openPager(0);
+                });
+              }),
+              PPButton('Browse all ${e.count}', kind: BtnKind.ghost, height: 40, onPressed: browse),
+            ]),
+          ]),
         ),
       ]),
     );

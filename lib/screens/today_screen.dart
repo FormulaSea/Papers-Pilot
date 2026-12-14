@@ -747,12 +747,14 @@ class _TodayScreenState extends State<TodayScreen> {
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26), side: BorderSide(color: c.line)),
       child: wide
-          ? SizedBox(
-              height: 270,
-              child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                Expanded(child: text),
-                SizedBox(width: 280, child: art),
-              ]),
+          ? ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 270),
+              child: IntrinsicHeight(
+                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(child: text),
+                  SizedBox(width: 280, child: art),
+                ]),
+              ),
             )
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [art, text]),
     );

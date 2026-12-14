@@ -14,12 +14,35 @@ enum PencilStore {
     /// Width that scratchpad drawings are stored at, so they keep their place when
     /// the sheet changes size.
     static let referenceWidth: CGFloat = 1000
+    /// Active signed-in user ID so PencilKit drawings stay isolated per account.
+    static var userID: Int = 0
 
-    private static var folder: URL {
+    private static var rootFolder: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let dir = base.appendingPathComponent("PencilInk", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir
+    }
+
+    private static var folder: URL {
+        let sub = userID > 0 ? "u-\(userID)" : "anon"
+        let dir = rootFolder.appendingPathComponent(sub, isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
+    }
+
+    /// Removes all saved PencilKit drawings for [uid] and any legacy unscoped files in PencilInk/.
+    static func purgeUser(_ uid: Int) {
+        let fm = FileManager.default
+        if uid > 0 {
+            try? fm.removeItem(at: rootFolder.appendingPathComponent("u-\(uid)", isDirectory: true))
+        }
+        try? fm.removeItem(at: rootFolder.appendingPathComponent("anon", isDirectory: true))
+        if let items = try? fm.contentsOfDirectory(at: rootFolder, includingPropertiesForKeys: nil) {
+            for item in items where item.pathExtension == "drawing" {
+                try? fm.removeItem(at: item)
+            }
+        }
     }
 
     private static func file(_ key: String) -> URL {
@@ -58,13 +81,19 @@ final class PencilPicker: ObservableObject {
     }
 
     func detach(_ canvas: PKCanvasView) {
-        picker.setVisible(false, forFirstResponder: canvas)
+        if lastCanvas === canvas || canvas.isFirstResponder {
+            picker.setVisible(false, forFirstResponder: canvas)
+            if canvas.isFirstResponder { canvas.resignFirstResponder() }
+        }
         picker.removeObserver(canvas)
         if lastCanvas === canvas { lastCanvas = nil }
     }
 
     /// Shows the palette for [canvas] (and makes it the one being written on), or hides it.
-    func show(_ visible: Bool, for canvas: PKCanvasView) {
+    func show(_ visible: Bool, for canvas: PKCanvasView, dark: Bool? = nil) {
+        if let dark {
+            picker.colorUserInterfaceStyle = dark ? .dark : .light
+        }
         picker.setVisible(visible, forFirstResponder: canvas)
         if visible {
             canvas.becomeFirstResponder()
@@ -72,6 +101,14 @@ final class PencilPicker: ObservableObject {
         } else if canvas.isFirstResponder {
             canvas.resignFirstResponder()
         }
+    }
+
+    func hideActive() {
+        if let canvas = lastCanvas {
+            picker.setVisible(false, forFirstResponder: canvas)
+            if canvas.isFirstResponder { canvas.resignFirstResponder() }
+        }
+        lastCanvas = nil
     }
 
     func undo() { lastCanvas?.undoManager?.undo() }
@@ -202,8 +239,11 @@ final class PencilBoard: UIView, PKCanvasViewDelegate {
     var isEmpty: Bool { stored.strokes.isEmpty }
 
     func clear() {
+        applying = true
         canvas.drawing = PKDrawing()
+        applying = false
         stored = PKDrawing()
+        onChange?()
         saveNow()
     }
 
@@ -222,11 +262,13 @@ final class PencilBoard: UIView, PKCanvasViewDelegate {
 
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
+        let c = canvas
         if newWindow == nil {
             lockScrolling(false)
             saveNow()
-            let c = canvas
             Task { @MainActor in PencilPicker.shared.detach(c) }
+        } else {
+            Task { @MainActor in PencilPicker.shared.attach(c) }
         }
     }
 }
@@ -275,8 +317,7 @@ struct PencilSurface: UIViewRepresentable {
         let wantPalette = writing && showsPalette
         Task { @MainActor in
             if wantPalette {
-                PencilPicker.shared.picker.colorUserInterfaceStyle = dark ? .dark : .light
-                PencilPicker.shared.show(true, for: board.canvas)
+                PencilPicker.shared.show(true, for: board.canvas, dark: dark)
             } else if board.canvas.isFirstResponder {
                 PencilPicker.shared.show(false, for: board.canvas)
             }

@@ -153,8 +153,9 @@ struct NotesView: View {
         for n in visibleNotes where n.hasPDF {
             let r = readState(n)
             let last = r["last_page"].int
+            let reached = max(r["max_page"].int, last)
             let total = max(r["page_count"].int, n.pageCount)
-            if last < 1 || (total > 0 && last >= total) { continue }
+            if last < 1 || (total > 0 && reached >= total) { continue }
             guard let opened = Dates.parse(r["opened_at"].string) else { continue }
             if opened > bestDate {
                 bestDate = opened
@@ -703,7 +704,7 @@ struct NotesView: View {
                     if finished {
                         Image(systemName: "checkmark")
                             .font(.system(size: 10, weight: .heavy))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(c.dark ? c.bg : .white)
                             .frame(width: 20, height: 20)
                             .background(c.ok, in: Circle())
                             .offset(x: 112 - 28, y: 8)

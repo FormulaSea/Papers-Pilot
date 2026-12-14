@@ -44,7 +44,7 @@ if git diff --quiet -- analysis_options.yaml; then
   ANALYSIS_CLEAN=1
 fi
 
-if ! git diff --quiet || ! git diff --cached --quiet; then
+if ! git diff --quiet -- ':!analysis_options.yaml' || ! git diff --cached --quiet; then
   echo "Tracked files have uncommitted changes. Commit or stash them before shipping." >&2
   git status -sb
   exit 1
@@ -57,6 +57,32 @@ if [ "$DRY_RUN" -eq 0 ]; then
   fi
   if ! gh auth status >/dev/null 2>&1; then
     echo "GitHub CLI is not authenticated. Run 'gh auth login' once, then retry." >&2
+    exit 1
+  fi
+  # Unlock SSH key at most once per run via a scoped in-memory ssh-agent (auto-killed on EXIT).
+  _TEMP_SSH_AGENT=0
+  _cleanup_ssh_agent() {
+    if [ "$_TEMP_SSH_AGENT" -eq 1 ]; then
+      ssh-agent -k >/dev/null 2>&1 || true
+    fi
+  }
+  trap _cleanup_ssh_agent EXIT
+  if git remote get-url origin 2>/dev/null | grep -qE '^git@|^ssh://'; then
+    if command -v ssh-add >/dev/null 2>&1 && ! ssh-add -l >/dev/null 2>&1; then
+      eval "$(ssh-agent -s)" >/dev/null
+      _TEMP_SSH_AGENT=1
+      if [ -f "$HOME/.ssh/id_ed25519" ]; then
+        ssh-add -t 900 "$HOME/.ssh/id_ed25519"
+      else
+        ssh-add -t 900
+      fi
+    fi
+  fi
+  echo "[0/5] Checking branch '$BRANCH' is up to date with origin/main ..."
+  git fetch origin main
+  BEHIND="$(git rev-list --count HEAD..origin/main)"
+  if [ "$BEHIND" -gt 0 ]; then
+    echo "Branch '$BRANCH' is $BEHIND commit(s) behind origin/main. Merge origin/main first so you don't push a stale/conflicting PR." >&2
     exit 1
   fi
 fi
