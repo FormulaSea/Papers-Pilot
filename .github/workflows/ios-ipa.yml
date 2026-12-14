@@ -1,0 +1,136 @@
+name: iOS IPA (SideStore)
+
+# Builds the native iPhone/iPad app for real devices WITHOUT signing and
+# publishes it as PaperPilot.ipa on the "ios-latest" pre-release, together with
+# a SideStore / AltStore source (source.json). SideStore signs the app on the
+# device with your own Apple ID, so no Apple Developer account or Xcode is needed.
+#
+# Add this source in SideStore once:
+#   https://github.com/FormulaSea/Papers-Pilot/releases/download/ios-latest/source.json
+# Every new build then shows up as an update in SideStore.
+#
+# The pre-release is never marked "latest", so the Android update feed
+# (releases/latest/download/latest.json) is not touched.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - "PaperPilot-iOS/**"
+      - ".github/workflows/ios-ipa.yml"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ios-ipa
+  cancel-in-progress: true
+
+jobs:
+  ipa:
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      TAG: ios-latest
+      VERSION: 1.0.${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          if [ -d /Applications/Xcode_26.6.app ]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi
+          xcodebuild -version
+
+      - name: Build for devices (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project PaperPilot-iOS/PaperPilot.xcodeproj \
+            -target PaperPilot \
+            -configuration Release \
+            -sdk iphoneos \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" \
+            MARKETING_VERSION="$VERSION" CURRENT_PROJECT_VERSION="${{ github.run_number }}" \
+            SYMROOT="$PWD/build" \
+            > build.log 2>&1 || true
+          grep -E "error:|\*\* BUILD" build.log | sort -u | head -100 || true
+          grep -q "BUILD SUCCEEDED" build.log
+
+      - name: Errors with context
+        if: failure()
+        run: |
+          grep -n -E "error:" -A 6 build.log | head -300 || true
+          tail -40 build.log
+
+      - name: Package the IPA
+        run: |
+          APP="build/Release-iphoneos/PaperPilot.app"
+          test -d "$APP"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" -c "Print :CFBundleShortVersionString" "$APP/Info.plist"
+          mkdir -p out/Payload
+          cp -R "$APP" out/Payload/
+          (cd out && zip -qry PaperPilot.ipa Payload)
+          ls -l out/PaperPilot.ipa
+
+      - name: Write the SideStore source
+        env:
+          REPO: ${{ github.repository }}
+          SHA: ${{ github.sha }}
+        run: |
+          python3 - <<'EOF'
+          import json, os, datetime
+          repo, tag, ver = os.environ["REPO"], os.environ["TAG"], os.environ["VERSION"]
+          size = os.path.getsize("out/PaperPilot.ipa")
+          base = f"https://github.com/{repo}/releases/download/{tag}"
+          icon = f"https://raw.githubusercontent.com/{repo}/main/PaperPilot-iOS/PaperPilot/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+          now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+          app = {
+              "name": "PaperPilot",
+              "bundleIdentifier": "org.paperpilot.paperpilot",
+              "developerName": "PaperPilot",
+              "subtitle": "IB past papers, notes and progress",
+              "localizedDescription": "PaperPilot for iPhone and iPad: the IB question bank, revision notes, cards, packs and progress.",
+              "iconURL": icon,
+              "tintColor": "#C4410C",
+              "category": "education",
+              "versions": [{
+                  "version": ver,
+                  "buildVersion": ver.rsplit(".", 1)[-1],
+                  "date": now,
+                  "localizedDescription": f"Build from {os.environ['SHA'][:7]}.",
+                  "downloadURL": f"{base}/PaperPilot.ipa",
+                  "size": size,
+                  "minOSVersion": "16.0",
+              }],
+              "appPermissions": {"entitlements": [], "privacy": {}},
+          }
+          src = {
+              "name": "PaperPilot",
+              "identifier": "org.paperpilot.source",
+              "subtitle": "Builds of the PaperPilot iOS app",
+              "iconURL": icon,
+              "website": f"https://github.com/{repo}",
+              "apps": [app],
+              "news": [],
+          }
+          json.dump(src, open("out/source.json", "w"), indent=2)
+          print(json.dumps(src, indent=2))
+          EOF
+
+      - name: Publish to the ios-latest pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "$TAG" -y --cleanup-tag -R "$GITHUB_REPOSITORY" || true
+          gh release create "$TAG" out/PaperPilot.ipa out/source.json \
+            -R "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --prerelease --latest=false \
+            --title "iOS build $VERSION (SideStore)" \
+            --notes "Unsigned iOS build for SideStore. Add this source in SideStore: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/source.json"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PaperPilot-ipa
+          path: out/
+          retention-days: 14
