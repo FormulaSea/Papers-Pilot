@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -101,22 +102,22 @@ class NotificationPrefs {
   }
 }
 
-/// One planned one-shot (or, for the last day, daily-repeating) reminder.
+/// One planned one-shot reminder. [kind]: 'morning' (briefing), 'main' (the daily streak reminder at the
+/// student's time), 'risk' (streak at risk, late evening) or 'last' (last call before midnight).
 class PlannedReminder {
   final int id;
-  final bool morning;
+  final String kind;
   final tz.TZDateTime when;
   final String title;
   final String body;
-  final bool repeating;
   const PlannedReminder({
     required this.id,
-    required this.morning,
+    required this.kind,
     required this.when,
     required this.title,
     required this.body,
-    required this.repeating,
   });
+  bool get morning => kind == 'morning';
 }
 
 /// Manages calm, gentle Android notifications:
@@ -139,9 +140,13 @@ class NotificationService extends ChangeNotifier {
   static const _kChannelReminder = 'pp_gentle_reminder';
   static const _kChannelBriefing = 'pp_exam_briefing';
 
-  static const _idDailyBase = 4100; // 4101..4107 (7-day rolling autonomous daily schedule)
+  static const _idDailyBase = 4100; // 4101..4107: old daily reminders, only cancelled now (see _idStreakBase)
   static const _idMorningBase = 4200; // 4201..4207 (7-day rolling autonomous morning schedule)
   static const _idCloudCoachBase = 4300;
+  static const _idStreakBase = 4500; // 4500 + day*10 + (0 main, 1 at risk, 2 last call), day 0..6
+  // Streak alerts after the main reminder, Duolingo-style, only while the streak is not locked today.
+  static const _kRiskHour = 22, _kRiskMinute = 0, _kLastHour = 23, _kLastMinute = 15;
+  static const _kStreakDoneDay = 'pp_notif_streak_done_day'; // yyyy-mm-dd the streak was locked on this device
   static const _kHorizonDays = 7;
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
@@ -149,6 +154,10 @@ class NotificationService extends ChangeNotifier {
   bool _initialized = false;
   bool _rescheduling = false;
   bool _rescheduleAgain = false;
+  Future<bool>? _coachCheck; // boot, resume and sign-in can all ask at once: share one check
+  StreamSubscription<String>? _progressSub;
+  Timer? _progressDebounce;
+  bool _progressHomeFresh = false;
   bool permissionGranted = true;
   bool exactAlarmsGranted = true;
   bool batteryUnrestricted = true;
@@ -199,6 +208,17 @@ class NotificationService extends ChangeNotifier {
         }
         await refreshDevicePowerState();
         _initialized = true;
+        // Every answered question and every fresh /api/home may lock today's streak: then today's
+        // remaining streak alerts are cancelled.
+        _progressSub ??= OfflineStore.instance.progressEvents.listen((what) {
+          if (what == 'home') _progressHomeFresh = true;
+          _progressDebounce?.cancel();
+          _progressDebounce = Timer(const Duration(seconds: 2), () {
+            final fresh = _progressHomeFresh;
+            _progressHomeFresh = false;
+            unawaited(onStudyProgress(homeFresh: fresh));
+          });
+        });
         if (prefs.enabled) {
           unawaited(rescheduleAll());
         }
@@ -432,6 +452,7 @@ class NotificationService extends ChangeNotifier {
       await sp.remove(_kCachedAiDailySlots);
       await sp.remove(_kCachedAiMorningSlots);
       await sp.remove(_kLastCoachCheck);
+      await sp.remove(_kStreakDoneDay);
     } catch (_) {}
     if (_initialized) {
       try {
@@ -596,10 +617,14 @@ class NotificationService extends ChangeNotifier {
     }
   }
 
-  /// Pure planner (testable). Expands the AI slots into one one-shot reminder per upcoming day
-  /// (at most one morning + one evening per day, `horizonDays` days ahead). Days beyond the AI list
-  /// use [offlineCopy]. The last planned occurrence of each kind is marked [PlannedReminder.repeating]
-  /// so reminders keep firing daily even if the app is not opened again within the horizon.
+  /// Pure planner (testable). One-shot reminders for the next `horizonDays` days, nothing repeating:
+  /// the plan is rebuilt whenever the app opens or the streak gets locked, and it runs out if the student
+  /// stays away for a week (the last main reminder says so). Per day:
+  /// - morning briefing (if on);
+  /// - streak (if on), only while today's streak is not locked: the main reminder at the student's time,
+  ///   then "at risk" (22:00) and "last call" (23:15) when there is a streak to lose; an alert closer than
+  ///   30 minutes after the main one is dropped.
+  /// AI slots fill the main reminders in order, offline copy the rest.
   @visibleForTesting
   static List<PlannedReminder> planSchedule({
     required tz.TZDateTime now,
@@ -607,53 +632,131 @@ class NotificationService extends ChangeNotifier {
     required List<(String, String)> aiDaily,
     required List<(String, String)> aiMorning,
     required (String, String) Function(bool morning, int dayIndex, tz.TZDateTime when) offlineCopy,
+    bool todayDone = false,
+    int streak = 0,
     int horizonDays = _kHorizonDays,
   }) {
     if (!prefs.enabled) return const [];
     final out = <PlannedReminder>[];
-    void expand(bool morning, int hour, int minute, List<(String, String)> ai) {
-      final base = morning ? _idMorningBase : _idDailyBase;
-      final planned = <PlannedReminder>[];
+    tz.TZDateTime at(int d, int h, int m) =>
+        tz.TZDateTime(now.location, now.year, now.month, now.day + d, h.clamp(0, 23), m.clamp(0, 59));
+
+    if (prefs.examBriefing) {
       var aiIdx = 0;
       for (var d = 0; d < horizonDays; d++) {
-        final when = tz.TZDateTime(now.location, now.year, now.month, now.day + d, hour.clamp(0, 23), minute.clamp(0, 59));
-        if (!when.isAfter(now)) continue; // today's slot already passed
-        final copy = aiIdx < ai.length ? ai[aiIdx] : offlineCopy(morning, d, when);
+        if (d == 0 && todayDone) continue;
+        final when = at(d, prefs.morningHour, prefs.morningMinute);
+        if (!when.isAfter(now)) continue;
+        final copy = aiIdx < aiMorning.length ? aiMorning[aiIdx] : offlineCopy(true, d, when);
         aiIdx++;
-        planned.add(PlannedReminder(
-          id: base + 1 + d,
-          morning: morning,
-          when: when,
-          title: copy.$1,
-          body: copy.$2,
-          repeating: false,
-        ));
+        out.add(PlannedReminder(id: _idMorningBase + 1 + d, kind: 'morning', when: when, title: copy.$1, body: copy.$2));
       }
-      if (planned.isNotEmpty) {
-        final last = planned.removeLast();
-        planned.add(PlannedReminder(
-          id: last.id,
-          morning: last.morning,
-          when: last.when,
-          title: last.title,
-          body: last.body,
-          repeating: true,
-        ));
-      }
-      out.addAll(planned);
     }
 
-    if (prefs.examBriefing) expand(true, prefs.morningHour, prefs.morningMinute, aiMorning);
-    if (prefs.streakReminder) expand(false, prefs.reminderHour, prefs.reminderMinute, aiDaily);
+    if (prefs.streakReminder) {
+      var aiIdx = 0;
+      for (var d = 0; d < horizonDays; d++) {
+        if (d == 0 && todayDone) continue; // locked: nothing more today
+        final main = at(d, prefs.reminderHour, prefs.reminderMinute);
+        final lastDay = d == horizonDays - 1;
+        if (main.isAfter(now)) {
+          final copy = lastDay
+              ? ('Reminders are pausing', 'We have not seen you for a week. Open PaperPilot to pick your streak back up.')
+              : aiIdx < aiDaily.length
+                  ? aiDaily[aiIdx]
+                  : offlineCopy(false, d, main);
+          aiIdx++;
+          out.add(PlannedReminder(id: _idStreakBase + d * 10, kind: 'main', when: main, title: copy.$1, body: copy.$2));
+        }
+        // A streak to lose: today's current one, or (later days) the one today's practice would start.
+        final atStake = d == 0 ? streak > 0 : (streak > 0 || todayDone);
+        if (!atStake || lastDay) continue;
+        final known = d == 0 ? streak : 0; // later days: the count is not known yet
+        for (final (k, kind, h, m) in [(1, 'risk', _kRiskHour, _kRiskMinute), (2, 'last', _kLastHour, _kLastMinute)]) {
+          final when = at(d, h, m);
+          if (!when.isAfter(now) || when.difference(main).inMinutes < 30) continue;
+          final copy = streakAlertCopy(kind: kind, streak: known, minutesLeft: 24 * 60 - (h * 60 + m));
+          out.add(PlannedReminder(id: _idStreakBase + d * 10 + k, kind: kind, when: when, title: copy.$1, body: copy.$2));
+        }
+      }
+    }
     return out;
+  }
+
+  /// Copy for the late streak alerts. [streak] 0 = count not known (a later day).
+  @visibleForTesting
+  static (String, String) streakAlertCopy({required String kind, required int streak, required int minutesLeft}) {
+    final s = streak > 0 ? '$streak-day streak' : 'streak';
+    if (kind == 'last') {
+      return (
+        'Last call: $minutesLeft minutes left',
+        'Answer 3 questions now or your $s ends at midnight.',
+      );
+    }
+    return (
+      'Your $s is at risk',
+      'You have not practised today. 3 questions before midnight keeps it alive.',
+    );
+  }
+
+  /// Whether today's streak is locked, from what this device knows: a freshly fetched /api/home
+  /// (`streak.today_done`; a cached one may be yesterday's, so only when [homeFresh]) or the questions
+  /// answered on this device today (at least the daily goal, 5 by default, never fewer than 3).
+  @visibleForTesting
+  static bool streakDoneToday({
+    required Map<String, dynamic> home,
+    required bool homeFresh,
+    required List<Map<String, dynamic>> localAttempts,
+    required DateTime now,
+  }) {
+    final st = asMap(home['streak']);
+    if (homeFresh && asBool(st['today_done'])) return true;
+    final goal = math.max(3, asInt(st['daily_goal_questions'], 5));
+    final day = _dayKey(now);
+    final qids = <int>{};
+    for (final a in localAttempts) {
+      if (asStr(a['at']).startsWith(day)) qids.add(asInt(a['qid']));
+    }
+    return qids.length >= goal;
+  }
+
+  static String _dayKey(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+  /// Called (debounced) after an answered question or a fresh /api/home: once today's streak is locked,
+  /// re-plan so today's remaining streak alerts are gone.
+  Future<void> onStudyProgress({bool homeFresh = false}) async {
+    if (!_initialized || !prefs.enabled) return;
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final now = DateTime.now();
+      if (sp.getString(_kStreakDoneDay) == _dayKey(now)) return; // already locked and re-planned
+      final store = OfflineStore.instance;
+      final home = await store.readJson('home');
+      final done = streakDoneToday(
+        home: home is Map ? asMap(home) : const <String, dynamic>{},
+        homeFresh: homeFresh,
+        localAttempts: await store.readLocalAttempts(),
+        now: now,
+      );
+      if (!done) return;
+      await sp.setString(_kStreakDoneDay, _dayKey(now));
+      await rescheduleAll();
+    } catch (_) {}
   }
 
   Future<void> _rescheduleAllLocked() async {
     try {
-      // Cancel the whole reserved range (incl. the legacy single repeating alarm at +1) before re-planning.
+      // Cancel every reserved range before re-planning, incl. the old 4101..4107 daily reminders (the last
+      // of which repeated daily and rang next to that day's one-shot).
       for (var d = 1; d <= _kHorizonDays; d++) {
         await _plugin.cancel(_idDailyBase + d);
         await _plugin.cancel(_idMorningBase + d);
+      }
+      for (var d = 0; d < _kHorizonDays; d++) {
+        for (var k = 0; k < 3; k++) {
+          await _plugin.cancel(_idStreakBase + d * 10 + k);
+        }
       }
     } catch (_) {}
 
@@ -671,11 +774,14 @@ class NotificationService extends ChangeNotifier {
       final aiDaily = _aiDailySlots.isNotEmpty ? _aiDailySlots : [if (_aiDailyCopy != null) _aiDailyCopy!];
       final aiMorning = _aiMorningSlots.isNotEmpty ? _aiMorningSlots : [if (_aiMorningCopy != null) _aiMorningCopy!];
 
+      final sp = await SharedPreferences.getInstance();
       final plan = planSchedule(
         now: tz.TZDateTime.now(tz.local),
         prefs: prefs,
         aiDaily: aiDaily,
         aiMorning: aiMorning,
+        todayDone: sp.getString(_kStreakDoneDay) == _dayKey(DateTime.now()),
+        streak: ctx.streak,
         offlineCopy: (morning, dayIndex, when) {
           final (pair, idx) = pickOfflineReminder(
             firstName: ctx.firstName,
@@ -699,7 +805,6 @@ class NotificationService extends ChangeNotifier {
           title: r.title,
           body: r.body,
           when: r.when,
-          matchDateTimeComponents: r.repeating ? DateTimeComponents.time : null,
           details: NotificationDetails(
             android: AndroidNotificationDetails(
               r.morning ? _kChannelBriefing : _kChannelReminder,
@@ -708,6 +813,7 @@ class NotificationService extends ChangeNotifier {
               importance: Importance.high,
               priority: r.morning ? Priority.defaultPriority : Priority.high,
               styleInformation: BigTextStyleInformation(r.body),
+              category: r.kind == 'risk' || r.kind == 'last' ? AndroidNotificationCategory.reminder : null,
             ),
             iOS: const DarwinNotificationDetails(),
           ),
@@ -773,7 +879,17 @@ class NotificationService extends ChangeNotifier {
   /// Cloud-only AI notification sync: fetches freshly LLM-written, time-aware notifications from
   /// `GET /api/notifications/coach` when online and updates the rolling scheduled notification slots.
   /// Never double-fires non-AI fallback nudges alongside scheduled alarms.
-  Future<bool> checkCloudCoachNudges(Api api, {bool force = false, bool fresh = false}) async {
+  Future<bool> checkCloudCoachNudges(Api api, {bool force = false, bool fresh = false}) {
+    // Two checks in flight would both pass the 6h throttle (it is written after the reply) and both
+    // pop a live notification.
+    if (!force && _coachCheck != null) return _coachCheck!;
+    final f = _checkCloudCoachNudges(api, force: force, fresh: fresh);
+    if (force) return f;
+    _coachCheck = f;
+    return f.whenComplete(() => _coachCheck = null);
+  }
+
+  Future<bool> _checkCloudCoachNudges(Api api, {bool force = false, bool fresh = false}) async {
     if (!_initialized) await init();
     if (!prefs.enabled || !api.hasSession) return false;
     final sp = await SharedPreferences.getInstance();

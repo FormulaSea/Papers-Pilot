@@ -744,7 +744,13 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                                 ),
                                 child: Column(children: [
                                   Row(children: [
-                                    Expanded(child: Text('Daily reminder', style: PPType.body(context, size: 14, weight: FontWeight.w500))),
+                                    Expanded(
+                                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                        Text('Streak reminders', style: PPType.body(context, size: 14, weight: FontWeight.w500)),
+                                        Text('At your time, then 22:00 and 23:15 if your streak is still open. Quiet once it is locked.',
+                                            style: PPType.body(context, size: 12, color: c.muted)),
+                                      ]),
+                                    ),
                                     Switch(
                                       value: p.streakReminder,
                                       onChanged: (v) => ns.updatePrefs(p.copyWith(streakReminder: v)),
