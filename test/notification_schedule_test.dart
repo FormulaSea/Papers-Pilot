@@ -153,6 +153,13 @@ void main() {
       expect(done(answered(3), papers(3, 'Paper 1')), isFalse, reason: '3 points');
       expect(done(answered(2), papers(2, 'Paper 2')), isFalse, reason: 'fewer than 3 questions never lock it');
     });
+    test('without offline vault, unknown/Paper 1 attempts stay conservative while Paper 2 attempts still count', () {
+      expect(done(answered(3)), isFalse, reason: 'unknown paper without vault must not assume 3 pts per question');
+      final p1NoVault = [for (var i = 0; i < 3; i++) {'qid': 200 + i, 'paper': 'Paper 1', 'at': '2026-12-11T1$i:00:00.000'}];
+      expect(done(p1NoVault), isFalse, reason: '3 Paper 1 attempts = 3 pts without vault');
+      final p2NoVault = [for (var i = 0; i < 3; i++) {'qid': 300 + i, 'paper': 'Paper 2', 'at': '2026-12-11T1$i:00:00.000'}];
+      expect(done(p2NoVault), isTrue, reason: '3 Paper 2 attempts carry paper metadata = 9 pts without vault');
+    });
     test('repeats and other days do not count', () {
       final dup = [...answered(2), {'qid': 100, 'at': '2026-12-11T19:00:00.000'}];
       expect(done(dup), isFalse, reason: 'the same question twice counts once');

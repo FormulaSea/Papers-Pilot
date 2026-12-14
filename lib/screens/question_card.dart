@@ -240,6 +240,7 @@ class _QuestionCardState extends State<QuestionCard> {
           subject: q.subject,
           topic: q.topic,
           status: effectiveStatus,
+          paper: q.paper,
           marksAwarded: asInt(body['marks_earned']),
           maxMarks: q.marks,
         );

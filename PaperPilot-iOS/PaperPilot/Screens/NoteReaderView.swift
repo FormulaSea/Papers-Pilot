@@ -230,6 +230,12 @@ struct NoteReaderView: View {
                 }
             }
         }
+        .onChange(of: showVideos) { open in
+            if open && writing { writing = false }
+        }
+        .onChange(of: openBooklet != nil) { open in
+            if open && writing { writing = false }
+        }
         .sheet(isPresented: $showVideos) {
             NoteVideosSheet(videos: videos)
                 .environment(\.pp, c)
@@ -337,6 +343,8 @@ struct PDFKitView: UIViewRepresentable {
 
     static func dismantleUIView(_ view: PDFView, coordinator: Coordinator) {
         NotificationCenter.default.removeObserver(coordinator)
+        coordinator.saveAll()
+        Task { @MainActor in PencilPicker.shared.hideActive() }
     }
 
     final class Coordinator: NSObject, PDFPageOverlayViewProvider {
@@ -361,7 +369,13 @@ struct PDFKitView: UIViewRepresentable {
             onPage(doc.index(for: current) + 1, doc.pageCount)
             if writing, let layer = live[doc.index(for: current) + 1] {
                 let canvas = layer.board.canvas
-                Task { @MainActor in PencilPicker.shared.show(true, for: canvas) }
+                Task { @MainActor in PencilPicker.shared.show(true, for: canvas, dark: false) }
+            }
+        }
+
+        func saveAll() {
+            for view in live.values {
+                view.board.saveNow()
             }
         }
 
@@ -370,13 +384,15 @@ struct PDFKitView: UIViewRepresentable {
                 view.writing = writing
                 view.shared.setNeedsDisplay()
             }
-            // The palette follows the page you are on.
+            // The palette follows the page you are on (PDF paper is always white: light palette).
             var current: PencilPageOverlay?
             if let view = pdfView, let doc = view.document, let page = view.currentPage {
                 current = live[doc.index(for: page) + 1]
             }
             if let target = current ?? live.values.first {
-                Task { @MainActor in PencilPicker.shared.show(self.writing, for: target.board.canvas) }
+                let canvas = target.board.canvas
+                let isWriting = writing
+                Task { @MainActor in PencilPicker.shared.show(isWriting, for: canvas, dark: false) }
             }
         }
 
@@ -390,9 +406,11 @@ struct PDFKitView: UIViewRepresentable {
             let layer = PencilPageOverlay(shared: shared, key: "note-\(ink.noteID)-p\(number)")
             layer.writing = writing
             live[number] = layer
-            if writing {
+            // Only activate the palette when this overlay belongs to the current page; offscreen preloads
+            // must not steal first responder or Undo/Redo focus from the page the student is writing on.
+            if writing && view.currentPage === page {
                 let canvas = layer.board.canvas
-                Task { @MainActor in PencilPicker.shared.show(true, for: canvas) }
+                Task { @MainActor in PencilPicker.shared.show(true, for: canvas, dark: false) }
             }
             return layer
         }

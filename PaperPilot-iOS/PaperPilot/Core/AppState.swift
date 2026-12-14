@@ -128,6 +128,7 @@ final class AppState: ObservableObject {
                 clearLocalState()
                 Offline.shared.userID = previous
                 Offline.shared.purgeUser()
+                PencilStore.purgeUser(previous)
                 Reminders.reset()
             }
             applyUser(next)
@@ -143,6 +144,8 @@ final class AppState: ObservableObject {
         Booklets.invalidate()
         Offline.shared.purgeUser()
         Offline.shared.userID = 0
+        PencilStore.purgeUser(PencilStore.userID)
+        PencilStore.userID = 0
         Reminders.reset()
         defaults.removeObject(forKey: "pp_last_user")
         offline = false
@@ -157,6 +160,7 @@ final class AppState: ObservableObject {
         clearLocalState()
         Booklets.invalidate()
         Offline.shared.userID = 0
+        PencilStore.userID = 0
         offline = false
         user = nil
         auth = .signedOut
@@ -179,6 +183,7 @@ final class AppState: ObservableObject {
 
     func applyUser(_ u: User) {
         Offline.shared.userID = u.id
+        PencilStore.userID = u.id
         defaults.set(u.id, forKey: "pp_last_user")
         if packItems.isEmpty, let data = Offline.shared.read("state", "pack.json"),
            let obj = try? JSONSerialization.jsonObject(with: data), let saved = obj as? [[String: Any]] {

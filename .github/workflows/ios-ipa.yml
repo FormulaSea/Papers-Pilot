@@ -24,7 +24,7 @@ permissions:
 
 concurrency:
   group: ios-ipa
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   ipa:
@@ -125,13 +125,26 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release delete "$TAG" -y --cleanup-tag -R "$GITHUB_REPOSITORY" || true
-          gh release create "$TAG" "out/PaperPilot-$VERSION.ipa" out/source.json \
-            -R "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --prerelease --latest=false \
-            --title "iOS build $VERSION (SideStore)" \
-            --notes "Unsigned iOS build for SideStore. Add this source in SideStore: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/source.json"
+          IPA="PaperPilot-$VERSION.ipa"
+          NOTES="Unsigned iOS build for SideStore. Add this source in SideStore: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/source.json"
+          if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
+            gh release upload "$TAG" "out/$IPA" out/source.json --clobber -R "$GITHUB_REPOSITORY"
+            gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
+              --prerelease --latest=false \
+              --title "iOS build $VERSION (SideStore)" \
+              --notes "$NOTES"
+            for old in $(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets -q '.assets[].name' | grep '^PaperPilot-.*\.ipa$' | grep -vxF "$IPA" || true); do
+              gh release delete-asset "$TAG" "$old" -y -R "$GITHUB_REPOSITORY" || true
+            done
+          else
+            gh release create "$TAG" "out/$IPA" out/source.json \
+              -R "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --prerelease --latest=false \
+              --title "iOS build $VERSION (SideStore)" \
+              --notes "$NOTES"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:

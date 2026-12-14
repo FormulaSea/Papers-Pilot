@@ -116,6 +116,7 @@ struct Note: Identifiable {
     private var j: J { J(raw) }
 
     var id: Int { j["id"].int }
+    var source: String { j["source"].string }
     var subject: String { j["subject_name"].string }
     var level: String { j["level"].string }
     var unit: String { j["unit_display"].string(j["unit_name"].string("General")) }

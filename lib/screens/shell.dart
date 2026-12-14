@@ -304,27 +304,6 @@ class _AppShellState extends State<AppShell> {
                         railItem(tab: 1, practice: 2, label: 'Packs', iconName: 'pack'),
                         const SizedBox(height: 4),
                         railItem(tab: 2, label: 'Notes', key: _tabKeys[2]),
-                        const SizedBox(height: 4),
-                        Semantics(
-                          button: true,
-                          label: 'Search',
-                          excludeSemantics: true,
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(18),
-                            onTap: n.openSearch,
-                            child: SizedBox(
-                              width: 72,
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(vertical: 9),
-                                child: Column(children: [
-                                  PPIcon('search', size: 22, color: c.ink, stroke: 1.8),
-                                  const SizedBox(height: 4),
-                                  Text('Search', style: PPType.body(context, size: 11, weight: FontWeight.w500, color: c.ink, height: 1.1)),
-                                ]),
-                              ),
-                            ),
-                          ),
-                        ),
                         Padding(
                           padding: const EdgeInsets.symmetric(vertical: 10),
                           child: Container(width: 32, height: 1, color: c.line),
@@ -338,7 +317,7 @@ class _AppShellState extends State<AppShell> {
             ]),
           );
         } else {
-          // Phones: content runs under a floating glass tab bar with a search button beside it.
+          // Phones: content runs under a clean four-tab floating glass bar (search lives inside Questions & Notes).
           shellScaffold = Scaffold(
             extendBody: true,
             body: SafeArea(bottom: false, child: body),
@@ -346,23 +325,11 @@ class _AppShellState extends State<AppShell> {
               top: false,
               minimum: const EdgeInsets.only(bottom: 10),
               child: Padding(
-                padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
-                child: Row(children: [
-                  Expanded(
-                    child: PPGlass(
-                      padding: const EdgeInsets.all(4),
-                      child: Row(children: [for (var i = 0; i < 4; i++) Expanded(child: item(i))]),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  PPGlass.circle(
-                    context: context,
-                    size: 62,
-                    label: 'Search questions',
-                    icon: PPIcon('search', size: 22, color: c.ink),
-                    onTap: n.openSearch,
-                  ),
-                ]),
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+                child: PPGlass(
+                  padding: const EdgeInsets.all(4),
+                  child: Row(children: [for (var i = 0; i < 4; i++) Expanded(child: item(i))]),
+                ),
               ),
             ),
           );

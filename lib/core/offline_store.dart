@@ -828,6 +828,7 @@ class OfflineStore {
     required String subject,
     required String topic,
     required String status,
+    String paper = '',
     int? marksAwarded,
     int? maxMarks,
   }) async {
@@ -835,11 +836,13 @@ class OfflineStore {
     if (_scope == 'anon' || qid <= 0) return null;
     final list = List<Map<String, dynamic>>.from(await readLocalAttempts());
     final at = DateTime.now().toIso8601String();
+    final trimmedPaper = paper.trim();
     list.add({
       'qid': qid,
       'subject': subject,
       'topic': topic,
       'status': status,
+      if (trimmedPaper.isNotEmpty) 'paper': trimmedPaper,
       if (marksAwarded != null) 'marks_awarded': marksAwarded,
       if (maxMarks != null) 'max_marks': maxMarks,
       'at': at,

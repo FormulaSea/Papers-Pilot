@@ -58,6 +58,7 @@ Future<String?> submitP1FlashcardAttempt({
     subject: question.subject,
     topic: question.topic,
     status: newSt,
+    paper: question.paper,
     marksAwarded: ok ? math.max(1, question.marks) : 0,
     maxMarks: math.max(1, question.marks),
   );

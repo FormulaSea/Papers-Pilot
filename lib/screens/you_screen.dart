@@ -405,13 +405,16 @@ class _YouScreenState extends State<YouScreen> {
             decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(20), border: Border.all(color: c.line)),
             child: Stack(children: [
               if (art != null) Positioned(right: 0, top: 2, child: art),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(label, style: PPType.body(context, size: 12, weight: FontWeight.w500, color: c.muted)),
-                const SizedBox(height: 2),
-                Text(value, maxLines: 1, style: PPType.display(context, size: 28, weight: FontWeight.w700, color: color)),
-                if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.muted)),
-                if (extra != null) ...[const SizedBox(height: 6), extra],
-              ]),
+              Padding(
+                padding: EdgeInsets.only(right: art != null ? 44 : 0),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(label, style: PPType.body(context, size: 12, weight: FontWeight.w500, color: c.muted)),
+                  const SizedBox(height: 2),
+                  Text(value, maxLines: 1, style: PPType.display(context, size: 28, weight: FontWeight.w700, color: color)),
+                  if (sub.isNotEmpty) Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.muted)),
+                  if (extra != null) ...[const SizedBox(height: 6), extra],
+                ]),
+              ),
             ]),
           ),
         );
