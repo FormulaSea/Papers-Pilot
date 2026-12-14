@@ -17,6 +17,7 @@ import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/math_text.dart';
 import '../widgets/net_image.dart';
+import '../widgets/subject_art.dart';
 
 /// Submits a Paper 1 MCQ flashcard attempt with optimistic local writes and
 /// definitive-rejection rollback matching [QuestionCard]. Returns an error toast
@@ -718,7 +719,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Text('Concept cards', style: PPType.display(context, size: 17, weight: FontWeight.w600)),
+                    Text('Cards', style: PPType.display(context, size: 22, weight: FontWeight.w700)),
                     if (subject.isNotEmpty) ...[
                       const SizedBox(width: 8),
                       ConstrainedBox(
@@ -968,7 +969,77 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
               ),
             ]);
     }
-    return Column(key: AppTourTargets.flashcardsDeck, children: [top, Expanded(child: body)]);
+    final mine = (context.read<AppState>().user?.subjects ?? const <SubjectPref>[]).map((e) => e.subject).toList();
+    final showDecks = deck == 'concept' && mine.length > 1 && !isShortLandscape && screenH >= 700;
+    return Column(key: AppTourTargets.flashcardsDeck, children: [
+      top,
+      if (showDecks) _deckStrip(context, c, mine, wide),
+      Expanded(child: body),
+    ]);
+  }
+
+  /// The website's decks: one per subject with its banner on top; the chosen one lifts.
+  Widget _deckStrip(BuildContext context, PPColors c, List<String> subjects, bool wide) {
+    final all = ['', ...subjects];
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 860),
+        child: SizedBox(
+          height: 112,
+          child: ListView.separated(
+            scrollDirection: Axis.horizontal,
+            clipBehavior: Clip.none,
+            padding: EdgeInsets.fromLTRB(wide ? 32 : 12, 12, wide ? 32 : 12, 6),
+            itemCount: all.length,
+            separatorBuilder: (_, __) => const SizedBox(width: 10),
+            itemBuilder: (context, i) {
+              final subj = all[i];
+              final on = canonicalSubjectName(subj).toLowerCase() == canonicalSubjectName(subject).toLowerCase();
+              final tone = subj.isEmpty ? c.ink : subjectTone(subj, dark: c.dark);
+              return Semantics(
+                button: true,
+                selected: on,
+                label: subj.isEmpty ? 'All subjects deck' : '${shortSubject(subj)} deck',
+                excludeSemantics: true,
+                child: AnimatedSlide(
+                  duration: const Duration(milliseconds: 180),
+                  offset: Offset(0, on ? -0.06 : 0),
+                  child: Transform.rotate(
+                    angle: on ? -0.025 : (i.isEven ? 0.02 : -0.012),
+                    child: Material(
+                      color: c.paper,
+                      clipBehavior: Clip.antiAlias,
+                      elevation: on ? 6 : 1,
+                      shadowColor: Colors.black.withValues(alpha: .3),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: on ? tone : c.line, width: on ? 2.2 : 1)),
+                      child: InkWell(
+                        onTap: () {
+                          HapticFeedback.selectionClick();
+                          setState(() => subject = on ? '' : subj);
+                          _loadConcepts();
+                        },
+                        child: SizedBox(
+                          width: 112,
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            SizedBox(height: 50, child: SubjectBanner(subject: subj.isEmpty ? 'default' : subj, height: 50)),
+                            Container(height: 3, color: tone),
+                            Padding(
+                              padding: const EdgeInsets.fromLTRB(10, 6, 8, 0),
+                              child: Text(subj.isEmpty ? 'All subjects' : shortSubject(subj),
+                                  maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, weight: FontWeight.w700, height: 1.2)),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _paper1Deck(BuildContext context, PPColors c, double hp, bool isPhone, bool wide, Question q) {

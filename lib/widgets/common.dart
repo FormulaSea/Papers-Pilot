@@ -84,7 +84,8 @@ class PPButton extends StatelessWidget {
           Padding(padding: const EdgeInsets.only(left: 6), child: PPIcon(trailingIcon!, size: height <= 36 ? 14 : 15, color: fg)),
       ],
     );
-    final radius = height >= 46 ? 13.0 : (height <= 34 ? 9.0 : 10.5);
+    // Pill shaped, like the iOS app and the website.
+    final radius = height / 2 + 4;
     return Opacity(
       opacity: disabled && !busy ? 0.45 : 1,
       child: Material(
@@ -96,7 +97,7 @@ class PPButton extends StatelessWidget {
           onTap: disabled ? null : onPressed,
           child: Container(
             constraints: BoxConstraints(minHeight: height),
-            padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 13, vertical: 4),
+            padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 16, vertical: 4),
             alignment: Alignment.center,
             child: child,
           ),
@@ -121,7 +122,7 @@ class PPIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final size = this.size < 40 ? 40.0 : this.size;
-    final radius = size >= 46 ? 13.0 : (size <= 34 ? 9.0 : 10.5);
+    final radius = size / 2;
     final btn = Tooltip(
       message: tooltip,
       child: Material(
@@ -479,7 +480,8 @@ class PageBody extends StatelessWidget {
   Widget build(BuildContext context) {
     final wide = MediaQuery.of(context).size.width >= 700;
     final list = ListView(
-      padding: padding ?? EdgeInsets.fromLTRB(wide ? 40 : 18, wide ? 40 : 20, wide ? 40 : 18, 40),
+      padding: (padding ?? EdgeInsets.fromLTRB(wide ? 40 : 18, wide ? 40 : 20, wide ? 40 : 18, 40))
+          .add(EdgeInsets.only(bottom: MediaQuery.paddingOf(context).bottom)),
       children: [
         Center(
           child: ConstrainedBox(

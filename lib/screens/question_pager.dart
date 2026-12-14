@@ -12,6 +12,7 @@ import '../widgets/brand_details.dart';
 import '../widgets/common.dart';
 import '../widgets/data_booklet_edge.dart';
 import '../widgets/icons.dart';
+import '../widgets/subject_art.dart';
 import 'question_card.dart';
 
 /// One question at a time: a top bar with previous / next and progress,
@@ -187,6 +188,8 @@ class QuestionPagerState extends State<QuestionPager> {
     final title = widget.title.isNotEmpty ? widget.title : (q.topic.isNotEmpty ? q.topic : q.subject);
 
     return Stack(children: [
+      // The subject's banner sits behind the header and fades into the page.
+      Positioned(left: 0, right: 0, top: 0, height: 150, child: SubjectBanner(subject: q.subject, fadeTo: c.bg, artOpacity: .55)),
       Column(children: [
         Center(
           child: ConstrainedBox(
@@ -252,7 +255,7 @@ class QuestionPagerState extends State<QuestionPager> {
                     elapsed: Duration(seconds: _elapsedSec),
                   ),
                 ),
-              Padding(padding: const EdgeInsets.fromLTRB(20, 2, 20, 0), child: _Progress(count: _total, index: index)),
+              Padding(padding: const EdgeInsets.fromLTRB(20, 4, 20, 2), child: _Progress(count: _total, index: index, statuses: [for (final x in _qs) x.status])),
             ]),
           ),
         ),
@@ -260,6 +263,7 @@ class QuestionPagerState extends State<QuestionPager> {
           child: QuestionCard(
             key: ValueKey('pq${q.id}'),
             q: q,
+            number: index + 1,
             paged: true,
             onChanged: () => _sessionGradedIds.add(q.id),
             nextLabel: last ? (widget.timedMinutes != null ? 'Hand in' : (widget.onFinished != null ? 'Finish' : 'Done')) : 'Next question',
@@ -275,23 +279,49 @@ class QuestionPagerState extends State<QuestionPager> {
 class _Progress extends StatelessWidget {
   final int count;
   final int index;
-  const _Progress({required this.count, required this.index});
+  final List<String> statuses;
+  const _Progress({required this.count, required this.index, this.statuses = const []});
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     if (count > 30) return ThinBar((index + 1) / count, color: c.accent);
-    return Row(children: [
-      for (var i = 0; i < count; i++)
-        Expanded(
-          child: Container(
-            height: 3,
-            margin: EdgeInsets.only(right: i == count - 1 ? 0 : 4),
-            decoration: BoxDecoration(
-              color: i < index ? c.ink : (i == index ? c.accent : c.line),
-              borderRadius: BorderRadius.circular(2),
+    Color fill(int i) {
+      final st = i < statuses.length ? statuses[i] : '';
+      if (st == 'correct') return c.ok;
+      if (st == 'partial') return c.warn;
+      if (st == 'wrong') return c.bad;
+      return c.line;
+    }
+
+    Widget key(Color col, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 9, height: 9, decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(3))),
+          const SizedBox(width: 4),
+          Text(t, style: PPType.body(context, size: 11, color: c.muted, height: 1.1)),
+        ]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        for (var i = 0; i < count; i++)
+          Expanded(
+            child: Container(
+              height: 7,
+              margin: EdgeInsets.only(right: i == count - 1 ? 0 : 4),
+              decoration: BoxDecoration(
+                color: i == index ? c.paper : fill(i),
+                borderRadius: BorderRadius.circular(4),
+                border: i == index ? Border.all(color: c.ink, width: 2) : null,
+              ),
             ),
           ),
-        ),
+      ]),
+      const SizedBox(height: 6),
+      ExcludeSemantics(
+        child: Wrap(spacing: 12, runSpacing: 4, children: [
+          key(c.ok, 'Full'),
+          key(c.warn, 'Partly'),
+          key(c.bad, 'Review'),
+          key(c.line, 'Not yet'),
+        ]),
+      ),
     ]);
   }
 }

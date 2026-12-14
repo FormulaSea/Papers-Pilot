@@ -14,6 +14,7 @@ import '../widgets/brand_details.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/subject_art.dart';
 import 'note_reader.dart';
 
 /// Revision notes as a notebook shelf (same as the website): one shelf per unit,
@@ -419,19 +420,18 @@ class _NotesScreenState extends State<NotesScreen> {
       onRefresh: _load,
       padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 12, wide ? 36 : 16, 28),
       children: [
-        Row(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-          Expanded(
-            child: Text(
-              effectiveSubj.isEmpty ? 'Notes' : '${shortSubject(effectiveSubj)} shelf',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: PPType.display(context, size: wide ? 28 : 23, weight: FontWeight.w600),
-            ),
+        Column(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(
+            [
+              effectiveSubj.isEmpty ? 'Your shelf' : 'Your ${shortSubject(effectiveSubj)} shelf',
+              if (shelf.isNotEmpty) '${shelf.length} notebook${shelf.length == 1 ? '' : 's'}',
+            ].join(' · ').toUpperCase(),
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8),
           ),
-          if (shelf.isNotEmpty) ...[
-            const SizedBox(width: 8),
-            MonoLabel('${shelf.length} · $readCount read', size: 10.5),
-          ],
+          const SizedBox(height: 4),
+          Text('Revision notes', style: PPType.display(context, size: wide ? 34 : 30, weight: FontWeight.w700)),
         ]),
         const SizedBox(height: 10),
         TextField(
@@ -447,7 +447,7 @@ class _NotesScreenState extends State<NotesScreen> {
         const SizedBox(height: 8),
         if (activeSubs.isNotEmpty || mineNorm.isNotEmpty)
           SizedBox(
-            height: 40 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 32,
+            height: 44 + (MediaQuery.textScalerOf(context).scale(1) - 1).clamp(0.0, 0.3) * 32,
             child: ListView(
               scrollDirection: Axis.horizontal,
               children: [
@@ -466,7 +466,7 @@ class _NotesScreenState extends State<NotesScreen> {
                   const SizedBox(width: 6),
                 ],
                 for (final sj in activeSubs) ...[
-                  PPChip(shortSubject(sj), icon: null, selected: sj == effectiveSubj, onTap: () => setState(() => subject = sj)),
+                  _SubjectChip(subject: sj, selected: sj == effectiveSubj, onTap: () => setState(() => subject = sj)),
                   const SizedBox(width: 6),
                 ],
                 for (final lv in const ['HL', 'SL']) ...[
@@ -506,13 +506,75 @@ class _NotesScreenState extends State<NotesScreen> {
           if (results.isEmpty) MessageView(title: 'Nothing matches "$search"', body: 'Search by topic name or syllabus code, like A.2.'),
           for (final i in results) _resultRow(context, c, nav, i),
         ] else if (shelf.isNotEmpty) ...[
-          ..._top(context, c, shelf, wide),
+          _shelfTop(context, c, effectiveSubj, shelf, wide),
+          const SizedBox(height: 14),
           _legend(context, c),
           const SizedBox(height: 12),
           ..._shelves(context, c, shelf, wide),
         ],
       ],
     );
+  }
+
+  /// The website's shelf top: the subject's banner behind a short summary, then
+  /// "Continue" and "Read next" on top of it.
+  Widget _shelfTop(BuildContext context, PPColors c, String subj, List<_ShelfNote> shelf, bool wide) {
+    final read = shelf.where((i) => i.read != null).length;
+    final part = shelf.where((i) => i.partial).length;
+    final drawn = shelf.any((i) => asStr(i.n.raw['source']) == 'sketch');
+    final tone = subjectTone(subj, dark: c.dark);
+    final level = level0(subj);
+    final top = _top(context, c, shelf, wide);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(26),
+      child: DecoratedBox(
+        decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(26)),
+        child: Stack(children: [
+          Positioned(left: 0, right: 0, top: 0, height: 170, child: SubjectBanner(subject: subj, height: 170, artOpacity: .9)),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Container(
+                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                decoration: BoxDecoration(color: c.paper.withValues(alpha: .92), borderRadius: BorderRadius.circular(18)),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Row(children: [
+                    SubjectIcon(subj, size: 20, color: tone),
+                    const SizedBox(width: 8),
+                    Flexible(child: Text(shortSubject(subj), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 20, weight: FontWeight.w700))),
+                    if (level.isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(level)],
+                    const Spacer(),
+                    if (drawn)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                        decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(5)),
+                        child: Text('HAND-DRAWN', style: PPType.mono(context, size: 9, weight: FontWeight.w600, color: c.onAccent)),
+                      ),
+                  ]),
+                  const SizedBox(height: 4),
+                  Text('$read of ${shelf.length} read${part > 0 ? ' · $part in progress' : ''}', style: PPType.body(context, size: 13, color: c.muted)),
+                  const SizedBox(height: 8),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(3),
+                    child: LinearProgressIndicator(value: shelf.isEmpty ? 0 : read / shelf.length, minHeight: 5, color: tone, backgroundColor: c.line),
+                  ),
+                ]),
+              ),
+              const SizedBox(height: 10),
+              ...top,
+            ]),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  String level0(String subj) {
+    final canon = canonicalNoteSubjectName(subj);
+    for (final p in context.read<AppState>().user?.subjects ?? const <SubjectPref>[]) {
+      if (canonicalNoteSubjectName(p.subject) == canon) return p.level;
+    }
+    return '';
   }
 
   // "Pick up where you left off" and "Read next".
@@ -763,6 +825,7 @@ class _Notebook extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final pal = _NotebookColors.of(c, info.band);
+    final tone = subjectTone(info.n.subject, dark: c.dark);
     return Semantics(
       button: true,
       label: [info.code, info.title, info.bandLabel, info.progress, if (info.marginNotes > 0) '${info.marginNotes} margin notes', if (info.partial) 'partly read', if (saved) 'saved offline']
@@ -776,67 +839,88 @@ class _Notebook extends StatelessWidget {
           onTap: () {
             final box = context.findRenderObject() as RenderBox?;
             final rect = box == null || !box.attached || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
-            onOpen(rect, pal.cover);
+            onOpen(rect, c.dark ? c.surface2 : const Color(0xFFFFFDF8));
           },
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
               height: coverHeight,
               child: Stack(clipBehavior: Clip.none, children: [
+                // A paper notebook in the subject's colour with the topic's drawing, as on the website.
                 Positioned.fill(
                   child: Container(
                     decoration: BoxDecoration(
-                      color: pal.cover,
+                      color: c.dark ? c.surface2 : const Color(0xFFFFFDF8),
                       borderRadius: const BorderRadius.only(
                         topLeft: Radius.circular(4),
                         bottomLeft: Radius.circular(4),
                         topRight: Radius.circular(10),
                         bottomRight: Radius.circular(10),
                       ),
-                      border: Border.all(color: info.band == 'none' ? c.line2 : pal.spine),
-                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.35 : 0.10), blurRadius: 6, offset: const Offset(0, 3))],
+                      border: Border.all(color: c.line),
+                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.35 : 0.10), blurRadius: 10, offset: const Offset(0, 5))],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.only(topRight: Radius.circular(10), bottomRight: Radius.circular(10)),
+                      child: CustomPaint(painter: _LinesPainter(c.ink.withValues(alpha: .05))),
                     ),
                   ),
                 ),
-                // Spine.
                 Positioned(
                   left: 0,
                   top: 0,
                   bottom: 0,
                   child: Container(
-                    width: 9,
+                    width: 10,
                     decoration: BoxDecoration(
-                      color: pal.spine,
+                      color: tone,
                       borderRadius: const BorderRadius.only(topLeft: Radius.circular(4), bottomLeft: Radius.circular(4)),
                     ),
                   ),
                 ),
-                // Code stamp.
+                Positioned(
+                  left: 20,
+                  right: 6,
+                  top: 34,
+                  height: coverHeight * .42,
+                  child: TopicCover(subject: info.n.subject, title: info.title.isNotEmpty ? info.title : info.n.topic, code: info.code, color: tone),
+                ),
                 if (info.code.isNotEmpty)
                   Positioned(
-                    left: 17,
-                    top: 12,
+                    left: 18,
+                    top: 9,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
-                      decoration: BoxDecoration(
-                        color: c.paper.withValues(alpha: info.band == 'strong' ? 0.92 : 0.0),
-                        border: Border.all(color: info.band == 'strong' ? Colors.transparent : pal.ink.withValues(alpha: 0.5)),
-                        borderRadius: BorderRadius.circular(4),
-                      ),
-                      child: Text(info.code, style: PPType.mono(context, size: 11, weight: FontWeight.w700, color: c.ink)),
+                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+                      decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(4)),
+                      child: Text(info.code, style: PPType.mono(context, size: 10, weight: FontWeight.w600, color: tone)),
                     ),
                   ),
-                // Title.
                 Positioned(
-                  left: 17,
-                  right: 10,
-                  bottom: 12,
-                  child: Text(
-                    info.title,
-                    maxLines: MediaQuery.textScalerOf(context).scale(1) > 1.1 ? 3 : 4,
-                    overflow: TextOverflow.ellipsis,
-                    style: PPType.body(context, size: 13, weight: FontWeight.w600, color: pal.ink, height: 1.25),
+                  left: 16,
+                  right: 6,
+                  bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.fromLTRB(6, 5, 6, 5),
+                    decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(5), border: Border.all(color: c.line)),
+                    child: Text(
+                      info.title,
+                      maxLines: MediaQuery.textScalerOf(context).scale(1) > 1.1 ? 2 : 3,
+                      overflow: TextOverflow.ellipsis,
+                      style: PPType.body(context, size: 11.5, weight: FontWeight.w600, color: c.ink, height: 1.25),
+                    ),
                   ),
                 ),
+                if (info.read != null && !info.partial)
+                  Positioned(
+                    right: 8,
+                    top: 8,
+                    child: Container(
+                      width: 20,
+                      height: 20,
+                      decoration: BoxDecoration(color: c.ok, shape: BoxShape.circle),
+                      alignment: Alignment.center,
+                      child: PPIcon('check', size: 12, color: c.dark ? c.bg : Colors.white, stroke: 3.2),
+                    ),
+                  ),
                 if (info.partial)
                   Positioned(
                     right: 14,
@@ -847,6 +931,12 @@ class _Notebook extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Row(children: [
+              Container(
+                width: 9,
+                height: 9,
+                margin: const EdgeInsets.only(right: 5),
+                decoration: BoxDecoration(color: pal.cover, borderRadius: BorderRadius.circular(3), border: Border.all(color: c.line2)),
+              ),
               Expanded(
                 child: Text(info.progress, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.ink2, height: 1.25)),
               ),
@@ -1000,6 +1090,59 @@ class _ReadNextCard extends StatelessWidget {
             ]),
           ),
         ]),
+      ),
+    );
+  }
+}
+
+
+/// Faint ruled lines on a notebook cover.
+class _LinesPainter extends CustomPainter {
+  final Color color;
+  _LinesPainter(this.color);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = color
+      ..strokeWidth = 1;
+    for (var y = 14.0; y < size.height; y += 14) {
+      canvas.drawLine(Offset(10, y), Offset(size.width, y), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_LinesPainter old) => old.color != color;
+}
+
+/// Subject chip with the subject's thumbnail.
+class _SubjectChip extends StatelessWidget {
+  final String subject;
+  final bool selected;
+  final VoidCallback onTap;
+  const _SubjectChip({required this.subject, required this.selected, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      label: shortSubject(subject),
+      excludeSemantics: true,
+      child: Material(
+        color: c.paper,
+        shape: StadiumBorder(side: BorderSide(color: selected ? c.ink : c.line, width: selected ? 2 : 1)),
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(5, 4, 14, 4),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              SubjectThumb(subject, size: 30, radius: 15),
+              const SizedBox(width: 7),
+              Text(shortSubject(subject), style: PPType.body(context, size: 14, weight: selected ? FontWeight.w600 : FontWeight.w500, height: 1.1)),
+            ]),
+          ),
+        ),
       ),
     );
   }

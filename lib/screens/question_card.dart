@@ -14,6 +14,7 @@ import '../widgets/icons.dart';
 import '../widgets/ink.dart';
 import '../widgets/math_text.dart';
 import '../widgets/net_image.dart';
+import '../widgets/subject_art.dart';
 
 /// One question: paper sheet (with optional direct drawing overlay), answer options,
 /// markscheme, expandable scratchpad, notes, 409 sync conflict handling, and self-marking.
@@ -26,6 +27,9 @@ class QuestionCard extends StatefulWidget {
   final VoidCallback? onNext;
   final String nextLabel;
 
+  /// Position in a set (1-based), shown as "Q3" in the subject's colour.
+  final int? number;
+
   /// Optional hooks for feed-mode parent list scroll-lock & 2-finger scrolling while drawing.
   final ValueChanged<bool>? onDrawingActiveChanged;
   final ValueChanged<double>? onParentTwoFingerScroll;
@@ -37,6 +41,7 @@ class QuestionCard extends StatefulWidget {
     this.paged = false,
     this.onNext,
     this.nextLabel = 'Next question',
+    this.number,
     this.onDrawingActiveChanged,
     this.onParentTwoFingerScroll,
   });
@@ -328,7 +333,7 @@ class _QuestionCardState extends State<QuestionCard> {
     if (_markedHere) {
       if (_sessionGrade == status) return;
       if ((_sessionGrade == 'wrong' || _sessionGrade == 'partial') && status == 'correct') {
-        toast(context, 'Already marked in this pass. Retry next time to mark Got it.');
+        toast(context, 'Already marked in this pass. Retry next time to mark Full marks.');
         return;
       }
       if (_sessionGrade == 'correct') return;
@@ -861,28 +866,54 @@ class _QuestionCardState extends State<QuestionCard> {
       ]),
     );
 
+    final tone = subjectTone(q.subject, dark: c.dark);
+    final diff = q.difficulty.toLowerCase();
+    final dots = diff == 'easy' ? 1 : (diff == 'medium' ? 2 : (diff == 'hard' ? 3 : 0));
+    final paperLabel = q.paper.isEmpty ? '' : (q.paper.toLowerCase().startsWith('paper') ? q.paper : 'Paper ${q.paper}');
     return [
       Padding(
         padding: EdgeInsets.symmetric(horizontal: wide ? 0 : 6),
-        child: Row(children: [
-          Expanded(
-            child: Text(
-              metaParts.isEmpty ? q.topic : metaParts,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: PPType.mono(context, size: 11, color: c.muted),
-            ),
+        child: Wrap(spacing: 6, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(color: tone, borderRadius: BorderRadius.circular(7)),
+            child: Text(widget.number != null ? 'Q${widget.number}' : shortSubject(q.subject).split(' ').first,
+                style: PPType.body(context, size: 12, weight: FontWeight.w700, color: c.dark ? c.bg : Colors.white, height: 1.1)),
           ),
-          if (q.marks > 0) ...[
-            const SizedBox(width: 8),
-            MonoLabel(
-              '[${q.marks}m${q.marksVerified ? '' : '?'}]',
-              color: c.ink,
-              size: 11,
+          if (paperLabel.isNotEmpty) Text(paperLabel, style: PPType.body(context, size: 13, weight: FontWeight.w600, height: 1.2)),
+          if (q.level.isNotEmpty) LevelBadge(q.level),
+          if (dots > 0)
+            Semantics(
+              label: '${capitalize(diff)} difficulty',
+              excludeSemantics: true,
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                for (var i = 0; i < 3; i++)
+                  Container(
+                    width: 6,
+                    height: 6,
+                    margin: const EdgeInsets.only(right: 2),
+                    decoration: BoxDecoration(shape: BoxShape.circle, color: i < dots ? difficultyColor(context, diff) : c.line2),
+                  ),
+                const SizedBox(width: 3),
+                Text(capitalize(diff), style: PPType.body(context, size: 12, weight: FontWeight.w600, color: difficultyColor(context, diff), height: 1.2)),
+              ]),
             ),
-          ],
+          if (q.marks > 0)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(999)),
+              child: Text('${q.marks} mark${q.marks == 1 ? '' : 's'}${q.marksVerified ? '' : '?'}',
+                  style: PPType.body(context, size: 12, weight: FontWeight.w600, height: 1.2)),
+            ),
         ]),
       ),
+      if (metaParts.isNotEmpty) ...[
+        const SizedBox(height: 6),
+        Padding(
+          padding: EdgeInsets.symmetric(horizontal: wide ? 0 : 6),
+          child: Text(metaParts, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.mono(context, size: 10.5, color: c.muted)),
+        ),
+      ],
       if (!widget.paged) ...[
         const SizedBox(height: 4),
         Row(children: [
@@ -918,42 +949,65 @@ class _QuestionCardState extends State<QuestionCard> {
       ],
       if (msOpen) ...[
         const SizedBox(height: 12),
+        // The markscheme as a ruled slip, as on the website.
         Container(
-          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
-          decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(18)),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const MonoLabel('Markscheme'),
-            const SizedBox(height: 8),
-            if (q.isMcq && q.mcqAnswer.isNotEmpty)
-              Text('Official answer: ${q.mcqAnswer}', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
-            if (q.answer.isNotEmpty) MathText(q.answer, style: PPType.body(context, size: 15, color: c.ink2)),
-            if (q.answer.isEmpty && q.markschemeImages.isEmpty && !(q.isMcq && q.mcqAnswer.isNotEmpty)) ...[
-              Text('No markscheme stored for this question yet.', style: PPType.body(context, size: 14, color: c.muted)),
-              const SizedBox(height: 10),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: PPButton('Try recover markscheme', icon: 'refresh', height: 40, busy: recoveringMs, onPressed: _recoverMarkscheme),
-              ),
-            ],
-            for (final u in q.markschemeImages) ...[const SizedBox(height: 8), NetImage(u, bleed: true, smartTrim: true)],
-          ]),
+          decoration: BoxDecoration(
+            color: c.dark ? c.surface2 : const Color(0xFFFBF4E6),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: c.dark ? c.line : const Color(0xFFEFDDBB)),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: CustomPaint(
+            painter: _RuledPainter(c.dark ? c.line : const Color(0x2EB97828)),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                Row(children: [
+                  PPIcon('pen', size: 13, color: c.accent),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text('MARKSCHEME${q.marks > 0 ? ' · ${q.marks} MARK${q.marks == 1 ? '' : 'S'}' : ''}',
+                        style: PPType.mono(context, size: 10.5, weight: FontWeight.w600, color: c.accent).copyWith(letterSpacing: .8)),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => msOpen = false),
+                    style: TextButton.styleFrom(minimumSize: const Size(44, 36), foregroundColor: c.ink, padding: const EdgeInsets.symmetric(horizontal: 6)),
+                    child: Text('Hide', style: PPType.body(context, size: 13, weight: FontWeight.w500).copyWith(decoration: TextDecoration.underline)),
+                  ),
+                ]),
+                const SizedBox(height: 2),
+                if (q.isMcq && q.mcqAnswer.isNotEmpty)
+                  Text('Official answer: ${q.mcqAnswer}', style: PPType.serif(context, size: 16).copyWith(fontWeight: FontWeight.w600, height: 1.75)),
+                if (q.answer.isNotEmpty) MathText(q.answer, style: PPType.serif(context, size: 16).copyWith(color: c.ink, height: 1.75)),
+                if (q.answer.isEmpty && q.markschemeImages.isEmpty && !(q.isMcq && q.mcqAnswer.isNotEmpty)) ...[
+                  Text('Official markscheme not synced for this question yet.', style: PPType.body(context, size: 14, color: c.muted, height: 1.6)),
+                  const SizedBox(height: 8),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: PPButton('Fetch official markscheme', icon: 'refresh', height: 40, busy: recoveringMs, onPressed: _recoverMarkscheme),
+                  ),
+                ],
+                for (final u in q.markschemeImages) ...[const SizedBox(height: 8), NetImage(u, bleed: true, smartTrim: true)],
+              ]),
+            ),
+          ),
         ),
       ],
       if (showMarking) ...[
-        const SizedBox(height: 14),
-        const MonoLabel('How did it go?'),
+        const SizedBox(height: 16),
+        Text('How did it go?', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
         const SizedBox(height: 8),
         Row(children: [
-          Expanded(child: _markBtn(context, c, 'Got it', 'correct', c.ok, c.okSoft)),
+          Expanded(child: _markBtn(context, c, 'Full marks', q.marks > 0 ? '${q.marks} / ${q.marks}' : 'All of it', 'correct', 'check', c.ok, c.okSoft)),
           const SizedBox(width: 8),
-          Expanded(child: _markBtn(context, c, 'Partly', 'partial', c.warn, c.warnSoft)),
+          Expanded(child: _markBtn(context, c, 'Partly', 'Some marks', 'partial', 'approx', c.warn, c.warnSoft)),
           const SizedBox(width: 8),
-          Expanded(child: _markBtn(context, c, 'Review again', 'wrong', c.bad, c.badSoft)),
+          Expanded(child: _markBtn(context, c, 'Review it', 'Missed it', 'wrong', 'close', c.bad, c.badSoft)),
         ]),
       ],
       if (!q.isMcq && _markedHere && (_sessionGrade == 'partial' || _sessionGrade == 'wrong')) ...[
-        const SizedBox(height: 14),
-        const MonoLabel('What went wrong? (optional)'),
+        const SizedBox(height: 12),
+        Text('What slipped? Tags feed your mistake patterns.', style: PPType.body(context, size: 12.5, color: c.muted)),
         const SizedBox(height: 8),
         Wrap(spacing: 6, runSpacing: 6, children: [
           for (final t in kErrorTags) PPChip(t, selected: q.errorTags.contains(t), onTap: () => _setTag(t)),
@@ -1140,11 +1194,11 @@ class _QuestionCardState extends State<QuestionCard> {
   String _statusLabel(String st) {
     switch (st) {
       case 'correct':
-        return 'Got it';
+        return 'Full marks';
       case 'partial':
         return 'Partly';
       case 'wrong':
-        return 'Review again';
+        return 'Review it';
       default:
         return st;
     }
@@ -1152,34 +1206,44 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Color _statusColor(PPColors c, String st) => st == 'correct' ? c.ok : (st == 'partial' ? c.warn : c.bad);
 
-  Widget _markBtn(BuildContext context, PPColors c, String label, String status, Color col, Color soft) {
+  Widget _markBtn(BuildContext context, PPColors c, String label, String sub, String status, String icon, Color col, Color soft) {
     final on = _markedHere && _sessionGrade == status;
     final lockedOut = _markedHere && (_sessionGrade == 'wrong' || _sessionGrade == 'partial') && status == 'correct';
     return Semantics(
       button: true,
       selected: on,
+      label: '$label, $sub',
+      excludeSemantics: true,
       child: Opacity(
         opacity: lockedOut ? 0.45 : 1.0,
         child: Material(
-          color: on ? col : soft,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: col, width: 1.5)),
+          color: on ? soft : c.paper,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: on ? col : c.line, width: on ? 2 : 1)),
           child: InkWell(
-            borderRadius: BorderRadius.circular(14),
+            borderRadius: BorderRadius.circular(16),
             onTap: lockedOut ? null : () => _mark(status),
             child: SizedBox(
-              height: 48,
+              height: 76,
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6),
-                child: Center(
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Text(
-                      label,
-                      maxLines: 1,
-                      style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: on ? (c.dark ? c.bg : Colors.white) : col, height: 1.1),
-                    ),
+                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  Container(
+                    width: 28,
+                    height: 28,
+                    decoration: BoxDecoration(color: soft, borderRadius: BorderRadius.circular(8)),
+                    alignment: Alignment.center,
+                    child: PPIcon(icon, size: 15, color: col, stroke: 2.6),
                   ),
-                ),
+                  const SizedBox(height: 5),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(label, maxLines: 1, style: PPType.body(context, size: 13.5, weight: FontWeight.w600, height: 1.1)),
+                  ),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(sub, maxLines: 1, style: PPType.body(context, size: 11, color: c.muted, height: 1.2)),
+                  ),
+                ]),
               ),
             ),
           ),
@@ -1399,4 +1463,23 @@ class _InteractiveMcqOptionState extends State<_InteractiveMcqOption> {
       ),
     );
   }
+}
+
+
+/// Faint ruled lines, 28 px apart, under the markscheme.
+class _RuledPainter extends CustomPainter {
+  final Color line;
+  _RuledPainter(this.line);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = Paint()
+      ..color = line
+      ..strokeWidth = 1;
+    for (var y = 44.0; y < size.height; y += 28) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_RuledPainter old) => old.line != line;
 }

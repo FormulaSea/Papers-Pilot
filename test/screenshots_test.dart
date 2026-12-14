@@ -377,7 +377,7 @@ void main() {
 
       await _tapText(tester, 'Practice');
       await _shot(tester, '${t}_04_questions');
-      await _tapText(tester, 'Flashcards');
+      await _tapText(tester, 'Cards');
       await _shot(tester, '${t}_05_flashcards');
       await _tapText(tester, 'Packs');
       await _shot(tester, '${t}_06_packs');
@@ -415,6 +415,8 @@ void main() {
       await _tapText(tester, 'Show answer');
       await _tapText(tester, 'Markscheme');
       await _shot(tester, '${t}_15_question_answer');
+      await _tapText(tester, 'Partly');
+      await _shot(tester, '${t}_15b_question_marked');
 
       await tester.pumpWidget(_wrap(PracticeSession(title: '30-minute paper', questions: qs, timedMinutes: 30), s, theme));
       await _shot(tester, '${t}_16_timed');
@@ -442,6 +444,10 @@ void main() {
     await _shot(tester, 'tablet_07_notes');
     await _tapText(tester, 'You');
     await _shot(tester, 'tablet_08_you');
+    final tqs = _qs.take(5).map((e) => Question(Map<String, dynamic>.of(e))).toList();
+    await tester.pumpWidget(_wrap(PracticeSession(title: 'Kinematics', questions: tqs), s, PPTheme.light));
+    await _tapText(tester, 'Markscheme');
+    await _shot(tester, 'tablet_14_question');
     await tester.pumpWidget(const SizedBox());
     await _settle(tester);
     debugDisableShadows = true;

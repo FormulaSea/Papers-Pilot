@@ -1082,7 +1082,7 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
           Row(children: [
             _kv(ctx, c, 'Tried', total > 0 ? '$attempted/$total' : '$attempted', flex: 4),
             const SizedBox(width: 10),
-            _kv(ctx, c, 'Got it', '$correct', flex: 3),
+            _kv(ctx, c, 'Full marks', '$correct', flex: 3),
             const SizedBox(width: 10),
             _kv(ctx, c, 'Partly', '$partial', flex: 3),
             const SizedBox(width: 10),

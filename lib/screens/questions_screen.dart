@@ -13,7 +13,9 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
+import '../widgets/glass.dart';
 import '../widgets/icons.dart';
+import '../widgets/subject_art.dart';
 import 'practice_session.dart';
 import 'question_card.dart';
 
@@ -95,6 +97,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   int _loadGen = 0;
   bool _started = false;
   bool _showBottomBar = true;
+  final _searchFocus = FocusNode();
+  int _seenSearch = -1;
+
+  /// The website's subject directory is the landing view; "Browse all" shows the plain list.
+  bool _browseAll = false;
+  Map<String, double> _topicMastery = {};
+  Map<String, double> _subjectMastery = {};
 
   @override
   void initState() {
@@ -107,10 +116,40 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   @override
   void dispose() {
     _search.dispose();
+    _searchFocus.dispose();
     _scroll.dispose();
     _searchTimer?.cancel();
     _warmTimer?.cancel();
     super.dispose();
+  }
+
+  Future<void> _loadMastery() async {
+    final s = context.read<AppState>();
+    Map<String, dynamic> a = asMap(await s.store.readJson('analytics_my'));
+    final h = asMap(await s.store.readJson('home'));
+    if (a.isEmpty) {
+      try {
+        a = asMap(await s.api.get('/api/analytics', query: {'my_subjects_only': 'true'}));
+      } catch (_) {}
+    }
+    final tm = <String, double>{};
+    for (final r in asList(a['analytics']).map(asMap)) {
+      final t = asStr(r['topic']);
+      final m = asDoubleOrNull(r['mastery_pct']);
+      if (t.isNotEmpty && m != null && asInt(r['attempted'], 1) > 0) tm[t] = m;
+    }
+    final sm = <String, double>{};
+    for (final card in asList(h['subject_cards']).map(asMap)) {
+      final subj = canonicalSubjectName(asStr(card['subject'], asStr(card['subject_name'])));
+      final m = asDoubleOrNull(card['mastery_pct']);
+      if (subj.isNotEmpty && m != null && asInt(card['attempted']) > 0) sm[subj.toLowerCase()] = m;
+    }
+    if (mounted) {
+      setState(() {
+        _topicMastery = tm;
+        _subjectMastery = sm;
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -423,6 +462,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   List<(String, VoidCallback)> _activeChips() {
     final out = <(String, VoidCallback)>[];
     void reload() => _load();
+    if (_browseAll && f.count == 0 && f.search.isEmpty && f.myOnly) {
+      out.add(('All questions', () => setState(() => _browseAll = false)));
+    }
     if (!f.myOnly && f.subject.isEmpty) {
       out.add(('All IB', () {
         f.myOnly = true;
@@ -522,8 +564,23 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) => _applyRequest(req));
       } else if (!_started) {
         _started = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _load();
+          _loadMastery();
+        });
       }
+    }
+    // The search button in the tab bar: show the list and put the cursor in the box.
+    if (_seenSearch == -1) {
+      _seenSearch = nav.searchRequest;
+    } else if (nav.searchRequest != _seenSearch && nav.index == 1 && nav.practiceTab == 0) {
+      _seenSearch = nav.searchRequest;
+      _browseAll = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (_scroll.hasClients) _scroll.jumpTo(0);
+        _searchFocus.requestFocus();
+      });
     }
     final screenW = MediaQuery.of(context).size.width;
     final wide = screenW >= 700;
@@ -533,6 +590,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final listMax = twoCol ? 1120.0 : 840.0;
     final chips = _activeChips();
     final feed = s.bankView == 'feed';
+    final dirSubjects = _dirSubjects(s);
+    final showDir = !_browseAll && f.count == 0 && f.search.isEmpty && f.myOnly && dirSubjects.isNotEmpty;
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
     final barH = 56.0 + (textScale - 1.0) * 16.0;
@@ -557,6 +616,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               Expanded(
                 child: TextField(
                   controller: _search,
+                  focusNode: _searchFocus,
                   textInputAction: TextInputAction.search,
                   decoration: ppInput(context,
                       hint: 'Search questions',
@@ -582,9 +642,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               const SizedBox(width: 8),
               PPIconButton(
                 'timer',
-                tooltip: 'Timed paper',
+                tooltip: 'Practice: timed paper, mistake drill, unseen set',
                 size: 44,
-                onPressed: questions.isEmpty ? null : _openTimedSheet,
+                onPressed: _openPracticeMenu,
               ),
               const SizedBox(width: 6),
               PPIconButton('filter',
@@ -811,9 +871,33 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               // Keep nearby cards built so scrolling back up doesn't rebuild (and resize) them.
               cacheExtent: feed ? 2400 : 800,
               slivers: [
+                SliverToBoxAdapter(
+                  child: Center(
+                    child: ConstrainedBox(
+                      constraints: BoxConstraints(maxWidth: listMax),
+                      child: Padding(padding: EdgeInsets.fromLTRB(hp, 12, hp, 2), child: _bankHeader(context, c, s)),
+                    ),
+                  ),
+                ),
                 searchSliver,
-                statusSliver,
-                contentSliver,
+                if (showDir) ...[
+                  SliverToBoxAdapter(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: listMax),
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(hp, 4, hp, 18),
+                          child: _directory(context, c, s, dirSubjects, twoCol || screenW >= 900),
+                        ),
+                      ),
+                    ),
+                  ),
+                ] else ...[
+                  statusSliver,
+                  contentSliver,
+                ],
+                // Room to scroll the last item clear of the floating tab bar when the start bar is hidden.
+                SliverToBoxAdapter(child: SizedBox(height: barVisible ? 0 : MediaQuery.paddingOf(context).bottom)),
               ],
             ),
           ),
@@ -848,6 +932,274 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               : const SizedBox.shrink(),
         ),
     ]);
+  }
+
+  /// My subjects for the directory, from the bank's facets: name, count and topics.
+  List<({String name, int count, List<(String, int)> topics})> _dirSubjects(AppState s) {
+    final mine = (s.user?.subjects ?? []).map((e) => canonicalSubjectName(e.subject).toLowerCase()).toSet();
+    final byName = <String, ({String name, int count, List<(String, int)> topics})>{};
+    final looseTopics = asList(facets['topics']).map(asMap).toList();
+    for (final sj in asList(facets['subjects']).map(asMap)) {
+      final raw = asStr(sj['name']);
+      final canon = canonicalSubjectName(raw);
+      if (canon.isEmpty) continue;
+      if (mine.isNotEmpty && !mine.contains(canon.toLowerCase())) continue;
+      final topics = <(String, int)>[];
+      for (final t in asList(sj['topics']).map(asMap)) {
+        if (asStr(t['name']).isNotEmpty) topics.add((asStr(t['name']), asInt(t['count'])));
+      }
+      if (topics.isEmpty) {
+        for (final t in looseTopics) {
+          final ts = asStr(t['subject']);
+          if (ts.isNotEmpty && canonicalSubjectName(ts).toLowerCase() == canon.toLowerCase() && asStr(t['name']).isNotEmpty) {
+            topics.add((asStr(t['name']), asInt(t['count'])));
+          }
+        }
+      }
+      final prev = byName[canon.toLowerCase()];
+      byName[canon.toLowerCase()] = (
+        name: prev?.name ?? raw,
+        count: (prev?.count ?? 0) + asInt(sj['count']),
+        topics: [...?prev?.topics, ...topics],
+      );
+    }
+    for (final e in byName.values) {
+      e.topics.sort((a, b) => a.$1.toLowerCase().compareTo(b.$1.toLowerCase()));
+    }
+    return byName.values.where((e) => e.count > 0).toList();
+  }
+
+  String _levelFor(AppState s, String subject) {
+    final canon = canonicalSubjectName(subject).toLowerCase();
+    for (final p in s.user?.subjects ?? const []) {
+      if (canonicalSubjectName(p.subject).toLowerCase() == canon) return p.level;
+    }
+    return '';
+  }
+
+  /// Kicker, title and counts; on one subject the subject's banner goes behind it.
+  Widget _bankHeader(BuildContext context, PPColors c, AppState s) {
+    final title = f.subject.isNotEmpty ? shortSubject(f.subject) : (f.myOnly ? 'My IB Subjects' : 'All IB subjects');
+    final sub = loading && questions.isEmpty ? 'Loading…' : '$total question${total == 1 ? '' : 's'}${f.topics.length == 1 ? ' · ${f.topics.first}' : ''}';
+    final text = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+      Text('QUESTION BANK · PAST IB PAPERS', style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8)),
+      const SizedBox(height: 4),
+      Row(children: [
+        if (f.subject.isNotEmpty) ...[SubjectIcon(f.subject, size: 22, color: subjectTone(f.subject, dark: c.dark)), const SizedBox(width: 8)],
+        Flexible(
+          child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 30, weight: FontWeight.w700)),
+        ),
+        if (f.subject.isNotEmpty && _levelFor(s, f.subject).isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(_levelFor(s, f.subject))],
+      ]),
+      const SizedBox(height: 2),
+      Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, color: c.muted)),
+    ]);
+    if (f.subject.isEmpty) return text;
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(22),
+      child: Stack(children: [
+        Positioned.fill(child: SubjectBanner(subject: f.subject, fade: false, artOpacity: .9)),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 40, 12, 12),
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+            decoration: BoxDecoration(color: c.paper.withValues(alpha: .9), borderRadius: BorderRadius.circular(16)),
+            child: text,
+          ),
+        ),
+      ]),
+    );
+  }
+
+  Widget _directory(BuildContext context, PPColors c, AppState s, List<({String name, int count, List<(String, int)> topics})> subs, bool grid) {
+    Widget legend(Color col, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 9, height: 9, decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(3))),
+          const SizedBox(width: 4),
+          Text(t, style: PPType.body(context, size: 11.5, color: c.muted)),
+        ]);
+    final cards = [for (final e in subs) _subjectCard(context, c, s, e)];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 10, top: 2),
+        child: Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text('${subs.length} subject${subs.length == 1 ? '' : 's'}', style: PPType.body(context, size: 12.5, color: c.muted)),
+          legend(c.accent.withValues(alpha: .25), 'Weak'),
+          legend(c.accent.withValues(alpha: .6), 'Building'),
+          legend(c.accent, 'Strong'),
+        ]),
+      ),
+      if (grid)
+        LayoutBuilder(builder: (context, bc) {
+          final w = (bc.maxWidth - 14) / 2;
+          return Wrap(spacing: 14, runSpacing: 14, children: [for (final card in cards) SizedBox(width: w, child: card)]);
+        })
+      else
+        for (final card in cards) Padding(padding: const EdgeInsets.only(bottom: 12), child: card),
+      const SizedBox(height: 4),
+      Center(
+        child: PPButton('Browse all questions', trailingIcon: 'arrow-right', onPressed: () => setState(() => _browseAll = true)),
+      ),
+    ]);
+  }
+
+  Widget _subjectCard(BuildContext context, PPColors c, AppState s, ({String name, int count, List<(String, int)> topics}) e) {
+    final tone = subjectTone(e.name, dark: c.dark);
+    final level = _levelFor(s, e.name);
+    final ring = _subjectMastery[canonicalSubjectName(e.name).toLowerCase()];
+    final shown = e.topics.take(3).toList();
+    void browse({String topic = ''}) {
+      setState(() => _browseAll = false);
+      _applyRequest(BankRequest(subject: e.name, topic: topic));
+    }
+
+    return Material(
+      color: c.paper,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: c.line)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SubjectBanner(subject: e.name, height: 92),
+        Transform.translate(
+          offset: const Offset(0, -16),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Row(children: [
+                SubjectThumb(e.name, size: 40, radius: 12),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    MonoLabel(subjectGroupLabel(e.name), size: 9.5),
+                    Row(children: [
+                      Flexible(
+                        child: Text(shortSubject(e.name),
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 17, weight: FontWeight.w700, height: 1.2)),
+                      ),
+                      if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
+                    ]),
+                    Text('${e.count} question${e.count == 1 ? '' : 's'}', style: PPType.body(context, size: 12, color: c.muted)),
+                  ]),
+                ),
+                Semantics(
+                  label: ring == null ? 'Not started' : '${ring.round()} percent mastered',
+                  excludeSemantics: true,
+                  child: SizedBox(
+                    width: 42,
+                    height: 42,
+                    child: Stack(alignment: Alignment.center, children: [
+                      CircularProgressIndicator(value: (ring ?? 0) / 100, strokeWidth: 4, color: tone, backgroundColor: c.line),
+                      Text(ring == null ? '–' : '${ring.round()}%', style: PPType.body(context, size: 10.5, weight: FontWeight.w600)),
+                    ]),
+                  ),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              for (final t in shown)
+                InkWell(
+                  onTap: () => browse(topic: t.$1),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 44),
+                    decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+                    child: Row(children: [
+                      Expanded(
+                        child: Text(t.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, height: 1.3)),
+                      ),
+                      const SizedBox(width: 8),
+                      MasteryTicks(pct: _topicMastery[t.$1], color: tone),
+                      SizedBox(width: 26, child: Text('${t.$2}', textAlign: TextAlign.right, style: PPType.body(context, size: 12, color: c.muted))),
+                    ]),
+                  ),
+                ),
+              const SizedBox(height: 8),
+              Row(children: [
+                PPButton('Start ${shortSubject(e.name)}', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 40, onPressed: () {
+                  browse();
+                  WidgetsBinding.instance.addPostFrameCallback((_) async {
+                    for (var i = 0; i < 40 && (loading || questions.isEmpty); i++) {
+                      await Future<void>.delayed(const Duration(milliseconds: 100));
+                      if (!mounted) return;
+                    }
+                    if (mounted && questions.isNotEmpty) _openPager(0);
+                  });
+                }),
+                const SizedBox(width: 6),
+                PPButton('Browse all ${e.count}', kind: BtnKind.ghost, height: 40, onPressed: browse),
+              ]),
+            ]),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// Practice menu, like the website's: a timed paper, a mistake drill or an unseen set.
+  void _openPracticeMenu() {
+    final c = PPColors.of(context);
+    void setStatus(String st) {
+      setState(() => _browseAll = true);
+      f
+        ..status = st
+        ..sort = st == 'mistakes' ? 'weakest' : f.sort;
+      _load();
+    }
+
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      elevation: 0,
+      builder: (ctx) {
+        final cc = PPColors.of(ctx);
+        Widget row(String icon, Color ic, String title, String sub, VoidCallback onTap) => Material(
+              color: cc.paper,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(16),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  onTap();
+                },
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  child: Row(children: [
+                    PPIcon(icon, size: 18, color: ic),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text(title, style: PPType.body(ctx, size: 15, weight: FontWeight.w600)),
+                        Text(sub, style: PPType.body(ctx, size: 12.5, color: cc.muted)),
+                      ]),
+                    ),
+                    PPIcon('chev-right', size: 16, color: cc.muted),
+                  ]),
+                ),
+              ),
+            );
+        return SafeArea(
+          minimum: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+          child: PPGlass(
+            solid: true,
+            borderRadius: BorderRadius.circular(26),
+            padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: cc.line2, borderRadius: BorderRadius.circular(2)))),
+              const SizedBox(height: 10),
+              Text('Practice', style: PPType.display(ctx, size: 20, weight: FontWeight.w700)),
+              const SizedBox(height: 10),
+              row('timer', cc.ink, 'Timed paper', '15, 30 or 60 minutes at exam pace', () {
+                if (questions.isEmpty) {
+                  toast(context, 'Load some questions first.');
+                } else {
+                  _openTimedSheet();
+                }
+              }),
+              const SizedBox(height: 8),
+              row('close', c.bad, 'Mistake drill', 'Questions you got wrong or partly right', () => setStatus('mistakes')),
+              const SizedBox(height: 8),
+              row('star', c.accent, 'Unseen set', 'Questions you have not tried yet', () => setStatus('unseen')),
+            ]),
+          ),
+        );
+      },
+    );
   }
 
   Widget _packButton(BuildContext context, PPColors c, AppState s, NavController nav) {
