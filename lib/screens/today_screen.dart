@@ -732,7 +732,7 @@ class _TodayScreenState extends State<TodayScreen> {
         Text(reason, maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, color: c.muted, height: 1.45)),
         const SizedBox(height: 14),
         Wrap(spacing: 14, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          PPButton('Start', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 46, onPressed: launch),
+          IntrinsicWidth(child: PPButton('Start', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 46, onPressed: launch)),
           TextButton(
             onPressed: () => hasTopic ? nav.openNote(subject: n.subject, topic: n.topic) : nav.go(2),
             style: TextButton.styleFrom(foregroundColor: c.ink, minimumSize: const Size(48, 44)),

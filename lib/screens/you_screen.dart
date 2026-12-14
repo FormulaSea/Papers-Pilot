@@ -459,7 +459,8 @@ class _YouScreenState extends State<YouScreen> {
       cell('Syllabus', coveredPct == null ? '—' : '$coveredPct%', art: grid, sub: '$covered of ${topics.length} topics', semantics: 'Syllabus covered: $covered of ${topics.length} topics'),
       cell('Mistakes', '$mistakes', color: mistakes > 0 ? c.bad : null, sub: 'to review', art: Icon(Icons.assignment_late_outlined, size: 26, color: c.bad.withValues(alpha: .8))),
     ];
-    final wide = MediaQuery.sizeOf(context).width >= 600;
+    // Four in a row only where each card has room for its drawing.
+    final wide = MediaQuery.sizeOf(context).width >= 1400;
     if (wide) {
       return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         for (var i = 0; i < cells.length; i++) ...[if (i > 0) const SizedBox(width: 10), Expanded(child: cells[i])],

@@ -189,7 +189,7 @@ class QuestionPagerState extends State<QuestionPager> {
 
     return Stack(children: [
       // The subject's banner sits behind the header and fades into the page.
-      Positioned(left: 0, right: 0, top: 0, height: 150, child: SubjectBanner(subject: q.subject, fadeTo: c.bg, artOpacity: .55)),
+      Positioned(left: 0, right: 0, top: 0, height: 150, child: SubjectBanner(subject: q.subject, fadeTo: c.bg, artOpacity: .3)),
       Column(children: [
         Center(
           child: ConstrainedBox(

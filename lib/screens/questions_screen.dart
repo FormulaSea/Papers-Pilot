@@ -139,6 +139,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       if (t.isNotEmpty && m != null && asInt(r['attempted'], 1) > 0) tm[t] = m;
     }
     final sm = <String, double>{};
+    // Fallback: the average of the subject's practised topics.
+    final bySubj = <String, List<double>>{};
+    for (final r in asList(a['analytics']).map(asMap)) {
+      final subj = canonicalSubjectName(asStr(r['subject_name'], asStr(r['subject']))).toLowerCase();
+      final m = asDoubleOrNull(r['mastery_pct']);
+      if (subj.isNotEmpty && m != null && asInt(r['attempted'], 1) > 0) bySubj.putIfAbsent(subj, () => []).add(m);
+    }
+    bySubj.forEach((k, v) => sm[k] = v.reduce((x, y) => x + y) / v.length);
     for (final card in asList(h['subject_cards']).map(asMap)) {
       final subj = canonicalSubjectName(asStr(card['subject'], asStr(card['subject_name'])));
       final m = asDoubleOrNull(card['mastery_pct']);
@@ -1037,7 +1045,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         for (final card in cards) Padding(padding: const EdgeInsets.only(bottom: 12), child: card),
       const SizedBox(height: 4),
       Center(
-        child: PPButton('Browse all questions', trailingIcon: 'arrow-right', onPressed: () => setState(() => _browseAll = true)),
+        child: IntrinsicWidth(child: PPButton('Browse all questions', trailingIcon: 'arrow-right', onPressed: () => setState(() => _browseAll = true))),
       ),
     ]);
   }

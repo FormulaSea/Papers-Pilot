@@ -411,7 +411,6 @@ class _NotesScreenState extends State<NotesScreen> {
     final results = q.isEmpty
         ? const <_ShelfNote>[]
         : shelf.where((i) => i.title.toLowerCase().contains(q) || i.code.toLowerCase().contains(q) || i.n.topic.toLowerCase().contains(q)).toList();
-    final readCount = shelf.where((i) => i.read != null).length;
     final w = MediaQuery.sizeOf(context).width;
     final wide = w >= 700;
 
