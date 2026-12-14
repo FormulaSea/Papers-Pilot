@@ -457,11 +457,32 @@ struct QuestionDetailView: View {
         return parts.joined(separator: " · ")
     }
 
+    @ViewBuilder
     private var paper: some View {
+        if !question.questionImages.isEmpty && MathMarkup.isEmpty(question.text) {
+            // A scan: edge to edge, slices joined, so it reads as one sheet at a useful size.
+            ScanSheet(urls: question.questionImages)
+                .padding(.horizontal, layout.wide ? 0 : -12)
+                .overlay {
+                    PencilSurface(key: "qp-\(question.id)", dark: false, controller: paperPencil, writing: writing, showsPalette: true)
+                }
+                .overlay {
+                    if writing {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(c.accent, lineWidth: 2)
+                            .allowsHitTesting(false)
+                    }
+                }
+        } else {
+            textPaper
+        }
+    }
+
+    private var textPaper: some View {
         PPCard {
             VStack(alignment: .leading, spacing: 12) {
-                ForEach(question.questionImages, id: \.self) { url in
-                    RemoteImage(url: url)
+                if !question.questionImages.isEmpty {
+                    ScanSheet(urls: question.questionImages, corner: 8)
                 }
                 if !MathMarkup.isEmpty(question.text) {
                     MathBlock(text: question.text, size: 17)
@@ -642,8 +663,8 @@ struct QuestionDetailView: View {
                 }
                 .frame(minHeight: 36)
             }
-            ForEach(question.markschemeImages, id: \.self) { url in
-                RemoteImage(url: url)
+            if !question.markschemeImages.isEmpty {
+                ScanSheet(urls: question.markschemeImages, corner: 8)
             }
             if !MathMarkup.isEmpty(question.answer) {
                 MathBlock(text: question.answer, size: 16)

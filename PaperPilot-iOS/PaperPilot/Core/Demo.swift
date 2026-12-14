@@ -311,7 +311,12 @@ enum Demo {
             return J(["questions": slice, "total": slice.count, "total_matching": list.count, "total_pages": pages, "page": page, "facets": facets] as [String: Any])
         case "/static/exam_cards.json":
             func card(_ id: String, _ cat: String, _ code: String, _ t: String, _ q: String, _ a: String, _ slip: String) -> [String: Any] {
-                ["id": id, "cat": cat, "code": code, "t": t, "q": q, "a": a, "slip": slip, "also": "", "w": 3, "p": [] as [Any]]
+                ["id": id, "cat": cat, "code": code, "t": t, "q": q, "a": a, "slip": slip, "also": "", "w": 2, "hl": false,
+                 "write": id == "phy-def-g",
+                 "p": id == "phy-def-g"
+                    ? ([["k": "force per unit mass", "m": ["force per unit mass", "force per mass"]] as [String: Any],
+                        ["k": "small (point) test mass", "m": ["small mass", "test mass", "point mass"]] as [String: Any]] as [Any])
+                    : ([] as [Any])]
             }
             let physics: [String: Any] = [
                 "key": "physics", "name": "Physics", "group": "sci", "shared": "sci",
