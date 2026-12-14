@@ -172,6 +172,7 @@ jobs:
           shot 50b-questions-scroll questionscroll light
           shot 50c-questions-listmode questionrows light
           shot 50d-filters filters light
+          shot 06b-question-markscheme msheet light
           shot 08b-cards-list cardslist light
           shot 08c-cards-study cardsstudy light
           shot 51-banners banners light

@@ -351,7 +351,7 @@ struct QuestionsView: View {
     private func demoJump() {
         if !app.api.demo || demoOpened || bank.questions.isEmpty { return }
         let screen = Launch.screen
-        if ["question", "timed", "scratchpad", "booklet"].contains(screen) {
+        if ["question", "timed", "scratchpad", "booklet", "msheet"].contains(screen) {
             demoOpened = true
             open(PagerRoute(title: "Questions", questions: bank.questions, start: 0, timed: screen == "timed"))
         }
