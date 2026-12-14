@@ -293,7 +293,7 @@ struct TodayView: View {
             ? (topic.isEmpty ? "Picked from your subjects. Finishing a pack of 3 or more keeps your streak alive." : "Your next topic. A pack of 3 keeps the streak alive.")
             : reason
         let art = ZStack {
-            SubjectBanner(subject: subject.isEmpty ? "default" : subject, height: layout.wide ? 270 : 150)
+            SubjectBanner(subject: subject.isEmpty ? "default" : subject, height: layout.extraWide ? 270 : (layout.wide ? 190 : 150))
                 .opacity(0.9)
             PaperStack(subject: subject, label: name.isEmpty ? "Your subjects" : name)
         }
@@ -320,7 +320,9 @@ struct TodayView: View {
             .padding(.top, 4)
         }
         return Group {
-            if layout.wide {
+            // Side by side only where the main column is wide enough (iPad landscape);
+            // iPad portrait stacks it like the phone so nothing is pushed off screen.
+            if layout.extraWide {
                 HStack(spacing: 0) {
                     text.padding(22).frame(maxWidth: .infinity, alignment: .leading)
                     art.frame(width: 280)

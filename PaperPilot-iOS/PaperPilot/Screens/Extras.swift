@@ -26,7 +26,12 @@ struct ScratchpadSheet: View {
                     (c.dark ? c.paper : Color.white)
                     InkSurface(doc: doc, tools: tools, invertDark: c.dark, revision: revision, editable: false) {}
                     PencilSurface(key: "q-\(question.id)", dark: c.dark, controller: pencil)
-                    if loading { ProgressView().tint(c.accent) }
+                    if loading {
+                        // Only the website's drawing is loading; writing works straight away.
+                        ProgressView().tint(c.accent).padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+                            .allowsHitTesting(false)
+                    }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
