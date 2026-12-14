@@ -69,8 +69,10 @@ jobs:
           /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" -c "Print :CFBundleShortVersionString" "$APP/Info.plist"
           mkdir -p out/Payload
           cp -R "$APP" out/Payload/
-          (cd out && zip -qry PaperPilot.ipa Payload)
-          ls -l out/PaperPilot.ipa
+          (cd out && zip -qry "PaperPilot-$VERSION.ipa" Payload)
+          ls -l out/*.ipa
+          # The build number SideStore checks against the source.
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP/Info.plist" > out/build-number.txt
 
       - name: Write the SideStore source
         env:
@@ -80,7 +82,9 @@ jobs:
           python3 - <<'EOF'
           import json, os, datetime
           repo, tag, ver = os.environ["REPO"], os.environ["TAG"], os.environ["VERSION"]
-          size = os.path.getsize("out/PaperPilot.ipa")
+          ipa = f"PaperPilot-{ver}.ipa"
+          size = os.path.getsize(f"out/{ipa}")
+          build = open("out/build-number.txt").read().strip()
           base = f"https://github.com/{repo}/releases/download/{tag}"
           icon = f"https://raw.githubusercontent.com/{repo}/main/PaperPilot-iOS/PaperPilot/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
           now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -95,10 +99,10 @@ jobs:
               "category": "education",
               "versions": [{
                   "version": ver,
-                  "buildVersion": ver.rsplit(".", 1)[-1],
+                  "buildVersion": build,
                   "date": now,
                   "localizedDescription": f"Build from {os.environ['SHA'][:7]}.",
-                  "downloadURL": f"{base}/PaperPilot.ipa",
+                  "downloadURL": f"{base}/{ipa}",
                   "size": size,
                   "minOSVersion": "16.0",
               }],
@@ -122,7 +126,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete "$TAG" -y --cleanup-tag -R "$GITHUB_REPOSITORY" || true
-          gh release create "$TAG" out/PaperPilot.ipa out/source.json \
+          gh release create "$TAG" "out/PaperPilot-$VERSION.ipa" out/source.json \
             -R "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
             --prerelease --latest=false \
