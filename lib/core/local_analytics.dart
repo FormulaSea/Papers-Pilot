@@ -256,9 +256,11 @@ class LocalAnalytics {
 
     final cachedStreak = asMap(cachedHome?['streak']);
     final goal = asInt(cachedStreak['daily_goal_questions'], 5);
-    final cachedTodayQ = asInt(cachedStreak['today_distinct_questions'], asInt(cachedStreak['today_attempts']));
+    // The cached home's "today" fields are about the day it was fetched: after midnight they are yesterday's.
+    final cacheIsToday = cachedCal.any((e) => asBool(e['is_today']) && asStr(e['date']) == todayStr);
+    final cachedTodayQ = !cacheIsToday ? 0 : asInt(cachedStreak['today_distinct_questions'], asInt(cachedStreak['today_attempts']));
     final todayQ = math.max(cachedTodayQ, todayDistinctQids.length);
-    final todayDone = asBool(cachedStreak['today_done']) || packDays.contains(todayStr) || (todayQ >= 3 && (weightedByDay[todayStr] ?? 0) >= 5) || todayQ >= goal;
+    final todayDone = (cacheIsToday && asBool(cachedStreak['today_done'])) || packDays.contains(todayStr) || (todayQ >= 3 && (weightedByDay[todayStr] ?? 0) >= 5) || todayQ >= goal;
     if (todayDone) packDays.add(todayStr);
 
     // Count consecutive qualifying days ending today or yesterday (mirrors backend >=3 distinct & >=5 weighted).

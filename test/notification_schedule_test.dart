@@ -1,5 +1,8 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:paperpilot/core/api.dart';
+import 'package:paperpilot/core/local_analytics.dart';
 import 'package:paperpilot/core/notification_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
@@ -138,14 +141,96 @@ void main() {
     test('a cached /api/home may be yesterday\'s, so it is not trusted', () {
       expect(NotificationService.streakDoneToday(home: home(true), homeFresh: false, localAttempts: const [], now: now), isFalse);
     });
-    test('enough distinct questions answered on this device today lock it', () {
-      expect(NotificationService.streakDoneToday(home: home(false), homeFresh: true, localAttempts: answered(5), now: now), isTrue);
-      expect(NotificationService.streakDoneToday(home: home(false), homeFresh: true, localAttempts: answered(4), now: now), isFalse);
-      final dup = [...answered(4), {'qid': 100, 'at': '2026-12-11T19:00:00.000'}];
-      expect(NotificationService.streakDoneToday(home: home(false), homeFresh: true, localAttempts: dup, now: now), isFalse,
-          reason: 'the same question twice counts once');
-      expect(NotificationService.streakDoneToday(home: home(false), homeFresh: true, localAttempts: answered(9, day: '2026-12-10'), now: now), isFalse,
-          reason: 'yesterday does not count');
+    List<Map<String, dynamic>> papers(int n, String paper) => [for (var i = 0; i < n; i++) {'id': 100 + i, 'paper': paper}];
+    bool done(List<Map<String, dynamic>> a, [List<Map<String, dynamic>> vq = const []]) => NotificationService.streakDoneToday(
+        home: home(false), homeFresh: true, localAttempts: a, vaultQuestions: vq, now: now);
+
+    test('the server\'s rule, as the offline Today screen applies it', () {
+      expect(done(answered(5), papers(5, 'Paper 1')), isTrue, reason: 'the daily goal, any paper');
+      expect(done(answered(4), papers(4, 'Paper 1')), isFalse, reason: '4 points');
+      expect(done(answered(3), papers(3, 'Paper 2')), isTrue, reason: '3 different questions, 9 points');
+      expect(done(answered(3), [...papers(2, 'Paper 1'), {'id': 102, 'paper': 'Paper 2'}]), isTrue, reason: '5 points');
+      expect(done(answered(3), papers(3, 'Paper 1')), isFalse, reason: '3 points');
+      expect(done(answered(2), papers(2, 'Paper 2')), isFalse, reason: 'fewer than 3 questions never lock it');
+    });
+    test('repeats and other days do not count', () {
+      final dup = [...answered(2), {'qid': 100, 'at': '2026-12-11T19:00:00.000'}];
+      expect(done(dup), isFalse, reason: 'the same question twice counts once');
+      expect(done(answered(9, day: '2026-12-10')), isFalse, reason: 'yesterday does not count');
+      expect(NotificationService.todayQuestionIds(dup, now), {100, 101});
+    });
+  });
+
+  group('server check before the late alerts', () {
+    final now = tz.TZDateTime(tz.UTC, 2026, 12, 11, 18, 0);
+    PlannedReminder r(String kind, int h, int m, [int d = 0]) =>
+        PlannedReminder(id: 1, kind: kind, when: tz.TZDateTime(tz.UTC, 2026, 12, 11 + d, h, m), title: '', body: '');
+
+    test('one check per late alert, 15 minutes before it, named by day and kind', () {
+      final c = NotificationService.streakCheckDelays(
+          [r('morning', 8, 0, 1), r('main', 19, 30), r('risk', 22, 0), r('last', 23, 15), r('risk', 22, 0, 1)], now);
+      expect(c, [
+        ('2026-12-11-risk', const Duration(hours: 3, minutes: 45)),
+        ('2026-12-11-last', const Duration(hours: 5)),
+        ('2026-12-12-risk', const Duration(hours: 27, minutes: 45)),
+      ]);
+    });
+    test('a check whose moment has passed runs right away', () {
+      expect(NotificationService.streakCheckDelays([r('last', 18, 5)], now), [('2026-12-11-last', Duration.zero)]);
+    });
+
+    group('checkStreakFromServer', () {
+      final svc = NotificationService.instance;
+      late int fetches, relocks;
+      setUp(() {
+        SharedPreferences.setMockInitialValues({});
+        svc.prefs = const NotificationPrefs();
+        fetches = 0;
+        relocks = 0;
+      });
+      Future<bool> check(Object reply) => svc.checkStreakFromServer(
+            fetchHome: () async {
+              fetches++;
+              if (reply is Exception) throw reply;
+              return {'streak': {'today_done': reply}};
+            },
+            onLocked: () async => relocks++,
+          );
+
+      test('locked on the server (e.g. on the website): today\'s alerts are re-planned away, once', () async {
+        expect(await check(true), isTrue);
+        expect(relocks, 1);
+        expect(await check(true), isTrue);
+        expect((fetches, relocks), (1, 1), reason: 'already known for today: no second request');
+      });
+      test('not locked, or no answer: the alerts stay', () async {
+        expect(await check(false), isFalse);
+        expect(await check(Exception('offline')), isFalse);
+        expect(relocks, 0);
+      });
+      test('streak reminders off: nothing is asked', () async {
+        svc.prefs = const NotificationPrefs(streakReminder: false);
+        expect(await check(true), isFalse);
+        expect(fetches, 0);
+      });
+    });
+  });
+
+  group('offline home and a cached home from another day', () {
+    final today = DateTime.now();
+    String key(DateTime d) =>
+        '${d.year.toString().padLeft(4, '0')}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+    Map<String, dynamic> cached(DateTime day) => {
+          'calendar': [{'date': key(day), 'count': 6, 'is_today': true}],
+          'streak': {'today_done': true, 'today_distinct_questions': 6, 'daily_goal_questions': 5},
+        };
+    bool todayDone(Map<String, dynamic> h) => asBool(asMap(LocalAnalytics.buildOfflineHome(const [], const [], cachedHome: h)['streak'])['today_done']);
+
+    test('yesterday\'s "done" is not today\'s', () {
+      expect(todayDone(cached(today.subtract(const Duration(days: 1)))), isFalse);
+    });
+    test('a home fetched today still counts', () {
+      expect(todayDone(cached(today)), isTrue);
     });
   });
 
