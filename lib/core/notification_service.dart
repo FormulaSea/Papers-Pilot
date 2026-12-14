@@ -9,10 +9,27 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
+import 'package:workmanager/workmanager.dart';
 
 import 'api.dart';
 import 'local_analytics.dart';
 import 'offline_store.dart';
+
+/// WorkManager task that runs shortly before each evening streak alert (see [NotificationService.checkStreakFromServer]).
+const String kStreakCheckTask = 'pp_streak_check';
+
+/// Entry point WorkManager starts (in a background engine when the app is closed).
+@pragma('vm:entry-point')
+void streakCheckDispatcher() {
+  Workmanager().executeTask((task, _) async {
+    if (task != kStreakCheckTask) return true;
+    try {
+      await NotificationService.instance.init(background: true);
+      await NotificationService.instance.checkStreakFromServer();
+    } catch (_) {}
+    return true; // best effort: if this fails the alert simply rings, as it would without the check
+  });
+}
 
 /// User-configurable notification toggles (always gentle; no aggressiveness tiers).
 class NotificationPrefs {
@@ -147,6 +164,9 @@ class NotificationService extends ChangeNotifier {
   // Streak alerts after the main reminder, Duolingo-style, only while the streak is not locked today.
   static const _kRiskHour = 22, _kRiskMinute = 0, _kLastHour = 23, _kLastMinute = 15;
   static const _kStreakDoneDay = 'pp_notif_streak_done_day'; // yyyy-mm-dd the streak was locked on this device
+  static const _kXiaomi = 'pp_device_xiaomi'; // remembered: the device channel is missing in a background engine
+  static const _kCheckTag = 'pp_streak_check';
+  static const _kCheckLead = Duration(minutes: 15); // the server check runs this long before a late alert
   static const _kHorizonDays = 7;
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
@@ -158,6 +178,8 @@ class NotificationService extends ChangeNotifier {
   StreamSubscription<String>? _progressSub;
   Timer? _progressDebounce;
   bool _progressHomeFresh = false;
+  bool _workReady = false;
+  bool _checking = false;
   bool permissionGranted = true;
   bool exactAlarmsGranted = true;
   bool batteryUnrestricted = true;
@@ -171,7 +193,9 @@ class NotificationService extends ChangeNotifier {
   List<(String, String)> _aiDailySlots = [];
   List<(String, String)> _aiMorningSlots = [];
 
-  Future<void> init() async {
+  /// [background]: started by WorkManager with no UI. Only loads prefs and the plugin; no re-plan and no
+  /// progress listener (a re-plan from there would keep pushing the 7-day horizon forward on its own).
+  Future<void> init({bool background = false}) async {
     if (_initialized) return;
     final sp = await SharedPreferences.getInstance();
     final raw = sp.getString(_kPrefsKey);
@@ -207,7 +231,16 @@ class NotificationService extends ChangeNotifier {
           if (exact != null) exactAlarmsGranted = exact;
         }
         await refreshDevicePowerState();
+        if (Platform.isAndroid && !background) {
+          try {
+            await Workmanager().initialize(streakCheckDispatcher);
+            _workReady = true;
+          } catch (_) {}
+        } else if (Platform.isAndroid) {
+          _workReady = true; // already initialized by the engine that runs this task
+        }
         _initialized = true;
+        if (background) return;
         // Every answered question and every fresh /api/home may lock today's streak: then today's
         // remaining streak alerts are cancelled.
         _progressSub ??= OfflineStore.instance.progressEvents.listen((what) {
@@ -241,7 +274,12 @@ class NotificationService extends ChangeNotifier {
     try {
       final mfg = ((await _powerChannel.invokeMethod<String>('deviceManufacturer')) ?? '').toLowerCase();
       isXiaomiDevice = mfg.contains('xiaomi') || mfg.contains('redmi') || mfg.contains('poco');
-    } catch (_) {}
+      unawaited(SharedPreferences.getInstance().then((sp) => sp.setBool(_kXiaomi, isXiaomiDevice)));
+    } catch (_) {
+      try {
+        isXiaomiDevice = (await SharedPreferences.getInstance()).getBool(_kXiaomi) ?? isXiaomiDevice;
+      } catch (_) {}
+    }
     try {
       final ignoring = await _powerChannel.invokeMethod<bool>('isIgnoringBatteryOptimizations');
       if (ignoring != null) batteryUnrestricted = ignoring;
@@ -459,6 +497,7 @@ class NotificationService extends ChangeNotifier {
         await _plugin.cancelAll();
       } catch (_) {}
     }
+    await _scheduleStreakChecks(const []);
     notifyListeners();
   }
 
@@ -701,23 +740,41 @@ class NotificationService extends ChangeNotifier {
 
   /// Whether today's streak is locked, from what this device knows: a freshly fetched /api/home
   /// (`streak.today_done`; a cached one may be yesterday's, so only when [homeFresh]) or the questions
-  /// answered on this device today (at least the daily goal, 5 by default, never fewer than 3).
+  /// answered on this device today, by the server's rule as the offline Today screen applies it: at least
+  /// 3 different questions worth 5 points (Paper 1 counts 1, others 3), or the daily goal (5) of any kind.
   @visibleForTesting
   static bool streakDoneToday({
     required Map<String, dynamic> home,
     required bool homeFresh,
     required List<Map<String, dynamic>> localAttempts,
+    List<Map<String, dynamic>> vaultQuestions = const [],
     required DateTime now,
   }) {
     final st = asMap(home['streak']);
     if (homeFresh && asBool(st['today_done'])) return true;
     final goal = math.max(3, asInt(st['daily_goal_questions'], 5));
-    final day = _dayKey(now);
-    final qids = <int>{};
-    for (final a in localAttempts) {
-      if (asStr(a['at']).startsWith(day)) qids.add(asInt(a['qid']));
+    final qids = todayQuestionIds(localAttempts, now);
+    if (qids.length >= goal) return true;
+    if (qids.length < 3) return false;
+    final paper = <int, String>{
+      for (final q in vaultQuestions) asInt(q['id'], asInt(q['db_id'])): asStr(q['paper']).toLowerCase(),
+    };
+    var points = 0;
+    for (final id in qids) {
+      final pap = paper[id] ?? '';
+      points += pap.contains('paper 1') && !pap.contains('1b') ? 1 : 3;
     }
-    return qids.length >= goal;
+    return points >= 5;
+  }
+
+  /// Different questions answered on this device today.
+  @visibleForTesting
+  static Set<int> todayQuestionIds(List<Map<String, dynamic>> localAttempts, DateTime now) {
+    final day = _dayKey(now);
+    return {
+      for (final a in localAttempts)
+        if (asStr(a['at']).startsWith(day) && asInt(a['qid']) > 0) asInt(a['qid']),
+    };
   }
 
   static String _dayKey(DateTime d) =>
@@ -733,12 +790,22 @@ class NotificationService extends ChangeNotifier {
       if (sp.getString(_kStreakDoneDay) == _dayKey(now)) return; // already locked and re-planned
       final store = OfflineStore.instance;
       final home = await store.readJson('home');
-      final done = streakDoneToday(
+      final attempts = await store.readLocalAttempts();
+      var done = streakDoneToday(
         home: home is Map ? asMap(home) : const <String, dynamic>{},
         homeFresh: homeFresh,
-        localAttempts: await store.readLocalAttempts(),
+        localAttempts: attempts,
+        vaultQuestions: await store.readVaultQuestions(),
         now: now,
       );
+      // Close to it by this device's count (the server can also see other devices and packs): ask it.
+      if (!done && !homeFresh && Api.instance.hasSession && todayQuestionIds(attempts, now).length >= 3) {
+        try {
+          final h = asMap(await Api.instance
+              .get('/api/home', query: {'tz_offset': '${now.timeZoneOffset.inMinutes}'}, timeout: const Duration(seconds: 30)));
+          done = asBool(asMap(h['streak'])['today_done']) && _dayKey(DateTime.now()) == _dayKey(now);
+        } catch (_) {}
+      }
       if (!done) return;
       await sp.setString(_kStreakDoneDay, _dayKey(now));
       await rescheduleAll();
@@ -761,6 +828,7 @@ class NotificationService extends ChangeNotifier {
     } catch (_) {}
 
     if (!prefs.enabled) {
+      await _scheduleStreakChecks(const []);
       scheduledCount = 0;
       notifyListeners();
       return;
@@ -819,8 +887,80 @@ class NotificationService extends ChangeNotifier {
           ),
         );
       }
+      await _scheduleStreakChecks(plan);
       await refreshPendingCount();
     } catch (_) {}
+  }
+
+  /// One server check per late streak alert: named by date and kind, due [_kCheckLead] earlier (or right
+  /// away if that moment has passed).
+  @visibleForTesting
+  static List<(String, Duration)> streakCheckDelays(List<PlannedReminder> plan, DateTime now) {
+    final out = <(String, Duration)>[];
+    for (final r in plan) {
+      if (r.kind != 'risk' && r.kind != 'last') continue;
+      final d = r.when.subtract(_kCheckLead).difference(now);
+      out.add(('${_dayKey(r.when)}-${r.kind}', d.isNegative ? Duration.zero : d));
+    }
+    return out;
+  }
+
+  /// Registers one WorkManager check per late streak alert (Android) in place of the earlier set.
+  Future<void> _scheduleStreakChecks(List<PlannedReminder> plan) async {
+    if (!_workReady) return;
+    try {
+      // Inside a running check, cancelling the tag would stop that very task mid re-plan. Names are per
+      // date and kind, so re-registering replaces; a check left for an alert no longer planned just finds
+      // today locked and ends.
+      if (!_checking) await Workmanager().cancelByTag(_kCheckTag);
+      for (final (name, delay) in streakCheckDelays(plan, DateTime.now())) {
+        await Workmanager().registerOneOffTask(
+          '$_kCheckTag-$name',
+          kStreakCheckTask,
+          tag: _kCheckTag,
+          initialDelay: delay,
+          constraints: Constraints(networkType: NetworkType.connected),
+          existingWorkPolicy: ExistingWorkPolicy.replace,
+        );
+      }
+    } catch (_) {}
+  }
+
+  /// Run by the background check before an evening alert: if the server says today's streak is locked
+  /// (practice on the website or another device counts too), remember it and drop today's remaining alerts.
+  /// Returns whether the streak is locked. [fetchHome] and [onLocked] are for tests.
+  Future<bool> checkStreakFromServer({
+    Future<Map<String, dynamic>> Function()? fetchHome,
+    Future<void> Function()? onLocked,
+  }) async {
+    if (!prefs.enabled || !prefs.streakReminder) return false;
+    final sp = await SharedPreferences.getInstance();
+    final now = DateTime.now();
+    if (sp.getString(_kStreakDoneDay) == _dayKey(now)) return true;
+    Map<String, dynamic> home;
+    try {
+      if (fetchHome != null) {
+        home = await fetchHome();
+      } else {
+        final api = Api.instance;
+        if (!api.hasSession) await api.load();
+        if (!api.hasSession) return false; // guest: no server streak, the device's own count decides
+        home = asMap(await api.get('/api/home', query: {'tz_offset': '${now.timeZoneOffset.inMinutes}'}));
+      }
+    } catch (_) {
+      return false;
+    }
+    if (!asBool(asMap(home['streak'])['today_done'])) return false;
+    // The answer is for the day it was asked on; a reply that lands after midnight is not today's.
+    if (_dayKey(DateTime.now()) != _dayKey(now)) return false;
+    await sp.setString(_kStreakDoneDay, _dayKey(now));
+    _checking = true;
+    try {
+      await (onLocked ?? rescheduleAll)();
+    } finally {
+      _checking = false;
+    }
+    return true;
   }
 
   Future<({String firstName, String weakTopic, String weakSubject, int mistakes, int dueCards, int streak})>
