@@ -309,6 +309,30 @@ enum Demo {
             let slice = Array(list[start..<min(list.count, start + size)])
             let pages = max(1, Int((Double(list.count) / Double(size)).rounded(.up)))
             return J(["questions": slice, "total": slice.count, "total_matching": list.count, "total_pages": pages, "page": page, "facets": facets] as [String: Any])
+        case "/static/exam_cards.json":
+            func card(_ id: String, _ cat: String, _ code: String, _ t: String, _ q: String, _ a: String, _ slip: String) -> [String: Any] {
+                ["id": id, "cat": cat, "code": code, "t": t, "q": q, "a": a, "slip": slip, "also": "", "w": 3, "p": [] as [Any]]
+            }
+            let physics: [String: Any] = [
+                "key": "physics", "name": "Physics", "group": "sci", "shared": "sci",
+                "cats": [["k": "def", "name": "Definitions"], ["k": "law", "name": "Laws & principles"], ["k": "graph", "name": "Graphs & diagrams"], ["k": "cmd", "name": "Command terms"]],
+                "themes": [["k": "A", "name": "Space, time and motion"], ["k": "D", "name": "Fields"]],
+                "cards": [
+                    card("phy-def-g", "def", "D.1", "D", "Define gravitational field strength at a point.", "The **force per unit mass** experienced by a **small test mass** placed at that point.", "Writing “the acceleration due to gravity”. It has the same value, but it is not the definition, so it scores nothing."),
+                    card("phy-graph-vt", "graph", "A.1", "A", "What does the gradient of a velocity–time graph represent?", "The **acceleration** of the object.", "Saying “speed”: that is the gradient of a distance–time graph."),
+                    card("phy-law-n1", "law", "A.2", "A", "State Newton's first law of motion.", "An object stays **at rest or moves with constant velocity** unless a **resultant external force** acts on it.", ""),
+                ],
+            ]
+            let chemistry: [String: Any] = [
+                "key": "chemistry", "name": "Chemistry", "group": "sci", "shared": "sci",
+                "cats": [["k": "def", "name": "Definitions"]],
+                "themes": [["k": "R2", "name": "How much, how fast and how far?"]],
+                "cards": [card("chem-def-ea", "def", "R2.2", "R2", "Define activation energy.", "The **minimum energy** colliding particles need for a **successful collision**.", "")],
+            ]
+            let shared: [String: Any] = ["sci": [card("cmd-define", "cmd", "", "", "What does “define” ask for?", "The **precise meaning** of a word, phrase, concept or physical quantity.", "Giving an example instead of the meaning.")], "hum": [] as [Any]]
+            return J(["v": 2, "subjects": [physics, chemistry], "shared": shared] as [String: Any])
+        case "/api/exam-cards/reviews":
+            return J(["reviews": [String: Any](), "new_intervals": ["again": "15m", "hard": "12h", "good": "1d", "easy": "4d"]] as [String: Any])
         case "/api/concept-cards":
             var cards: [[String: Any]] = []
             for i in 0..<6 {

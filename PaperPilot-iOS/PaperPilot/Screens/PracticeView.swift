@@ -196,6 +196,7 @@ struct QuestionsView: View {
     let open: (PagerRoute) -> Void
     @State private var demoOpened = false
     @State private var recent: [Question] = []
+    @State private var showFilters = false
 
     private let statuses: [(String, String)] = [
         ("", "All"), ("unseen", "New"), ("mistakes", "Mistakes"), ("correct", "Correct"), ("bookmarked", "Saved"),
@@ -342,57 +343,142 @@ struct QuestionsView: View {
     }
 
     /// Subject, status and order, behind one glass button next to search.
+    /// Filters open in a sheet with every choice visible, instead of a long menu.
     private var filterMenu: some View {
-        Menu {
-            Section("Subject") {
-                Button {
-                    bank.subject = ""
-                    bank.topic = ""
-                    bank.noteKey = ""
-                    bank.browseAll = false
-                    reload()
-                } label: { menuLabel("My subjects", on: bank.subject.isEmpty && !bank.browseAll) }
-                Button {
-                    bank.subject = ""
-                    bank.topic = ""
-                    bank.noteKey = ""
-                    bank.browseAll = true
-                    reload()
-                } label: { menuLabel("All IB", on: bank.subject.isEmpty && bank.browseAll) }
-                ForEach(subjectNames, id: \.self) { name in
-                    Button {
-                        bank.subject = name
-                        bank.topic = ""
-                        bank.noteKey = ""
-                        reload()
-                    } label: { menuLabel(Syllabus.shortSubject(name), on: Syllabus.sameSubject(bank.subject, name)) }
-                }
-            }
-            Section("Show") {
-                ForEach(statuses, id: \.0) { item in
-                    Button {
-                        bank.status = item.0
-                        reload()
-                    } label: { menuLabel(item.1, on: bank.status == item.0) }
-                }
-            }
-            Section("Order") {
-                ForEach(sorts, id: \.0) { item in
-                    Button {
-                        bank.sort = item.0
-                        reload()
-                    } label: { menuLabel(item.1, on: bank.sort == item.0) }
-                }
-            }
+        let active = (!bank.subject.isEmpty ? 1 : 0) + (bank.browseAll ? 1 : 0) + (!bank.status.isEmpty ? 1 : 0) + (bank.sort != "year_desc" ? 1 : 0)
+        return Button {
+            showFilters = true
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
                 .font(.system(size: 17, weight: .semibold))
                 .foregroundStyle(c.ink)
                 .frame(width: 48, height: 48)
                 .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
+                .overlay(alignment: .topTrailing) {
+                    if active > 0 {
+                        Text("\(active)")
+                            .font(PPFont.body(11, .bold))
+                            .foregroundStyle(c.onAccent)
+                            .frame(width: 18, height: 18)
+                            .background(c.accent, in: Circle())
+                            .offset(x: 2, y: -2)
+                    }
+                }
                 .contentShape(Circle())
         }
-        .accessibilityLabel("Filters")
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(active > 0 ? "Filters, \(active) on" : "Filters")
+        .sheet(isPresented: $showFilters) {
+            filterSheet
+                .environment(\.pp, c)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+        }
+    }
+
+    private var filterSheet: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 22) {
+                    filterGroup("Subject") {
+                        FlowLayout(spacing: 8, lineSpacing: 8) {
+                            filterChip("My subjects", on: bank.subject.isEmpty && !bank.browseAll) {
+                                bank.subject = ""; bank.topic = ""; bank.noteKey = ""; bank.browseAll = false
+                            }
+                            ForEach(subjectNames, id: \.self) { name in
+                                filterChip(Syllabus.shortSubject(name), on: Syllabus.sameSubject(bank.subject, name), subject: name) {
+                                    bank.subject = name; bank.topic = ""; bank.noteKey = ""
+                                }
+                            }
+                            filterChip("All IB", on: bank.subject.isEmpty && bank.browseAll) {
+                                bank.subject = ""; bank.topic = ""; bank.noteKey = ""; bank.browseAll = true
+                            }
+                        }
+                    }
+                    filterGroup("Show") {
+                        FlowLayout(spacing: 8, lineSpacing: 8) {
+                            ForEach(statuses, id: \.0) { item in
+                                filterChip(item.1, on: bank.status == item.0) { bank.status = item.0 }
+                            }
+                        }
+                    }
+                    filterGroup("Order") {
+                        VStack(spacing: 0) {
+                            ForEach(sorts, id: \.0) { item in
+                                Button {
+                                    bank.sort = item.0
+                                    reload()
+                                } label: {
+                                    HStack {
+                                        Text(item.1).font(PPFont.body(15.5)).foregroundStyle(c.ink)
+                                        Spacer()
+                                        if bank.sort == item.0 {
+                                            Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(c.accent)
+                                        }
+                                    }
+                                    .padding(.horizontal, 14)
+                                    .frame(minHeight: 48)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityAddTraits(bank.sort == item.0 ? .isSelected : [])
+                                if item.0 != sorts.last?.0 {
+                                    Rectangle().fill(c.line).frame(height: 1).padding(.leading, 14)
+                                }
+                            }
+                        }
+                        .background(c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+                    }
+                }
+                .padding(20)
+            }
+            .background(c.bg.ignoresSafeArea())
+            .navigationTitle("Filters")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Reset") {
+                        bank.subject = ""; bank.topic = ""; bank.noteKey = ""; bank.browseAll = false
+                        bank.status = ""; bank.paper = ""; bank.sort = "year_desc"
+                        reload()
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { showFilters = false }.fontWeight(.semibold)
+                }
+            }
+        }
+    }
+
+    private func filterGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            MonoLabel(title)
+            content()
+        }
+    }
+
+    private func filterChip(_ title: String, on: Bool, subject: String? = nil, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            reload()
+        } label: {
+            HStack(spacing: 7) {
+                if let subject = subject {
+                    SubjectThumb(subject: subject, size: 26, radius: 13)
+                }
+                Text(title).font(PPFont.body(14.5, on ? .semibold : .medium)).lineLimit(1)
+            }
+            .foregroundStyle(on ? c.onPrimary : c.ink)
+            .padding(.leading, subject == nil ? 14 : 5)
+            .padding(.trailing, 14)
+            .frame(minHeight: 40)
+            .background(on ? c.primary : c.paper, in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? Color.clear : c.line2, lineWidth: 1))
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     @ViewBuilder
@@ -423,32 +509,34 @@ struct QuestionsView: View {
         .accessibilityLabel(inPack ? "Remove from pack" : "Add to pack")
     }
 
-    /// Pack count and "Start one at a time", floating over the list.
+    /// "Start" for the list on screen, and the pack once it has questions in it.
     private var startBar: some View {
         HStack(spacing: 10) {
-            Button {
-                app.practiceTab = 2
-            } label: {
-                HStack(spacing: 7) {
-                    Image(systemName: "tray.full").font(.system(size: 15, weight: .medium))
-                    Text("\(app.packItems.count)").font(PPFont.body(16, .semibold))
+            if !app.packItems.isEmpty {
+                Button {
+                    app.practiceTab = 2
+                } label: {
+                    HStack(spacing: 7) {
+                        Image(systemName: "tray.full").font(.system(size: 15, weight: .medium))
+                        Text("\(app.packItems.count)").font(PPFont.body(16, .semibold))
+                    }
+                    .foregroundStyle(c.ink)
+                    .padding(.horizontal, 16)
+                    .frame(height: 50)
+                    .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
+                    .contentShape(Capsule())
                 }
-                .foregroundStyle(c.ink)
-                .padding(.horizontal, 16)
-                .frame(height: 50)
-                .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
-                .contentShape(Capsule())
+                .buttonStyle(PressStyle())
+                .accessibilityLabel("Pack, \(app.packItems.count) questions")
             }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Pack, \(app.packItems.count) questions")
-            PPButton("Start one at a time", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 50) {
+            PPButton("Start", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 50) {
                 open(PagerRoute(title: "Questions", questions: bank.questions, start: 0, timed: false))
             }
         }
         .padding(.horizontal, layout.gutter)
         .padding(.top, 8)
         .padding(.bottom, 10)
-        .frame(maxWidth: layout.wide ? 560 : .infinity)
+        .frame(maxWidth: layout.wide ? 440 : .infinity)
         .frame(maxWidth: .infinity)
     }
 
@@ -674,19 +762,19 @@ struct QuestionsView: View {
     }
 
     private var summary: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(bank.subject.isEmpty ? (bank.browseAll ? "All IB" : "My subjects") : Syllabus.shortSubject(bank.subject))
-                    .font(PPFont.body(14, .medium))
-                    .foregroundStyle(c.ink2)
-                Spacer()
-                Text(bank.loaded ? "\(bank.total) found" : "Loading")
-                    .font(PPFont.body(14))
-                    .foregroundStyle(c.muted)
-            }
-            timedChips(bank.questions)
+        let scope = bank.subject.isEmpty ? (bank.browseAll ? "All IB" : "My subjects") : Syllabus.shortSubject(bank.subject)
+        return HStack(alignment: .firstTextBaseline) {
+            Text(bank.loaded ? "\(bank.total) question\(bank.total == 1 ? "" : "s")" : "Loading")
+                .font(PPFont.display(20, .bold))
+                .foregroundStyle(c.ink)
+            Text(scope).font(PPFont.body(14)).foregroundStyle(c.muted)
+            Spacer()
+            Text(sortName).font(PPFont.body(13)).foregroundStyle(c.muted)
         }
+        .padding(.top, 4)
     }
+
+    private var sortName: String { sorts.first(where: { $0.0 == bank.sort })?.1 ?? "" }
 
     @ViewBuilder
     private var content: some View {
@@ -707,15 +795,15 @@ struct QuestionsView: View {
                 }
             }
         } else {
-            LazyVGrid(columns: ppGridColumns(layout, minimum: 380, spacing: 10), alignment: .leading, spacing: 10) {
+            LazyVGrid(columns: ppGridColumns(layout, minimum: 420, spacing: 10), alignment: .leading, spacing: 10) {
             ForEach(Array(bank.questions.enumerated()), id: \.element.id) { index, q in
                 Button {
                     open(PagerRoute(title: "Questions", questions: bank.questions, start: index, timed: false))
                 } label: {
-                    QuestionRow(question: q)
+                    QuestionRow(question: q, showsTopic: bank.topic.isEmpty)
                 }
                 .buttonStyle(PressStyle())
-                .overlay(alignment: .bottomTrailing) { packButton(q) }
+                .overlay(alignment: .trailing) { packButton(q) }
                 .staggerIn(index, key: bank.contentKey)
                 .onAppear {
                     if index >= bank.questions.count - 3 { Task { await bank.loadMore() } }
@@ -785,27 +873,27 @@ enum StatusLook {
     }
 }
 
+/// One question in a list: where it is from, how many marks, and a glimpse of the paper.
 struct QuestionRow: View {
     @Environment(\.pp) private var c
     @ObservedObject var question: Question
+    /// Leave the topic out when the list is already one topic.
+    var showsTopic = true
 
-    private var preview: String {
-        let text = Syllabus.plain(question.text)
-        return text.isEmpty ? "Scanned question. Open to view." : text
+    private var text: String { Syllabus.plain(question.text) }
+
+    private var source: String {
+        var parts: [String] = []
+        let line = question.sourceLine
+        if !line.isEmpty { parts.append(line) } else { parts.append(Syllabus.shortSubject(question.subject)) }
+        return parts.joined(separator: " · ")
     }
 
-    private var meta: String {
-        var parts: [String] = []
+    private var topicLine: String {
         let code = Syllabus.code(question.topic)
         let title = Syllabus.title(question.topic)
-        if !code.isEmpty {
-            parts.append(code)
-        } else if !title.isEmpty {
-            parts.append(title)
-        }
-        if question.marks > 0 { parts.append(question.marks == 1 ? "1 mark" : "\(question.marks) marks") }
-        if !question.difficulty.isEmpty { parts.append(question.difficulty.capitalized) }
-        return parts.joined(separator: " · ")
+        if !code.isEmpty && !title.isEmpty && title != code { return "\(code) \(title)" }
+        return code.isEmpty ? title : code
     }
 
     private var tried: Bool {
@@ -813,44 +901,94 @@ struct QuestionRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                MonoLabel(question.sourceLine.isEmpty ? Syllabus.shortSubject(question.subject) : question.sourceLine)
-                Spacer(minLength: 0)
-                if question.bookmarked {
-                    Image(systemName: "bookmark.fill").font(.system(size: 12)).foregroundStyle(c.accent)
-                }
-                // Neutral "Tried" so earlier right/wrong outcomes stay hidden on revisit.
-                if tried {
-                    Text("Tried")
-                        .font(PPFont.body(11, .semibold))
-                        .foregroundStyle(c.ink2)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 3)
-                        .background(c.surface2, in: Capsule())
-                }
-            }
-            Text(preview)
-                .font(PPFont.serif(16.5))
-                .foregroundStyle(c.ink)
-                .lineLimit(3)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
-                Circle().fill(c.accent).frame(width: 6, height: 6)
-                Text(meta)
-                    .font(PPFont.body(12.5))
-                    .foregroundStyle(c.muted)
+        let diff = question.difficulty.lowercased()
+        let dots = diff == "easy" ? 1 : (diff == "medium" ? 2 : (diff == "hard" ? 3 : 0))
+        let diffColour = diff == "easy" ? c.ok : (diff == "hard" ? c.bad : c.warn)
+        return HStack(alignment: .center, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text(source)
+                    .font(PPFont.mono(11, .medium))
+                    .tracking(0.4)
+                    .foregroundStyle(c.ink2)
                     .lineLimit(1)
+                if !text.isEmpty {
+                    Text(text)
+                        .font(PPFont.serif(15.5))
+                        .foregroundStyle(c.ink)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                } else if showsTopic && !topicLine.isEmpty {
+                    Text(topicLine)
+                        .font(PPFont.body(15, .semibold))
+                        .foregroundStyle(c.ink)
+                        .lineLimit(2)
+                }
+                HStack(spacing: 8) {
+                    if question.marks > 0 {
+                        Text(question.marks == 1 ? "1 mark" : "\(question.marks) marks")
+                            .font(PPFont.body(12, .semibold))
+                            .foregroundStyle(c.ink)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 2)
+                            .background(c.surface2, in: Capsule())
+                    }
+                    if dots > 0 {
+                        HStack(spacing: 2) {
+                            ForEach(0..<3, id: \.self) { k in
+                                Circle().fill(k < dots ? diffColour : c.line2).frame(width: 5, height: 5)
+                            }
+                        }
+                        .accessibilityHidden(true)
+                    }
+                    if question.bookmarked {
+                        Image(systemName: "bookmark.fill").font(.system(size: 11)).foregroundStyle(c.accent)
+                    }
+                    // Neutral "Tried" so earlier right/wrong outcomes stay hidden on revisit.
+                    if tried {
+                        Text("Tried").font(PPFont.body(11.5, .medium)).foregroundStyle(c.muted)
+                    }
+                }
             }
-            .padding(.trailing, 40)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if text.isEmpty, let url = question.questionImages.first {
+                ScanThumb(url: url)
+            }
         }
-        .padding(EdgeInsets(top: 14, leading: 16, bottom: 14, trailing: 16))
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(c.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .padding(EdgeInsets(top: 12, leading: 14, bottom: 12, trailing: 56))
+        .frame(maxWidth: .infinity, minHeight: 84, alignment: .leading)
+        .background(c.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(c.line, lineWidth: 1))
         .contentShape(Rectangle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(tried ? "Attempted" : "New"). \(question.sourceLine). \(preview). \(meta)")
+        .accessibilityLabel("\(tried ? "Attempted" : "New"). \(source). \(text.isEmpty ? topicLine : text). \(question.marks) marks")
+    }
+}
+
+/// The top of a scanned question, small, so a list of scans can be told apart.
+struct ScanThumb: View {
+    @Environment(\.pp) private var c
+    let url: String
+    @State private var image: UIImage?
+
+    var body: some View {
+        ZStack(alignment: .top) {
+            Color.white
+            if let img = image ?? ImageStore.shared.cached(url) {
+                Image(uiImage: img)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 92, height: 60, alignment: .top)
+            } else {
+                Image(systemName: "doc.text").font(.system(size: 16)).foregroundStyle(Color.black.opacity(0.25)).padding(.top, 20)
+            }
+        }
+        .frame(width: 92, height: 60)
+        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .task(id: url) {
+            if ImageStore.shared.cached(url) != nil { return }
+            image = await ImageStore.shared.load(url)
+        }
+        .accessibilityHidden(true)
     }
 }

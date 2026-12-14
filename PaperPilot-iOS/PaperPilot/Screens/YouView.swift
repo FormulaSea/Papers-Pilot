@@ -343,9 +343,10 @@ struct YouView: View {
                 .offset(x: 10, y: 12)
                 .accessibilityHidden(true)
         }
+        // The colour strip sits inside the card's rounded shape, so nothing pokes out at the corners.
+        .background(alignment: .top) { tint.frame(height: 4) }
         .background(c.paper)
         .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(alignment: .top) { Rectangle().fill(tint).frame(height: 3).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)) }
         .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
         .accessibilityElement(children: .combine)
     }
