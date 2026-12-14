@@ -171,7 +171,7 @@ struct MainTabs: View {
         .onAppear {
             switch Launch.screen {
             case "tour": app.showTour = true
-            case "questions", "questionlist", "questionscroll", "questionrows", "filters", "banners", "question", "timed", "scratchpad", "booklet": app.tab = 1
+            case "questions", "questionlist", "questionscroll", "questionrows", "filters", "msheet", "banners", "question", "timed", "scratchpad", "booklet": app.tab = 1
             case "flashcards", "cardslist", "cardsstudy":
                 app.practiceTab = 1
                 app.tab = 1
