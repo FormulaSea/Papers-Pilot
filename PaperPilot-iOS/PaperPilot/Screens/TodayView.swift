@@ -130,7 +130,7 @@ struct TodayView: View {
         if let h = home {
             Reminders.update(
                 mistakes: h["totals"]["mistakes"].int,
-                cardsDue: h["totals"]["cards_due"].int(h["cards_due"].int),
+                cardsDue: h["totals"]["exam_cards_due"].int(h["totals"]["cards_due"].int(h["cards_due"].int)),
                 nextTopic: Syllabus.title(nextBlock?["topic"].string ?? "")
             )
         }
@@ -156,14 +156,17 @@ struct TodayView: View {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
                     MonoLabel(f.string(from: Date()).uppercased())
-                    HStack(spacing: 5) {
-                        Circle().fill(app.offline ? c.line2 : c.ok).frame(width: 7, height: 7)
-                        Text(app.offline ? "Offline" : "Online").font(PPFont.mono(11)).foregroundStyle(c.ink)
+                    // Only worth saying when you are offline.
+                    if app.offline {
+                        HStack(spacing: 5) {
+                            Circle().fill(c.line2).frame(width: 7, height: 7)
+                            Text("Offline").font(PPFont.mono(11)).foregroundStyle(c.ink)
+                        }
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 4)
+                        .ppGlass(in: Capsule(), fallback: c.paper, border: c.line)
+                        .accessibilityElement(children: .combine)
                     }
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .ppGlass(in: Capsule(), fallback: c.paper, border: c.line)
-                    .accessibilityElement(children: .combine)
                 }
                 Text(name.isEmpty ? "Welcome" : "Welcome, \(name)")
                     .font(PPFont.display(layout.wide ? 36 : 31, .bold))
@@ -353,7 +356,7 @@ struct TodayView: View {
 
     private func figures(_ h: J) -> some View {
         let mistakes = h["totals"]["mistakes"].int
-        let due = h["totals"]["cards_due"].int(h["cards_due"].int)
+        let due = h["totals"]["exam_cards_due"].int(h["totals"]["cards_due"].int(h["cards_due"].int))
         let tried = h["totals"]["attempted"].int
         return HStack(spacing: 0) {
             figureCell("Mistakes to redo", "\(mistakes)", mistakes > 0 ? "Drill them" : "Nothing to redo", first: true) {
@@ -507,7 +510,7 @@ struct TodayView: View {
 
     private func quickStarts(_ h: J) -> some View {
         let mistakes = h["totals"]["mistakes"].int
-        let due = h["totals"]["cards_due"].int(h["cards_due"].int)
+        let due = h["totals"]["exam_cards_due"].int(h["totals"]["cards_due"].int(h["cards_due"].int))
         return HStack(spacing: 8) {
             quick("Mistakes", "\(mistakes)", mistakes > 0 ? "Redo them" : "None yet", art: "xmark.square", tint: c.bad) {
                 app.openBank(BankRequest(status: "mistakes"))

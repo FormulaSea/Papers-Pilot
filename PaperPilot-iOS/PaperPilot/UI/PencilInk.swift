@@ -119,11 +119,58 @@ final class PencilBoard: UIView, PKCanvasViewDelegate {
         return nil
     }
 
+    /// A finger writes too (and the page under it stops scrolling while it does).
     var writing = false {
-        didSet {
-            canvas.isUserInteractionEnabled = writing
-            canvas.drawingGestureRecognizer.isEnabled = writing
+        didSet { applyInput() }
+    }
+
+    /// Apple Pencil writes even when `writing` is off; fingers keep scrolling the page.
+    var pencilAlwaysWrites = false {
+        didSet { applyInput() }
+    }
+
+    private func applyInput() {
+        let on = writing || pencilAlwaysWrites
+        canvas.isUserInteractionEnabled = on
+        canvas.drawingGestureRecognizer.isEnabled = on
+        canvas.drawingPolicy = writing ? .anyInput : .pencilOnly
+        // Note pages keep two-finger scrolling, so only question pages hold the page still.
+        lockScrolling(writing && pencilAlwaysWrites)
+    }
+
+    /// The scroll views (and page swipers) this board sits in. While a finger writes
+    /// they hold still; the Pencil never scrolls them.
+    private var lockedScrolls: [(UIScrollView, Bool)] = []
+
+    private func lockScrolling(_ lock: Bool) {
+        if lock {
+            guard lockedScrolls.isEmpty else { return }
+            var v = superview
+            while let view = v {
+                if let sv = view as? UIScrollView {
+                    lockedScrolls.append((sv, sv.isScrollEnabled))
+                    sv.isScrollEnabled = false
+                }
+                v = view.superview
+            }
+        } else {
+            for (sv, was) in lockedScrolls { sv.isScrollEnabled = was }
+            lockedScrolls = []
         }
+    }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        guard window != nil, pencilAlwaysWrites else { return }
+        // Pencil touches are for writing: only fingers move the page.
+        var v = superview
+        while let view = v {
+            if let sv = view as? UIScrollView {
+                sv.panGestureRecognizer.allowedTouchTypes = [NSNumber(value: UITouch.TouchType.direct.rawValue)]
+            }
+            v = view.superview
+        }
+        if writing { lockScrolling(true) }  // pencilAlwaysWrites is on here
     }
 
     override func layoutSubviews() {
@@ -176,6 +223,7 @@ final class PencilBoard: UIView, PKCanvasViewDelegate {
     override func willMove(toWindow newWindow: UIWindow?) {
         super.willMove(toWindow: newWindow)
         if newWindow == nil {
+            lockScrolling(false)
             saveNow()
             let c = canvas
             Task { @MainActor in PencilPicker.shared.detach(c) }
@@ -196,15 +244,20 @@ final class PencilController: ObservableObject {
     }
 }
 
-/// The scratchpad's PencilKit surface in SwiftUI.
+/// A PencilKit surface in SwiftUI (the question page and its working space).
+/// Apple Pencil always writes here; `writing` lets a finger write too.
 struct PencilSurface: UIViewRepresentable {
     let key: String
     let dark: Bool
     @ObservedObject var controller: PencilController
+    var writing = false
+    /// Show Apple's tool palette while `writing` is on.
+    var showsPalette = false
 
     func makeUIView(context: Context) -> PencilBoard {
         let board = PencilBoard(key: key, normalized: true)
-        board.writing = true
+        board.pencilAlwaysWrites = true
+        board.writing = writing
         board.canvas.overrideUserInterfaceStyle = dark ? .dark : .light
         let ctl = controller
         board.onChange = { [weak board] in ctl.empty = board?.isEmpty ?? true }
@@ -212,13 +265,22 @@ struct PencilSurface: UIViewRepresentable {
         Task { @MainActor in
             ctl.empty = board.isEmpty
             PencilPicker.shared.picker.colorUserInterfaceStyle = dark ? .dark : .light
-            PencilPicker.shared.show(true, for: board.canvas)
         }
         return board
     }
 
     func updateUIView(_ board: PencilBoard, context: Context) {
         board.canvas.overrideUserInterfaceStyle = dark ? .dark : .light
+        if board.writing != writing { board.writing = writing }
+        let wantPalette = writing && showsPalette
+        Task { @MainActor in
+            if wantPalette {
+                PencilPicker.shared.picker.colorUserInterfaceStyle = dark ? .dark : .light
+                PencilPicker.shared.show(true, for: board.canvas)
+            } else if board.canvas.isFirstResponder {
+                PencilPicker.shared.show(false, for: board.canvas)
+            }
+        }
     }
 
     static func dismantleUIView(_ board: PencilBoard, coordinator: ()) {

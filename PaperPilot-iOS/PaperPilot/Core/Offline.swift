@@ -110,6 +110,7 @@ final class Offline {
         if method == "POST" && path.hasPrefix("/api/bank/question/") && path.hasSuffix("/attempt") { return (true, false) }
         if method == "POST" && path.hasPrefix("/api/bank/question/") && path.hasSuffix("/user-state") { return (true, true) }
         if method == "POST" && path.hasPrefix("/api/concept-cards/") && path.hasSuffix("/review") { return (true, false) }
+        if method == "POST" && path.hasPrefix("/api/exam-cards/") && path.hasSuffix("/review") { return (true, false) }
         if method == "POST" && path.hasPrefix("/api/notes/") && path.hasSuffix("/read") { return (true, true) }
         if method == "PUT" && path.hasPrefix("/api/notes/") && path.contains("/canvas/") { return (true, true) }
         if method == "PUT" && path.hasPrefix("/api/bank/question/") && path.hasSuffix("/scratchpad") { return (true, true) }

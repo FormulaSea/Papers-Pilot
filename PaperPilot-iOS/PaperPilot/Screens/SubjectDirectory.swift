@@ -112,27 +112,20 @@ struct SubjectDirectoryCard: View {
                         .background(c.paper, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(c.line, lineWidth: 1))
                     VStack(alignment: .leading, spacing: 2) {
-                        if !subject.group.isEmpty {
-                            MonoLabel(subject.group)
-                        }
+                        // Kept even when empty so every card's header is the same height.
+                        MonoLabel(subject.group.isEmpty ? " " : subject.group)
                         HStack(spacing: 6) {
                             Text(Syllabus.shortSubject(subject.name))
                                 .font(PPFont.display(18, .semibold))
                                 .foregroundStyle(c.ink)
                                 .lineLimit(1)
                                 .minimumScaleFactor(0.8)
-                            if !level.isEmpty {
-                                Text(level)
-                                    .font(PPFont.mono(10.5, .semibold))
-                                    .foregroundStyle(level == "SL" ? c.ink2 : c.onAccent)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(level == "SL" ? c.surface2 : c.accent, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
-                            }
+                            if !level.isEmpty { LevelTag(level: level) }
                         }
                         Text("\(subject.count) questions\(subject.triedCount > 0 ? " · \(subject.triedCount) attempted" : "")")
                             .font(PPFont.body(12.5))
                             .foregroundStyle(c.muted)
+                            .lineLimit(1)
                     }
                     Spacer(minLength: 4)
                     MasteryRing(value: mastery.map { $0 / 100 }, size: 46, lineWidth: 4, showLabel: true)
@@ -141,46 +134,55 @@ struct SubjectDirectoryCard: View {
                 .accessibilityElement(children: .ignore)
                 .accessibilityLabel("\(subject.name)\(level.isEmpty ? "" : " \(level)"), \(subject.count) questions, \(mastery == nil ? "not started" : "\(Int((mastery ?? 0).rounded())) percent mastery")")
 
+                // Every card shows the same number of rows at the same height, so cards
+                // side by side line up; "Show all" opens the rest with their themes.
                 VStack(alignment: .leading, spacing: 4) {
                     let flat = themes.flatMap { theme in theme.topics.map { (theme.label, $0) } }
-                    let visible = Array(flat.prefix(rowsShown))
-                    ForEach(Array(visible.enumerated()), id: \.offset) { index, pair in
-                        if themes.count > 1 && (index == 0 || visible[index - 1].0 != pair.0) {
-                            MonoLabel(pair.0)
-                                .padding(.top, index == 0 ? 0 : 8)
-                                .padding(.bottom, 2)
+                    if showAll {
+                        ForEach(Array(flat.enumerated()), id: \.offset) { index, pair in
+                            if themes.count > 1 && (index == 0 || flat[index - 1].0 != pair.0) {
+                                MonoLabel(pair.0)
+                                    .padding(.top, index == 0 ? 0 : 8)
+                                    .padding(.bottom, 2)
+                            }
+                            topicRow(pair.1)
                         }
-                        topicRow(pair.1)
-                    }
-                    if flat.count > previewRows {
-                        Button {
-                            withAnimation(.easeOut(duration: 0.2)) { showAll.toggle() }
-                        } label: {
-                            Text(showAll ? "Show fewer topics" : "Show all \(flat.count) topics")
-                                .font(PPFont.body(13.5, .medium))
-                                .foregroundStyle(c.accent)
-                                .frame(minHeight: 40)
-                                .contentShape(Rectangle())
+                    } else {
+                        ForEach(Array(flat.prefix(previewRows).enumerated()), id: \.offset) { _, pair in
+                            topicRow(pair.1)
                         }
-                        .buttonStyle(.plain)
+                        if flat.count < previewRows {
+                            ForEach(0..<(previewRows - flat.count), id: \.self) { _ in
+                                Color.clear.frame(height: 36)
+                            }
+                        }
                     }
+                    Button {
+                        withAnimation(.easeOut(duration: 0.2)) { showAll.toggle() }
+                    } label: {
+                        Text(showAll ? "Show fewer topics" : "Show all \(flat.count) topics")
+                            .font(PPFont.body(13.5, .medium))
+                            .foregroundStyle(c.accent)
+                            .frame(minHeight: 40)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .opacity(flat.count > previewRows ? 1 : 0)
+                    .disabled(flat.count <= previewRows)
+                    .accessibilityHidden(flat.count <= previewRows)
                 }
 
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     if let weak = subject.weakest {
                         let code = Syllabus.code(weak.name)
-                        PPButton("Practise weakest: \(code.isEmpty ? Syllabus.title(weak.name) : code)", kind: .primary, trailingIcon: "arrow.right") {
+                        PPButton("Weakest: \(code.isEmpty ? Syllabus.title(weak.name) : code)", kind: .primary, trailingIcon: "arrow.right", expand: true) {
                             app.openBank(BankRequest(subject: subject.name, topic: weak.name, sort: "weakest"))
                         }
                     } else {
-                        PPButton("Start \(Syllabus.shortSubject(subject.name))", kind: .primary, trailingIcon: "arrow.right") { onBrowse() }
+                        PPButton("Start", kind: .primary, trailingIcon: "arrow.right", expand: true) { onBrowse() }
                     }
-                    Button("Browse all \(subject.count)", action: onBrowse)
-                        .font(PPFont.body(14, .medium))
-                        .foregroundStyle(c.ink2)
-                        .frame(minHeight: 44)
-                        .buttonStyle(.plain)
-                    Spacer(minLength: 0)
+                    PPButton("All \(subject.count)", expand: true) { onBrowse() }
+                        .accessibilityLabel("Browse all \(subject.count) questions")
                 }
             }
             .padding(.horizontal, 16)
@@ -202,9 +204,8 @@ struct SubjectDirectoryCard: View {
                 Text(code.isEmpty ? title : "\(code) \(title)")
                     .font(PPFont.body(13.5))
                     .foregroundStyle(c.ink)
-                    .lineLimit(2)
-                    .multilineTextAlignment(.leading)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
@@ -220,7 +221,7 @@ struct SubjectDirectoryCard: View {
                     .foregroundStyle(c.muted)
                     .frame(minWidth: 26, alignment: .trailing)
             }
-            .frame(minHeight: 36)
+            .frame(height: 36)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())

@@ -300,7 +300,16 @@ struct QuestionDetailView: View {
     @State private var opened = Date()
     @State private var note = ""
     @State private var noteLoaded = false
-    @State private var showScratchpad = false
+    /// A finger writes on the question and the working space (Apple Pencil always does).
+    @State private var writing = false
+    @StateObject private var paperPencil = PencilController()
+    @StateObject private var workPencil = PencilController()
+    @StateObject private var inkTools = InkTools()
+    @State private var webInk = InkDoc()
+    @State private var webInkRevision = 0
+    @State private var webInkLoaded = false
+    @State private var extraRoom: CGFloat = 0
+    @State private var confirmClear = false
     @State private var sessionGrade = ""
     @State private var errorTag = ""
 
@@ -314,9 +323,10 @@ struct QuestionDetailView: View {
     @ViewBuilder
     private var questionPart: some View {
         header
+        writeBar
         paper
         if question.isMCQ { options }
-        PPButton("Scratchpad", icon: "scribble.variable", expand: true) { showScratchpad = true }
+        workingSpace
     }
 
     /// The markscheme, marking and your note.
@@ -365,14 +375,18 @@ struct QuestionDetailView: View {
             .ppContentWidth(wide: layout.extraWide ? 1240 : 820)
         }
         .scrollDismissesKeyboard(.interactively)
-        .sheet(isPresented: $showScratchpad) {
-            ScratchpadSheet(question: question)
-                .environmentObject(app)
-                .environment(\.pp, c)
+        .confirmationDialog("Clear your writing on this question?", isPresented: $confirmClear, titleVisibility: .visible) {
+            Button("Clear", role: .destructive) {
+                paperPencil.clear()
+                workPencil.clear()
+            }
+            Button("Cancel", role: .cancel) {}
         }
         .task {
-            if app.api.demo && Launch.screen == "scratchpad" { showScratchpad = true }
+            if app.api.demo && Launch.screen == "scratchpad" { writing = true }
+            await loadWebInk()
         }
+        .onDisappear { writing = false }
         .onAppear {
             opened = Date()
             if !noteLoaded {
@@ -458,6 +472,120 @@ struct QuestionDetailView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        // Write straight on the question, as on paper.
+        .overlay {
+            PencilSurface(key: "qp-\(question.id)", dark: c.dark, controller: paperPencil, writing: writing, showsPalette: true)
+        }
+        .overlay {
+            if writing {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(c.accent, lineWidth: 2)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    /// Write mode: a finger writes too and the page holds still. Apple Pencil always writes.
+    private var writeBar: some View {
+        HStack(spacing: 8) {
+            Button {
+                withAnimation(.easeOut(duration: 0.15)) { writing.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: writing ? "checkmark" : "pencil.tip")
+                        .font(.system(size: 13, weight: .semibold))
+                    Text(writing ? "Done writing" : "Write")
+                        .font(PPFont.body(14, .semibold))
+                }
+                .foregroundStyle(writing ? c.onAccent : c.ink)
+                .padding(.horizontal, 14)
+                .frame(minHeight: 40)
+                .background(writing ? c.accent : c.paper, in: Capsule())
+                .overlay(Capsule().strokeBorder(writing ? Color.clear : c.line2, lineWidth: 1))
+                .contentShape(Capsule())
+            }
+            .buttonStyle(PressStyle())
+            .accessibilityLabel(writing ? "Stop writing" : "Write on the question")
+            if writing {
+                Button { PencilPicker.shared.undo() } label: {
+                    Image(systemName: "arrow.uturn.backward").frame(width: 40, height: 40)
+                }
+                .accessibilityLabel("Undo")
+                Button { PencilPicker.shared.redo() } label: {
+                    Image(systemName: "arrow.uturn.forward").frame(width: 40, height: 40)
+                }
+                .accessibilityLabel("Redo")
+            }
+            Spacer(minLength: 4)
+            if !(paperPencil.empty && workPencil.empty) {
+                Button("Clear") { confirmClear = true }
+                    .font(PPFont.body(13.5, .medium))
+                    .foregroundStyle(c.muted)
+                    .frame(minHeight: 40)
+            }
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(c.ink)
+    }
+
+    /// Room to work the answer out, right under the question. Handwriting from the
+    /// website or Android shows underneath, read-only; yours stays on this device.
+    private var workingSpace: some View {
+        let base: CGFloat = layout.wide ? 460 : 340
+        let paperColour = c.dark ? c.paper : Color.white
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack {
+                MonoLabel("Working")
+                Spacer()
+                Text(writing ? "Finger and Pencil write" : "Apple Pencil writes · tap Write to use a finger")
+                    .font(PPFont.body(11.5))
+                    .foregroundStyle(c.muted)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+            ZStack {
+                paperColour
+                Canvas { ctx, size in
+                    var y: CGFloat = 32
+                    while y < size.height {
+                        ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(c.ink.opacity(0.06)))
+                        y += 32
+                    }
+                }
+                .allowsHitTesting(false)
+                if webInkLoaded {
+                    InkSurface(doc: webInk, tools: inkTools, invertDark: c.dark, revision: webInkRevision, editable: false) {}
+                        .allowsHitTesting(false)
+                }
+                PencilSurface(key: "q-\(question.id)", dark: c.dark, controller: workPencil, writing: writing)
+            }
+            .frame(height: base + extraRoom)
+            .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(writing ? c.accent : c.line2, lineWidth: writing ? 2 : 1))
+            HStack {
+                Text("Saved on this \(PPDevice.noun)").font(PPFont.body(12)).foregroundStyle(c.muted)
+                Spacer()
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { extraRoom += layout.wide ? 360 : 280 }
+                } label: {
+                    Label("More room", systemImage: "plus").font(PPFont.body(13.5, .medium)).foregroundStyle(c.ink)
+                        .frame(minHeight: 40)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func loadWebInk() async {
+        if webInkLoaded { return }
+        let path = "/api/bank/question/\(question.id)/scratchpad"
+        if let d = try? await app.api.get(path) {
+            webInk.objects = d["objects"].list.map { $0.dict }
+            webInk.updatedAt = d["updated_at"].string
+        }
+        webInk.applyOfflinePending(path: path)
+        webInkLoaded = !webInk.objects.isEmpty
+        webInkRevision += 1
     }
 
     private var options: some View {
