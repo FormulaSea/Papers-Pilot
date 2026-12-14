@@ -574,7 +574,7 @@ struct TodayView: View {
         let level = card["level"].string
         let attempted = card["attempted"].int
         let total = card["total_questions"].int
-        let pct: Double = attempted > 0 ? card["mastery_pct"].double : 0
+        let pct: Double = attempted > 0 ? (card["mastery_pct"].double ?? 0) : 0
         let tone = BannerArt.tone(subject, dark: c.dark)
         return Button {
             app.openBank(BankRequest(subject: subject))
