@@ -1,0 +1,145 @@
+name: iOS lab
+
+# A live iPhone Simulator for debugging the native app (PaperPilot-iOS) from a Linux or Windows
+# machine, no iPhone or Mac needed. It builds the app for the simulator, boots an iPhone,
+# installs and launches the app, and keeps the Mac open over SSH for the chosen number of hours.
+#
+# Start:   gh workflow run ios-lab.yml -R FormulaSea/Papers-Pilot -f ref=<branch> -f hours=3
+# Connect: scripts/ios_lab.sh (see the top of that file)
+#
+# Only the SSH keys on the GitHub account of whoever started the run can log in. The tunnel
+# address is uploaded as the "lab-connection" artifact. Nothing is signed and no secrets are used.
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "Branch or commit to run"
+        default: "main"
+        required: false
+      hours:
+        description: "How long to keep it open (1-6)"
+        default: "3"
+        required: false
+      device:
+        description: "Simulator model (falls back to the newest iPhone)"
+        default: "iPhone 17"
+        required: false
+  push:
+    branches: ["claude/ios-lab"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ios-lab-${{ github.actor }}
+  cancel-in-progress: true
+
+jobs:
+  lab:
+    runs-on: macos-26
+    timeout-minutes: 370
+    env:
+      LAB: ${{ runner.temp }}/lab
+      BUNDLE: org.paperpilot.paperpilot
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.ref || github.ref }}
+
+      - name: Xcode
+        run: |
+          if [ -d /Applications/Xcode_26.6.app ]; then sudo xcode-select -s /Applications/Xcode_26.6.app; fi
+          xcodebuild -version
+          mkdir -p "$LAB/shots"
+
+      # fb-idb's client is not maintained for the newest Python; 3.11 is known to work.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Tools (idb, cloudflared)
+        run: |
+          brew tap facebook/fb >/dev/null
+          brew install idb-companion cloudflared >/dev/null
+          python3 -m venv "$LAB/venv"
+          "$LAB/venv/bin/pip" install -q fb-idb
+          "$LAB/venv/bin/idb" --help >/dev/null && echo "idb ok"
+
+      - name: Boot an iPhone
+        run: |
+          udid=$(xcrun simctl list devices available -j | python3 -c '
+          import json, sys
+          want = sys.argv[1]
+          devs = [d | {"rt": rt} for rt, ds in json.load(sys.stdin)["devices"].items() if "iOS" in rt for d in ds]
+          phones = [d for d in devs if d["name"].startswith("iPhone")]
+          exact = [d for d in phones if d["name"] == want]
+          pick = (exact or sorted(phones, key=lambda d: (d["rt"], d["name"])))[-1]
+          print(pick["udid"]); print(pick["name"], pick["rt"], file=sys.stderr)
+          ' "${{ inputs.device || 'iPhone 17' }}")
+          echo "UDID=$udid" >> "$GITHUB_ENV"
+          xcrun simctl boot "$udid"
+          xcrun simctl bootstatus "$udid" -b
+
+      - name: Build for the simulator
+        run: |
+          .github/scripts/ios_lab.sh build
+
+      - name: Install and launch
+        run: |
+          .github/scripts/ios_lab.sh launch -PPDemo YES
+          sleep 5
+          .github/scripts/ios_lab.sh shot first-launch
+
+      - name: Open SSH
+        run: |
+          ssh-keygen -q -t ed25519 -N "" -f "$LAB/host_key"
+          curl -fsSL "https://github.com/${{ github.actor }}.keys" > "$LAB/authorized_keys"
+          test -s "$LAB/authorized_keys" || { echo "No SSH keys on the GitHub account ${{ github.actor }}"; exit 1; }
+          chmod 600 "$LAB/authorized_keys"
+          cat > "$LAB/sshd_config" <<EOF
+          Port 2222
+          ListenAddress 127.0.0.1
+          HostKey $LAB/host_key
+          AuthorizedKeysFile $LAB/authorized_keys
+          PasswordAuthentication no
+          KbdInteractiveAuthentication no
+          PubkeyAuthentication yes
+          UsePAM no
+          StrictModes no
+          PidFile $LAB/sshd.pid
+          EOF
+          /usr/sbin/sshd -f "$LAB/sshd_config" -E "$LAB/sshd.log"
+          nohup cloudflared tunnel --no-autoupdate --url ssh://127.0.0.1:2222 > "$LAB/tunnel.log" 2>&1 &
+          for i in $(seq 1 60); do
+            host=$(grep -o 'https://[a-z0-9-]*\.trycloudflare\.com' "$LAB/tunnel.log" | head -1 | sed 's#https://##')
+            [ -n "$host" ] && break; sleep 2
+          done
+          test -n "$host" || { cat "$LAB/tunnel.log"; exit 1; }
+          printf 'host=%s\nuser=%s\nrepo=%s\nlab=%s\nudid=%s\nstarted=%s\nhours=%s\n' \
+            "$host" "$(whoami)" "$GITHUB_WORKSPACE" "$LAB" "$UDID" "$(date -u +%FT%TZ)" "${{ inputs.hours || '1' }}" > "$LAB/connection.txt"
+          cat "$LAB/connection.txt"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lab-connection
+          path: ${{ runner.temp }}/lab/connection.txt
+          retention-days: 1
+
+      - name: Lab is open (touch $LAB/stop to end early)
+        run: |
+          hours="${{ inputs.hours || '1' }}"
+          case "$hours" in [1-6]) ;; *) hours=1 ;; esac
+          end=$(( $(date +%s) + hours * 3600 ))
+          while [ "$(date +%s)" -lt "$end" ] && [ ! -e "$LAB/stop" ]; do sleep 30; done
+          echo "Closing the lab."
+
+      - name: Keep the last screenshots and logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lab-shots
+          path: |
+            ${{ runner.temp }}/lab/shots
+            ${{ runner.temp }}/lab/*.log
+          retention-days: 3
+          if-no-files-found: ignore
