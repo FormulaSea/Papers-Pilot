@@ -115,7 +115,7 @@ final class BankModel: ObservableObject {
     }
 }
 
-/// Practice: Questions, Flashcards and Packs under one tab.
+/// Practice: Questions, Cards and Packs under one tab.
 struct PracticeView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
@@ -127,23 +127,31 @@ struct PracticeView: View {
     var body: some View {
         VStack(spacing: 0) {
             Group {
+                let kickers = ["Question bank · Past IB papers", "Exam essentials · Markscheme wording", "Practice packs · Print or on screen"]
+                let titles = ["My IB Subjects", "Cards", "Packs"]
+                let tab = min(max(app.practiceTab, 0), 2)
+                let heading = VStack(alignment: .leading, spacing: 3) {
+                    Text(kickers[tab].uppercased())
+                        .font(PPFont.mono(10.5, .medium))
+                        .tracking(0.8)
+                        .foregroundStyle(c.accent)
+                        .lineLimit(1)
+                    Text(titles[tab])
+                        .font(PPFont.display(layout.wide ? 32 : 31, .bold))
+                        .foregroundStyle(c.ink)
+                        .accessibilityAddTraits(.isHeader)
+                }
                 if layout.wide {
-                    HStack(alignment: .center, spacing: 20) {
-                        Text("Practice")
-                            .font(PPFont.display(30, .semibold))
-                            .foregroundStyle(c.ink)
-                            .accessibilityAddTraits(.isHeader)
+                    HStack(alignment: .bottom, spacing: 20) {
+                        heading
                         Spacer(minLength: 0)
-                        Segmented(options: [(0, "Questions"), (1, "Flashcards"), (2, "Packs")], value: $app.practiceTab)
+                        Segmented(options: [(0, "Questions"), (1, "Cards"), (2, "Packs")], value: $app.practiceTab)
                             .frame(maxWidth: 440)
                     }
                 } else {
                     VStack(alignment: .leading, spacing: 12) {
-                        Text("Practice")
-                            .font(PPFont.display(28, .semibold))
-                            .foregroundStyle(c.ink)
-                            .accessibilityAddTraits(.isHeader)
-                        Segmented(options: [(0, "Questions"), (1, "Flashcards"), (2, "Packs")], value: $app.practiceTab)
+                        heading
+                        Segmented(options: [(0, "Questions"), (1, "Cards"), (2, "Packs")], value: $app.practiceTab)
                     }
                 }
             }
@@ -208,13 +216,14 @@ struct QuestionsView: View {
                 HStack(spacing: 10) {
                     searchField
                     filterMenu
+                    practiceMenu
                 }
                 if !bank.topic.isEmpty || !bank.paper.isEmpty || !bank.status.isEmpty { topicRow }
                 if app.api.demo && Launch.screen == "banners" {
                     bannerGallery
-                } else if bank.showsDirectory && layout.wide {
+                } else if bank.showsDirectory {
                     directory
-                    wideSections
+                    if layout.wide { wideSections }
                 } else {
                     if !bank.topic.isEmpty && (bank.matchMode == "unit" || bank.matchMode == "subtopic") && !bank.matchedLabel.isEmpty {
                         matchedNote
@@ -230,7 +239,7 @@ struct QuestionsView: View {
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await bank.reload() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !(bank.showsDirectory && layout.wide) && !bank.questions.isEmpty {
+            if !bank.showsDirectory && !bank.questions.isEmpty {
                 startBar
             }
         }
@@ -296,6 +305,40 @@ struct QuestionsView: View {
             }
         }
         .ppField(c)
+    }
+
+    /// The website's Practice menu: a timed paper, a mistake drill or an unseen set.
+    private var practiceMenu: some View {
+        Menu {
+            Section("Timed paper") {
+                ForEach([15, 30, 60], id: \.self) { m in
+                    Button("\(m) minutes") { timed(m, from: bank.questions) }
+                        .disabled(bank.questions.isEmpty)
+                }
+            }
+            Section {
+                Button {
+                    bank.status = "mistakes"
+                    bank.sort = "weakest"
+                    reload()
+                } label: { Label("Mistake drill", systemImage: "xmark.square") }
+                Button {
+                    bank.status = "unseen"
+                    reload()
+                } label: { Label("Unseen set", systemImage: "star") }
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Text("Practice").font(PPFont.body(14, .semibold))
+                Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
+            }
+            .foregroundStyle(c.ink)
+            .padding(.horizontal, 12)
+            .frame(height: 48)
+            .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
+            .contentShape(Capsule())
+        }
+        .accessibilityLabel("Practice: timed paper, mistake drill or unseen set")
     }
 
     /// Subject, status and order, behind one glass button next to search.
@@ -725,9 +768,9 @@ enum StatusLook {
 
     static func label(_ status: String) -> String {
         switch status {
-        case "correct": return "Correct"
-        case "partial": return "Partly right"
-        case "wrong": return "Missed"
+        case "correct": return "Full marks"
+        case "partial": return "Partly"
+        case "wrong": return "Review it"
         default: return "Not tried"
         }
     }

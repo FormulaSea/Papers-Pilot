@@ -26,20 +26,17 @@ struct FlashcardsView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if subjectNames.count > 1 {
+                    // The website's decks: one per subject with its banner; the chosen one lifts.
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) {
-                            Chip("All", selected: subject.isEmpty) {
-                                subject = ""
-                                Task { await load() }
-                            }
-                            ForEach(subjectNames, id: \.self) { name in
-                                Chip(Syllabus.shortSubject(name), selected: Syllabus.sameSubject(subject, name)) {
-                                    subject = name
-                                    Task { await load() }
-                                }
+                        HStack(alignment: .top, spacing: 10) {
+                            deck("", index: 0)
+                            ForEach(Array(subjectNames.enumerated()), id: \.element) { i, name in
+                                deck(name, index: i + 1)
                             }
                         }
-                        .padding(.vertical, 2)
+                        .padding(.horizontal, 2)
+                        .padding(.top, 12)
+                        .padding(.bottom, 6)
                     }
                 }
                 if loading {
@@ -62,6 +59,36 @@ struct FlashcardsView: View {
         }
         .refreshable { await load() }
         .task { await load() }
+    }
+
+    private func deck(_ name: String, index i: Int) -> some View {
+        let on = name.isEmpty ? subject.isEmpty : Syllabus.sameSubject(subject, name)
+        let tone = name.isEmpty ? c.ink : BannerArt.tone(name, dark: c.dark)
+        return Button {
+            subject = on && !name.isEmpty ? "" : name
+            Task { await load() }
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                SubjectBanner(subject: name.isEmpty ? "default" : name, height: 52)
+                Rectangle().fill(tone).frame(height: 3)
+                Text(name.isEmpty ? "All subjects" : Syllabus.shortSubject(name))
+                    .font(PPFont.body(13.5, .bold))
+                    .foregroundStyle(c.ink)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 8)
+            }
+            .frame(width: 116)
+            .background(c.paper)
+            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(on ? tone : c.line, lineWidth: on ? 2.2 : 1))
+            .shadow(color: .black.opacity(on ? 0.18 : 0.05), radius: on ? 10 : 3, y: on ? 8 : 2)
+            .rotationEffect(.degrees(on ? -1.5 : (i % 2 == 0 ? 1.2 : -0.8)))
+            .offset(y: on ? -6 : 0)
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel(name.isEmpty ? "All subjects deck" : "\(Syllabus.shortSubject(name)) deck")
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func load() async {

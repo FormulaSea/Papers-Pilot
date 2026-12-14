@@ -1,5 +1,6 @@
 import SwiftUI
 import PDFKit
+import PencilKit
 
 /// Handwriting for every page of one note, loaded from and saved to the server.
 final class NoteInk: ObservableObject {
@@ -171,17 +172,22 @@ struct NoteReaderView: View {
                 }
             }
             if writing {
-                VStack(spacing: 0) {
-                    InkToolbar(tools: tools) {
-                        if !ink.undo(page: page) { app.show("Nothing to undo on this page") }
-                    }
-                    Text("Write with one finger or Apple Pencil. Scroll with two fingers.")
+                HStack(spacing: 10) {
+                    Button { PencilPicker.shared.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .accessibilityLabel("Undo")
+                    Button { PencilPicker.shared.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .accessibilityLabel("Redo")
+                    Text("Apple Pencil or one finger writes · two fingers scroll · saved on this device")
                         .font(PPFont.body(12))
                         .foregroundStyle(c.muted)
-                        .frame(maxWidth: .infinity)
-                        .padding(.bottom, 6)
-                        .background(c.paper)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
+                .font(.system(size: 17, weight: .semibold))
+                .foregroundStyle(c.ink)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 8)
+                .background(c.paper)
             }
         }
         .ppPage(c)
@@ -339,7 +345,8 @@ struct PDFKitView: UIViewRepresentable {
         let tools: InkTools?
         var writing = false
         var lastJumpTrigger = 0
-        private var live: [Int: InkView] = [:]
+        private var live: [Int: PencilPageOverlay] = [:]
+        weak var pdfView: PDFView?
 
         init(onPage: @escaping (Int, Int) -> Void, ink: NoteInk?, tools: InkTools?) {
             self.onPage = onPage
@@ -352,30 +359,51 @@ struct PDFKitView: UIViewRepresentable {
                   let doc = view.document,
                   let current = view.currentPage else { return }
             onPage(doc.index(for: current) + 1, doc.pageCount)
+            if writing, let layer = live[doc.index(for: current) + 1] {
+                let canvas = layer.board.canvas
+                Task { @MainActor in PencilPicker.shared.show(true, for: canvas) }
+            }
         }
 
         func refresh() {
             for view in live.values {
-                view.drawingEnabled = writing
-                view.setNeedsDisplay()
+                view.writing = writing
+                view.shared.setNeedsDisplay()
+            }
+            // The palette follows the page you are on.
+            var current: PencilPageOverlay?
+            if let view = pdfView, let doc = view.document, let page = view.currentPage {
+                current = live[doc.index(for: page) + 1]
+            }
+            if let target = current ?? live.values.first {
+                Task { @MainActor in PencilPicker.shared.show(self.writing, for: target.board.canvas) }
             }
         }
 
         func pdfView(_ view: PDFView, overlayViewFor page: PDFPage) -> UIView? {
             guard let ink = ink, let doc = view.document else { return nil }
+            pdfView = view
             let number = doc.index(for: page) + 1
-            let layer = InkView(doc: ink.doc(number))
-            layer.tools = tools
-            layer.drawingEnabled = writing
-            layer.onChange = { [weak ink] in ink?.changed(page: number) }
+            // Handwriting from the website and Android, shown read-only under this device's PencilKit drawing.
+            let shared = InkView(doc: ink.doc(number))
+            shared.tools = tools
+            let layer = PencilPageOverlay(shared: shared, key: "note-\(ink.noteID)-p\(number)")
+            layer.writing = writing
             live[number] = layer
+            if writing {
+                let canvas = layer.board.canvas
+                Task { @MainActor in PencilPicker.shared.show(true, for: canvas) }
+            }
             return layer
         }
 
         func pdfView(_ pdfView: PDFView, willEndDisplayingOverlayView overlayView: UIView, for page: PDFPage) {
             guard let doc = pdfView.document else { return }
             let number = doc.index(for: page) + 1
-            if live[number] === overlayView { live[number] = nil }
+            if live[number] === overlayView {
+                live[number]?.board.saveNow()
+                live[number] = nil
+            }
         }
     }
 }
