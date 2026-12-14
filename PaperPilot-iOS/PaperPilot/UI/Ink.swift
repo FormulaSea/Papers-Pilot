@@ -449,12 +449,14 @@ struct InkSurface: UIViewRepresentable {
     let invertDark: Bool
     /// Bumped by the owner to ask for a redraw (after loading or Undo).
     let revision: Int
+    /// False: shows the synced handwriting only (PencilKit draws on top).
+    var editable = true
     let onChange: () -> Void
 
     func makeUIView(context: Context) -> InkView {
         let view = InkView(doc: doc)
         view.tools = tools
-        view.drawingEnabled = true
+        view.drawingEnabled = editable
         view.onChange = onChange
         view.invertDark = invertDark
         view.skipSurface = "q"

@@ -64,9 +64,9 @@ struct QuestionPagerView: View {
             if count > 1 { progress }
             TabView(selection: $index) {
                 ForEach(Array(route.questions.enumerated()), id: \.offset) { i, q in
-                    QuestionDetailView(question: q) { qid, status, earned, possible in
+                    QuestionDetailView(question: q, onGraded: { qid, status, earned, possible in
                         sessionGrades[qid] = (status, earned, possible)
-                    }
+                    }, number: i + 1)
                     .tag(i)
                 }
             }
@@ -129,26 +129,61 @@ struct QuestionPagerView: View {
         return t.isEmpty ? route.title : t
     }
 
-    /// One segment per question (a plain bar past 20), filled up to the current one.
+    /// One segment per question, coloured by how it went (as on the website); the current one is outlined.
     private var progress: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 6) {
             if count <= 20 {
                 HStack(spacing: 4) {
                     ForEach(0..<count, id: \.self) { i in
+                        let q = route.questions[i]
+                        let st = sessionGrades[q.id]?.status ?? q.status
                         Capsule()
-                            .fill(i <= index ? c.accent : c.line)
-                            .frame(height: 4)
+                            .fill(i == index ? c.paper : segment(st))
+                            .overlay(Capsule().strokeBorder(i == index ? c.ink : Color.clear, lineWidth: 2))
+                            .frame(height: 7)
                     }
+                }
+                HStack(spacing: 12) {
+                    legend(c.ok, "Full")
+                    legend(c.warn, "Partly")
+                    legend(c.bad, "Review")
+                    legend(c.line, "Not yet")
                 }
             } else {
                 AccentBar(value: Double(index + 1) / Double(max(1, count)))
             }
         }
-        .padding(.horizontal, 20)
-        .padding(.vertical, 8)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .ppGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), fallback: c.paper, border: c.line)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 6)
+        .background(alignment: .top) {
+            if index < count {
+                SubjectBanner(subject: route.questions[index].subject, height: 110)
+                    .opacity(0.8)
+                    .allowsHitTesting(false)
+            }
+        }
         .animation(.easeOut(duration: 0.2), value: index)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Question \(index + 1) of \(count)")
+    }
+
+    private func segment(_ status: String) -> Color {
+        switch status {
+        case "correct": return c.ok
+        case "partial": return c.warn
+        case "wrong": return c.bad
+        default: return c.line
+        }
+    }
+
+    private func legend(_ colour: Color, _ title: String) -> some View {
+        HStack(spacing: 4) {
+            RoundedRectangle(cornerRadius: 3).fill(colour).frame(width: 9, height: 9)
+            Text(title).font(PPFont.body(11)).foregroundStyle(c.muted)
+        }
     }
 
     private func handIn(silent: Bool = false) async {
@@ -254,6 +289,8 @@ struct QuestionDetailView: View {
     @Environment(\.ppLayout) private var layout
     @ObservedObject var question: Question
     var onGraded: ((Int, String, Int, Int) -> Void)? = nil
+    /// Position in the set, shown as "Q3" in the subject's colour.
+    var number: Int? = nil
 
     @State private var revealed = false
     @State private var pick: String?
@@ -348,10 +385,39 @@ struct QuestionDetailView: View {
     // MARK: Parts
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
-                MonoLabel(question.sourceLine.isEmpty ? Syllabus.shortSubject(question.subject) : question.sourceLine)
-                Spacer(minLength: 0)
+        let tone = BannerArt.tone(question.subject, dark: c.dark)
+        let diff = question.difficulty.lowercased()
+        let dots = diff == "easy" ? 1 : (diff == "medium" ? 2 : (diff == "hard" ? 3 : 0))
+        let diffColour = diff == "easy" ? c.ok : (diff == "hard" ? c.bad : c.warn)
+        let paperName = question.paper.isEmpty ? "" : (question.paper.lowercased().hasPrefix("paper") ? question.paper : "Paper \(question.paper)")
+        return VStack(alignment: .leading, spacing: 8) {
+            FlowLayout(spacing: 6, lineSpacing: 6) {
+                Text(number.map { "Q\($0)" } ?? Syllabus.shortSubject(question.subject))
+                    .font(PPFont.body(12, .bold))
+                    .foregroundStyle(c.dark ? c.bg : .white)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 3)
+                    .background(tone, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                if !paperName.isEmpty {
+                    Text(paperName).font(PPFont.body(13, .semibold)).foregroundStyle(c.ink)
+                }
+                if !question.level.isEmpty { LevelTag(level: question.level) }
+                if dots > 0 {
+                    HStack(spacing: 2) {
+                        ForEach(0..<3, id: \.self) { k in
+                            Circle().fill(k < dots ? diffColour : c.line2).frame(width: 6, height: 6)
+                        }
+                        Text(question.difficulty.capitalized).font(PPFont.body(12, .semibold)).foregroundStyle(diffColour).padding(.leading, 3)
+                    }
+                }
+                if question.marks > 0 {
+                    Text(question.marks == 1 ? "1 mark" : "\(question.marks) marks")
+                        .font(PPFont.body(12, .semibold))
+                        .foregroundStyle(c.ink)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(c.surface2, in: Capsule())
+                }
                 // An earlier result stays hidden until you mark it again, so a revisit is a fair attempt.
                 if markedHere {
                     HStack(spacing: 5) {
@@ -361,12 +427,13 @@ struct QuestionDetailView: View {
                     .foregroundStyle(StatusLook.color(sessionGrade, c))
                 }
             }
+            MonoLabel(question.sourceLine.isEmpty ? Syllabus.shortSubject(question.subject) : question.sourceLine)
             Text(question.topic.isEmpty ? Syllabus.shortSubject(question.subject) : question.topic)
                 .font(PPFont.display(19, .semibold))
                 .foregroundStyle(c.ink)
                 .fixedSize(horizontal: false, vertical: true)
-            Text(detailLine).font(PPFont.body(13)).foregroundStyle(c.muted)
         }
+        .accessibilityElement(children: .combine)
     }
 
     private var detailLine: String {
@@ -425,50 +492,73 @@ struct QuestionDetailView: View {
         .accessibilityLabel("Option \(letter)\(right ? ", correct answer" : (wrong ? ", your answer, incorrect" : (chosen ? ", selected" : "")))")
     }
 
+    /// The markscheme as a ruled slip, as on the website.
     private var markscheme: some View {
-        PPCard {
-            VStack(alignment: .leading, spacing: 12) {
-                HStack {
-                    MonoLabel("Markscheme", color: c.accent)
-                    Spacer()
-                    if question.isMCQ && !question.effectiveMcqAnswer.isEmpty {
-                        Text("Answer \(question.effectiveMcqAnswer)").font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
+        let cream = c.dark ? c.surface2 : Color(hex: 0xFBF4E6)
+        let rule = c.dark ? c.line : Color(hex: 0xB97828).opacity(0.18)
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.accent)
+                Text("MARKSCHEME\(question.marks > 0 ? " · \(question.marks) MARK\(question.marks == 1 ? "" : "S")" : "")")
+                    .font(PPFont.mono(10.5, .semibold))
+                    .tracking(0.8)
+                    .foregroundStyle(c.accent)
+                Spacer()
+                if question.isMCQ && !question.effectiveMcqAnswer.isEmpty {
+                    Text("Answer \(question.effectiveMcqAnswer)").font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
+                }
+                Button {
+                    withAnimation(.easeOut(duration: 0.2)) { revealed = false }
+                } label: {
+                    Text("Hide").font(PPFont.body(13, .medium)).underline().foregroundStyle(c.ink)
+                }
+                .frame(minHeight: 36)
+            }
+            ForEach(question.markschemeImages, id: \.self) { url in
+                RemoteImage(url: url)
+            }
+            if !MathMarkup.isEmpty(question.answer) {
+                MathBlock(text: question.answer, size: 16)
+            }
+            if question.markschemeImages.isEmpty && MathMarkup.isEmpty(question.answer) && !(question.isMCQ && !question.effectiveMcqAnswer.isEmpty) {
+                Text("Official markscheme not synced for this question yet.").font(PPFont.body(14)).foregroundStyle(c.muted)
+            }
+        }
+        .padding(EdgeInsets(top: 8, leading: 16, bottom: 14, trailing: 16))
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                cream
+                Canvas { ctx, size in
+                    var y: CGFloat = 44
+                    while y < size.height {
+                        ctx.fill(Path(CGRect(x: 0, y: y, width: size.width, height: 1)), with: .color(rule))
+                        y += 28
                     }
                 }
-                ForEach(question.markschemeImages, id: \.self) { url in
-                    RemoteImage(url: url)
-                }
-                if !MathMarkup.isEmpty(question.answer) {
-                    MathBlock(text: question.answer, size: 16)
-                }
-                if question.markschemeImages.isEmpty && MathMarkup.isEmpty(question.answer) && !(question.isMCQ && !question.effectiveMcqAnswer.isEmpty) {
-                    Text("No markscheme has been added for this question yet.").font(PPFont.body(14)).foregroundStyle(c.muted)
-                }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(c.dark ? c.line : Color(hex: 0xEFDDBB), lineWidth: 1))
     }
 
     private var marking: some View {
         VStack(alignment: .leading, spacing: 8) {
-            MonoLabel("How did it go?")
+            Text("How did it go?").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
             HStack(spacing: 8) {
-                markButton("correct", "Got it", "checkmark")
-                markButton("partial", "Partly", "circle.lefthalf.filled")
-                markButton("wrong", "Missed", "xmark")
+                markButton("correct", "Full marks", question.marks > 0 ? "\(question.marks) / \(question.marks)" : "All of it", "checkmark")
+                markButton("partial", "Partly", "Some marks", "equal")
+                markButton("wrong", "Review it", "Missed it", "xmark")
             }
             if markedHere && (sessionGrade == "wrong" || sessionGrade == "partial") {
                 mistakeTagRow
-                Text("Come back to this question later to earn full marks.")
-                    .font(PPFont.body(13))
-                    .foregroundStyle(c.muted)
             }
         }
     }
 
     private var mistakeTagRow: some View {
         VStack(alignment: .leading, spacing: 6) {
-            MonoLabel("What went wrong? (optional)")
+            Text("What slipped? Tags feed your mistake patterns.").font(PPFont.body(12.5)).foregroundStyle(c.muted)
             FlowLayout(spacing: 6, lineSpacing: 6) {
                 ForEach(mistakeTags, id: \.self) { tag in
                     Chip(tag, selected: errorTag == tag) {
@@ -481,7 +571,7 @@ struct QuestionDetailView: View {
         }
     }
 
-    private func markButton(_ status: String, _ title: String, _ icon: String) -> some View {
+    private func markButton(_ status: String, _ title: String, _ sub: String, _ icon: String) -> some View {
         let on = markedHere && sessionGrade == status
         // Once graded in this sitting, lock same-status repeat taps, lock downgrades from correct, and lock upgrades to correct.
         let locked = markedHere && (
@@ -494,18 +584,23 @@ struct QuestionDetailView: View {
             Task { await mark(status) }
         } label: {
             VStack(spacing: 4) {
-                Image(systemName: icon).font(.system(size: 16, weight: .semibold))
-                Text(title).font(PPFont.body(14, .semibold))
+                Image(systemName: icon)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(tone)
+                    .frame(width: 28, height: 28)
+                    .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text(title).font(PPFont.body(13.5, .semibold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
+                Text(sub).font(PPFont.body(11)).foregroundStyle(c.muted).lineLimit(1).minimumScaleFactor(0.8)
             }
-            .foregroundStyle(on ? c.onPrimary : c.ink)
-            .frame(maxWidth: .infinity, minHeight: 60)
-            .background(on ? tone : tone.opacity(0.1), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(on ? Color.clear : tone.opacity(0.55), lineWidth: 1.5))
+            .frame(maxWidth: .infinity, minHeight: 78)
+            .background(on ? tone.opacity(0.12) : c.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(on ? tone : c.line, lineWidth: on ? 2 : 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .disabled(busy || locked)
-        .opacity(locked && !on ? 0.35 : 1)
+        .opacity(locked && !on ? 0.4 : 1)
+        .accessibilityLabel("\(title), \(sub)")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 

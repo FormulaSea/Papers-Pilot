@@ -3,8 +3,9 @@ import PDFKit
 
 // MARK: Scratchpad
 
-/// A page to work a question out by hand. It is saved with the question and shows
-/// up on the website and the Android app too.
+/// A page to work a question out by hand, with Apple's pencil (PencilKit). What you
+/// write here stays on this device; anything written for this question on the
+/// website or Android shows underneath, read-only.
 struct ScratchpadSheet: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
@@ -12,10 +13,10 @@ struct ScratchpadSheet: View {
     let question: Question
 
     @StateObject private var tools = InkTools()
+    @StateObject private var pencil = PencilController()
     @State private var doc = InkDoc()
     @State private var revision = 0
     @State private var loading = true
-    @State private var saver: Task<Void, Never>?
     @State private var confirmClear = false
 
     var body: some View {
@@ -23,18 +24,17 @@ struct ScratchpadSheet: View {
             VStack(spacing: 0) {
                 ZStack {
                     (c.dark ? c.paper : Color.white)
-                    InkSurface(doc: doc, tools: tools, invertDark: c.dark, revision: revision) { scheduleSave() }
+                    InkSurface(doc: doc, tools: tools, invertDark: c.dark, revision: revision, editable: false) {}
+                    PencilSurface(key: "q-\(question.id)", dark: c.dark, controller: pencil)
                     if loading { ProgressView().tint(c.accent) }
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
                 .padding(12)
-                InkToolbar(tools: tools) {
-                    if doc.undo() {
-                        revision += 1
-                        scheduleSave()
-                    }
-                }
+                Text("Saved on this device")
+                    .font(PPFont.body(12))
+                    .foregroundStyle(c.muted)
+                    .padding(.bottom, 8)
             }
             .background(c.bg.ignoresSafeArea())
             .navigationTitle("Scratchpad")
@@ -42,18 +42,21 @@ struct ScratchpadSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Clear") { confirmClear = true }
-                        .disabled(doc.objects.isEmpty)
+                        .disabled(pencil.empty)
                 }
-                ToolbarItem(placement: .confirmationAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    Button { pencil.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+                        .accessibilityLabel("Undo")
+                    Button { pencil.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                        .accessibilityLabel("Redo")
                     Button("Done") {
-                        saver?.cancel()
-                        Task { await save() }
+                        pencil.board?.saveNow()
                         dismiss()
                     }
                 }
             }
             .confirmationDialog("Clear the scratchpad?", isPresented: $confirmClear, titleVisibility: .visible) {
-                Button("Clear", role: .destructive) { clear() }
+                Button("Clear", role: .destructive) { pencil.clear() }
                 Button("Cancel", role: .cancel) {}
             }
         }
@@ -76,48 +79,6 @@ struct ScratchpadSheet: View {
         revision += 1
     }
 
-    private func clear() {
-        for object in doc.objects where (object["surface"] as? String) != "q" {
-            if let id = object["id"] as? String { doc.deleted.insert(id) }
-        }
-        doc.objects.removeAll(where: { ($0["surface"] as? String) != "q" })
-        doc.dirty = true
-        doc.localVersion += 1
-        revision += 1
-        scheduleSave()
-    }
-
-    private func scheduleSave() {
-        saver?.cancel()
-        saver = Task {
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
-            if Task.isCancelled { return }
-            await save()
-        }
-    }
-
-    private func save() async {
-        if !doc.dirty || doc.saving { return }
-        doc.saving = true
-        defer { doc.saving = false }
-        let path = "/api/bank/question/\(question.id)/scratchpad"
-        while doc.dirty {
-            doc.dirty = false
-            let snap = doc.snapshot()
-            do {
-                let d = try await app.api.put(path, snap.body)
-                doc.accept(d, sentVersion: snap.version, sentDeleted: snap.deleted)
-            } catch {
-                doc.dirty = true
-                if let e = error as? APIError, e.status == 413 {
-                    app.show("This page is full. Erase some strokes, then try again.")
-                } else {
-                    app.show("Couldn't save the scratchpad. It will try again.")
-                }
-                return
-            }
-        }
-    }
 }
 
 // MARK: Data booklets

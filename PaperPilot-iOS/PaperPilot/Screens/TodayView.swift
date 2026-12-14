@@ -54,21 +54,22 @@ struct TodayView: View {
                     }
                     if layout.wide {
                         // iPad: the website's layout. Next up, figures and subjects in the
-                        // main column; plan, streak and getting started beside it.
+                        // main column; streak, plan and getting started beside it.
                         PPColumns(rightWidth: layout.extraWide ? 340 : 300) {
                             nextUp
-                            figures(h)
+                            quickStarts(h)
                             subjects(h).id("subjects")
                         } right: {
-                            planCard
                             streakSection(h)
+                            planCard
                             gettingStarted(h).id("started")
                         }
                     } else {
-                        planCard
                         nextUp
-                        gettingStarted(h).id("started")
                         quickStarts(h)
+                        streakSection(h)
+                        planCard
+                        gettingStarted(h).id("started")
                         subjects(h).id("subjects")
                     }
                 } else if let error = error {
@@ -146,12 +147,15 @@ struct TodayView: View {
 
     private var header: some View {
         let f = DateFormatter()
-        f.dateFormat = "EEE dd/MM"
+        f.dateFormat = "EEEE d MMMM"
         let streak = home?["streak"]["current"].int ?? 0
-        return HStack(alignment: .center) {
+        let week = Array((home?["calendar"].list ?? []).suffix(7)).reduce(0) { $0 + $1["count"].int($1["attempts"].int) }
+        let subjects = app.user?.subjects.count ?? 0
+        let name = app.user?.firstName ?? ""
+        return HStack(alignment: .top) {
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
-                    MonoLabel(f.string(from: Date()))
+                    MonoLabel(f.string(from: Date()).uppercased())
                     HStack(spacing: 5) {
                         Circle().fill(app.offline ? c.line2 : c.ok).frame(width: 7, height: 7)
                         Text(app.offline ? "Offline" : "Online").font(PPFont.mono(11)).foregroundStyle(c.ink)
@@ -161,12 +165,15 @@ struct TodayView: View {
                     .ppGlass(in: Capsule(), fallback: c.paper, border: c.line)
                     .accessibilityElement(children: .combine)
                 }
-                Text(greeting)
-                    .font(PPFont.display(layout.wide ? 34 : 28, .semibold))
+                Text(name.isEmpty ? "Welcome" : "Welcome, \(name)")
+                    .font(PPFont.display(layout.wide ? 36 : 31, .bold))
                     .foregroundStyle(c.ink)
-                    .lineLimit(2)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
                     .accessibilityAddTraits(.isHeader)
+                Text("\(subjects) subject\(subjects == 1 ? "" : "s") · \(week) tried this week")
+                    .font(PPFont.body(13))
+                    .foregroundStyle(c.muted)
             }
             Spacer(minLength: 8)
             if home != nil {
@@ -272,42 +279,63 @@ struct TodayView: View {
         topics.first(where: { $0["topic"].string == topic && Syllabus.sameSubject($0["subject_name"].string, subject) })
     }
 
-    @ViewBuilder
+    /// The website's Next up: the subject's banner with a small stack of paper, then the topic and Start.
     private var nextUp: some View {
-        if let b = nextBlock {
-            let subject = b["subject"].string(b["subject_name"].string)
-            let topic = b["topic"].string
-            let row = stats(for: subject, topic: topic)
-            let attempted = row?["attempted"].int ?? 0
-            let mastery: Double? = attempted > 0 ? row?["mastery_pct"].double : nil
-            let done = blocks.filter { isDone($0) }.count
-            let level = app.user?.subjects.first(where: { Syllabus.sameSubject($0.subject, subject) })?.level ?? ""
-            BoardingPass(
-                subject: subject,
-                topic: topic,
-                action: b["recommended_action"].string("Practice"),
-                minutes: b["allocated_minutes"].int,
-                mastery: mastery == nil ? "—" : "\(Int((mastery ?? 0).rounded()))%",
-                tried: attempted,
-                flight: "PP-\(101 + done)",
-                level: level,
-                sideways: layout.wide,
-                onBoard: { launchPlanBlock(b) },
-                onNotes: { app.openNotes(subject: subject) }
-            )
-        } else {
-            PPCard {
-                VStack(alignment: .leading, spacing: 10) {
-                    MonoLabel(blocks.isEmpty ? "Next up" : "Today's plan done", color: c.accent)
-                    Text(blocks.isEmpty ? "Practise your weakest topics" : "Plan finished. Keep going if you like.")
-                        .font(PPFont.display(20, .semibold))
-                        .foregroundStyle(c.ink)
-                    PPButton("Start practising", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 48) {
-                        app.openBank(BankRequest(sort: "weakest"))
-                    }
+        let b = nextBlock
+        let subject = b?["subject"].string(b?["subject_name"].string ?? "") ?? (app.user?.subjects.first?.subject ?? "")
+        let topic = b?["topic"].string ?? ""
+        let minutes = b?["allocated_minutes"].int ?? 0
+        let name = subject.isEmpty ? "" : Syllabus.shortSubject(subject)
+        let reason = b?["recommended_action"].string ?? ""
+        let kicker = (["Next up", name, minutes > 0 ? "\(minutes) min" : ""].filter { !$0.isEmpty }).joined(separator: " · ").uppercased()
+        let title = topic.isEmpty ? "A fresh set of unseen questions" : Syllabus.title(topic)
+        let line = reason.isEmpty
+            ? (topic.isEmpty ? "Picked from your subjects. Finishing a pack of 3 or more keeps your streak alive." : "Your next topic. A pack of 3 keeps the streak alive.")
+            : reason
+        let art = ZStack {
+            SubjectBanner(subject: subject.isEmpty ? "default" : subject, height: layout.wide ? 270 : 150)
+                .opacity(0.9)
+            PaperStack(subject: subject, label: name.isEmpty ? "Your subjects" : name)
+        }
+        let text = VStack(alignment: .leading, spacing: 8) {
+            Text(kicker).font(PPFont.mono(10.5, .medium)).tracking(0.8).foregroundStyle(c.accent).lineLimit(1)
+            Text(title)
+                .font(PPFont.display(layout.wide ? 27 : 23, .bold))
+                .foregroundStyle(c.ink)
+                .lineLimit(2)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(line).font(PPFont.body(14)).foregroundStyle(c.muted).lineLimit(3)
+            HStack(spacing: 14) {
+                PPButton("Start", kind: .primary, trailingIcon: "arrow.right", height: 48) {
+                    if let b = b { launchPlanBlock(b) } else { app.openBank(BankRequest(status: "unseen", sort: "weakest")) }
+                }
+                .fixedSize()
+                Button {
+                    if topic.isEmpty { app.openNotes(subject: nil) } else { app.openNotes(subject: subject) }
+                } label: {
+                    Text("Revision notes").font(PPFont.body(14, .medium)).underline().foregroundStyle(c.ink)
+                }
+                .frame(minHeight: 44)
+            }
+            .padding(.top, 4)
+        }
+        return Group {
+            if layout.wide {
+                HStack(spacing: 0) {
+                    text.padding(22).frame(maxWidth: .infinity, alignment: .leading)
+                    art.frame(width: 280)
+                }
+                .frame(height: 270)
+            } else {
+                VStack(alignment: .leading, spacing: 0) {
+                    art
+                    text.padding(EdgeInsets(top: 2, leading: 18, bottom: 18, trailing: 18))
                 }
             }
         }
+        .background(c.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(c.line, lineWidth: 1))
     }
 
     private func stat(_ label: String, _ value: String) -> some View {
@@ -375,7 +403,7 @@ struct TodayView: View {
         let days = Array(h["calendar"].list.suffix(7))
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Streak").font(PPFont.display(21, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
+                Text("Streak · \(current) day\(current == 1 ? "" : "s")").font(PPFont.display(18, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
                 Spacer()
                 Text(done ? "\(current) days · today counts" : "\(current) days · in progress")
                     .font(PPFont.body(11.5, .semibold))
@@ -391,8 +419,9 @@ struct TodayView: View {
                 WeekDots(days: days)
             }
         }
-        .padding(.top, 12)
-        .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 1) }
+        .padding(16)
+        .background(c.paper, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(c.line, lineWidth: 1))
     }
 
     // MARK: Getting started
@@ -477,36 +506,40 @@ struct TodayView: View {
     private func quickStarts(_ h: J) -> some View {
         let mistakes = h["totals"]["mistakes"].int
         let due = h["totals"]["cards_due"].int(h["cards_due"].int)
-        return HStack(spacing: 10) {
-            quick("arrow.counterclockwise", "Mistake drill", mistakes > 0 ? "\(mistakes) to redo" : "None to redo") {
+        return HStack(spacing: 8) {
+            quick("Mistakes", "\(mistakes)", mistakes > 0 ? "Redo them" : "None yet", art: "xmark.square", tint: c.bad) {
                 app.openBank(BankRequest(status: "mistakes"))
             }
-            quick("rectangle.on.rectangle.angled", "Concept cards", due > 0 ? "\(due) due" : "Review") {
+            quick("Cards", "\(due)", due > 0 ? "Review" : "Learn new", art: "rectangle.on.rectangle.angled", tint: Color(hex: 0x7B4AE2)) {
                 app.practiceTab = 1
                 app.tab = 1
             }
-            quick("book", "Notes", "Open shelf") {
+            let opened = app.noteReads.count
+            quick("Notes", opened > 0 ? "\(opened)" : "–", opened > 0 ? "Keep reading" : "Browse", art: "book.closed", tint: Color(hex: 0xD9521C)) {
                 app.openNotes(subject: nil)
             }
         }
     }
 
-    private func quick(_ icon: String, _ title: String, _ sub: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(alignment: .leading, spacing: 6) {
-                Image(systemName: icon).font(.system(size: 17, weight: .medium)).foregroundStyle(c.ink)
-                Text(title).font(PPFont.body(13.5, .semibold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
-                Text(sub).font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(1).minimumScaleFactor(0.8)
+    private func quick(_ label: String, _ value: String, _ action: String, art: String, tint: Color, run: @escaping () -> Void) -> some View {
+        Button(action: run) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(label).font(PPFont.body(12, .medium)).foregroundStyle(c.muted)
+                Text(value).font(PPFont.display(26, .bold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.6)
+                Text("\(action) →").font(PPFont.body(12, .medium)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
             }
             .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 88, alignment: .leading)
-            .background(c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+            .overlay(alignment: .topTrailing) {
+                Image(systemName: art).font(.system(size: 20, weight: .medium)).foregroundStyle(tint).padding(10)
+            }
+            .background(c.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title), \(sub)")
+        .accessibilityLabel("\(label) \(value), \(action)")
     }
 
     // MARK: Your subjects
@@ -515,84 +548,99 @@ struct TodayView: View {
     private func subjects(_ h: J) -> some View {
         let cards = h["subject_cards"].list
         if !cards.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 8) {
                 SectionHead("Your subjects", actionLabel: "Edit") { showSubjects = true }
                 if layout.wide {
-                    LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 12) {
-                        ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
-                            PPCard(padding: 0) { subjectRow(card, first: true) }
-                        }
+                    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 12), count: layout.extraWide ? 3 : 2), alignment: .leading, spacing: 12) {
+                        ForEach(Array(cards.enumerated()), id: \.offset) { _, card in subjectTile(card, banner: 96) }
                     }
                 } else {
-                    PPCard(padding: 0) {
-                        VStack(spacing: 0) {
-                            ForEach(Array(cards.enumerated()), id: \.offset) { index, card in
-                                subjectRow(card, first: index == 0)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 10) {
+                            ForEach(Array(cards.enumerated()), id: \.offset) { _, card in
+                                subjectTile(card, banner: 72).frame(width: 160)
                             }
                         }
+                        .padding(.horizontal, layout.gutter)
                     }
+                    .padding(.horizontal, -layout.gutter)
                 }
             }
         }
     }
 
-    private func subjectRow(_ card: J, first: Bool) -> some View {
+    private func subjectTile(_ card: J, banner: CGFloat) -> some View {
         let subject = card["subject"].string(card["subject_name"].string)
         let level = card["level"].string
         let attempted = card["attempted"].int
         let total = card["total_questions"].int
-        let mistakes = card["mistakes"].int
-        let pct: Double? = attempted > 0 ? card["mastery_pct"].double : nil
-        let focus = blocks.first(where: { !isDone($0) && Syllabus.sameSubject($0["subject"].string($0["subject_name"].string), subject) })?["topic"].string ?? ""
-        let name = Syllabus.shortSubject(subject) + (level.isEmpty ? "" : " \(level)")
-        var line = attempted == 0 ? "Not started" : "\(attempted)\(total > 0 ? " of \(total)" : "") tried"
-        if attempted == 0 && total > 0 { line += " · \(total) questions" }
-        if mistakes > 0 { line += " · \(mistakes) to redo" }
-        return HStack(spacing: 12) {
-            Button {
-                app.openBank(BankRequest(subject: subject))
-            } label: {
-                HStack(spacing: 12) {
-                    ZStack {
-                        MasteryRing(value: pct.map { $0 / 100 }, size: 44, lineWidth: 3.5)
-                        Image(systemName: Syllabus.symbol(subject)).font(.system(size: 15, weight: .medium)).foregroundStyle(c.ink)
+        let pct: Double = attempted > 0 ? card["mastery_pct"].double : 0
+        let tone = BannerArt.tone(subject, dark: c.dark)
+        return Button {
+            app.openBank(BankRequest(subject: subject))
+        } label: {
+            VStack(alignment: .leading, spacing: 0) {
+                SubjectBanner(subject: subject, height: banner)
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 6) {
+                        Image(systemName: Syllabus.symbol(subject)).font(.system(size: 13, weight: .semibold)).foregroundStyle(tone)
+                        Text(Syllabus.shortSubject(subject)).font(PPFont.body(14.5, .semibold)).foregroundStyle(c.ink).lineLimit(1)
+                        if !level.isEmpty { LevelTag(level: level) }
                     }
-                    VStack(alignment: .leading, spacing: 1) {
-                        HStack(spacing: 8) {
-                            Text(name).font(PPFont.body(15, .semibold)).foregroundStyle(c.ink).lineLimit(1)
-                            Text(pct == nil ? "—" : "\(Int((pct ?? 0).rounded()))%")
-                                .font(PPFont.body(14, .semibold))
-                                .foregroundStyle(c.accent)
-                        }
-                        Text(line).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(1)
-                        if !focus.isEmpty {
-                            Text("Today: \(focus)").font(PPFont.body(12.5)).foregroundStyle(c.ink2).lineLimit(1)
+                    GeometryReader { g in
+                        ZStack(alignment: .leading) {
+                            Capsule().fill(c.line)
+                            Capsule().fill(tone).frame(width: g.size.width * CGFloat(min(1, pct / 100)))
                         }
                     }
-                    Spacer(minLength: 0)
+                    .frame(height: 4)
+                    Text(attempted == 0 ? (total > 0 ? "Not started · \(total)" : "Not started") : "\(Int(pct.rounded()))% · \(attempted) of \(total) tried")
+                        .font(PPFont.body(11.5))
+                        .foregroundStyle(c.muted)
+                        .lineLimit(1)
                 }
-                .contentShape(Rectangle())
+                .padding(EdgeInsets(top: 2, leading: 12, bottom: 12, trailing: 12))
             }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("\(name), \(pct == nil ? "not started" : "\(Int((pct ?? 0).rounded())) percent mastery"), \(line). Practise.")
-            Button {
-                app.openNotes(subject: subject)
-            } label: {
-                Image(systemName: "book")
-                    .font(.system(size: 17))
-                    .foregroundStyle(c.muted)
-                    .frame(width: 44, height: 44)
-                    .contentShape(Rectangle())
+            .background(c.paper)
+            .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("\(Syllabus.shortSubject(subject)) \(level), \(attempted == 0 ? "not started" : "\(Int(pct.rounded())) percent mastery"). Practise.")
+    }
+}
+
+/// A small stack of paper on the Next up banner, with the subject on top.
+struct PaperStack: View {
+    @Environment(\.pp) private var c
+    let subject: String
+    let label: String
+
+    var body: some View {
+        ZStack {
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .fill(c.paper.opacity(0.7))
+                .frame(width: 150, height: 96)
+                .rotationEffect(.degrees(7))
+                .offset(x: 8, y: 6)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    if !subject.isEmpty {
+                        Image(systemName: Syllabus.symbol(subject)).font(.system(size: 11, weight: .semibold)).foregroundStyle(BannerArt.tone(subject, dark: c.dark))
+                    }
+                    Text(label).font(PPFont.body(11, .semibold)).foregroundStyle(c.ink).lineLimit(1)
+                }
+                ForEach([0.88, 0.7, 0.8], id: \.self) { w in
+                    Capsule().fill(c.line).frame(width: 128 * w, height: 6)
+                }
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel("Notes for \(Syllabus.shortSubject(subject))")
+            .padding(14)
+            .frame(width: 156, height: 100, alignment: .topLeading)
+            .background(c.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: .black.opacity(0.16), radius: 14, y: 10)
+            .rotationEffect(.degrees(-4))
         }
-        .padding(.leading, 14)
-        .padding(.trailing, 4)
-        .frame(minHeight: 64)
-        .overlay(alignment: .top) {
-            if !first { Rectangle().fill(c.line).frame(height: 1) }
-        }
+        .accessibilityHidden(true)
     }
 }
 

@@ -184,8 +184,7 @@ struct NotesView: View {
                 } else {
                     searchField
                     subjectChips
-                    if query.isEmpty, let n = resume { resumeCard(n) }
-                    if query.isEmpty { readNext }
+                    if query.isEmpty { shelfTop }
                     legend
                     ForEach(shelves) { shelf in
                         shelfView(shelf)
@@ -306,21 +305,72 @@ struct NotesView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        let focus = subject.isEmpty ? (mySubjectsOnly && app.hasSubjects ? "Your shelf" : "IB shelf") : "Your \(Syllabus.shortSubject(subject)) shelf"
+        return VStack(alignment: .leading, spacing: 4) {
             HStack(alignment: .center, spacing: 10) {
-                MonoLabel(notes.isEmpty ? "Revision notes" : "\(visibleNotes.count) books · \(openedCount) opened")
+                Text((notes.isEmpty ? "Revision notes" : "\(focus) · \(visibleNotes.count) notebooks").uppercased())
+                    .font(PPFont.mono(10.5, .medium))
+                    .tracking(0.8)
+                    .foregroundStyle(c.accent)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
                 Spacer(minLength: 4)
                 ShelfSwitch()
             }
-            Text(shelfTitle)
-                .font(PPFont.display(layout.wide ? 32 : 30, .semibold))
+            Text("Revision notes")
+                .font(PPFont.display(layout.wide ? 34 : 31, .bold))
                 .foregroundStyle(c.ink)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
                 .accessibilityAddTraits(.isHeader)
         }
+    }
+
+    /// The website's shelf top: the subject's banner behind a short summary, then
+    /// "Pick up where you left off" and "Read next" on top of it.
+    private var shelfTop: some View {
+        let focus = subject.isEmpty ? (shelves.first?.subject ?? "") : subject
+        let list = focus.isEmpty ? visibleNotes : visibleNotes.filter { Syllabus.sameSubject($0.subject, focus) }
+        let read = list.filter { isOpened($0) }.count
+        let partial = list.filter { n in
+            let r = readState(n)
+            let total = max(r["page_count"].int, n.pageCount)
+            let last = r["last_page"].int
+            return last > 0 && (total == 0 || max(r["max_page"].int, last) < total)
+        }.count
+        let level = app.user?.subjects.first(where: { Syllabus.sameSubject($0.subject, focus) })?.level ?? ""
+        let tone = BannerArt.tone(focus, dark: c.dark)
+        return VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 8) {
+                    Image(systemName: Syllabus.symbol(focus)).font(.system(size: 17, weight: .semibold)).foregroundStyle(tone)
+                    Text(focus.isEmpty ? "Your shelf" : Syllabus.shortSubject(focus)).font(PPFont.display(20, .bold)).foregroundStyle(c.ink).lineLimit(1)
+                    if !level.isEmpty { LevelTag(level: level) }
+                    Spacer(minLength: 0)
+                }
+                Text("\(read) of \(list.count) read\(partial > 0 ? " · \(partial) in progress" : "")")
+                    .font(PPFont.body(13))
+                    .foregroundStyle(c.muted)
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(c.line)
+                        Capsule().fill(tone).frame(width: g.size.width * CGFloat(list.isEmpty ? 0 : Double(read) / Double(list.count)))
+                    }
+                }
+                .frame(height: 5)
+            }
+            .padding(14)
+            .background(c.paper.opacity(0.92), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            if let n = resume { resumeCard(n) }
+            readNext
+        }
+        .padding(12)
+        .background(alignment: .top) {
+            SubjectBanner(subject: focus.isEmpty ? "default" : focus, height: 170)
+        }
+        .background(c.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(c.line, lineWidth: 1))
     }
 
     private var searchField: some View {
@@ -352,7 +402,21 @@ struct NotesView: View {
                     }
                 }
                 ForEach(subjects, id: \.self) { name in
-                    Chip(Syllabus.shortSubject(name), selected: Syllabus.sameSubject(subject, name)) { subject = name }
+                    let on = Syllabus.sameSubject(subject, name)
+                    Button { subject = name } label: {
+                        HStack(spacing: 7) {
+                            SubjectThumb(subject: name, size: 30, radius: 15)
+                            Text(Syllabus.shortSubject(name)).font(PPFont.body(14, on ? .semibold : .medium)).foregroundStyle(c.ink)
+                        }
+                        .padding(.leading, 5)
+                        .padding(.trailing, 14)
+                        .frame(minHeight: 44)
+                        .background(c.paper, in: Capsule())
+                        .overlay(Capsule().strokeBorder(on ? c.ink : c.line, lineWidth: on ? 2 : 1))
+                    }
+                    .buttonStyle(PressStyle())
+                    .accessibilityLabel(Syllabus.shortSubject(name))
+                    .accessibilityAddTraits(on ? .isSelected : [])
                 }
                 Chip("All IB", selected: !mySubjectsOnly && subject.isEmpty) {
                     mySubjectsOnly = false
@@ -589,7 +653,8 @@ struct NotesView: View {
         let m = masteryOf(note)
         let b = band(m)
         let title = Syllabus.title(note.title).isEmpty ? note.title : Syllabus.title(note.title)
-        let ink: Color = b == "strong" ? c.onAccent : c.ink
+        let tone = BannerArt.tone(note.subject, dark: c.dark)
+        let cover = c.dark ? c.surface2 : Color(hex: 0xFFFDF8)
         var status = "not opened"
         if !note.hasPDF {
             status = "coming soon"
@@ -606,41 +671,68 @@ struct NotesView: View {
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 ZStack(alignment: .topLeading) {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(spineFill(b))
-                        .overlay(alignment: .leading) {
-                            Rectangle().fill(Color.black.opacity(b.isEmpty ? 0.04 : 0.16)).frame(width: 7)
+                    // A paper notebook in the subject's colour with the topic's drawing, as on the website.
+                    UnevenNotebookShape()
+                        .fill(cover)
+                        .overlay {
+                            Canvas { ctx, size in
+                                var y: CGFloat = 14
+                                while y < size.height {
+                                    ctx.fill(Path(CGRect(x: 10, y: y, width: size.width - 10, height: 1)), with: .color(c.ink.opacity(0.05)))
+                                    y += 14
+                                }
+                            }
                         }
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                .strokeBorder(b.isEmpty ? c.line2 : Color.clear, lineWidth: 1)
-                        )
+                        .overlay(alignment: .leading) { Rectangle().fill(tone).frame(width: 10) }
+                        .clipShape(UnevenNotebookShape())
+                        .overlay(UnevenNotebookShape().stroke(c.line, lineWidth: 1))
+                        .shadow(color: .black.opacity(c.dark ? 0.35 : 0.10), radius: 8, y: 4)
+                    TopicCover(subject: note.subject, title: title, code: note.code, tone: tone)
+                        .frame(width: 112 - 26, height: 148 * 0.42)
+                        .padding(.leading, 20)
+                        .padding(.top, 34)
                     Text(note.code.isEmpty ? "·" : note.code)
-                        .font(PPFont.mono(10.5, .semibold))
-                        .foregroundStyle(c.ink)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 3)
-                        .background(Color.white, in: RoundedRectangle(cornerRadius: 5))
-                        .padding(.leading, 16)
-                        .padding(.top, 10)
-                    if last > 0 && !finished {
+                        .font(PPFont.mono(10, .semibold))
+                        .foregroundStyle(tone)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 2)
+                        .background(c.paper, in: RoundedRectangle(cornerRadius: 4))
+                        .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(c.line, lineWidth: 1))
+                        .padding(.leading, 18)
+                        .padding(.top, 9)
+                    if finished {
+                        Image(systemName: "checkmark")
+                            .font(.system(size: 10, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .frame(width: 20, height: 20)
+                            .background(c.ok, in: Circle())
+                            .offset(x: 112 - 28, y: 8)
+                    } else if last > 0 {
                         BookRibbon()
-                            .fill(c.ink)
+                            .fill(c.dark ? c.ink : Color(hex: 0x141414))
                             .frame(width: 11, height: 24)
                             .offset(x: 112 - 26, y: -1)
                     }
                     Text(title)
-                        .font(PPFont.body(14, .semibold))
-                        .foregroundStyle(ink)
-                        .lineLimit(4)
+                        .font(PPFont.body(11.5, .semibold))
+                        .foregroundStyle(c.ink)
+                        .lineLimit(3)
                         .multilineTextAlignment(.leading)
-                        .frame(width: 112 - 26, alignment: .bottomLeading)
+                        .padding(.horizontal, 6)
+                        .padding(.vertical, 5)
+                        .frame(width: 112 - 22, alignment: .leading)
+                        .background(c.paper, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 5, style: .continuous).strokeBorder(c.line, lineWidth: 1))
                         .frame(maxHeight: .infinity, alignment: .bottomLeading)
                         .padding(.leading, 16)
-                        .padding(.bottom, 12)
+                        .padding(.bottom, 8)
                 }
                 .frame(width: 112, height: 148)
-                Text(status).font(PPFont.body(12)).foregroundStyle(c.ink2).lineLimit(1)
+                HStack(spacing: 5) {
+                    RoundedRectangle(cornerRadius: 3).fill(spineFill(b)).frame(width: 9, height: 9)
+                        .overlay(RoundedRectangle(cornerRadius: 3).strokeBorder(c.line2, lineWidth: 1))
+                    Text(status).font(PPFont.body(12)).foregroundStyle(c.ink2).lineLimit(1)
+                }
                 Text(level).font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(1)
             }
             .frame(width: 112, alignment: .leading)
@@ -651,7 +743,7 @@ struct NotesView: View {
             if saved.contains(note.id) {
                 Image(systemName: "arrow.down.circle.fill")
                     .font(.system(size: 13))
-                    .foregroundStyle(ink.opacity(0.8))
+                    .foregroundStyle(c.accent)
                     .padding(8)
                     .padding(.top, 108)
                     .accessibilityHidden(true)
@@ -660,6 +752,25 @@ struct NotesView: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("\(note.code) \(title), \(status), \(level)\(saved.contains(note.id) ? ", saved on this \(PPDevice.noun)" : "")")
         .accessibilityAddTraits(.isButton)
+    }
+}
+
+/// A notebook: square spine edge on the left, rounded on the right.
+private struct UnevenNotebookShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var p = Path()
+        let r: CGFloat = 10, l: CGFloat = 4
+        p.move(to: CGPoint(x: rect.minX + l, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX - r, y: rect.minY))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX, y: rect.minY + r), control: CGPoint(x: rect.maxX, y: rect.minY))
+        p.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY - r))
+        p.addQuadCurve(to: CGPoint(x: rect.maxX - r, y: rect.maxY), control: CGPoint(x: rect.maxX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX + l, y: rect.maxY))
+        p.addQuadCurve(to: CGPoint(x: rect.minX, y: rect.maxY - l), control: CGPoint(x: rect.minX, y: rect.maxY))
+        p.addLine(to: CGPoint(x: rect.minX, y: rect.minY + l))
+        p.addQuadCurve(to: CGPoint(x: rect.minX + l, y: rect.minY), control: CGPoint(x: rect.minX, y: rect.minY))
+        p.closeSubpath()
+        return p
     }
 }
 

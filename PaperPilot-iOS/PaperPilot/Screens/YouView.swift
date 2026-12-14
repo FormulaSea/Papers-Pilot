@@ -305,26 +305,27 @@ struct YouView: View {
         let covered = stats.filter { $0.attempted > 0 }.count
         let coveredPct: Int? = stats.isEmpty ? nil : Int((Double(covered) / Double(stats.count) * 100).rounded())
         let mistakes = h["totals"]["mistakes"].int
-        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 18), GridItem(.flexible(), spacing: 18)], alignment: .leading, spacing: 16) {
-            figureCell("Mastery", overall == nil ? "—" : "\(Int((overall ?? 0).rounded()))%")
-            figureCell("This week", "\(weekTotal)", bars: week)
-            figureCell("Syllabus covered", coveredPct == nil ? "—" : "\(coveredPct ?? 0)%")
-            figureCell("To review", "\(mistakes)", color: mistakes > 0 ? c.bad : nil)
+        return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 12) {
+            figureCell("Mastery", overall == nil ? "—" : "\(Int((overall ?? 0).rounded()))%", art: "target", tint: c.accent)
+            figureCell("This week", "\(weekTotal)", bars: week, art: "chart.bar.fill", tint: Color(hex: 0x2F6FDE))
+            figureCell("Syllabus covered", coveredPct == nil ? "—" : "\(coveredPct ?? 0)%", art: "map.fill", tint: Color(hex: 0x1F9D6B))
+            figureCell("To review", "\(mistakes)", color: mistakes > 0 ? c.bad : nil, art: "arrow.uturn.backward.circle.fill", tint: c.bad)
         }
     }
 
-    private func figureCell(_ label: String, _ value: String, bars: [Int] = [], color: Color? = nil) -> some View {
-        VStack(alignment: .leading, spacing: 4) {
+    /// A stat card with a faint drawing in its corner, as on the website's profile.
+    private func figureCell(_ label: String, _ value: String, bars: [Int] = [], color: Color? = nil, art: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
             MonoLabel(label)
             HStack(alignment: .bottom, spacing: 10) {
-                Text(value).font(PPFont.display(30, .semibold)).foregroundStyle(color ?? c.ink).lineLimit(1)
+                Text(value).font(PPFont.display(30, .semibold)).foregroundStyle(color ?? c.ink).lineLimit(1).minimumScaleFactor(0.7)
                 if !bars.isEmpty {
                     let top = max(1, bars.max() ?? 1)
                     HStack(alignment: .bottom, spacing: 3) {
                         ForEach(Array(bars.enumerated()), id: \.offset) { i, v in
-                            Rectangle()
-                                .fill(v == 0 ? c.line : (i == bars.count - 1 ? c.accent : c.accent.opacity(0.4)))
-                                .frame(width: 8, height: max(2, 22 * CGFloat(v) / CGFloat(top)))
+                            RoundedRectangle(cornerRadius: 2)
+                                .fill(v == 0 ? c.line : (i == bars.count - 1 ? tint : tint.opacity(0.4)))
+                                .frame(width: 7, height: max(3, 22 * CGFloat(v) / CGFloat(top)))
                         }
                     }
                     .padding(.bottom, 6)
@@ -332,9 +333,20 @@ struct YouView: View {
                 }
             }
         }
-        .padding(.top, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 2) }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
+        .background(alignment: .bottomTrailing) {
+            Image(systemName: art)
+                .font(.system(size: 54, weight: .semibold))
+                .foregroundStyle(tint.opacity(c.dark ? 0.22 : 0.14))
+                .rotationEffect(.degrees(-8))
+                .offset(x: 10, y: 12)
+                .accessibilityHidden(true)
+        }
+        .background(c.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay(alignment: .top) { Rectangle().fill(tint).frame(height: 3).clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous)) }
+        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
         .accessibilityElement(children: .combine)
     }
 

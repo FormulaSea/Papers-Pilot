@@ -496,3 +496,62 @@ private struct BannerPainter {
         }
     }
 }
+
+extension BannerArt {
+    /// One strong colour per subject, as on the website (PP_SUBJ_TONE): numbers, bands, thumbnails.
+    static func tone(_ subject: String, dark: Bool = false) -> Color {
+        let s = subject.lowercased()
+        let table: [(String, UInt32)] = [
+            ("math", 0x2A7FD4), ("physics", 0x3B63E0), ("chem", 0x0B8A68), ("sport|exercise|health", 0xE03D63),
+            ("biolog", 0x2E8B57), ("econ", 0xC2335F), ("business", 0xB85C12), ("computer", 0x3B63E0),
+            ("environment|\\bess\\b|systems and societies", 0x2E8B57), ("politic|global", 0x2A62C9), ("psych", 0x7046D6),
+            ("history", 0x9A5B1E), ("geograph", 0x2E8B57), ("music", 0x7B4AE2), ("visual arts|\\bart\\b|design|theatre|film|dance", 0xD9521C),
+            ("english|literature", 0x3B63E0), ("language|spanish|french|german|turkish|italian|mandarin|chinese|japanese|arabic|russian", 0x7B4AE2),
+        ]
+        var hex: UInt32 = 0x6A665E
+        for (pattern, value) in table where s.range(of: pattern, options: .regularExpression) != nil {
+            hex = value
+            break
+        }
+        let base = Color(hex: hex)
+        return dark ? base.blended(over: Color.white, opacity: 0.65) : base
+    }
+}
+
+/// Small square with the subject's wash and its symbol in the subject colour.
+struct SubjectThumb: View {
+    @Environment(\.pp) private var c
+    let subject: String
+    var size: CGFloat = 36
+    var radius: CGFloat = 10
+
+    var body: some View {
+        let colours = BannerArt.colours(BannerArt.key(for: subject), dark: c.dark, paper: c.paper)
+        ZStack {
+            LinearGradient(colors: colours.wash, startPoint: .topLeading, endPoint: .bottomTrailing)
+            Image(systemName: Syllabus.symbol(subject))
+                .font(.system(size: size * 0.46, weight: .semibold))
+                .foregroundStyle(BannerArt.tone(subject, dark: c.dark))
+        }
+        .frame(width: size, height: size)
+        .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(c.ink.opacity(0.06), lineWidth: 1))
+        .accessibilityHidden(true)
+    }
+}
+
+/// HL / SL as a small ink box.
+struct LevelTag: View {
+    @Environment(\.pp) private var c
+    let level: String
+
+    var body: some View {
+        Text(level)
+            .font(PPFont.mono(10, .semibold))
+            .foregroundStyle(c.onPrimary)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2)
+            .background(c.primary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .accessibilityHidden(true)
+    }
+}
