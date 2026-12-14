@@ -12,7 +12,21 @@ struct PagerRoute {
 @MainActor
 final class BankModel: ObservableObject {
     @Published var subject = ""
-    @Published var topic = ""
+    /// One or more syllabus topics (the website lets you tick several).
+    @Published var topics: [String] = []
+    var topic: String {
+        get { topics.first ?? "" }
+        set { topics = newValue.isEmpty ? [] : [newValue] }
+    }
+    @Published var level = ""
+    @Published var difficulty = ""
+    @Published var yearMin: Int?
+    @Published var yearMax: Int?
+    @Published var marksMin: Int?
+    @Published var marksMax: Int?
+    /// Topics and exam years in the current subject, from the server's facets.
+    @Published var facetTopics: [(name: String, count: Int)] = []
+    @Published var facetYears: [Int] = []
     @Published var noteKey = ""
     @Published var status = ""
     @Published var paper = ""
@@ -35,8 +49,28 @@ final class BankModel: ObservableObject {
 
     /// The directory shows when nothing narrows the bank yet, as on the website.
     var showsDirectory: Bool {
-        subject.isEmpty && topic.isEmpty && noteKey.isEmpty && status.isEmpty && paper.isEmpty
+        subject.isEmpty && !narrowed && noteKey.isEmpty
             && search.trimmingCharacters(in: .whitespaces).isEmpty && !browseAll && !directory.isEmpty
+    }
+
+    /// Any filter beyond the subject that narrows the list.
+    var narrowed: Bool {
+        !topics.isEmpty || !status.isEmpty || !paper.isEmpty || !level.isEmpty || !difficulty.isEmpty
+            || yearMin != nil || yearMax != nil || marksMin != nil || marksMax != nil
+    }
+
+    /// How many filters are on, for the badge on the filter button.
+    var activeFilters: Int {
+        [!subject.isEmpty || browseAll, !topics.isEmpty, !level.isEmpty, !paper.isEmpty, !difficulty.isEmpty,
+         yearMin != nil || yearMax != nil, marksMin != nil || marksMax != nil, !status.isEmpty, sort != "year_desc"]
+            .filter { $0 }.count
+    }
+
+    func clearFilters() {
+        subject = ""; topics = []; noteKey = ""; browseAll = false
+        level = ""; paper = ""; difficulty = ""; status = ""
+        yearMin = nil; yearMax = nil; marksMin = nil; marksMax = nil
+        sort = "year_desc"
     }
 
     private(set) var loaded = false
@@ -73,10 +107,25 @@ final class BankModel: ObservableObject {
         } else if !subject.isEmpty {
             q["subject"] = subject
         }
-        if !topic.isEmpty { q["topic"] = topic }
+        if topics.count > 1 {
+            q["topics"] = topics.joined(separator: "||")
+        } else if let t = topics.first {
+            q["topic"] = t
+        }
         if !noteKey.isEmpty { q["note_key"] = noteKey }
-        if !status.isEmpty { q["status"] = status }
+        // Saved questions are a flag of their own on the server, not a status.
+        if status == "bookmarked" {
+            q["bookmarked"] = "true"
+        } else if !status.isEmpty {
+            q["status"] = status
+        }
         if !paper.isEmpty { q["paper"] = paper }
+        if !level.isEmpty { q["level"] = level }
+        if !difficulty.isEmpty { q["difficulty"] = difficulty }
+        if let v = yearMin { q["year_min"] = "\(v)" }
+        if let v = yearMax { q["year_max"] = "\(v)" }
+        if let v = marksMin { q["marks_min"] = "\(v)" }
+        if let v = marksMax { q["marks_max"] = "\(v)" }
         let term = search.trimmingCharacters(in: .whitespaces)
         if !term.isEmpty { q["search"] = term }
         do {
@@ -95,14 +144,24 @@ final class BankModel: ObservableObject {
             let names = d["facets"]["subjects"].list.map { $0["name"].string }.filter { !$0.isEmpty }
             if !names.isEmpty { facetSubjects = names }
             if reset {
-                if subject.isEmpty && topic.isEmpty && status.isEmpty && paper.isEmpty && noteKey.isEmpty
+                let ts = d["facets"]["topics"].list.map { (name: $0["name"].string, count: $0["count"].int) }.filter { !$0.name.isEmpty }
+                if !ts.isEmpty || !subject.isEmpty { facetTopics = ts }
+                let ys = d["facets"]["years"].list.compactMap { y -> Int? in
+                    let v = y["year"].exists ? y["year"].int : y.int
+                    return v > 1990 ? v : nil
+                }
+                if !ys.isEmpty { facetYears = Array(Set(ys)).sorted() }
+            }
+            if reset {
+                if subject.isEmpty && !narrowed && noteKey.isEmpty
                     && search.trimmingCharacters(in: .whitespaces).isEmpty {
                     let cards = DirSubject.list(from: d["facets"])
                     if !cards.isEmpty { directory = cards }
                 }
                 matchMode = d["topic_match_mode"].string
                 matchedLabel = d["resolved_topic_label"].string
-                contentKey = [subject, topic, noteKey, status, paper, sort, search, browseAll ? "all" : ""].joined(separator: "|")
+                contentKey = [subject, topics.joined(separator: ","), noteKey, status, paper, level, difficulty,
+                              "\(yearMin ?? 0)-\(yearMax ?? 0)", "\(marksMin ?? -1)-\(marksMax ?? -1)", sort, search, browseAll ? "all" : ""].joined(separator: "|")
             }
             loaded = true
             error = nil
@@ -197,13 +256,18 @@ struct QuestionsView: View {
     @State private var demoOpened = false
     @State private var recent: [Question] = []
     @State private var showFilters = false
+    /// One, Scroll or List, remembered like the website's pp_bank_view.
+    @AppStorage("pp_bank_view") private var viewMode = BankViewMode.one.rawValue
+    /// The question shown in One.
+    @State private var focus = 0
 
     private let statuses: [(String, String)] = [
-        ("", "All"), ("unseen", "New"), ("mistakes", "Mistakes"), ("correct", "Correct"), ("bookmarked", "Saved"),
+        ("", "All"), ("unseen", "Unseen"), ("mistakes", "Mistakes"), ("correct", "Mastered"), ("bookmarked", "Saved"),
     ]
     private let sorts: [(String, String)] = [
-        ("year_desc", "Newest first"), ("year_asc", "Oldest first"), ("weakest", "Weakest topics first"),
-        ("difficulty_desc", "Hardest first"), ("difficulty_asc", "Easiest first"),
+        ("year_desc", "Newest paper"), ("year_asc", "Oldest paper"), ("difficulty_desc", "Hardest → Easiest"),
+        ("difficulty_asc", "Easiest → Hardest"), ("topic", "Topic & marks"), ("marks_desc", "Most marks"),
+        ("marks_asc", "Fewest marks"), ("weakest", "Weakest first"), ("newest", "Recently added"),
     ]
 
     private var subjectNames: [String] {
@@ -219,7 +283,7 @@ struct QuestionsView: View {
                     filterMenu
                     practiceMenu
                 }
-                if !bank.topic.isEmpty || !bank.paper.isEmpty || !bank.status.isEmpty { topicRow }
+                if bank.narrowed { topicRow }
                 if app.api.demo && Launch.screen == "banners" {
                     bannerGallery
                 } else if bank.showsDirectory {
@@ -240,17 +304,26 @@ struct QuestionsView: View {
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await bank.reload() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            if !bank.showsDirectory && !bank.questions.isEmpty {
+            if !bank.showsDirectory && !bank.questions.isEmpty && viewMode != BankViewMode.one.rawValue {
                 startBar
             }
         }
+        .onChange(of: bank.contentKey) { _ in focus = 0 }
         .task {
             if layout.wide && recent.isEmpty {
                 if let d = try? await app.api.get("/api/bank", query: ["status": "mistakes", "page_size": "4", "my_subjects_only": "true"]) {
                     recent = d["questions"].list.map { Question($0) }
                 }
             }
-            if app.api.demo && Launch.screen == "questionlist" && !bank.loaded { bank.browseAll = true }
+            if app.api.demo && !bank.loaded {
+                switch Launch.screen {
+                case "questionlist": bank.browseAll = true; viewMode = BankViewMode.one.rawValue
+                case "questionscroll": bank.browseAll = true; viewMode = BankViewMode.scroll.rawValue
+                case "questionrows": bank.browseAll = true; viewMode = BankViewMode.list.rawValue
+                case "filters": bank.browseAll = true; showFilters = true
+                default: break
+                }
+            }
             if takeRequest() || !bank.loaded { await bank.reload() }
             demoJump()
         }
@@ -263,6 +336,7 @@ struct QuestionsView: View {
     private func takeRequest() -> Bool {
         guard let r = app.bankRequest else { return false }
         app.bankRequest = nil
+        bank.clearFilters()
         bank.subject = r.subject
         bank.topic = r.topic
         bank.noteKey = r.noteKey
@@ -311,8 +385,8 @@ struct QuestionsView: View {
     /// The website's Practice menu: a timed paper, a mistake drill or an unseen set.
     private var practiceMenu: some View {
         Menu {
-            Section("Timed paper") {
-                ForEach([15, 30, 60], id: \.self) { m in
+            Section("Timed session · questions that fit the minutes") {
+                ForEach([15, 25, 45, 60], id: \.self) { m in
                     Button("\(m) minutes") { timed(m, from: bank.questions) }
                         .disabled(bank.questions.isEmpty)
                 }
@@ -327,6 +401,13 @@ struct QuestionsView: View {
                     bank.status = "unseen"
                     reload()
                 } label: { Label("Unseen set", systemImage: "star") }
+            }
+            if !bank.showsDirectory && !bank.questions.isEmpty {
+                Section {
+                    Button {
+                        open(PagerRoute(title: "Questions", questions: bank.questions, start: 0, timed: true))
+                    } label: { Label("Practice current page", systemImage: "timer") }
+                }
             }
         } label: {
             HStack(spacing: 4) {
@@ -345,7 +426,7 @@ struct QuestionsView: View {
     /// Subject, status and order, behind one glass button next to search.
     /// Filters open in a sheet with every choice visible, instead of a long menu.
     private var filterMenu: some View {
-        let active = (!bank.subject.isEmpty ? 1 : 0) + (bank.browseAll ? 1 : 0) + (!bank.status.isEmpty ? 1 : 0) + (bank.sort != "year_desc" ? 1 : 0)
+        let active = bank.activeFilters
         return Button {
             showFilters = true
         } label: {
@@ -383,48 +464,92 @@ struct QuestionsView: View {
                     filterGroup("Subject") {
                         FlowLayout(spacing: 8, lineSpacing: 8) {
                             filterChip("My subjects", on: bank.subject.isEmpty && !bank.browseAll) {
-                                bank.subject = ""; bank.topic = ""; bank.noteKey = ""; bank.browseAll = false
+                                bank.subject = ""; bank.topics = []; bank.noteKey = ""; bank.browseAll = false
                             }
                             ForEach(subjectNames, id: \.self) { name in
                                 filterChip(Syllabus.shortSubject(name), on: Syllabus.sameSubject(bank.subject, name), subject: name) {
-                                    bank.subject = name; bank.topic = ""; bank.noteKey = ""
+                                    bank.subject = name; bank.topics = []; bank.noteKey = ""
                                 }
                             }
                             filterChip("All IB", on: bank.subject.isEmpty && bank.browseAll) {
-                                bank.subject = ""; bank.topic = ""; bank.noteKey = ""; bank.browseAll = true
+                                bank.subject = ""; bank.topics = []; bank.noteKey = ""; bank.browseAll = true
                             }
                         }
                     }
-                    filterGroup("Show") {
-                        FlowLayout(spacing: 8, lineSpacing: 8) {
-                            ForEach(statuses, id: \.0) { item in
-                                filterChip(item.1, on: bank.status == item.0) { bank.status = item.0 }
+                    filterGroup("Syllabus topic") {
+                        NavigationLink {
+                            TopicPicker(bank: bank, onChange: reload)
+                                .environment(\.pp, c)
+                        } label: {
+                            HStack {
+                                Text(bank.topics.isEmpty ? "All syllabus topics" : (bank.topics.count == 1 ? bank.topics[0] : "\(bank.topics.count) topics selected"))
+                                    .font(PPFont.body(15.5))
+                                    .foregroundStyle(c.ink)
+                                    .lineLimit(1)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted)
+                            }
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 48)
+                            .background(c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    filterGroup("Level") {
+                        segmented([("", "HL + SL"), ("HL", "HL"), ("SL", "SL")], value: bank.level) { bank.level = $0 }
+                    }
+                    filterGroup("Paper") {
+                        HStack(spacing: 8) {
+                            ForEach([("", "All", "every"), ("Paper 1", "1", "MCQ"), ("Paper 2", "2", "written"), ("Paper 3", "3", "options")], id: \.0) { item in
+                                tile(on: bank.paper == item.0, big: item.1, small: item.2) { bank.paper = item.0 }
                             }
                         }
                     }
-                    filterGroup("Order") {
+                    filterGroup("Difficulty") {
+                        HStack(spacing: 8) {
+                            ForEach([("", "Any", 0), ("easy", "Easy", 1), ("medium", "Medium", 2), ("hard", "Hard", 3)], id: \.0) { item in
+                                tile(on: bank.difficulty == item.0, big: item.1, small: item.2 == 0 ? "all" : String(repeating: "●", count: item.2)) { bank.difficulty = item.0 }
+                            }
+                        }
+                    }
+                    filterGroup("Exam years") {
+                        rangeRow(
+                            label: yearLabel,
+                            options: bank.facetYears.isEmpty ? Array(1999...Calendar.current.component(.year, from: Date())) : bank.facetYears,
+                            low: bank.yearMin, high: bank.yearMax,
+                            setLow: { bank.yearMin = $0 }, setHigh: { bank.yearMax = $0 }
+                        )
+                    }
+                    filterGroup("Marks per question") {
+                        rangeRow(
+                            label: marksLabel,
+                            options: Array(0...25),
+                            low: bank.marksMin, high: bank.marksMax,
+                            setLow: { bank.marksMin = $0 }, setHigh: { bank.marksMax = $0 }
+                        )
+                    }
+                    filterGroup("Study status") {
                         VStack(spacing: 0) {
-                            ForEach(sorts, id: \.0) { item in
-                                Button {
+                            ForEach(Array(statuses.enumerated()), id: \.element.0) { i, item in
+                                checkRow(item.1, on: bank.status == item.0, icon: ["line.3.horizontal", "circle", "xmark", "checkmark", "star.fill"][i]) {
+                                    bank.status = item.0
+                                    reload()
+                                }
+                                if i < statuses.count - 1 { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 44) }
+                            }
+                        }
+                        .background(c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+                    }
+                    filterGroup("Sort") {
+                        VStack(spacing: 0) {
+                            ForEach(Array(sorts.enumerated()), id: \.element.0) { i, item in
+                                checkRow(item.1, on: bank.sort == item.0, icon: nil) {
                                     bank.sort = item.0
                                     reload()
-                                } label: {
-                                    HStack {
-                                        Text(item.1).font(PPFont.body(15.5)).foregroundStyle(c.ink)
-                                        Spacer()
-                                        if bank.sort == item.0 {
-                                            Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(c.accent)
-                                        }
-                                    }
-                                    .padding(.horizontal, 14)
-                                    .frame(minHeight: 48)
-                                    .contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
-                                .accessibilityAddTraits(bank.sort == item.0 ? .isSelected : [])
-                                if item.0 != sorts.last?.0 {
-                                    Rectangle().fill(c.line).frame(height: 1).padding(.leading, 14)
-                                }
+                                if i < sorts.count - 1 { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 14) }
                             }
                         }
                         .background(c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
@@ -434,13 +559,12 @@ struct QuestionsView: View {
                 .padding(20)
             }
             .background(c.bg.ignoresSafeArea())
-            .navigationTitle("Filters")
+            .navigationTitle(bank.loaded ? "Filters · \(bank.total) questions" : "Filters")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Reset") {
-                        bank.subject = ""; bank.topic = ""; bank.noteKey = ""; bank.browseAll = false
-                        bank.status = ""; bank.paper = ""; bank.sort = "year_desc"
+                    Button("Reset all") {
+                        bank.clearFilters()
                         reload()
                     }
                 }
@@ -449,6 +573,123 @@ struct QuestionsView: View {
                 }
             }
         }
+    }
+
+    private var yearLabel: String {
+        switch (bank.yearMin, bank.yearMax) {
+        case (nil, nil): return "All years"
+        case let (lo?, nil): return "\(lo) onwards"
+        case let (nil, hi?): return "Up to \(hi)"
+        case let (lo?, hi?): return lo == hi ? "\(lo)" : "\(lo)–\(hi)"
+        }
+    }
+
+    private var marksLabel: String {
+        switch (bank.marksMin, bank.marksMax) {
+        case (nil, nil): return "Any"
+        case let (lo?, nil): return "\(lo) or more"
+        case let (nil, hi?): return "Up to \(hi)"
+        case let (lo?, hi?): return lo == hi ? "\(lo)" : "\(lo)–\(hi)"
+        }
+    }
+
+    /// From / to menus: simpler to hit than a two-handled slider, with the same result.
+    private func rangeRow(label: String, options: [Int], low: Int?, high: Int?, setLow: @escaping (Int?) -> Void, setHigh: @escaping (Int?) -> Void) -> some View {
+        HStack(spacing: 8) {
+            rangeMenu("From", value: low, options: options.filter { high == nil || $0 <= high! }) { setLow($0); reload() }
+            Text("to").font(PPFont.body(14)).foregroundStyle(c.muted)
+            rangeMenu("To", value: high, options: options.filter { low == nil || $0 >= low! }) { setHigh($0); reload() }
+            Spacer(minLength: 4)
+            Text(label).font(PPFont.body(13)).foregroundStyle(c.muted).lineLimit(1)
+            if low != nil || high != nil {
+                Button("Clear") { setLow(nil); setHigh(nil); reload() }
+                    .font(PPFont.body(13, .medium))
+                    .frame(minHeight: 40)
+            }
+        }
+    }
+
+    private func rangeMenu(_ title: String, value: Int?, options: [Int], pick: @escaping (Int?) -> Void) -> some View {
+        Menu {
+            Button("Any") { pick(nil) }
+            ForEach(options, id: \.self) { v in
+                Button("\(v)") { pick(v) }
+            }
+        } label: {
+            HStack(spacing: 5) {
+                Text(value.map { "\($0)" } ?? title).font(PPFont.body(15, .medium)).foregroundStyle(c.ink)
+                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(c.muted)
+            }
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .background(c.paper, in: Capsule())
+            .overlay(Capsule().strokeBorder(c.line2, lineWidth: 1))
+        }
+        .accessibilityLabel("\(title): \(value.map { "\($0)" } ?? "any")")
+    }
+
+    private func segmented(_ items: [(String, String)], value: String, pick: @escaping (String) -> Void) -> some View {
+        HStack(spacing: 4) {
+            ForEach(items, id: \.0) { item in
+                let on = value == item.0
+                Button {
+                    pick(item.0)
+                    reload()
+                } label: {
+                    Text(item.1)
+                        .font(PPFont.body(14.5, on ? .semibold : .medium))
+                        .foregroundStyle(on ? c.onPrimary : c.ink)
+                        .frame(maxWidth: .infinity, minHeight: 40)
+                        .background(on ? c.primary : Color.clear, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(on ? .isSelected : [])
+            }
+        }
+        .padding(3)
+        .background(c.paper, in: Capsule())
+        .overlay(Capsule().strokeBorder(c.line, lineWidth: 1))
+    }
+
+    private func tile(on: Bool, big: String, small: String, action: @escaping () -> Void) -> some View {
+        Button {
+            action()
+            reload()
+        } label: {
+            VStack(spacing: 2) {
+                Text(big).font(PPFont.display(17, .bold))
+                Text(small).font(PPFont.body(11)).opacity(0.75).lineLimit(1)
+            }
+            .foregroundStyle(on ? c.onPrimary : c.ink)
+            .frame(maxWidth: .infinity, minHeight: 56)
+            .background(on ? c.primary : c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(on ? Color.clear : c.line, lineWidth: 1))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("\(big) \(small)")
+        .accessibilityAddTraits(on ? .isSelected : [])
+    }
+
+    private func checkRow(_ title: String, on: Bool, icon: String?, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                if let icon = icon {
+                    Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(c.muted).frame(width: 20)
+                }
+                Text(title).font(PPFont.body(15.5)).foregroundStyle(c.ink)
+                Spacer()
+                if on {
+                    Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(c.accent)
+                }
+            }
+            .padding(.horizontal, 14)
+            .frame(minHeight: 48)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 
     private func filterGroup<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -620,32 +861,34 @@ struct QuestionsView: View {
         .padding(.top, 8)
     }
 
+    /// The filters that are on, each with an × to take it off (the website's chip strip).
     private var topicRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
-                if !bank.topic.isEmpty {
-                    MonoLabel("Topic")
-                    Chip(bank.topic, selected: true, icon: "xmark") {
-                        bank.topic = ""
+                ForEach(bank.topics, id: \.self) { t in
+                    Chip(t, selected: true, icon: "xmark") {
+                        bank.topics.removeAll { $0 == t }
                         bank.noteKey = ""
                         reload()
                     }
                 }
+                if !bank.level.isEmpty { offChip(bank.level) { bank.level = "" } }
+                if !bank.paper.isEmpty { offChip(bank.paper) { bank.paper = "" } }
+                if !bank.difficulty.isEmpty { offChip(bank.difficulty.capitalized) { bank.difficulty = "" } }
+                if bank.yearMin != nil || bank.yearMax != nil { offChip(yearLabel) { bank.yearMin = nil; bank.yearMax = nil } }
+                if bank.marksMin != nil || bank.marksMax != nil { offChip("\(marksLabel) marks") { bank.marksMin = nil; bank.marksMax = nil } }
                 if !bank.status.isEmpty {
-                    Chip(statuses.first(where: { $0.0 == bank.status })?.1 ?? bank.status, selected: true, icon: "xmark") {
-                        bank.status = ""
-                        reload()
-                    }
-                }
-                if !bank.paper.isEmpty {
-                    MonoLabel("Paper")
-                    Chip(bank.paper, selected: true, icon: "xmark") {
-                        bank.paper = ""
-                        reload()
-                    }
+                    offChip(statuses.first(where: { $0.0 == bank.status })?.1 ?? bank.status) { bank.status = "" }
                 }
                 Spacer(minLength: 0)
             }
+        }
+    }
+
+    private func offChip(_ title: String, clear: @escaping () -> Void) -> some View {
+        Chip(title, selected: true, icon: "xmark") {
+            clear()
+            reload()
         }
     }
 
@@ -763,13 +1006,16 @@ struct QuestionsView: View {
 
     private var summary: some View {
         let scope = bank.subject.isEmpty ? (bank.browseAll ? "All IB" : "My subjects") : Syllabus.shortSubject(bank.subject)
-        return HStack(alignment: .firstTextBaseline) {
-            Text(bank.loaded ? "\(bank.total) question\(bank.total == 1 ? "" : "s")" : "Loading")
-                .font(PPFont.display(20, .bold))
-                .foregroundStyle(c.ink)
-            Text(scope).font(PPFont.body(14)).foregroundStyle(c.muted)
-            Spacer()
-            Text(sortName).font(PPFont.body(13)).foregroundStyle(c.muted)
+        return VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(bank.loaded ? "\(bank.total) question\(bank.total == 1 ? "" : "s")" : "Loading")
+                    .font(PPFont.display(20, .bold))
+                    .foregroundStyle(c.ink)
+                Text(scope).font(PPFont.body(14)).foregroundStyle(c.muted)
+                Spacer()
+                Text(sortName).font(PPFont.body(13)).foregroundStyle(c.muted).lineLimit(1)
+            }
+            BankViewSwitch(mode: $viewMode)
         }
         .padding(.top, 4)
     }
@@ -785,22 +1031,34 @@ struct QuestionsView: View {
                 MessageView(title: "Couldn't load questions", message: error, actionLabel: "Try again") { reload() }
             } else {
                 MessageView(title: "No questions match", message: "Try fewer filters or another subject.", actionLabel: "Clear filters") {
-                    bank.subject = ""
-                    bank.topic = ""
-                    bank.noteKey = ""
-                    bank.status = ""
-                    bank.paper = ""
+                    bank.clearFilters()
                     bank.search = ""
                     reload()
                 }
             }
+        } else if viewMode == BankViewMode.one.rawValue {
+            oneAtATime
+        } else if viewMode == BankViewMode.scroll.rawValue {
+            LazyVStack(alignment: .leading, spacing: 14) {
+                ForEach(Array(bank.questions.enumerated()), id: \.element.id) { index, q in
+                    QuestionFeedCard(question: q, number: index + 1) {
+                        open(PagerRoute(title: "Questions", questions: bank.questions, start: index, timed: false))
+                    }
+                    .onAppear {
+                        if index >= bank.questions.count - 2 { Task { await bank.loadMore() } }
+                    }
+                }
+            }
+            .frame(maxWidth: 820)
+            .frame(maxWidth: .infinity)
+            moreFooter
         } else {
             LazyVGrid(columns: ppGridColumns(layout, minimum: 420, spacing: 10), alignment: .leading, spacing: 10) {
             ForEach(Array(bank.questions.enumerated()), id: \.element.id) { index, q in
                 Button {
                     open(PagerRoute(title: "Questions", questions: bank.questions, start: index, timed: false))
                 } label: {
-                    QuestionRow(question: q, showsTopic: bank.topic.isEmpty)
+                    QuestionRow(question: q, showsTopic: bank.topics.isEmpty)
                 }
                 .buttonStyle(PressStyle())
                 .overlay(alignment: .trailing) { packButton(q) }
@@ -810,14 +1068,79 @@ struct QuestionsView: View {
                 }
             }
             }
-            if bank.loading {
-                ProgressView().tint(c.accent).frame(maxWidth: .infinity, minHeight: 56)
-            } else if let error = bank.error {
-                MessageView(title: "Couldn't load more", message: error, actionLabel: "Try again") {
-                    Task { await bank.loadMore() }
-                }
+            moreFooter
+        }
+    }
+
+    @ViewBuilder
+    private var moreFooter: some View {
+        if bank.loading {
+            ProgressView().tint(c.accent).frame(maxWidth: .infinity, minHeight: 56)
+        } else if let error = bank.error {
+            MessageView(title: "Couldn't load more", message: error, actionLabel: "Try again") {
+                Task { await bank.loadMore() }
             }
         }
+    }
+
+    /// One question at a time, in place, with Previous and Next (the website's default view).
+    private var oneAtATime: some View {
+        let n = bank.questions.count
+        let i = min(max(0, focus), n - 1)
+        let q = bank.questions[i]
+        return VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Question \(i + 1) of \(bank.total)").font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
+                Spacer()
+                Button {
+                    open(PagerRoute(title: "Questions", questions: bank.questions, start: i, timed: false))
+                } label: {
+                    Label("Full screen", systemImage: "arrow.up.left.and.arrow.down.right")
+                        .font(PPFont.body(13, .medium))
+                        .foregroundStyle(c.ink)
+                        .frame(minHeight: 40)
+                }
+                .buttonStyle(.plain)
+            }
+            // Progress through the loaded page, coloured by how each went.
+            HStack(spacing: 3) {
+                ForEach(0..<n, id: \.self) { k in
+                    let st = bank.questions[k].status
+                    RoundedRectangle(cornerRadius: 2)
+                        .fill(k == i ? c.ink : (st == "correct" ? c.ok : (st == "partial" ? c.warn : (st == "wrong" ? c.bad : c.line2))))
+                        .frame(height: 4)
+                }
+            }
+            .accessibilityHidden(true)
+            QuestionFeedCard(question: q, number: i + 1) {
+                open(PagerRoute(title: "Questions", questions: bank.questions, start: i, timed: false))
+            }
+            .id(q.id)
+            .transition(.opacity)
+            HStack(spacing: 10) {
+                PPButton("Previous", icon: "chevron.left") {
+                    withAnimation(.easeOut(duration: 0.18)) { focus = max(0, i - 1) }
+                }
+                .disabled(i == 0)
+                .opacity(i == 0 ? 0.4 : 1)
+                Spacer(minLength: 0)
+                PPButton(i == n - 1 ? (bank.hasMore ? "Load more" : "Last question") : "Next question", kind: .primary, trailingIcon: "chevron.right") {
+                    if i < n - 1 {
+                        withAnimation(.easeOut(duration: 0.18)) { focus = i + 1 }
+                    } else if bank.hasMore {
+                        Task {
+                            await bank.loadMore()
+                            if bank.questions.count > n { focus = n }
+                        }
+                    }
+                }
+                .disabled(i == n - 1 && !bank.hasMore)
+                .opacity(i == n - 1 && !bank.hasMore ? 0.4 : 1)
+            }
+            .padding(.top, 2)
+        }
+        .frame(maxWidth: 820)
+        .frame(maxWidth: .infinity)
     }
 }
 
@@ -990,5 +1313,66 @@ struct ScanThumb: View {
             image = await ImageStore.shared.load(url)
         }
         .accessibilityHidden(true)
+    }
+}
+
+
+/// Syllabus topics for the filter, with a search box; tick one or several.
+struct TopicPicker: View {
+    @Environment(\.pp) private var c
+    @ObservedObject var bank: BankModel
+    let onChange: () -> Void
+    @State private var query = ""
+
+    private var shown: [(name: String, count: Int)] {
+        let q = query.trimmingCharacters(in: .whitespaces).lowercased()
+        return q.isEmpty ? bank.facetTopics : bank.facetTopics.filter { $0.name.lowercased().contains(q) }
+    }
+
+    var body: some View {
+        List {
+            Button {
+                bank.topics = []
+                bank.noteKey = ""
+                onChange()
+            } label: {
+                row("All syllabus topics", count: nil, on: bank.topics.isEmpty)
+            }
+            ForEach(shown, id: \.name) { t in
+                Button {
+                    if let i = bank.topics.firstIndex(of: t.name) {
+                        bank.topics.remove(at: i)
+                    } else {
+                        bank.topics.append(t.name)
+                    }
+                    bank.noteKey = ""
+                    onChange()
+                } label: {
+                    row(t.name, count: t.count, on: bank.topics.contains(t.name))
+                }
+            }
+            if bank.facetTopics.isEmpty {
+                Text("Pick a subject first to see its topics.").font(PPFont.body(14)).foregroundStyle(c.muted)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .searchable(text: $query, prompt: "Filter topics")
+        .navigationTitle("Syllabus topic")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func row(_ name: String, count: Int?, on: Bool) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: on ? "checkmark.square.fill" : "square")
+                .font(.system(size: 18))
+                .foregroundStyle(on ? c.accent : c.muted)
+            Text(name).font(PPFont.body(15)).foregroundStyle(c.ink).multilineTextAlignment(.leading)
+            Spacer()
+            if let count = count {
+                Text("\(count)").font(PPFont.mono(12)).foregroundStyle(c.muted)
+            }
+        }
+        .contentShape(Rectangle())
+        .accessibilityAddTraits(on ? .isSelected : [])
     }
 }

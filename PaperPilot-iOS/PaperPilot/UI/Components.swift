@@ -521,6 +521,8 @@ final class ImageStore {
 struct RemoteImage: View {
     @Environment(\.pp) private var c
     let url: String
+    /// 0 for slices of one scan that sit edge to edge.
+    var corner: CGFloat = 8
     @State private var image: UIImage?
     @State private var failed = false
 
@@ -532,7 +534,7 @@ struct RemoteImage: View {
                     .scaledToFit()
                     .frame(maxWidth: .infinity)
                     .background(Color.white)
-                    .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
             } else if failed {
                 Text("Couldn't load this image. Pull down to try again.")
                     .font(PPFont.body(13))
@@ -549,6 +551,27 @@ struct RemoteImage: View {
             failed = img == nil
         }
         .accessibilityLabel("Question image")
+    }
+}
+
+/// A scanned question or markscheme: its slices joined with no gap, on one white sheet,
+/// so it reads like the paper (the website's q-img-frame).
+struct ScanSheet: View {
+    @Environment(\.pp) private var c
+    let urls: [String]
+    var corner: CGFloat = 12
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(urls, id: \.self) { url in
+                RemoteImage(url: url, corner: 0)
+            }
+        }
+        .background(Color.white)
+        .clipShape(RoundedRectangle(cornerRadius: corner, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: corner, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(urls.count > 1 ? "Scanned paper, \(urls.count) parts" : "Scanned paper")
     }
 }
 

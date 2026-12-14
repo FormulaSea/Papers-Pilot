@@ -169,6 +169,11 @@ jobs:
           shot 49-scratchpad-midnight scratchpad midnight
 
           shot 50-questions-list questionlist light
+          shot 50b-questions-scroll questionscroll light
+          shot 50c-questions-listmode questionrows light
+          shot 50d-filters filters light
+          shot 08b-cards-list cardslist light
+          shot 08c-cards-study cardsstudy light
           shot 51-banners banners light
           shot 52-banners-midnight banners midnight
           shot 53-coursework coursework light

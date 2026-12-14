@@ -17,6 +17,16 @@ struct ExamCard: Identifiable, Hashable {
     let slip: String
     let also: String
     let weight: Int
+    let hl: Bool
+    /// "Write it" is offered for this card (its mark points can be checked).
+    let write: Bool
+    let points: [Point]
+
+    /// A mark point: its label, and the phrasings that count for it.
+    struct Point: Hashable {
+        let label: String
+        let matches: [String]
+    }
 
     init(_ j: J, subjectKey: String) {
         id = j["id"].string
@@ -29,6 +39,9 @@ struct ExamCard: Identifiable, Hashable {
         slip = j["slip"].string
         also = j["also"].string
         weight = j["w"].int(1)
+        hl = j["hl"].bool
+        write = j["write"].bool
+        points = j["p"].list.map { Point(label: $0["k"].string, matches: $0["m"].strings) }
     }
 }
 
@@ -129,5 +142,80 @@ enum ExamCards {
         if st == .new || st == .due { return "today" }
         if let r = r, let due = ISO8601DateFormatter().date(from: r.dueAt), due.timeIntervalSince(now) >= 21 * 86400 { return "known" }
         return "learning"
+    }
+}
+
+extension ExamCards {
+    /// Due first (oldest first), then new cards by how often they are examined, then the rest by due date.
+    static func order(_ cards: [ExamCard], reviews: [String: ExamCardReview]) -> [ExamCard] {
+        let now = iso()
+        func rank(_ c: ExamCard) -> (Int, String) {
+            guard let r = reviews[c.id], r.reps > 0 || !r.lastRating.isEmpty else { return (1, String(9 - c.weight)) }
+            if !r.dueAt.isEmpty && r.dueAt <= now { return (0, r.dueAt) }
+            return (2, r.dueAt)
+        }
+        return cards.enumerated().sorted { a, b in
+            let x = rank(a.element), y = rank(b.element)
+            if x.0 != y.0 { return x.0 < y.0 }
+            if x.1 != y.1 { return x.1 < y.1 }
+            return a.offset < b.offset
+        }.map { $0.element }
+    }
+
+    /// Text folded the website's way before checking mark points.
+    static func norm(_ s: String) -> String {
+        let sup: [Character: Character] = ["⁰": "0", "¹": "1", "²": "2", "³": "3", "⁴": "4", "⁵": "5", "⁶": "6", "⁷": "7", "⁸": "8", "⁹": "9", "⁻": "-",
+                                           "₀": "0", "₁": "1", "₂": "2", "₃": "3", "₄": "4"]
+        var t = String(s.lowercased().map { sup[$0] ?? $0 })
+        t = t.replacingOccurrences(of: "[’']", with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: "colour", with: "color")
+        t = t.replacingOccurrences(of: "ise\\b", with: "ize", options: .regularExpression)
+        t = t.replacingOccurrences(of: "[^a-z0-9α-ωδπ+=<>≤≥≠±≪|/().\\- ]+", with: " ", options: .regularExpression)
+        t = t.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
+        return t.trimmingCharacters(in: .whitespaces)
+    }
+
+    /// Does the typed answer contain this mark point (every word of one of its phrasings)?
+    static func hit(_ text: String, _ point: ExamCard.Point) -> Bool {
+        let t = " " + norm(text) + " "
+        return point.matches.contains { alt in
+            let words = norm(alt).split(separator: " ").map(String.init)
+            return !words.isEmpty && words.allSatisfy { t.contains($0) }
+        }
+    }
+
+    /// Which pile a rating's next interval sends the card to ("15m", "12h", "4d", "3w", "2mo", "1y").
+    static func pile(forInterval iv: String) -> String {
+        guard let m = iv.range(of: "[\\d.]+\\s*(mo|y|w|d|h|m|s)", options: [.regularExpression, .caseInsensitive]) else { return "learning" }
+        let part = String(iv[m])
+        let num = Double(part.prefix { $0.isNumber || $0 == "." }) ?? 0
+        let unit = part.drop { $0.isNumber || $0 == "." || $0 == " " }.lowercased()
+        let perDay: [String: Double] = ["s": 1.0 / 86400, "m": 1.0 / 1440, "h": 1.0 / 24, "d": 1, "w": 7, "mo": 30, "y": 365]
+        let days = num * (perDay[unit] ?? 1)
+        return days < 1 ? "today" : (days < 21 ? "learning" : "known")
+    }
+}
+
+/// Decks you collect cards into (kept on this device per account, like the website's).
+struct ExamDeck: Codable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var subj: String
+    var ids: [String]
+}
+
+enum ExamDecks {
+    private static func key(_ user: Int) -> String { "pp_ex_decks_v1_\(user)" }
+
+    static func all(user: Int) -> [ExamDeck] {
+        guard let data = UserDefaults.standard.data(forKey: key(user)),
+              let decks = try? JSONDecoder().decode([ExamDeck].self, from: data) else { return [] }
+        return decks
+    }
+
+    static func save(_ decks: [ExamDeck], user: Int) {
+        if let data = try? JSONEncoder().encode(Array(decks.prefix(30))) {
+            UserDefaults.standard.set(data, forKey: key(user))
+        }
     }
 }
