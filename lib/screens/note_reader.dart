@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -333,11 +334,19 @@ class _NoteReaderState extends State<NoteReader> {
       try {
         PdfDocument? doc;
         final f = await _offlineFile();
+        Uint8List? staleFallback;
+        final expectedSha = note.pdfSha256;
         if (await f.exists()) {
           final existing = await f.readAsBytes();
           if (Api.isValidPdfBytes(existing)) {
-            savedOffline = true;
-            doc = await PdfDocument.openFile(f.path);
+            final matchesSha = expectedSha.isEmpty || sha256.convert(existing).toString() == expectedSha;
+            if (matchesSha) {
+              savedOffline = true;
+              doc = await PdfDocument.openFile(f.path);
+            } else {
+              // Keep stale bytes as offline fallback until fresh PDF succeeds.
+              staleFallback = existing;
+            }
           } else {
             // Auto-heal corrupt/HTML cached PDF so it never bricks opening the note.
             try {
@@ -346,10 +355,28 @@ class _NoteReaderState extends State<NoteReader> {
           }
         }
         if (doc == null) {
-          final bytes = await api.downloadNotePdf(note.id);
-          if (_disposed) return;
-          _loadedPdfBytes = bytes;
-          doc = await PdfDocument.openData(bytes);
+          try {
+            final bytes = await api.downloadNotePdf(note.id);
+            if (_disposed) return;
+            _loadedPdfBytes = bytes;
+            if (staleFallback != null) {
+              // Refresh the previously saved offline file atomically.
+              try {
+                final tmp = File('${f.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+                await tmp.writeAsBytes(bytes, flush: true);
+                await tmp.rename(f.path);
+                savedOffline = true;
+              } catch (_) {}
+            }
+            doc = await PdfDocument.openData(bytes);
+          } catch (e) {
+            if (staleFallback != null && e is ApiException && e.offline) {
+              savedOffline = true;
+              doc = await PdfDocument.openFile(f.path);
+            } else {
+              rethrow;
+            }
+          }
         }
         if (_disposed) {
           await doc.close();

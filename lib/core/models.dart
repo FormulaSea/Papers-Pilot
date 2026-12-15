@@ -180,6 +180,7 @@ class Note {
       .replaceAllMapped(RegExp(r'(\s*\[(?:SL|HL|AHL)\])(?:\s*\[(?:SL|HL|AHL)\])+', caseSensitive: false), (m) => m[1]!)
       .trim();
   bool get hasPdf => asBool(raw['has_pdf']);
+  String get pdfSha256 => asStr(raw['pdf_sha256']).trim().toLowerCase();
   String get html => asStr(raw['content_html']);
   List<Map<String, dynamic>> get keyTerms => asList(raw['key_terms']).map((e) => asMap(e)).toList();
 }

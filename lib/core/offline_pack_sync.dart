@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
@@ -437,9 +438,12 @@ class OfflineVaultSync extends ChangeNotifier {
         stage = '$subjectName note ${i + 1} / ${subjNotes.length}';
         notifyListeners();
         _pushForegroundNotification();
+        String expectedSha = n.pdfSha256;
         try {
           final nc = await _retryOp(() async => asMap(await api.get('/api/notes/${n.id}/content')), aborted);
           if (!aborted()) await store.writeJson('note_content:${n.id}', nc);
+          final freshSha = Note(asMap(nc['note'])).pdfSha256;
+          if (freshSha.isNotEmpty) expectedSha = freshSha;
           _addBytes(10 * 1024);
         } catch (_) {
           failedItems++;
@@ -457,11 +461,14 @@ class OfflineVaultSync extends ChangeNotifier {
           if (!forceRedownloadPdfs && await pdfFile.exists()) {
             try {
               final existingBytes = await pdfFile.readAsBytes();
-              alreadyValid = Api.isValidPdfBytes(existingBytes);
-              if (alreadyValid) {
-                _addBytes(existingBytes.length);
-              } else {
+              final isPdf = Api.isValidPdfBytes(existingBytes);
+              if (!isPdf) {
                 await pdfFile.delete();
+              } else {
+                alreadyValid = expectedSha.isEmpty || sha256.convert(existingBytes).toString() == expectedSha;
+                if (alreadyValid) {
+                  _addBytes(existingBytes.length);
+                }
               }
             } catch (_) {}
           }
@@ -747,9 +754,12 @@ class OfflineVaultSync extends ChangeNotifier {
           stage = 'Revision note ${i + 1} / ${allNotes.length}';
           notifyListeners();
           _pushForegroundNotification();
+          String expectedSha = n.pdfSha256;
           try {
             final nc = await _retryOp(() async => asMap(await api.get('/api/notes/${n.id}/content')), aborted);
             if (!aborted()) await store.writeJson('note_content:${n.id}', nc);
+            final freshSha = Note(asMap(nc['note'])).pdfSha256;
+            if (freshSha.isNotEmpty) expectedSha = freshSha;
             _addBytes(10 * 1024);
           } catch (_) {
             failedItems++;
@@ -767,11 +777,14 @@ class OfflineVaultSync extends ChangeNotifier {
             if (!forceRedownloadPdfs && await pdfFile.exists()) {
               try {
                 final existingBytes = await pdfFile.readAsBytes();
-                alreadyValid = Api.isValidPdfBytes(existingBytes);
-                if (alreadyValid) {
-                  _addBytes(existingBytes.length);
-                } else {
+                final isPdf = Api.isValidPdfBytes(existingBytes);
+                if (!isPdf) {
                   await pdfFile.delete();
+                } else {
+                  alreadyValid = expectedSha.isEmpty || sha256.convert(existingBytes).toString() == expectedSha;
+                  if (alreadyValid) {
+                    _addBytes(existingBytes.length);
+                  }
                 }
               } catch (_) {}
             }

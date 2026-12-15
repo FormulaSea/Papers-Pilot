@@ -35,7 +35,7 @@ struct NotesView: View {
     @State private var mastery: [String: Double] = [:]
 
     private func refreshSaved() {
-        saved = Set(notes.filter { Offline.shared.hasNotePDF($0.id) }.map { $0.id })
+        saved = Set(notes.filter { Offline.shared.hasNotePDF($0.id, expectedSHA256: $0.pdfSHA256) }.map { $0.id })
     }
 
     /// Saves every note of a subject on the phone, one at a time.
@@ -53,7 +53,7 @@ struct NotesView: View {
         for note in wanted {
             if Task.isCancelled { break }
             do {
-                _ = try await app.api.notePDF(id: note.id)
+                _ = try await app.api.notePDF(id: note.id, expectedSHA256: note.pdfSHA256)
                 saved.insert(note.id)
             } catch {
                 failed += 1

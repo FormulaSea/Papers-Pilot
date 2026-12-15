@@ -3,6 +3,7 @@ import SwiftUI
 @main
 struct PaperPilotApp: App {
     @StateObject private var app = AppState()
+    @Environment(\.scenePhase) private var scenePhase
 
     init() {
         PPFont.register()
@@ -41,6 +42,11 @@ struct PaperPilotApp: App {
             RootView()
                 .environmentObject(app)
                 .modifier(DemoLandscape())
+        }
+        .onChange(of: scenePhase) { phase in
+            if phase == .active && app.auth == .signedIn && Offline.shared.hasDue {
+                Task { await app.api.flushOutbox() }
+            }
         }
     }
 }

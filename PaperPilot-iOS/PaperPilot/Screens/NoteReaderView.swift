@@ -264,7 +264,7 @@ struct NoteReaderView: View {
     private func load() async {
         error = nil
         do {
-            let data = try await app.api.notePDF(id: note.id)
+            let data = try await app.api.notePDF(id: note.id, expectedSHA256: note.pdfSHA256)
             guard let doc = PDFDocument(data: data), doc.pageCount > 0 else {
                 error = "The PDF couldn't be read."
                 return

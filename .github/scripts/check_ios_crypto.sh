@@ -29,7 +29,8 @@ done
 
 # Offline.selfTest: all expected lines present and none reporting false.
 for pat in '^PPOffline: cache true' '^PPOffline: queue true lastPage true' '^PPOffline: persisted true' \
-           '^PPOffline: usage true' '^PPOffline: removeKeepsQueue true' '^PPOffline: purged true' '^PPOffline: rules true'; do
+           '^PPOffline: usage true' '^PPOffline: pdfSha true' '^PPOffline: foldAttempt true' \
+           '^PPOffline: userGuard true' '^PPOffline: removeKeepsQueue true' '^PPOffline: purged true' '^PPOffline: rules true'; do
   grep -qE "$pat *$" "$log" || fail "expected line not found: ${pat#^}"
 done
 if grep -E '^PPOffline:' "$log" | grep -qw false; then
