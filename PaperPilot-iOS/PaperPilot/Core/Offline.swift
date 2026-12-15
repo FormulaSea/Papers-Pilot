@@ -99,9 +99,35 @@ final class Offline {
 
     // MARK: Notes
 
+    static func sha256Hex(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+    }
+
     func notePDF(_ id: Int) -> Data? { read("notes", "\(id).pdf") }
-    func storeNotePDF(_ id: Int, _ data: Data) { write("notes", "\(id).pdf", data) }
-    func hasNotePDF(_ id: Int) -> Bool { has("notes", "\(id).pdf") }
+    func notePDFSHA256(_ id: Int) -> String? {
+        guard let data = read("notes_meta", "\(id).sha256"),
+              let text = String(data: data, encoding: .utf8) else { return nil }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        return trimmed.isEmpty ? nil : trimmed
+    }
+    func storeNotePDF(_ id: Int, _ data: Data) {
+        lock.lock()
+        defer { lock.unlock() }
+        write("notes", "\(id).pdf", data)
+        write("notes_meta", "\(id).sha256", Data(Offline.sha256Hex(data).utf8))
+    }
+    func storeNotePDFSHA256(_ id: Int, _ hex: String) {
+        let trimmed = hex.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if !trimmed.isEmpty {
+            write("notes_meta", "\(id).sha256", Data(trimmed.utf8))
+        }
+    }
+    func hasNotePDF(_ id: Int, expectedSHA256: String = "") -> Bool {
+        guard has("notes", "\(id).pdf") else { return false }
+        let exp = expectedSHA256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if exp.isEmpty { return true }
+        return notePDFSHA256(id) == exp
+    }
 
     // MARK: Changes waiting to be sent
 
@@ -139,11 +165,42 @@ final class Offline {
         }
     }
 
-    func enqueue(method: String, path: String, body: [String: Any]?, replace: Bool) {
-        if userID <= 0 { return }
+    func enqueue(method: String, path: String, body: [String: Any]?, replace: Bool, forUser: Int? = nil) {
         lock.lock()
         defer { lock.unlock() }
+        if userID <= 0 { return }
+        if let expected = forUser, expected != userID { return }
         var list = loadOutbox()
+        // Fold `update_latest: true` re-marks / error tags directly into an already-queued fresh /attempt
+        // for the same question (and same pass_id if present), preserving original duration_sec & update_latest.
+        if !replace,
+           method == "POST",
+           path.hasPrefix("/api/bank/question/"),
+           path.hasSuffix("/attempt"),
+           let patch = body,
+           (patch["update_latest"] as? Bool) == true {
+            let patchPass = (patch["pass_id"] as? String) ?? ""
+            if let idx = list.lastIndex(where: { item in
+                guard (item["method"] as? String) == method,
+                      (item["path"] as? String) == path,
+                      let ib = item["body"] as? [String: Any] else { return false }
+                let itemPass = (ib["pass_id"] as? String) ?? ""
+                return patchPass.isEmpty || itemPass.isEmpty || patchPass == itemPass
+            }) {
+                var merged = (list[idx]["body"] as? [String: Any]) ?? [:]
+                let keepDuration = merged["duration_sec"]
+                let keepUpdateLatest = merged["update_latest"]
+                for (k, v) in patch {
+                    if k == "update_latest" { continue }
+                    if k == "duration_sec", let kd = keepDuration as? NSNumber, kd.intValue > 0 { continue }
+                    merged[k] = v
+                }
+                if let kul = keepUpdateLatest { merged["update_latest"] = kul }
+                list[idx]["body"] = merged
+                saveOutbox(list)
+                return
+            }
+        }
         if replace {
             list.removeAll(where: { ($0["method"] as? String) == method && ($0["path"] as? String) == path })
         }
@@ -155,15 +212,17 @@ final class Offline {
     }
 
     var pending: [[String: Any]] {
-        if userID <= 0 { return [] }
         lock.lock()
         defer { lock.unlock() }
+        if userID <= 0 { return [] }
         return loadOutbox()
     }
 
-    func removePending(id: String) {
+    func removePending(id: String, forUser: Int? = nil) {
         lock.lock()
         defer { lock.unlock() }
+        if userID <= 0 { return }
+        if let expected = forUser, expected != userID { return }
         var list = loadOutbox()
         list.removeAll(where: { ($0["id"] as? String) == id })
         saveOutbox(list)
@@ -183,7 +242,7 @@ final class Offline {
 
     /// Whether an entry may be sent now (it has not failed recently).
     static func isDue(_ entry: [String: Any], now: Date = Date()) -> Bool {
-        guard let at = entry["retry_at"] as? Double else { return true }
+        guard let at = (entry["retry_at"] as? NSNumber)?.doubleValue else { return true }
         return at <= now.timeIntervalSince1970
     }
 
@@ -218,9 +277,9 @@ final class Offline {
 
     /// Changes the server kept refusing. They stay on the phone until retried.
     var deadLetters: [[String: Any]] {
-        if userID <= 0 { return [] }
         lock.lock()
         defer { lock.unlock() }
+        if userID <= 0 { return [] }
         return loadDead()
     }
 
@@ -228,16 +287,17 @@ final class Offline {
     /// `permanent` (the server refused it for good) dead-letters at once. A temporary failure only does so after
     /// `maxAttempts` tries AND once the first failure is at least a day old, so a long outage never dead-letters everything.
     @discardableResult
-    func recordFailure(id: String, permanent: Bool = false) -> Bool {
-        if userID <= 0 { return false }
+    func recordFailure(id: String, permanent: Bool = false, forUser: Int? = nil) -> Bool {
         lock.lock()
         defer { lock.unlock() }
+        if userID <= 0 { return false }
+        if let expected = forUser, expected != userID { return false }
         var list = loadOutbox()
         guard let index = list.firstIndex(where: { ($0["id"] as? String) == id }) else { return false }
         var entry = list[index]
         let now = Date().timeIntervalSince1970
-        let attempts = ((entry["attempts"] as? Int) ?? 0) + 1
-        let first = (entry["first_failed_at"] as? Double) ?? now
+        let attempts = ((entry["attempts"] as? NSNumber)?.intValue ?? 0) + 1
+        let first = (entry["first_failed_at"] as? NSNumber)?.doubleValue ?? now
         entry["attempts"] = attempts
         entry["first_failed_at"] = first
         if permanent || (attempts >= Offline.maxAttempts && now - first >= Offline.deadAfter) {
@@ -256,9 +316,9 @@ final class Offline {
 
     /// Puts every dead-letter change back in the queue with a fresh attempt count.
     func retryDeadLetters() {
-        if userID <= 0 { return }
         lock.lock()
         defer { lock.unlock() }
+        if userID <= 0 { return }
         let dead = loadDead()
         if dead.isEmpty { return }
         var list = loadOutbox()
@@ -274,17 +334,17 @@ final class Offline {
 
     /// Returns the newest queued offline write matching method + path (e.g. unsynced ink canvas).
     func pendingEntry(method: String, path: String) -> [String: Any]? {
-        if userID <= 0 { return nil }
         lock.lock()
         defer { lock.unlock() }
+        if userID <= 0 { return nil }
         return loadOutbox().last(where: { ($0["method"] as? String) == method && ($0["path"] as? String) == path })
     }
 
     /// Returns all queued offline writes whose path starts with `prefix` (e.g. `/api/notes/5/canvas/`).
     func pendingEntries(method: String, pathPrefix: String) -> [[String: Any]] {
-        if userID <= 0 { return [] }
         lock.lock()
         defer { lock.unlock() }
+        if userID <= 0 { return [] }
         return loadOutbox().filter {
             ($0["method"] as? String) == method && (($0["path"] as? String) ?? "").hasPrefix(pathPrefix)
         }
@@ -325,7 +385,7 @@ final class Offline {
         guard let root = userRoot() else { return }
         let meKey = Offline.key("/api/auth/me?") + ".json"
         let savedMe = read("api", meKey)
-        for name in ["api", "notes", "booklets", "vault"] {
+        for name in ["api", "notes", "notes_meta", "booklets", "vault"] {
             try? fm.removeItem(at: root.appendingPathComponent(name, isDirectory: true))
         }
         if let me = savedMe {
@@ -361,9 +421,25 @@ final class Offline {
         let reread = Offline()
         reread.userID = 999_999
         lines.append("persisted \(reread.pending.count == 2)")
-        store.storeNotePDF(7, Data(repeating: 1, count: 2048))
+        let pdfBytes = Data(repeating: 1, count: 2048)
+        let pdfSha = Offline.sha256Hex(pdfBytes)
+        store.storeNotePDF(7, pdfBytes)
         let used = store.usage()
         lines.append("usage \(used.notes == 1 && used.bytes >= 2048)")
+        lines.append("pdfSha \(store.hasNotePDF(7, expectedSHA256: pdfSha) && !store.hasNotePDF(7, expectedSHA256: String(repeating: "0", count: 64)))")
+        store.enqueue(method: "POST", path: "/api/bank/question/55/attempt", body: ["status": "wrong", "duration_sec": 42, "pass_id": "p1", "update_latest": false], replace: false)
+        store.enqueue(method: "POST", path: "/api/bank/question/55/attempt", body: ["status": "wrong", "error_tag": "concept", "duration_sec": 0, "pass_id": "p1", "update_latest": true], replace: false)
+        let folded = store.pending.filter { ($0["path"] as? String) == "/api/bank/question/55/attempt" }
+        let fb = folded.first?["body"] as? [String: Any]
+        lines.append("foldAttempt \(folded.count == 1 && (fb?["error_tag"] as? String) == "concept" && (fb?["duration_sec"] as? NSNumber)?.intValue == 42 && (fb?["update_latest"] as? Bool) == false)")
+        if let fid = folded.first?["id"] as? String {
+            store.removePending(id: fid, forUser: 123_456) // wrong user must not mutate
+            let stillThere = store.pending.contains(where: { ($0["id"] as? String) == fid })
+            store.removePending(id: fid, forUser: 999_999)
+            lines.append("userGuard \(stillThere && !store.pending.contains(where: { ($0["id"] as? String) == fid }))")
+        } else {
+            lines.append("userGuard false")
+        }
         store.removeDownloads()
         lines.append("removeKeepsQueue \(store.pending.count == 2 && !store.hasNotePDF(7) && store.cachedResponse("/api/home?") == nil)")
         store.purgeUser()

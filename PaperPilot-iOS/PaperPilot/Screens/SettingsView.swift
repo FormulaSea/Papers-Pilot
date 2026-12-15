@@ -383,8 +383,8 @@ struct SettingsView: View {
                 for (idx, note) in allNotes.enumerated() {
                     if Task.isCancelled { return }
                     downloadStage = "Note PDFs \(idx + 1)/\(allNotes.count)..."
-                    if !Offline.shared.hasNotePDF(note.id) {
-                        if let pdf = try? await app.api.notePDF(id: note.id) {
+                    if !Offline.shared.hasNotePDF(note.id, expectedSHA256: note.pdfSHA256) {
+                        if let pdf = try? await app.api.notePDF(id: note.id, expectedSHA256: note.pdfSHA256) {
                             downloadedBytes += pdf.count
                         }
                     }

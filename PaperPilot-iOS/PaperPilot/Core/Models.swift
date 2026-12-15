@@ -130,6 +130,7 @@ struct Note: Identifiable {
             .trimmingCharacters(in: .whitespacesAndNewlines)
     }
     var hasPDF: Bool { j["has_pdf"].bool }
+    var pdfSHA256: String { j["pdf_sha256"].string.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
     var pageCount: Int { j["page_count"].int }
     var pdfSizeBytes: Int { j["pdf_size_bytes"].int }
     var marginNotes: Int { j["annotation_count"].int }

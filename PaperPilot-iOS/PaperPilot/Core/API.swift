@@ -267,25 +267,31 @@ final class API: NSObject, URLSessionTaskDelegate {
     private func send(_ method: String, _ path: String, query: [String: String], body: [String: Any]?) async throws -> J {
         if demo { return Demo.respond(method: method, path: path, query: query) }
         let secret = path.hasPrefix("/api/auth/zk") || path.hasPrefix("/api/auth/recovery") || path.hasPrefix("/api/coursework")
+        let isAuthMutation = path.hasPrefix("/api/auth/") && method != "GET"
+        let startEpoch = currentSessionEpoch
+        let startUser = Offline.shared.userID
         do {
             let (json, data) = try await sendLive(method, path, query: query, body: body)
-            if method == "GET" && !secret {
+            let sameSession = currentSessionEpoch == startEpoch && Offline.shared.userID == startUser
+            if method == "GET" && !secret && sameSession && startUser > 0 {
                 Offline.shared.storeResponse(API.cacheKey(path, query), data)
             }
             setOffline(false)
-            // Only when something is ready: entries that are waiting out a back-off or are dead never re-trigger this.
-            if Offline.shared.hasDue {
+            // Only when something is ready and the session hasn't changed (never flush during auth mutations or /api/auth/me before user-switch verification).
+            if !isAuthMutation && path != "/api/auth/me" && sameSession && startUser > 0 && Offline.shared.hasDue {
                 Task { await self.flushOutbox() }
             }
             return json
-        } catch let e as APIError where e.offline || e.status >= 500 {
-            if method == "GET" && !secret, let saved = Offline.shared.cachedResponse(API.cacheKey(path, query)) {
+        } catch let e as APIError where e.offline || e.status >= 500 || e.status == 408 || e.status == 429 {
+            let sameSession = currentSessionEpoch == startEpoch && Offline.shared.userID == startUser
+            if (e.offline || e.status >= 500) && method == "GET" && !secret && sameSession && startUser > 0,
+               let saved = Offline.shared.cachedResponse(API.cacheKey(path, query)) {
                 setOffline(true)
                 return J(saved)
             }
             let rule = Offline.queueRule(method, path)
-            if (e.offline || e.status >= 500) && rule.ok && Offline.shared.userID > 0 {
-                Offline.shared.enqueue(method: method, path: path, body: body, replace: rule.replace)
+            if rule.ok && sameSession && startUser > 0 {
+                Offline.shared.enqueue(method: method, path: path, body: body, replace: rule.replace, forUser: startUser)
                 setOffline(true)
                 return J(["ok": true, "queued": true] as [String: Any])
             }
@@ -297,7 +303,8 @@ final class API: NSObject, URLSessionTaskDelegate {
     /// Captures the session epoch & user ID so switching accounts mid-flush never replays across users.
     /// Going offline stops the flush without counting. Any other failure counts against that entry only: the
     /// entry (and later ones for the same request) is skipped and the rest continue. Permanent 4xx refusals
-    /// dead-letter at once; temporary ones only after 10 failures over 24 h; 404/410 are dropped. `force` (Sync now) ignores the back-off wait.
+    /// dead-letter at once; temporary ones only after 10 failures over 24 h; 404/410 are dropped; PUT 409 retries
+    /// once with `force_resolution: "merge"` before failing. `force` (Sync now) ignores the back-off wait.
     func flushOutbox(force: Bool = false) async {
         if demo { return }
         let startEpoch = currentSessionEpoch
@@ -317,20 +324,44 @@ final class API: NSObject, URLSessionTaskDelegate {
                 skipped.insert(target)
                 continue
             }
+            let body = entry["body"] as? [String: Any]
             do {
-                _ = try await sendLive(method, path, query: [:], body: entry["body"] as? [String: Any])
+                _ = try await sendLive(method, path, query: [:], body: body)
                 if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
-                Offline.shared.removePending(id: id)
+                Offline.shared.removePending(id: id, forUser: startUser)
             } catch let e as APIError {
                 if e.offline || e.status == 401 { return }
                 if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
+                if e.status == 409 && method == "PUT", var mergeBody = body {
+                    // Multi-device canvas/scratchpad conflict: retry once with server merge (matching Android).
+                    mergeBody["force_resolution"] = "merge"
+                    do {
+                        _ = try await sendLive(method, path, query: [:], body: mergeBody)
+                        if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
+                        Offline.shared.removePending(id: id, forUser: startUser)
+                        continue
+                    } catch let me as APIError {
+                        if me.offline || me.status == 401 { return }
+                        if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
+                        if me.status == 404 || me.status == 410 {
+                            Offline.shared.removePending(id: id, forUser: startUser)
+                            continue
+                        }
+                        let transient = me.status >= 500 || me.status == 408 || me.status == 429
+                        Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
+                        skipped.insert(target)
+                        continue
+                    } catch {
+                        return
+                    }
+                }
                 if e.status == 404 || e.status == 410 {
                     // The target is gone: nothing left to sync.
-                    Offline.shared.removePending(id: id)
+                    Offline.shared.removePending(id: id, forUser: startUser)
                     continue
                 }
                 let transient = e.status >= 500 || e.status == 408 || e.status == 429
-                Offline.shared.recordFailure(id: id, permanent: !transient)
+                Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
                 skipped.insert(target)
             } catch {
                 return
@@ -473,12 +504,33 @@ final class API: NSObject, URLSessionTaskDelegate {
     }
 
     /// The PDF of a revision note. The server answers with the file, a redirect, or a link to it.
-    func notePDF(id: Int) async throws -> Data {
+    /// When `expectedSHA256` is supplied, validates the cached copy's SHA-256 and refreshes it when stale
+    /// (falling back to the cached copy if the device is currently offline).
+    func notePDF(id: Int, expectedSHA256: String = "") async throws -> Data {
         if demo { return Demo.notePDF(id: id) }
-        if let saved = Offline.shared.notePDF(id), API.isPDF(saved) { return saved }
-        let data = try await fetchNotePDF(id: id)
-        Offline.shared.storeNotePDF(id, data)
-        return data
+        let exp = expectedSHA256.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        var staleFallback: Data? = nil
+        if let saved = Offline.shared.notePDF(id), API.isPDF(saved) {
+            if exp.isEmpty { return saved }
+            let savedSha: String
+            if let meta = Offline.shared.notePDFSHA256(id) {
+                savedSha = meta
+            } else {
+                // Backfill sidecar once for PDFs saved before SHA-256 tracking was added.
+                savedSha = Offline.sha256Hex(saved)
+                Offline.shared.storeNotePDFSHA256(id, savedSha)
+            }
+            if savedSha == exp { return saved }
+            staleFallback = saved
+        }
+        do {
+            let data = try await fetchNotePDF(id: id)
+            Offline.shared.storeNotePDF(id, data)
+            return data
+        } catch let e as APIError where e.offline {
+            if let fallback = staleFallback { return fallback }
+            throw e
+        }
     }
 
     /// An official data or formula booklet, kept on the phone once downloaded.

@@ -55,7 +55,9 @@ final class AppState: ObservableObject {
             Task { @MainActor in self?.offline = value }
         }
         if api.hasSession {
-            Offline.shared.userID = UserDefaults.standard.integer(forKey: "pp_last_user")
+            let lastUser = UserDefaults.standard.integer(forKey: "pp_last_user")
+            Offline.shared.userID = lastUser
+            PencilStore.userID = lastUser
         }
     }
 
@@ -86,18 +88,43 @@ final class AppState: ObservableObject {
         await refreshMe()
     }
 
+    private func purgePreviousIfSwitched(to next: User) {
+        let previous = defaults.integer(forKey: "pp_last_user")
+        if previous != 0 && previous != next.id {
+            clearLocalState()
+            Offline.shared.userID = previous
+            Offline.shared.purgeUser()
+            PencilStore.purgeUser(previous)
+            Reminders.reset()
+        }
+    }
+
     func refreshMe() async {
         do {
             let d = try await api.get("/api/auth/me")
             if d["user"].exists {
-                applyUser(User(d["user"]))
+                let next = User(d["user"])
+                purgePreviousIfSwitched(to: next)
+                applyUser(next)
                 auth = .signedIn
+                if Offline.shared.hasDue {
+                    Task { await self.api.flushOutbox() }
+                }
             } else {
+                api.clearSession()
+                clearLocalState()
+                Offline.shared.userID = 0
+                PencilStore.userID = 0
+                user = nil
                 auth = .signedOut
             }
         } catch let e as APIError {
             if e.status == 401 || e.status == 403 {
                 api.clearSession()
+                clearLocalState()
+                Offline.shared.userID = 0
+                PencilStore.userID = 0
+                user = nil
                 auth = .signedOut
             } else if auth == .unknown {
                 // Offline or the server is waking up: let them retry from the sign-in screen.
@@ -118,21 +145,22 @@ final class AppState: ObservableObject {
             waking.cancel()
             serverWaking = false
         }
+        // Detach any prior user scope and bump epoch BEFORE sending login/register so API.send
+        // can never flush a previous student's outbox under the incoming student's session cookie.
+        api.bumpSessionEpoch()
+        Offline.shared.userID = 0
+        PencilStore.userID = 0
         let d = try await api.post(register ? "/api/auth/register" : "/api/auth/login", body)
         api.bumpSessionEpoch()
         Booklets.invalidate()
         if d["user"].exists {
             let next = User(d["user"])
-            let previous = defaults.integer(forKey: "pp_last_user")
-            if previous != 0 && previous != next.id {
-                clearLocalState()
-                Offline.shared.userID = previous
-                Offline.shared.purgeUser()
-                PencilStore.purgeUser(previous)
-                Reminders.reset()
-            }
+            purgePreviousIfSwitched(to: next)
             applyUser(next)
             auth = .signedIn
+            if Offline.shared.hasDue {
+                Task { await self.api.flushOutbox() }
+            }
         } else {
             await refreshMe()
         }

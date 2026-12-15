@@ -212,9 +212,9 @@ final class PencilBoard: UIView, PKCanvasViewDelegate {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        canvas.frame = bounds
-        canvas.contentSize = bounds.size
-        guard normalized, bounds.width > 0, bounds.width != shownWidth else { return }
+        if canvas.frame != bounds { canvas.frame = bounds }
+        if canvas.contentSize != bounds.size { canvas.contentSize = bounds.size }
+        guard normalized, bounds.width > 0, abs(bounds.width - shownWidth) > 0.5 else { return }
         shownWidth = bounds.width
         let k = bounds.width / PencilStore.referenceWidth
         applying = true
