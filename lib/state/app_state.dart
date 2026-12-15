@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/fcm_service.dart';
 import '../core/models.dart';
 import '../core/notification_service.dart';
 import '../core/offline_pack_sync.dart';
@@ -168,6 +169,7 @@ class AppState extends ChangeNotifier {
         outboxCount = 0;
         deadLetterCount = 0;
         unawaited(api.clearSession());
+        FcmService.instance.clearRegistrationCache();
         unawaited(NotificationService.instance.cancelAll());
         notifyListeners();
       }
@@ -417,6 +419,7 @@ class AppState extends ChangeNotifier {
         if (sync == SyncState.offline) sync = SyncState.synced;
         unawaited(refreshLocalPdfs());
         unawaited(drainOutbox());
+        unawaited(FcmService.instance.registerWithServer(api));
         if (packItems.isEmpty) unawaited(_pullServerPackDraft());
       } else {
         OfflineVaultSync.instance.cancel();
@@ -431,6 +434,7 @@ class AppState extends ChangeNotifier {
         outboxCount = 0;
         deadLetterCount = 0;
         _cacheUser(null);
+        FcmService.instance.clearRegistrationCache();
         unawaited(NotificationService.instance.cancelAll());
       }
     } on ApiException catch (e) {
@@ -499,6 +503,7 @@ class AppState extends ChangeNotifier {
     unawaited(drainOutbox());
     unawaited(OfflineVaultSync.instance.refreshStats());
     unawaited(NotificationService.instance.checkCloudCoachNudges(api));
+    unawaited(FcmService.instance.registerWithServer(api));
     final pw = '${body['password'] ?? ''}';
     if (pw.isNotEmpty) {
       unawaited(
@@ -514,6 +519,7 @@ class AppState extends ChangeNotifier {
   /// Strict cross-user privacy wipe on logout (matching PaperPilot web).
   Future<void> signOut() async {
     OfflineVaultSync.instance.cancel();
+    await FcmService.instance.unregisterFromServer(api);
     try {
       await api.post('/api/auth/logout');
     } catch (_) {}

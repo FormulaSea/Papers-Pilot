@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import 'config.dart';
+import 'core/fcm_service.dart';
 import 'core/notification_service.dart';
 import 'core/offline_pack_sync.dart';
 import 'core/updater.dart';
@@ -46,6 +47,7 @@ Future<void> main() async {
   // Defer temp APK cleanup, release check, and notification engine init until after first frame paints.
   unawaited(updater.init().then((_) => updater.check()));
   unawaited(NotificationService.instance.init());
+  unawaited(FcmService.instance.init());
   WidgetsBinding.instance.addObserver(_ResumeCheck(updater, state));
 }
 

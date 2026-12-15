@@ -228,6 +228,27 @@ class NotificationService extends ChangeNotifier {
 
         final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
         if (androidImpl != null) {
+          // Pre-create channels so background/terminated FCM pushes targeting PaperPilot channels are never dropped on Android 8+.
+          try {
+            await androidImpl.createNotificationChannel(const AndroidNotificationChannel(
+              _kChannelCoach,
+              'PaperPilot Study Coach',
+              description: 'Personalized study coach reminders',
+              importance: Importance.high,
+            ));
+            await androidImpl.createNotificationChannel(const AndroidNotificationChannel(
+              _kChannelReminder,
+              'PaperPilot Daily Reminder',
+              description: 'Daily streak and practice reminders',
+              importance: Importance.high,
+            ));
+            await androidImpl.createNotificationChannel(const AndroidNotificationChannel(
+              _kChannelBriefing,
+              'PaperPilot Morning Briefing',
+              description: 'Morning study plan briefing',
+              importance: Importance.defaultImportance,
+            ));
+          } catch (_) {}
           final granted = await androidImpl.areNotificationsEnabled();
           if (granted != null) permissionGranted = granted;
           final exact = await androidImpl.canScheduleExactNotifications();
@@ -529,6 +550,57 @@ class NotificationService extends ChangeNotifier {
     }
     await _scheduleStreakChecks(const []);
     notifyListeners();
+  }
+
+  /// Handles a silent or display FCM data payload from the PaperPilot backend.
+  /// Returns true when the payload caused a state/notification update, false if ignored.
+  Future<bool> handleRemotePushData(
+    Map<String, dynamic> data, {
+    bool background = false,
+    DateTime? now,
+  }) async {
+    final type = '${data['type'] ?? ''}'.trim().toLowerCase();
+    if (type.isEmpty) return false;
+    final sp = await SharedPreferences.getInstance();
+    try {
+      await sp.reload();
+    } catch (_) {}
+    if (sp.getBool(_kPaused) ?? false) return false;
+
+    if (type == 'streak_locked') {
+      final today = _dayKey(now ?? DateTime.now());
+      final pushedDay = '${data['day'] ?? ''}'.trim();
+      // Ignore stale delayed pushes from earlier days so they never silence today's reminders.
+      if (pushedDay.isNotEmpty && pushedDay != today) return false;
+      if (sp.getString(_kStreakDoneDay) == today) return false;
+      await sp.setString(_kStreakDoneDay, today);
+      if (background && !_initialized) {
+        await init(background: true);
+      }
+      if (_initialized && prefs.enabled) {
+        await rescheduleAll();
+      }
+      return true;
+    }
+
+    if (type == 'coach_nudge') {
+      final title = '${data['title'] ?? ''}'.trim();
+      final body = '${data['body'] ?? ''}'.trim();
+      if (title.isEmpty || body.isEmpty) return false;
+      if (background && !_initialized) {
+        await init(background: true);
+      }
+      if (!prefs.enabled || !_initialized) return false;
+      await _showImmediate(
+        id: _idCloudCoachBase + 1,
+        channelId: _kChannelCoach,
+        channelName: 'PaperPilot Study Coach',
+        title: title,
+        body: body,
+      );
+      return true;
+    }
+    return false;
   }
 
   /// Builds a rich, warm, Duolingo-style gentle offline reminder that directly calls the
