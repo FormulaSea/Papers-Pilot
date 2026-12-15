@@ -62,6 +62,9 @@
             android:exported="false"
             android:name="com.dexterous.flutterlocalnotifications.ActionBroadcastReceiver" />
         <meta-data
+            android:name="com.google.firebase.messaging.default_notification_channel_id"
+            android:value="pp_cloud_ai_coach" />
+        <meta-data
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
