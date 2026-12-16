@@ -258,6 +258,16 @@ final class API: NSObject, URLSessionTaskDelegate {
         lock.unlock()
     }
 
+    /// Writes that would count twice if repeated (an answer, a study session, a card review). Each one is sent with
+    /// an Idempotency-Key made for that one action; the server stores its first answer and replays it for the same key.
+    static func wantsIdempotency(_ method: String, _ path: String) -> Bool {
+        guard method == "POST" else { return false }
+        if path == "/api/sessions" { return true }
+        if path.hasPrefix("/api/bank/question/") && path.hasSuffix("/attempt") { return true }
+        if (path.hasPrefix("/api/concept-cards/") || path.hasPrefix("/api/exam-cards/")) && path.hasSuffix("/review") { return true }
+        return false
+    }
+
     private static func cacheKey(_ path: String, _ query: [String: String]) -> String {
         path + "?" + query.keys.sorted().map { "\($0)=\(query[$0] ?? "")" }.joined(separator: "&")
     }
@@ -270,8 +280,10 @@ final class API: NSObject, URLSessionTaskDelegate {
         let isAuthMutation = path.hasPrefix("/api/auth/") && method != "GET"
         let startEpoch = currentSessionEpoch
         let startUser = Offline.shared.userID
+        // one key per call: every call is a separate action, so two identical answers are both counted
+        let idem: String? = API.wantsIdempotency(method, path) ? UUID().uuidString : nil
         do {
-            let (json, data) = try await sendLive(method, path, query: query, body: body)
+            let (json, data) = try await sendLive(method, path, query: query, body: body, idem: idem)
             let sameSession = currentSessionEpoch == startEpoch && Offline.shared.userID == startUser
             if method == "GET" && !secret && sameSession && startUser > 0 {
                 Offline.shared.storeResponse(API.cacheKey(path, query), data)
@@ -291,7 +303,7 @@ final class API: NSObject, URLSessionTaskDelegate {
             }
             let rule = Offline.queueRule(method, path)
             if rule.ok && sameSession && startUser > 0 {
-                Offline.shared.enqueue(method: method, path: path, body: body, replace: rule.replace, forUser: startUser)
+                Offline.shared.enqueue(method: method, path: path, body: body, replace: rule.replace, forUser: startUser, idem: idem)
                 setOffline(true)
                 return J(["ok": true, "queued": true] as [String: Any])
             }
@@ -325,8 +337,9 @@ final class API: NSObject, URLSessionTaskDelegate {
                 continue
             }
             let body = entry["body"] as? [String: Any]
+            let idem = entry["idem"] as? String
             do {
-                _ = try await sendLive(method, path, query: [:], body: body)
+                _ = try await sendLive(method, path, query: [:], body: body, idem: idem)
                 if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
                 Offline.shared.removePending(id: id, forUser: startUser)
             } catch let e as APIError {
@@ -360,7 +373,8 @@ final class API: NSObject, URLSessionTaskDelegate {
                     Offline.shared.removePending(id: id, forUser: startUser)
                     continue
                 }
-                let transient = e.status >= 500 || e.status == 408 || e.status == 429
+                // 409 for a keyed write means "the same action is still being saved": keep it and try again later
+                let transient = e.status >= 500 || e.status == 408 || e.status == 429 || (e.status == 409 && idem != nil)
                 Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
                 skipped.insert(target)
             } catch {
@@ -369,7 +383,7 @@ final class API: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    private func sendLive(_ method: String, _ path: String, query: [String: String], body: [String: Any]?) async throws -> (J, Data) {
+    private func sendLive(_ method: String, _ path: String, query: [String: String], body: [String: Any]?, idem: String? = nil) async throws -> (J, Data) {
         guard var comps = URLComponents(string: API.server + path) else {
             throw APIError(status: 0, message: "Bad address")
         }
@@ -387,6 +401,7 @@ final class API: NSObject, URLSessionTaskDelegate {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("PaperPilotApp", forHTTPHeaderField: "X-Requested-With")
         if let cookie = cookieHeader() { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if let idem = idem { req.setValue(idem, forHTTPHeaderField: "Idempotency-Key") }
         if let body = body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
