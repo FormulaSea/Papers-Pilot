@@ -547,11 +547,12 @@ struct LevelTag: View {
 
     var body: some View {
         Text(level)
-            .font(PPFont.mono(10, .semibold))
-            .foregroundStyle(c.onPrimary)
-            .padding(.horizontal, 5)
+            .font(PPFont.body(10.5, .bold))
+            .tracking(0.4)
+            .foregroundStyle(c.ink2)
+            .padding(.horizontal, 6)
             .padding(.vertical, 2)
-            .background(c.primary, in: RoundedRectangle(cornerRadius: 5, style: .continuous))
+            .background(c.surface2, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .accessibilityHidden(true)
     }
 }

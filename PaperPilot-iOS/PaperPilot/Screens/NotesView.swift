@@ -186,7 +186,6 @@ struct NotesView: View {
                     searchField
                     subjectChips
                     if query.isEmpty { shelfTop }
-                    legend
                     ForEach(shelves) { shelf in
                         shelfView(shelf)
                     }
@@ -306,29 +305,14 @@ struct NotesView: View {
     }
 
     private var header: some View {
-        let focus = subject.isEmpty ? (mySubjectsOnly && app.hasSubjects ? "Your shelf" : "IB shelf") : "Your \(Syllabus.shortSubject(subject)) shelf"
-        return VStack(alignment: .leading, spacing: 4) {
-            HStack(alignment: .center, spacing: 10) {
-                Text((notes.isEmpty ? "Revision notes" : "\(focus) · \(visibleNotes.count) notebooks").uppercased())
-                    .font(PPFont.mono(10.5, .medium))
-                    .tracking(0.8)
-                    .foregroundStyle(c.accent)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.7)
-                Spacer(minLength: 4)
-                ShelfSwitch()
-            }
-            Text("Revision notes")
-                .font(PPFont.display(layout.wide ? 34 : 31, .bold))
-                .foregroundStyle(c.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .accessibilityAddTraits(.isHeader)
+        let focus = subject.isEmpty ? (mySubjectsOnly && app.hasSubjects ? "Your shelf" : "IB shelf") : Syllabus.shortSubject(subject)
+        return VStack(alignment: .leading, spacing: 12) {
+            LargeTitle("Notes", subtitle: notes.isEmpty ? "Revision notes" : "\(focus) · \(visibleNotes.count) notebooks")
+            ShelfSwitch()
         }
     }
 
-    /// The website's shelf top: the subject's banner behind a short summary, then
-    /// "Pick up where you left off" and "Read next" on top of it.
+    /// Where you are on this shelf: read so far, where you left off, and what to read next.
     private var shelfTop: some View {
         let focus = subject.isEmpty ? (shelves.first?.subject ?? "") : subject
         let list = focus.isEmpty ? visibleNotes : visibleNotes.filter { Syllabus.sameSubject($0.subject, focus) }
@@ -342,36 +326,27 @@ struct NotesView: View {
         let level = app.user?.subjects.first(where: { Syllabus.sameSubject($0.subject, focus) })?.level ?? ""
         let tone = BannerArt.tone(focus, dark: c.dark)
         return VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 8) {
-                    Image(systemName: Syllabus.symbol(focus)).font(.system(size: 17, weight: .semibold)).foregroundStyle(tone)
-                    Text(focus.isEmpty ? "Your shelf" : Syllabus.shortSubject(focus)).font(PPFont.display(20, .bold)).foregroundStyle(c.ink).lineLimit(1)
-                    if !level.isEmpty { LevelTag(level: level) }
-                    Spacer(minLength: 0)
-                }
-                Text("\(read) of \(list.count) read\(partial > 0 ? " · \(partial) in progress" : "")")
-                    .font(PPFont.body(13))
-                    .foregroundStyle(c.muted)
-                GeometryReader { g in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(c.line)
-                        Capsule().fill(tone).frame(width: g.size.width * CGFloat(list.isEmpty ? 0 : Double(read) / Double(list.count)))
+            if let n = resume { resumeCard(n) }
+            HStack(spacing: 12) {
+                V5SubjectIcon(subject: focus.isEmpty ? "default" : focus, size: 40)
+                VStack(alignment: .leading, spacing: 5) {
+                    HStack(spacing: 6) {
+                        Text(focus.isEmpty ? "Your shelf" : Syllabus.shortSubject(focus)).font(PPFont.body(16, .bold)).foregroundStyle(c.ink).lineLimit(1)
+                        if !level.isEmpty { LevelTag(level: level) }
+                        Spacer(minLength: 4)
+                        Text("\(read)/\(list.count) read").font(PPFont.body(13, .semibold)).foregroundStyle(c.ink2)
+                    }
+                    V5Bar(value: list.isEmpty ? 0 : Double(read) / Double(list.count), tint: tone)
+                    if partial > 0 {
+                        Text("\(partial) in progress").font(PPFont.body(12)).foregroundStyle(c.muted)
                     }
                 }
-                .frame(height: 5)
             }
             .padding(14)
-            .background(c.paper.opacity(0.92), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            if let n = resume { resumeCard(n) }
+            .v5Card(c)
+            .accessibilityElement(children: .combine)
             readNext
         }
-        .padding(12)
-        .background(alignment: .top) {
-            SubjectBanner(subject: focus.isEmpty ? "default" : focus, height: 170)
-        }
-        .background(c.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 26, style: .continuous).strokeBorder(c.line, lineWidth: 1))
     }
 
     private var searchField: some View {
@@ -406,14 +381,13 @@ struct NotesView: View {
                     let on = Syllabus.sameSubject(subject, name)
                     Button { subject = name } label: {
                         HStack(spacing: 7) {
-                            SubjectThumb(subject: name, size: 30, radius: 15)
-                            Text(Syllabus.shortSubject(name)).font(PPFont.body(14, on ? .semibold : .medium)).foregroundStyle(c.ink)
+                            Circle().fill(on ? c.onPrimary : BannerArt.tone(name, dark: c.dark)).frame(width: 8, height: 8)
+                            Text(Syllabus.shortSubject(name)).font(PPFont.body(14, .semibold)).foregroundStyle(on ? c.onPrimary : c.ink)
                         }
-                        .padding(.leading, 5)
-                        .padding(.trailing, 14)
-                        .frame(minHeight: 44)
-                        .background(c.paper, in: Capsule())
-                        .overlay(Capsule().strokeBorder(on ? c.ink : c.line, lineWidth: on ? 2 : 1))
+                        .padding(.horizontal, 14)
+                        .frame(minHeight: 40)
+                        .background(on ? c.primary : c.paper, in: Capsule())
+                        .overlay(Capsule().strokeBorder(on ? Color.clear : c.line2, lineWidth: 1))
                     }
                     .buttonStyle(PressStyle())
                     .accessibilityLabel(Syllabus.shortSubject(name))
@@ -435,61 +409,38 @@ struct NotesView: View {
         let total = max(r["page_count"].int, note.pageCount)
         let last = r["last_page"].int
         let left = total > 0 ? max(1, (total - last) * 2 + 1) : 0
-        return VStack(alignment: .leading, spacing: 0) {
-            Text("Pick up where you left off · page \(last)\(total > 0 ? " of \(total)" : "")")
-                .font(PPFont.mono(10.5))
-                .tracking(1.2)
-                .textCase(.uppercase)
+        let tone = BannerArt.tone(note.subject, dark: c.dark)
+        return VStack(alignment: .leading, spacing: 10) {
+            Text("CONTINUE READING · PAGE \(last)\(total > 0 ? " OF \(total)" : "")")
+                .font(PPFont.mono(10, .semibold))
+                .tracking(0.8)
                 .foregroundStyle(c.accent)
                 .lineLimit(1)
                 .minimumScaleFactor(0.7)
-                .frame(height: 30, alignment: .bottomLeading)
             Text(Syllabus.title(note.title).isEmpty ? note.title : "\(note.code) \(Syllabus.title(note.title))")
-                .font(PPFont.display(21, .semibold))
+                .font(PPFont.display(21, .bold))
                 .foregroundStyle(c.ink)
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(height: 34, alignment: .leading)
-            Text("Opened \(Dates.agoText(Dates.daysAgo(r["opened_at"].string)).lowercased())\(left > 0 ? " · about \(left) minutes left" : "")")
-                .font(PPFont.body(14))
+                .lineLimit(2)
+            Text("\(Syllabus.shortSubject(note.subject)) · opened \(Dates.agoText(Dates.daysAgo(r["opened_at"].string)).lowercased())\(left > 0 ? " · about \(left) min left" : "")")
+                .font(PPFont.body(13.5))
                 .foregroundStyle(c.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
-                .frame(height: 34, alignment: .leading)
-            HStack(spacing: 14) {
-                PPButton("Continue reading", kind: .primary, trailingIcon: "arrow.right", height: 44) { open(note) }
-                    .fixedSize()
-                    .layoutPriority(1)
-                if total > 0 { AccentBar(value: Double(last) / Double(total)).frame(minWidth: 40, maxWidth: 180) }
-            }
-            .padding(.vertical, 6)
+            if total > 0 { V5Bar(value: Double(last) / Double(total), tint: tone) }
+            PPButton("Continue reading", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 50) { open(note) }
+                .padding(.top, 2)
         }
-        .padding(.leading, 58)
-        .padding(.trailing, 16)
-        .padding(.vertical, 6)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background {
-            Canvas { ctx, size in
-                var y: CGFloat = 36
-                while y < size.height {
-                    var line = Path()
-                    line.move(to: CGPoint(x: 0, y: y))
-                    line.addLine(to: CGPoint(x: size.width, y: y))
-                    ctx.stroke(line, with: .color(c.line), lineWidth: 1)
-                    y += 34
-                }
-                var margin = Path()
-                margin.move(to: CGPoint(x: 44, y: 0))
-                margin.addLine(to: CGPoint(x: 44, y: size.height))
-                ctx.stroke(margin, with: .color(c.bad.opacity(0.35)), lineWidth: 1)
-                for hole in stride(from: CGFloat(28), to: size.height - 10, by: 52) {
-                    ctx.fill(Path(ellipseIn: CGRect(x: 16, y: hole, width: 12, height: 12)), with: .color(c.surface2))
-                }
-            }
-            .background(c.paper)
+        .padding(18)
+        .background(alignment: .topTrailing) {
+            SubjectBanner(subject: note.subject, height: 120)
+                .frame(width: 200)
+                .opacity(0.3)
+                .mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
+                .allowsHitTesting(false)
         }
-        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .background(c.paper)
+        .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 24, style: .continuous).strokeBorder(c.line, lineWidth: 1))
         .accessibilityElement(children: .contain)
     }
 
@@ -519,7 +470,7 @@ struct NotesView: View {
         let unopened = pool.first { !isOpened($0) && $0.id != weakest?.0.id }
         if weakest != nil || unopened != nil {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Read next").font(PPFont.display(19, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
+                V5Section(title: "Read next")
                 HStack(alignment: .top, spacing: 10) {
                     if let w = weakest { nextCard(w.0, kicker: "Weakest · \(Int(w.1.rounded()))%") }
                     if let u = unopened { nextCard(u, kicker: "Not opened yet") }
@@ -544,8 +495,7 @@ struct NotesView: View {
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-            .background(c.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .v5Card(c, radius: 18)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -593,8 +543,8 @@ struct NotesView: View {
         VStack(alignment: .leading, spacing: 14) {
                 HStack(spacing: 8) {
                     HStack(spacing: 8) {
-                        Image(systemName: Syllabus.symbol(shelf.subject)).font(.system(size: 15, weight: .medium)).foregroundStyle(c.ink)
-                        Text(Syllabus.shortSubject(shelf.subject)).font(PPFont.display(19, .semibold)).foregroundStyle(c.ink)
+                        V5SubjectIcon(subject: shelf.subject, size: 32)
+                        Text(Syllabus.shortSubject(shelf.subject)).font(PPFont.display(20, .bold)).foregroundStyle(c.ink)
                     }
                     .accessibilityElement(children: .combine)
                     .accessibilityAddTraits(.isHeader)
@@ -620,29 +570,93 @@ struct NotesView: View {
                     }
                 }
             ForEach(shelf.units) { unit in
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     HStack(alignment: .firstTextBaseline) {
-                        Text(unit.unit)
-                            .font(PPFont.display(16.5, .semibold))
-                            .foregroundStyle(c.ink)
-                            .lineLimit(2)
+                        V5Caption(text: unit.unit)
                         Spacer(minLength: 8)
-                        Text("\(unit.notes.filter { isOpened($0) }.count) of \(unit.notes.count) opened")
-                            .font(PPFont.body(12.5))
+                        Text("\(unit.notes.filter { isOpened($0) }.count)/\(unit.notes.count) opened")
+                            .font(PPFont.body(12))
                             .foregroundStyle(c.muted)
                             .lineLimit(1)
                     }
-                    ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(alignment: .top, spacing: 12) {
-                            ForEach(unit.notes) { note in
-                                book(note)
-                            }
+                    .padding(.horizontal, 4)
+                    V5List {
+                        ForEach(Array(unit.notes.enumerated()), id: \.element.id) { k, note in
+                            noteRow(note, last: k == unit.notes.count - 1)
                         }
-                        .padding(.vertical, 2)
                     }
                 }
             }
         }
+    }
+
+    /// One notebook as a row: code, title, how far you've read, how you're doing.
+    private func noteRow(_ note: Note, last: Bool) -> some View {
+        let r = readState(note)
+        let total = max(r["page_count"].int, note.pageCount)
+        let lastPage = r["last_page"].int
+        let reached = max(r["max_page"].int, lastPage)
+        let finished = total > 0 && reached >= total
+        let m = masteryOf(note)
+        let title = Syllabus.title(note.title).isEmpty ? note.title : Syllabus.title(note.title)
+        let tone = BannerArt.tone(note.subject, dark: c.dark)
+        var status = "Not opened"
+        if !note.hasPDF {
+            status = "Coming soon"
+        } else if finished {
+            status = "Finished"
+        } else if lastPage > 0 {
+            status = "Page \(lastPage)\(total > 0 ? " of \(total)" : "")"
+        } else if let d = Dates.daysAgo(r["opened_at"].string) {
+            status = "Read \(Dates.agoText(d).lowercased())"
+        }
+        let progress = finished ? 1 : (total > 0 ? Double(reached) / Double(total) : 0)
+        return Button {
+            open(note)
+        } label: {
+            HStack(spacing: 12) {
+                Text(note.code.isEmpty ? "·" : note.code)
+                    .font(PPFont.mono(12, .semibold))
+                    .foregroundStyle(tone)
+                    .frame(width: 44, height: 44)
+                    .background(tone.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(title).font(PPFont.body(15, .semibold)).foregroundStyle(note.hasPDF ? c.ink : c.muted).lineLimit(2).multilineTextAlignment(.leading)
+                    HStack(spacing: 8) {
+                        if finished {
+                            Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(c.ok)
+                        }
+                        Text(status).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(1)
+                        if saved.contains(note.id) {
+                            Image(systemName: "arrow.down.circle.fill").font(.system(size: 12)).foregroundStyle(c.accent)
+                        }
+                        if progress > 0 && !finished {
+                            V5Bar(value: progress, tint: tone, height: 4).frame(maxWidth: 70)
+                        }
+                    }
+                }
+                Spacer(minLength: 4)
+                if let m = m {
+                    Text("\(Int(m.rounded()))%")
+                        .font(PPFont.body(12.5, .bold))
+                        .foregroundStyle(V5.masteryTint(m / 100, c))
+                        .padding(.horizontal, 7)
+                        .frame(minHeight: 22)
+                        .background(V5.masteryTint(m / 100, c).opacity(0.12), in: Capsule())
+                }
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(PressStyle())
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 70) }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(note.code) \(title), \(status)\(m == nil ? "" : ", \(Int((m ?? 0).rounded())) percent")\(saved.contains(note.id) ? ", saved on this \(PPDevice.noun)" : "")")
+        .accessibilityAddTraits(.isButton)
     }
 
     private func book(_ note: Note) -> some View {

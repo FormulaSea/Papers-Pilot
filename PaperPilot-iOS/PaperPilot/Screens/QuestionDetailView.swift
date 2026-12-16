@@ -151,7 +151,7 @@ struct QuestionPagerView: View {
                 HStack(spacing: 12) {
                     legend(c.ok, "Full")
                     legend(c.warn, "Partly")
-                    legend(c.bad, "Review")
+                    legend(c.bad, "Missed")
                     legend(c.line, "Not yet")
                 }
             } else {
@@ -166,7 +166,7 @@ struct QuestionPagerView: View {
         .background(alignment: .top) {
             if index < count {
                 SubjectBanner(subject: route.questions[index].subject, height: 110)
-                    .opacity(0.8)
+                    .opacity(0.35)
                     .allowsHitTesting(false)
             }
         }
@@ -243,7 +243,7 @@ struct QuestionPagerView: View {
                 .padding(3)
                 .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
             }
-            roundButton("chevron.right", "Next question", enabled: index < count - 1) {
+            roundButton("chevron.right", "Next question", enabled: index < count - 1, primary: true) {
                 withAnimation { index = min(count - 1, index + 1) }
             }
         }
@@ -274,14 +274,25 @@ struct QuestionPagerView: View {
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
-    private func roundButton(_ icon: String, _ label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+    private func roundButton(_ icon: String, _ label: String, enabled: Bool, primary: Bool = false, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 17, weight: .semibold))
-                .foregroundStyle(c.ink)
-                .frame(width: 54, height: 54)
-                .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
-                .contentShape(Circle())
+            Group {
+                if primary {
+                    // The one dark button on the screen: Next.
+                    Image(systemName: icon)
+                        .font(.system(size: 17, weight: .bold))
+                        .foregroundStyle(c.onPrimary)
+                        .frame(width: 54, height: 54)
+                        .background(c.primary, in: Circle())
+                } else {
+                    Image(systemName: icon)
+                        .font(.system(size: 17, weight: .semibold))
+                        .foregroundStyle(c.ink)
+                        .frame(width: 54, height: 54)
+                        .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
+                }
+            }
+            .contentShape(Circle())
         }
         .buttonStyle(PressStyle())
         .disabled(!enabled)

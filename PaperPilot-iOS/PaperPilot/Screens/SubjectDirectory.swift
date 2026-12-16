@@ -279,3 +279,122 @@ extension View {
         modifier(StaggerIn(index: index, key: key))
     }
 }
+
+/// A subject's own page: how you are doing, one big button, then its topics by theme.
+struct SubjectPage: View {
+    @Environment(\.pp) private var c
+    @Environment(\.ppLayout) private var layout
+    let subject: DirSubject
+    let level: String
+    let onBack: () -> Void
+    /// A topic, with "weakest" as the order when started from the big button.
+    let onTopic: (String, String?) -> Void
+    /// Every question, or one paper ("Paper 1"...).
+    let onBrowse: (String) -> Void
+
+    var body: some View {
+        let m = subject.mastery.map { $0 / 100 }
+        let tone = BannerArt.tone(subject.name, dark: c.dark)
+        VStack(alignment: .leading, spacing: 16) {
+            V5BackBar("Practice", onBack: onBack)
+            HStack(spacing: 12) {
+                V5SubjectIcon(subject: subject.name, size: 52)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(Syllabus.shortSubject(subject.name))
+                        .font(PPFont.display(28, .bold))
+                        .foregroundStyle(c.ink)
+                        .accessibilityAddTraits(.isHeader)
+                    Text([level, "\(subject.count.formatted()) questions", "\(subject.topics.count) topics"].filter { !$0.isEmpty }.joined(separator: " · "))
+                        .font(PPFont.body(14, .medium))
+                        .foregroundStyle(c.muted)
+                }
+            }
+            .padding(.vertical, 4)
+            .background(alignment: .topTrailing) {
+                SubjectBanner(subject: subject.name, height: 110)
+                    .frame(width: 180)
+                    .opacity(0.18)
+                    .mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
+                    .allowsHitTesting(false)
+            }
+            HStack(spacing: 10) {
+                V5Stat(value: m == nil ? "—" : "\(Int(((m ?? 0) * 100).rounded()))%", label: "mastery", tint: m == nil ? nil : V5.masteryTint(m, c))
+                V5Stat(value: "\(subject.triedCount)", label: "tried")
+                V5Stat(value: "\(subject.topics.filter { $0.attempted > 0 }.count)/\(subject.topics.count)", label: "topics started")
+            }
+            if let weak = subject.weakest {
+                let code = Syllabus.code(weak.name)
+                PPButton("Practise weakest: \(code.isEmpty ? Syllabus.title(weak.name) : "\(code) \(Syllabus.title(weak.name))")", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 52) {
+                    onTopic(weak.name, "weakest")
+                }
+            } else {
+                PPButton("Start \(Syllabus.shortSubject(subject.name))", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 52) {
+                    onBrowse("")
+                }
+            }
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    Chip("All questions", selected: false) { onBrowse("") }
+                    ForEach(["Paper 1", "Paper 2", "Paper 3"], id: \.self) { p in
+                        Chip(p, selected: false) { onBrowse(p) }
+                    }
+                }
+                .padding(.vertical, 2)
+            }
+            ForEach(Array(subject.themes.enumerated()), id: \.offset) { _, theme in
+                VStack(alignment: .leading, spacing: 8) {
+                    if !theme.label.isEmpty { V5Caption(text: theme.label).padding(.horizontal, 4) }
+                    V5List {
+                        ForEach(Array(theme.topics.enumerated()), id: \.element.id) { i, t in
+                            Button {
+                                onTopic(t.name, nil)
+                            } label: {
+                                topicRow(t, tone: tone, last: i == theme.topics.count - 1)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func topicRow(_ t: DirSubject.Topic, tone: Color, last: Bool) -> some View {
+        let code = Syllabus.code(t.name)
+        let title = Syllabus.title(t.name).isEmpty ? t.name : Syllabus.title(t.name)
+        let m = t.mastery.map { $0 / 100 }
+        let weakest = subject.weakest?.name == t.name
+        return HStack(spacing: 12) {
+            Text(code.isEmpty ? "·" : code)
+                .font(PPFont.mono(12.5, .semibold))
+                .foregroundStyle(tone)
+                .frame(width: 44, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(title).font(PPFont.body(15, .semibold)).foregroundStyle(c.ink).lineLimit(2).multilineTextAlignment(.leading)
+                    if weakest {
+                        Text("Weakest")
+                            .font(PPFont.body(10.5, .bold))
+                            .foregroundStyle(c.bad)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(c.badSoft, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    }
+                }
+                HStack(spacing: 8) {
+                    V5Bar(value: m ?? 0, tint: V5.masteryTint(m, c), height: 5)
+                    Text("\(t.count) Qs").font(PPFont.body(12, .medium)).foregroundStyle(c.muted).frame(width: 60, alignment: .trailing)
+                }
+            }
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 12)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 16) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(code) \(title)\(weakest ? ", your weakest" : ""), \(m == nil ? "not practised" : "\(Int(((m ?? 0) * 100).rounded())) percent"), \(t.count) questions")
+    }
+}

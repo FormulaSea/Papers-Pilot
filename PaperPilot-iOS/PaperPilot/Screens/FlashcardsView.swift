@@ -33,6 +33,8 @@ struct FlashcardsView: View {
     @State private var askDeckName = false
     @State private var deckName = "Mock revision"
     @State private var session: Session?
+    /// The next card on the Today's review stack, turned over to peek at its answer.
+    @State private var heroFlipped = false
 
     enum Screen { case home, list, study }
 
@@ -107,6 +109,12 @@ struct FlashcardsView: View {
             if app.api.demo {
                 if Launch.screen == "cardslist" { openList(Selection(all: true)) }
                 if Launch.screen == "cardsstudy" { startSession(listCards(Selection(today: true)), from: nil); studyMode = "write" }
+                if Launch.screen == "cardsflip" {
+                    studyMode = "flip"
+                    startSession(listCards(Selection(today: true)), from: nil)
+                    try? await Task.sleep(nanoseconds: 900_000_000)
+                    withAnimation(Flip.turn) { session?.revealed = true }
+                }
             }
         }
         .onAppear { decks = ExamDecks.all(user: userID) }
@@ -208,7 +216,13 @@ struct FlashcardsView: View {
 
     private var home: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 18) {
+                LargeTitle("Cards", subtitle: "Markscheme wording, spaced out") {
+                    V5IconButton(icon: group == "topic" ? "square.grid.2x2" : "list.bullet", label: group == "topic" ? "Browse by kind" : "Browse by topic") {
+                        group = group == "topic" ? "kind" : "topic"
+                        tab = ""
+                    }
+                }
                 subjectDecks
                 search
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -217,87 +231,80 @@ struct FlashcardsView: View {
                     Text("\(hits.count) card\(hits.count == 1 ? "" : "s") match").font(PPFont.body(13)).foregroundStyle(c.muted)
                     rows(hits)
                 } else {
-                    piles
-                    kinds
-                    myDecks
+                    if layout.wide {
+                        HStack(alignment: .top, spacing: 20) {
+                            piles.frame(maxWidth: .infinity)
+                            VStack(alignment: .leading, spacing: 18) { kinds; myDecks }.frame(maxWidth: .infinity)
+                        }
+                    } else {
+                        piles
+                        kinds
+                        myDecks
+                    }
                     Text("Wording follows IB markschemes. Highlighted words are the ones that earn the mark.")
                         .font(PPFont.body(12.5))
                         .foregroundStyle(c.muted)
+                        .padding(.horizontal, 4)
                 }
             }
             .padding(.horizontal, layout.gutter)
+            .padding(.top, 8)
             .padding(.bottom, 28)
-            .ppContentWidth(wide: 900)
+            .ppContentWidth(wide: 1000)
         }
         .refreshable { await load() }
         .scrollDismissesKeyboard(.immediately)
     }
 
+    /// Your subjects as chips: colour dot, name, and how many are due.
     private var subjectDecks: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(alignment: .top, spacing: 10) {
-                    ForEach(Array(orderedSubjects.enumerated()), id: \.element.key) { i, s in
-                        subjectCard(s, index: i).id(s.key)
+                HStack(spacing: 8) {
+                    ForEach(orderedSubjects, id: \.key) { s in
+                        subjectChip(s).id(s.key)
                     }
                 }
                 .padding(.horizontal, 2)
-                .padding(.top, 12)
-                .padding(.bottom, 6)
+                .padding(.vertical, 2)
             }
             .onAppear { proxy.scrollTo(current?.key, anchor: .center) }
         }
     }
 
-    private func subjectCard(_ s: ExamCardSubject, index i: Int) -> some View {
+    private func subjectChip(_ s: ExamCardSubject) -> some View {
         let on = s.key == current?.key
         let name = s.name.replacingOccurrences(of: "Business Management", with: "Business")
         let tone = BannerArt.tone(name, dark: c.dark)
         let pc = counts(s.cards)
-        let pct = s.cards.isEmpty ? 0 : Int((Double(pc.known) / Double(s.cards.count) * 100).rounded())
         return Button {
-            subj = s.key
-            tab = ""
+            withAnimation(.easeOut(duration: 0.18)) {
+                subj = s.key
+                tab = ""
+                heroFlipped = false
+            }
         } label: {
-            VStack(alignment: .leading, spacing: 0) {
-                SubjectBanner(subject: name, height: 50)
-                Rectangle().fill(tone).frame(height: 3)
-                VStack(alignment: .leading, spacing: 3) {
-                    Text(name).font(PPFont.body(13.5, .bold)).foregroundStyle(c.ink).lineLimit(1)
-                    Text("\(s.cards.count) cards").font(PPFont.body(11.5)).foregroundStyle(c.muted)
-                    GeometryReader { g in
-                        ZStack(alignment: .leading) {
-                            Capsule().fill(c.line)
-                            Capsule().fill(tone).frame(width: g.size.width * CGFloat(pct) / 100)
-                        }
-                    }
-                    .frame(height: 4)
-                    Text("\(pct)% known").font(PPFont.mono(10)).foregroundStyle(c.muted)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-            }
-            .frame(width: 124)
-            .background(c.paper)
-            .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(on ? tone : c.line, lineWidth: on ? 2.2 : 1))
-            .overlay(alignment: .topTrailing) {
+            HStack(spacing: 7) {
+                Circle().fill(on ? c.onPrimary : tone).frame(width: 8, height: 8)
+                Text(name).font(PPFont.body(14, .semibold)).lineLimit(1)
                 if pc.due > 0 {
-                    Text("\(pc.due) due")
-                        .font(PPFont.body(10.5, .bold))
-                        .foregroundStyle(c.onAccent)
+                    Text("\(pc.due)")
+                        .font(PPFont.body(11.5, .bold))
+                        .foregroundStyle(on ? c.primary : c.onAccent)
                         .padding(.horizontal, 6)
-                        .padding(.vertical, 2)
-                        .background(c.accent, in: Capsule())
-                        .padding(6)
+                        .frame(minWidth: 20, minHeight: 20)
+                        .background(on ? c.onPrimary : c.accent, in: Capsule())
                 }
             }
-            .shadow(color: .black.opacity(on ? 0.18 : 0.05), radius: on ? 10 : 3, y: on ? 8 : 2)
-            .rotationEffect(.degrees(on ? -1.5 : (i % 2 == 0 ? 1.2 : -0.8)))
-            .offset(y: on ? -6 : 0)
+            .foregroundStyle(on ? c.onPrimary : c.ink)
+            .padding(.horizontal, 14)
+            .frame(height: 40)
+            .background(on ? c.primary : c.paper, in: Capsule())
+            .overlay(Capsule().strokeBorder(on ? Color.clear : c.line2, lineWidth: 1))
+            .contentShape(Capsule())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("\(name): \(s.cards.count) cards, \(pct)% known\(pc.due > 0 ? ", \(pc.due) due" : "")")
+        .accessibilityLabel("\(name): \(s.cards.count) cards\(pc.due > 0 ? ", \(pc.due) due" : "")")
         .accessibilityAddTraits(on ? .isSelected : [])
     }
 
@@ -322,12 +329,9 @@ struct FlashcardsView: View {
 
     private var piles: some View {
         let pc = counts(cards)
-        let todaySub = pc.today > 0 ? "\(pc.due) due · \(min(pc.fresh, ExamCards.newPerDay)) new" : "All caught up"
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 10) {
-                pileTile("today", "To do", pc.today, todaySub, c.accent) {
-                    startSession(listCards(Selection(today: true)), from: nil)
-                }
+        return VStack(alignment: .leading, spacing: 12) {
+            todayHero(pc)
+            HStack(spacing: 12) {
                 pileTile("learning", "Learning", pc.learning, "Back within three weeks", c.warn) {
                     openList(Selection(pile: "learning"))
                 }
@@ -335,50 +339,121 @@ struct FlashcardsView: View {
                     openList(Selection(pile: "known"))
                 }
             }
-            PPButton(pc.today > 0 ? "Study today's \(pc.today) card\(pc.today == 1 ? "" : "s")" : "Nothing to study today",
-                     kind: .primary, trailingIcon: pc.today > 0 ? "arrow.right" : nil, expand: true, height: 50) {
-                startSession(listCards(Selection(today: true)), from: nil)
-            }
-            .disabled(pc.today == 0)
-            .opacity(pc.today == 0 ? 0.5 : 1)
             if reviewsFailed {
                 Text("You're offline: piles update when you reconnect.").font(PPFont.body(12.5)).foregroundStyle(c.muted)
             }
         }
     }
 
+    /// Today's review: a stack of cards. The top one is the next card; tap it to turn it over.
+    private func todayHero(_ pc: Counts) -> some View {
+        let today = listCards(Selection(today: true))
+        let next = today.first
+        let layers = min(2, max(0, today.count - 1))
+        return VStack(alignment: .leading, spacing: 14) {
+            HStack(alignment: .firstTextBaseline) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Today's review").font(PPFont.display(20, .bold)).foregroundStyle(c.ink)
+                    Text(pc.today > 0 ? "\(pc.due) due · \(min(pc.fresh, ExamCards.newPerDay)) new" : "All caught up")
+                        .font(PPFont.body(13.5, .medium))
+                        .foregroundStyle(c.muted)
+                }
+                Spacer()
+                Text("\(pc.today)")
+                    .font(PPFont.display(34, .bold))
+                    .foregroundStyle(pc.today > 0 ? c.accent : c.ok)
+                    .accessibilityLabel("\(pc.today) cards today")
+            }
+            if let card = next {
+                ZStack(alignment: .top) {
+                    ForEach((0..<layers).reversed(), id: \.self) { k in
+                        RoundedRectangle(cornerRadius: 20, style: .continuous)
+                            .fill(c.paper)
+                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+                            .padding(.horizontal, CGFloat(k + 1) * 10)
+                            .offset(y: CGFloat(k + 1) * 8)
+                            .rotationEffect(.degrees(k == 0 ? 1.2 : -1.4))
+                    }
+                    FlipCard(flipped: heroFlipped) {
+                        heroFace {
+                            Text("NEXT UP · \(card.code.isEmpty ? (current?.catName(card.cat) ?? "") : card.code)".uppercased())
+                                .font(PPFont.mono(10, .semibold)).tracking(0.8).foregroundStyle(c.muted)
+                            Text(card.question)
+                                .font(PPFont.serif(18, .semibold))
+                                .foregroundStyle(c.ink)
+                                .lineLimit(4)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Spacer(minLength: 6)
+                            HStack(spacing: 5) {
+                                Image(systemName: "hand.tap").font(.system(size: 11, weight: .semibold))
+                                Text("Tap to flip").font(PPFont.body(12, .medium))
+                            }
+                            .foregroundStyle(c.muted)
+                        }
+                    } back: {
+                        heroFace {
+                            Text("MARKSCHEME WORDING").font(PPFont.mono(10, .semibold)).tracking(0.8).foregroundStyle(c.accent)
+                            Text(marked(card.answer, size: 15))
+                                .font(PPFont.body(15))
+                                .foregroundStyle(c.ink)
+                                .lineLimit(6)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        withAnimation(Flip.turn) { heroFlipped.toggle() }
+                    }
+                    .accessibilityAddTraits(.isButton)
+                    .accessibilityHint(heroFlipped ? "Shows the question" : "Shows the answer")
+                }
+                .padding(.bottom, CGFloat(layers) * 8)
+            }
+            PPButton(pc.today > 0 ? "Study \(pc.today) card\(pc.today == 1 ? "" : "s")" : "Nothing to study today",
+                     kind: .primary, trailingIcon: pc.today > 0 ? "arrow.right" : nil, expand: true, height: 52) {
+                heroFlipped = false
+                startSession(today, from: nil)
+            }
+            .disabled(pc.today == 0)
+            .opacity(pc.today == 0 ? 0.5 : 1)
+        }
+        .padding(18)
+        .v5Card(c, radius: 24)
+    }
+
+    private func heroFace<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) { content() }
+            .padding(16)
+            .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity, alignment: .topLeading)
+            .background(c.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
+            .shadow(color: .black.opacity(c.dark ? 0.3 : 0.08), radius: 10, y: 5)
+    }
+
     private func pileTile(_ k: String, _ title: String, _ n: Int, _ sub: String, _ tint: Color, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                ZStack(alignment: .topLeading) {
-                    // A small stack of cards: more layers for a bigger pile.
-                    ForEach(0..<min(3, max(1, (n + 13) / 14)), id: \.self) { layer in
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .fill(c.paper)
-                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
-                            .frame(width: 44, height: 32)
-                            .rotationEffect(.degrees(Double(layer) * 4))
-                            .offset(x: CGFloat(layer) * 2, y: CGFloat(layer) * -2)
-                    }
-                    Text("\(n)")
-                        .font(PPFont.display(18, .bold))
-                        .foregroundStyle(tint)
-                        .frame(width: 44, height: 32)
+            VStack(alignment: .leading, spacing: 8) {
+                HStack {
+                    V5LeadIcon(icon: k == "known" ? "checkmark.seal" : "arrow.triangle.2.circlepath", tint: tint, size: 32)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
                 }
-                .frame(height: 38)
-                Text(title).font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
-                Text(sub).font(PPFont.body(11)).foregroundStyle(c.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                Text("\(n)").font(PPFont.display(26, .bold)).foregroundStyle(c.ink)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(PPFont.body(14.5, .semibold)).foregroundStyle(c.ink)
+                    Text(sub).font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                }
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-            .background(c.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .padding(14)
+            .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
+            .v5Card(c, radius: 20)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .disabled(n == 0)
         .opacity(n == 0 ? 0.6 : 1)
-        .accessibilityLabel(k == "today" ? "Study today's \(n) cards" : "Browse \(title): \(n) cards")
+        .accessibilityLabel("Browse \(title): \(n) cards")
     }
 
     /// Kinds (or topics) as tabs over a short list of the most examined cards.
@@ -392,7 +467,7 @@ struct FlashcardsView: View {
         let selCards = listCards(sel).sorted { $0.weight > $1.weight }
         return VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("Browse").font(PPFont.display(18, .bold)).foregroundStyle(c.ink)
+                Text("Browse").font(PPFont.display(20, .bold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
                 Spacer()
                 HStack(spacing: 2) {
                     ForEach([("kind", "By kind"), ("topic", "By topic")], id: \.0) { item in
@@ -435,13 +510,12 @@ struct FlashcardsView: View {
                         Spacer(minLength: 4)
                         pileChip(card)
                     }
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 10)
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 12)
                     if i < min(6, selCards.count) - 1 { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 12) }
                 }
             }
-            .background(c.paper, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .v5Card(c)
             HStack(spacing: 10) {
                 Text(selCards.count > 6 ? "Most examined 6 of \(selCards.count)" : "\(selCards.count) card\(selCards.count == 1 ? "" : "s")")
                     .font(PPFont.body(12.5))
@@ -466,31 +540,45 @@ struct FlashcardsView: View {
 
     private var myDecks: some View {
         let mine = decks.filter { $0.subj == current?.key || $0.subj.isEmpty }
-        return VStack(alignment: .leading, spacing: 8) {
-            MonoLabel("My decks")
+        return VStack(alignment: .leading, spacing: 10) {
+            V5Section(title: "My decks")
             if mine.isEmpty {
-                Text("While browsing, tap + on any card to collect it into a deck, for example before a mock.")
-                    .font(PPFont.body(13))
-                    .foregroundStyle(c.muted)
+                HStack(spacing: 12) {
+                    V5LeadIcon(icon: "plus.rectangle.on.rectangle", tint: c.accent, size: 36)
+                    Text("While browsing, tap + on any card to collect it into a deck, for example before a mock.")
+                        .font(PPFont.body(13.5))
+                        .foregroundStyle(c.muted)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(14)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .v5Card(c)
             } else {
-                ForEach(mine) { d in
-                    HStack(spacing: 10) {
-                        Button {
-                            openList(Selection(deck: d.id))
-                        } label: {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(d.name).font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
-                                Text("\(d.ids.count) cards").font(PPFont.body(12)).foregroundStyle(c.muted)
+                V5List {
+                    ForEach(Array(mine.enumerated()), id: \.element.id) { i, d in
+                        HStack(spacing: 12) {
+                            Button {
+                                openList(Selection(deck: d.id))
+                            } label: {
+                                HStack(spacing: 12) {
+                                    V5LeadIcon(icon: "rectangle.stack", tint: c.ink2, size: 34)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(d.name).font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
+                                        Text("\(d.ids.count) cards").font(PPFont.body(12.5)).foregroundStyle(c.muted)
+                                    }
+                                    Spacer(minLength: 4)
+                                }
+                                .contentShape(Rectangle())
                             }
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            PPButton("Study", height: 36) { startSession(listCards(Selection(deck: d.id)), from: nil) }
                         }
-                        .buttonStyle(.plain)
-                        PPButton("Study") { startSession(listCards(Selection(deck: d.id)), from: nil) }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                        .overlay(alignment: .bottom) {
+                            if i < mine.count - 1 { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 14) }
+                        }
                     }
-                    .padding(12)
-                    .background(c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.line, lineWidth: 1))
                 }
             }
         }
@@ -600,15 +688,36 @@ struct FlashcardsView: View {
                         .accessibilityLabel(picked ? "Remove from deck picks" : "Add to a deck")
                     }
                     Text(card.question).font(PPFont.serif(16, .semibold)).foregroundStyle(c.ink).fixedSize(horizontal: false, vertical: true)
-                    if open {
-                        Text(marked(card.answer, size: 14.5)).font(PPFont.body(14.5)).foregroundStyle(c.ink2).fixedSize(horizontal: false, vertical: true)
-                    } else {
-                        Button {
-                            shown.insert(card.id)
-                        } label: {
-                            Text("Say it, then tap to check").font(PPFont.body(13.5, .medium)).foregroundStyle(c.accent).frame(minHeight: 36)
+                    if hideAnswers {
+                        // The answer turns over, like the card in a session.
+                        FlipCard(flipped: open, vertical: false) {
+                            HStack(spacing: 6) {
+                                Image(systemName: "hand.tap").font(.system(size: 12, weight: .semibold))
+                                Text("Say it, then tap to flip").font(PPFont.body(13.5, .medium))
+                            }
+                            .foregroundStyle(c.accent)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                        } back: {
+                            Text(marked(card.answer, size: 14.5))
+                                .font(PPFont.body(14.5))
+                                .foregroundStyle(c.ink2)
+                                .fixedSize(horizontal: false, vertical: true)
+                                .padding(10)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(c.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                         }
-                        .buttonStyle(.plain)
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            withAnimation(Flip.turn) {
+                                if open { shown.remove(card.id) } else { shown.insert(card.id) }
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityAddTraits(.isButton)
+                        .accessibilityHint(open ? "Hides the answer" : "Shows the answer")
+                    } else {
+                        Text(marked(card.answer, size: 14.5)).font(PPFont.body(14.5)).foregroundStyle(c.ink2).fixedSize(horizontal: false, vertical: true)
                     }
                 }
                 .padding(12)
@@ -658,15 +767,20 @@ struct FlashcardsView: View {
 
     private func backRow(_ title: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            HStack(spacing: 4) {
-                Image(systemName: "chevron.left").font(.system(size: 13, weight: .semibold))
-                Text(title).font(PPFont.body(14, .medium))
+            HStack(spacing: 2) {
+                Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
+                Text(title).font(PPFont.body(15, .semibold)).lineLimit(1)
             }
             .foregroundStyle(c.ink)
-            .frame(minHeight: 40)
+            .padding(.leading, 8)
+            .padding(.trailing, 14)
+            .frame(height: 40)
+            .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
+            .contentShape(Capsule())
         }
-        .buttonStyle(.plain)
-        .padding(.top, 6)
+        .buttonStyle(PressStyle())
+        .accessibilityLabel("Back to \(title)")
+        .padding(.top, 8)
     }
 
     // MARK: Study
@@ -762,22 +876,65 @@ struct FlashcardsView: View {
     }
 
     private func studyCard(_ card: ExamCard, _ s: Session) -> some View {
-        let subject = subjects.first { $0.key == card.subjectKey }
         let write = studyMode == "write" && card.write
         let revealed = write ? s.checked : s.revealed
-        let hits = write && s.checked ? card.points.map { ExamCards.hit(s.typed, $0) } : nil
-        let nHit = hits?.filter { $0 }.count ?? 0
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                MonoLabel("\(subject?.name ?? "") · \(subject?.catName(card.cat) ?? "")".uppercased(), color: c.accent)
-                Spacer(minLength: 6)
-                Text("\(subject?.codeLabel(card) ?? card.code)\(card.hl ? " · HL" : "")")
-                    .font(PPFont.body(11.5, .medium))
-                    .foregroundStyle(c.muted)
-                    .lineLimit(1)
-            }
+        return FlipCard(flipped: revealed) {
+            cardFront(card, s, write: write)
+        } back: {
+            cardBack(card, s, write: write)
+        }
+        .id(card.id)
+        .transition(.asymmetric(
+            insertion: .move(edge: .trailing).combined(with: .opacity),
+            removal: .move(edge: .leading).combined(with: .opacity)
+        ))
+        .contentShape(Rectangle())
+        .gesture(TapGesture().onEnded { flip() }, including: write ? .subviews : .all)
+        .accessibilityAction(named: revealed ? "Show question" : "Show answer") {
+            if !write { flip() }
+        }
+    }
+
+    /// Turn the card over.
+    private func flip() {
+        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+        withAnimation(Flip.turn) { session?.revealed.toggle() }
+    }
+
+    private func cardHeader(_ card: ExamCard) -> some View {
+        let subject = subjects.first { $0.key == card.subjectKey }
+        let tone = BannerArt.tone(subject?.name ?? "", dark: c.dark)
+        return HStack(alignment: .center, spacing: 8) {
+            Circle().fill(tone).frame(width: 8, height: 8)
+            Text("\(subject?.name.replacingOccurrences(of: "Business Management", with: "Business") ?? "") · \(subject?.catName(card.cat) ?? "")")
+                .font(PPFont.body(12.5, .semibold))
+                .foregroundStyle(c.ink2)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Text("\(subject?.codeLabel(card) ?? card.code)\(card.hl ? " · HL" : "")")
+                .font(PPFont.mono(11, .medium))
+                .foregroundStyle(c.muted)
+                .lineLimit(1)
+        }
+    }
+
+    private func cardFace<Content: View>(back: Bool, @ViewBuilder _ content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 14) { content() }
+            .padding(22)
+            .frame(maxWidth: .infinity, minHeight: 340, maxHeight: .infinity, alignment: .topLeading)
+            .background(c.paper, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .overlay(
+                RoundedRectangle(cornerRadius: 24, style: .continuous)
+                    .strokeBorder(back ? c.accent.opacity(0.35) : c.line, lineWidth: back ? 1.5 : 1)
+            )
+            .shadow(color: .black.opacity(c.dark ? 0.3 : 0.07), radius: 14, y: 8)
+    }
+
+    private func cardFront(_ card: ExamCard, _ s: Session, write: Bool) -> some View {
+        cardFace(back: false) {
+            cardHeader(card)
             Text(card.question)
-                .font(PPFont.serif(21, .semibold))
+                .font(PPFont.serif(23, .semibold))
                 .foregroundStyle(c.ink)
                 .fixedSize(horizontal: false, vertical: true)
             if write {
@@ -789,69 +946,85 @@ struct FlashcardsView: View {
                     .font(PPFont.body(16))
                     .foregroundStyle(c.ink)
                     .padding(12)
-                    .background(c.bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
-                    .disabled(s.checked)
+                    .background(c.bg, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
             } else if studyMode == "write" {
                 Text("This one is quicker to flip: just say it, then check.").font(PPFont.body(13)).foregroundStyle(c.muted)
             }
-            if revealed {
-                Rectangle().fill(c.line).frame(height: 1)
-                MonoLabel("Markscheme wording")
-                Text(marked(card.answer, size: 17))
-                    .font(PPFont.body(17))
-                    .foregroundStyle(c.ink)
-                    .fixedSize(horizontal: false, vertical: true)
-                if !card.points.isEmpty {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(hits != nil ? "\(nHit) of \(card.points.count) mark points in your answer:" : "Must include:")
-                            .font(PPFont.body(12.5, .medium))
-                            .foregroundStyle(c.muted)
-                        FlowLayout(spacing: 6, lineSpacing: 6) {
-                            ForEach(Array(card.points.enumerated()), id: \.offset) { j, p in
-                                let hit = hits?[j]
-                                HStack(spacing: 4) {
-                                    if let hit = hit {
-                                        Image(systemName: hit ? "checkmark" : "xmark").font(.system(size: 10, weight: .bold))
-                                    }
-                                    Text(p.label).font(PPFont.body(12.5, .medium))
+            Spacer(minLength: 16)
+            if !write {
+                HStack(spacing: 6) {
+                    Image(systemName: "hand.tap").font(.system(size: 13, weight: .semibold))
+                    Text("Say the answer, then tap to flip")
+                        .font(PPFont.body(13, .medium))
+                }
+                .foregroundStyle(c.muted)
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private func cardBack(_ card: ExamCard, _ s: Session, write: Bool) -> some View {
+        let hits = write && s.checked ? card.points.map { ExamCards.hit(s.typed, $0) } : nil
+        let nHit = hits?.filter { $0 }.count ?? 0
+        return cardFace(back: true) {
+            cardHeader(card)
+            Text(card.question)
+                .font(PPFont.body(14, .medium))
+                .foregroundStyle(c.muted)
+                .lineLimit(3)
+            if write && !s.typed.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("YOUR ANSWER").font(PPFont.mono(10, .semibold)).tracking(0.8).foregroundStyle(c.muted)
+                    Text(s.typed).font(PPFont.body(15)).foregroundStyle(c.ink2).fixedSize(horizontal: false, vertical: true)
+                }
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(c.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            Rectangle().fill(c.line).frame(height: 1)
+            Text("MARKSCHEME WORDING").font(PPFont.mono(10, .semibold)).tracking(0.8).foregroundStyle(c.accent)
+            Text(marked(card.answer, size: 18))
+                .font(PPFont.body(18))
+                .foregroundStyle(c.ink)
+                .fixedSize(horizontal: false, vertical: true)
+            if !card.points.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(hits != nil ? "\(nHit) of \(card.points.count) mark points in your answer:" : "Must include:")
+                        .font(PPFont.body(12.5, .medium))
+                        .foregroundStyle(c.muted)
+                    FlowLayout(spacing: 6, lineSpacing: 6) {
+                        ForEach(Array(card.points.enumerated()), id: \.offset) { j, p in
+                            let hit = hits?[j]
+                            HStack(spacing: 4) {
+                                if let hit = hit {
+                                    Image(systemName: hit ? "checkmark" : "xmark").font(.system(size: 10, weight: .bold))
                                 }
-                                .foregroundStyle(hit == nil ? c.ink : (hit! ? c.ok : c.bad))
-                                .padding(.horizontal, 9)
-                                .padding(.vertical, 4)
-                                .background((hit == nil ? c.surface2 : (hit! ? c.okSoft : c.badSoft)), in: Capsule())
-                                .accessibilityLabel("\(hit == nil ? "" : (hit! ? "In your answer: " : "Missing: "))\(p.label)")
+                                Text(p.label).font(PPFont.body(12.5, .medium))
                             }
+                            .foregroundStyle(hit == nil ? c.ink : (hit! ? c.ok : c.bad))
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background((hit == nil ? c.surface2 : (hit! ? c.okSoft : c.badSoft)), in: Capsule())
+                            .accessibilityLabel("\(hit == nil ? "" : (hit! ? "In your answer: " : "Missing: "))\(p.label)")
                         }
                     }
                 }
-                if !card.slip.isEmpty {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("COMMON SLIP").font(PPFont.mono(10, .semibold)).tracking(0.8).foregroundStyle(c.bad)
-                        Text(card.slip).font(PPFont.body(14)).foregroundStyle(c.ink2).fixedSize(horizontal: false, vertical: true)
-                    }
-                    .padding(12)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .background(c.badSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            if !card.slip.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("COMMON SLIP").font(PPFont.mono(10, .semibold)).tracking(0.8).foregroundStyle(c.bad)
+                    Text(card.slip).font(PPFont.body(14)).foregroundStyle(c.ink2).fixedSize(horizontal: false, vertical: true)
                 }
-                if !card.also.isEmpty {
-                    Text("Also asked as: \(card.also)").font(PPFont.body(13)).italic().foregroundStyle(c.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-            } else if !write {
-                Spacer(minLength: 20)
-                Text("Say the answer, then flip it: tap the card.").font(PPFont.body(13)).foregroundStyle(c.muted)
+                .padding(12)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(c.badSoft, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            if !card.also.isEmpty {
+                Text("Also asked as: \(card.also)").font(PPFont.body(13)).italic().foregroundStyle(c.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
-        .padding(20)
-        .frame(maxWidth: .infinity, minHeight: 260, alignment: .topLeading)
-        .background(c.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if !write { withAnimation(.easeOut(duration: 0.2)) { session?.revealed.toggle() } }
-        }
-        .accessibilityAddTraits(write ? [] : .isButton)
     }
 
     private func interval(_ card: ExamCard, _ rating: String) -> String {
@@ -888,7 +1061,7 @@ struct FlashcardsView: View {
             }
             HStack {
                 if !write {
-                    Button("Show question") { withAnimation { session?.revealed = false } }
+                    Button("Flip back") { flip() }
                         .font(PPFont.body(13.5, .medium))
                         .foregroundStyle(c.ink)
                         .frame(minHeight: 40)
@@ -904,13 +1077,14 @@ struct FlashcardsView: View {
                     if (session?.typed ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
                         app.show("Write your answer first.")
                     } else {
-                        withAnimation { session?.checked = true }
+                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                        withAnimation(Flip.turn) { session?.checked = true }
                     }
                 }
             }
         } else {
-            PPButton("Show answer", kind: .primary, expand: true, height: 50) {
-                withAnimation(.easeOut(duration: 0.2)) { session?.revealed = true }
+            PPButton("Show answer", kind: .primary, icon: "arrow.triangle.2.circlepath", expand: true, height: 52) {
+                flip()
             }
             HStack {
                 Spacer()
@@ -937,7 +1111,7 @@ struct FlashcardsView: View {
         s.revealed = false
         s.checked = false
         s.typed = ""
-        withAnimation(.easeOut(duration: 0.18)) { session = s }
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { session = s }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         // Move on at once; save in the background (queued if offline).
         let id = card.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? card.id
