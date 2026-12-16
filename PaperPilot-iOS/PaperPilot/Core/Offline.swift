@@ -165,7 +165,9 @@ final class Offline {
         }
     }
 
-    func enqueue(method: String, path: String, body: [String: Any]?, replace: Bool, forUser: Int? = nil) {
+    /// `idem` is the request's Idempotency-Key: made once per student action and sent again on every replay,
+    /// so the server writes the action once even if an earlier try reached it before the connection dropped.
+    func enqueue(method: String, path: String, body: [String: Any]?, replace: Bool, forUser: Int? = nil, idem: String? = nil) {
         lock.lock()
         defer { lock.unlock() }
         if userID <= 0 { return }
@@ -181,7 +183,10 @@ final class Offline {
            (patch["update_latest"] as? Bool) == true {
             let patchPass = (patch["pass_id"] as? String) ?? ""
             if let idx = list.lastIndex(where: { item in
-                guard (item["method"] as? String) == method,
+                // An entry with a key may already have reached the server; its replay returns the first answer,
+                // so a re-mark folded into it would be lost. Such a re-mark is queued on its own instead.
+                guard item["idem"] == nil,
+                      (item["method"] as? String) == method,
                       (item["path"] as? String) == path,
                       let ib = item["body"] as? [String: Any] else { return false }
                 let itemPass = (ib["pass_id"] as? String) ?? ""
@@ -206,8 +211,12 @@ final class Offline {
         }
         var entry: [String: Any] = ["id": UUID().uuidString, "method": method, "path": path]
         if let body = body { entry["body"] = body }
+        if let idem = idem, !idem.isEmpty { entry["idem"] = idem }
         list.append(entry)
-        if list.count > 400 { list.removeFirst(list.count - 400) }
+        // A safety limit only: answers, sessions and reviews are small, and notes/canvas entries replace each other,
+        // so a student offline for weeks stays far below it. (It was 400, which a busy offline week could reach,
+        // silently dropping the oldest answers.)
+        if list.count > 5000 { list.removeFirst(list.count - 5000) }
         saveOutbox(list)
     }
 
@@ -442,6 +451,13 @@ final class Offline {
         }
         store.removeDownloads()
         lines.append("removeKeepsQueue \(store.pending.count == 2 && !store.hasNotePDF(7) && store.cachedResponse("/api/home?") == nil)")
+        // Keyed answers: two identical answers stay two actions with their own keys, and a re-mark is never folded
+        // into an entry that may already have reached the server.
+        store.enqueue(method: "POST", path: "/api/bank/question/77/attempt", body: ["status": "wrong", "pass_id": "p2", "update_latest": false], replace: false, idem: "k-one")
+        store.enqueue(method: "POST", path: "/api/bank/question/77/attempt", body: ["status": "wrong", "pass_id": "p2", "update_latest": false], replace: false, idem: "k-two")
+        store.enqueue(method: "POST", path: "/api/bank/question/77/attempt", body: ["status": "wrong", "error_tag": "concept", "pass_id": "p2", "update_latest": true], replace: false, idem: "k-three")
+        let keyed = store.pending.filter { ($0["path"] as? String) == "/api/bank/question/77/attempt" }
+        lines.append("idemKept \(keyed.count == 3 && keyed.compactMap { $0["idem"] as? String } == ["k-one", "k-two", "k-three"])")
         store.purgeUser()
         lines.append("purged \(store.pending.isEmpty && store.usage().bytes == 0)")
         let rules = [
@@ -450,6 +466,11 @@ final class Offline {
             !queueRule("POST", "/api/auth/login").ok,
             !queueRule("DELETE", "/api/bank/question/9/attempt").ok,
             !queueRule("POST", "/api/packs/save").ok,
+            API.wantsIdempotency("POST", "/api/bank/question/9/attempt"),
+            API.wantsIdempotency("POST", "/api/sessions"),
+            API.wantsIdempotency("POST", "/api/concept-cards/4/review"),
+            !API.wantsIdempotency("POST", "/api/notes/3/read"),
+            !API.wantsIdempotency("PUT", "/api/notes/4/canvas/2"),
         ]
         lines.append("rules \(!rules.contains(false))")
         return lines
