@@ -9,8 +9,8 @@ const String kDefaultServer = String.fromEnvironment(
 const String kAppName = 'PaperPilot';
 
 /// Set by the Release workflow (--dart-define); local builds use these defaults.
-const String kAppVersion = String.fromEnvironment('PP_VERSION', defaultValue: '1.1.0');
-const int kAppBuild = int.fromEnvironment('PP_BUILD', defaultValue: 10100);
+const String kAppVersion = String.fromEnvironment('PP_VERSION', defaultValue: '1.7.0');
+const int kAppBuild = int.fromEnvironment('PP_BUILD', defaultValue: 10700);
 
 /// "owner/repo" of the GitHub repository whose Releases the app updates from.
 /// Filled in automatically by the workflows.

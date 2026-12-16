@@ -32,9 +32,17 @@ jobs:
     timeout-minutes: 45
     env:
       TAG: ios-latest
-      VERSION: 1.0.${{ github.run_number }}
     steps:
       - uses: actions/checkout@v4
+
+      # Major.minor follow the app's version in pubspec.yaml (the Android release's); the patch is the run
+      # number, so every build is newer than the one before and SideStore offers it as an update.
+      - name: Version
+        run: |
+          MM=$(sed -nE 's/^version:[[:space:]]*([0-9]+[.][0-9]+)[.][0-9]+.*/\1/p' pubspec.yaml | head -1)
+          if [ -z "$MM" ]; then echo "::error::No version in pubspec.yaml"; exit 1; fi
+          echo "VERSION=$MM.${{ github.run_number }}" >> "$GITHUB_ENV"
+          echo "iOS build $MM.${{ github.run_number }}"
 
       - name: Tools
         run: |
