@@ -198,8 +198,21 @@ class NotificationService extends ChangeNotifier {
 
   /// [background]: started by WorkManager with no UI. Only loads prefs and the plugin; no re-plan and no
   /// progress listener (a re-plan from there would keep pushing the 7-day horizon forward on its own).
-  Future<void> init({bool background = false}) async {
+  Future<void> init({bool background = false}) {
+    if (_initialized) return Future.value();
+    // Single-flight: concurrent callers share one run (plugin initialize / Workmanager / reschedule once).
+    return _initFlight ??= _init(background: background).whenComplete(() => _initFlight = null);
+  }
+
+  Future<void>? _initFlight;
+
+  /// Test hook: how many times the init body ran.
+  @visibleForTesting
+  int initRuns = 0;
+
+  Future<void> _init({bool background = false}) async {
     if (_initialized) return;
+    initRuns++;
     final sp = await SharedPreferences.getInstance();
     final raw = sp.getString(_kPrefsKey);
     if (raw != null && raw.isNotEmpty) {

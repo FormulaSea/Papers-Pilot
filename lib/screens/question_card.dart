@@ -246,8 +246,9 @@ class _QuestionCardState extends State<QuestionCard> {
         );
       }
     }
+    final idemKey = Api.newIdempotencyKey();
     try {
-      final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body)));
+      final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body, const Duration(seconds: 75), idemKey)));
       if (r['question'] != null) {
         final merged = asMap(r['question']);
         q.raw.addAll(merged);
@@ -257,12 +258,13 @@ class _QuestionCardState extends State<QuestionCard> {
       if (mounted) setState(() {});
       return true;
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.offline || e.isRetryLater) {
         await s.queueOfflineWrite(
           method: 'POST',
           path: '/api/bank/question/${q.id}/attempt',
           body: body,
           dedupeKey: 'attempt:${q.id}:$_passId',
+          idempotencyKey: idemKey,
         );
         widget.onChanged?.call();
         if (mounted) {

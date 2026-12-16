@@ -290,7 +290,21 @@ class Updater extends ChangeNotifier {
     return UpdateInfo.fromJson(jsonDecode(utf8.decode(r.bodyBytes)) as Map<String, dynamic>);
   }
 
+  bool _checkClaimed = false;
+  bool _installClaimed = false;
+
   Future<void> check({bool force = false}) async {
+    // Claim synchronously: phase is only set after an await, so a second call would fetch the feed again.
+    if (_checkClaimed) return;
+    _checkClaimed = true;
+    try {
+      await _check(force: force);
+    } finally {
+      _checkClaimed = false;
+    }
+  }
+
+  Future<void> _check({bool force = false}) async {
     if (!canCheck ||
         phase == UpdatePhase.checking ||
         phase == UpdatePhase.downloading ||
@@ -411,6 +425,17 @@ class Updater extends ChangeNotifier {
   /// downloaded APK on disk so accidentally dismissing Android's installer popup never
   /// re-downloads the file again unless [forceRedownload] is explicitly requested.
   Future<void> install({bool forceRedownload = false}) async {
+    // Claim synchronously: phase is only set after several awaits, so a second tap would download the APK again.
+    if (_installClaimed) return;
+    _installClaimed = true;
+    try {
+      await _install(forceRedownload: forceRedownload);
+    } finally {
+      _installClaimed = false;
+    }
+  }
+
+  Future<void> _install({bool forceRedownload = false}) async {
     final initial = latest;
     if (initial == null || phase == UpdatePhase.downloading || phase == UpdatePhase.installing) return;
     var l = initial;

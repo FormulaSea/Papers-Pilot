@@ -62,17 +62,19 @@ Future<String?> submitP1FlashcardAttempt({
     marksAwarded: ok ? math.max(1, question.marks) : 0,
     maxMarks: math.max(1, question.marks),
   );
+  final idemKey = Api.newIdempotencyKey();
   try {
-    final r = asMap(await app.write(() => app.api.post('/api/bank/question/${question.id}/attempt', body)));
+    final r = asMap(await app.write(() => app.api.post('/api/bank/question/${question.id}/attempt', body, const Duration(seconds: 75), idemKey)));
     if (r['question'] != null) question.raw.addAll(asMap(r['question']));
     return null;
   } on ApiException catch (e) {
-    if (e.offline) {
+    if (e.offline || e.isRetryLater) {
       await app.queueOfflineWrite(
         method: 'POST',
         path: '/api/bank/question/${question.id}/attempt',
         body: body,
         dedupeKey: 'attempt:${question.id}:$passId',
+        idempotencyKey: idemKey,
       );
       return null;
     }
@@ -351,7 +353,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       });
     } on ApiException catch (e) {
       if (!mounted || mySeq != _loadSeq || deck != 'concept') return;
-      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
+      if (e.offline || e.isRetryLater || e.status == 502 || e.status == 503 || e.status == 504) {
         final localCards = await s.store.queryOfflineConcepts(
           subject: subject,
           level: level,
@@ -442,8 +444,9 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final cardId = asStr(c['card_id']);
     final ratingNum = switch (rating.toLowerCase()) { 'again' => 1, 'hard' => 2, 'good' => 3, 'easy' => 4, _ => int.tryParse(rating) ?? 3 };
     unawaited(s.store.updateOfflineConceptReview(cardId, ratingNum));
+    final idemKey = Api.newIdempotencyKey();
     try {
-      await s.write(() => s.api.post('/api/concept-cards/${Uri.encodeComponent(cardId)}/review', {'rating': rating}));
+      await s.write(() => s.api.post('/api/concept-cards/${Uri.encodeComponent(cardId)}/review', {'rating': rating}, const Duration(seconds: 75), idemKey));
     } on ApiException catch (e) {
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         await s.queueOfflineWrite(
@@ -451,6 +454,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           path: '/api/concept-cards/${Uri.encodeComponent(cardId)}/review',
           body: {'rating': rating},
           dedupeKey: 'cc_rev:$cardId',
+          idempotencyKey: idemKey,
         );
       } else {
         _ratingBusy = false;
