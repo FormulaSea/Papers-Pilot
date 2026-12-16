@@ -30,6 +30,10 @@ class ApiException implements Exception {
   /// True when the server definitively refused the request (4xx other than timeout/rate-limit/expired
   /// session), so optimistic local state for it must be rolled back. Offline, 401, 408, 429 and 5xx are
   /// transient or ambiguous: a 401 means the session ran out, not that the data was wrong.
+  /// A write that failed like this may still succeed later: queue it instead of dropping it (no connection, the
+  /// server busy or broken for a moment, or the same request still running).
+  bool get shouldQueue => offline || isRetryLater || status >= 500 || status == 408 || status == 429;
+
   bool get isDefinitiveRejection =>
       !offline &&
       !isRetryLater && status >= 400 && status < 500 && status != 401 && status != 408 && status != 429;

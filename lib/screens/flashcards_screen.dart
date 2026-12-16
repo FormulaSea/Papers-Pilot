@@ -68,7 +68,7 @@ Future<String?> submitP1FlashcardAttempt({
     if (r['question'] != null) question.raw.addAll(asMap(r['question']));
     return null;
   } on ApiException catch (e) {
-    if (e.offline || e.isRetryLater) {
+    if (e.shouldQueue) {
       await app.queueOfflineWrite(
         method: 'POST',
         path: '/api/bank/question/${question.id}/attempt',
@@ -448,7 +448,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     try {
       await s.write(() => s.api.post('/api/concept-cards/${Uri.encodeComponent(cardId)}/review', {'rating': rating}, const Duration(seconds: 75), idemKey));
     } on ApiException catch (e) {
-      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
+      if (e.shouldQueue) {
         await s.queueOfflineWrite(
           method: 'POST',
           path: '/api/concept-cards/${Uri.encodeComponent(cardId)}/review',

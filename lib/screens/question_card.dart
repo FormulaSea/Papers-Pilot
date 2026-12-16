@@ -258,7 +258,7 @@ class _QuestionCardState extends State<QuestionCard> {
       if (mounted) setState(() {});
       return true;
     } on ApiException catch (e) {
-      if (e.offline || e.isRetryLater) {
+      if (e.shouldQueue) {
         await s.queueOfflineWrite(
           method: 'POST',
           path: '/api/bank/question/${q.id}/attempt',
@@ -386,7 +386,7 @@ class _QuestionCardState extends State<QuestionCard> {
     try {
       await s.write(() => s.api.post('/api/bank/question/${q.id}/user-state', payload));
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.shouldQueue) {
         await s.queueOfflineWrite(
           method: 'POST',
           path: '/api/bank/question/${q.id}/user-state',
@@ -562,7 +562,7 @@ class _QuestionCardState extends State<QuestionCard> {
       }
     } on ApiException catch (e) {
       if (_disposed) {
-        if (e.offline) {
+        if (e.shouldQueue) {
           unawaited(appRef.queueOfflineWrite(
             method: 'PUT',
             path: '/api/bank/question/$qId/scratchpad',
@@ -573,7 +573,7 @@ class _QuestionCardState extends State<QuestionCard> {
       } else if (e.status == 409 && e.body != null && asBool(e.body!['conflict'])) {
         hadConflict = true;
         pendingConflictBody = e.body!;
-      } else if (e.offline) {
+      } else if (e.shouldQueue) {
         await appRef.queueOfflineWrite(
           method: 'PUT',
           path: '/api/bank/question/$qId/scratchpad',

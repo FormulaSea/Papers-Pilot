@@ -659,7 +659,7 @@ class AppState extends ChangeNotifier {
 
   /// Drains queued offline mutations in FIFO order when connectivity is back.
   ///
-  /// Policy (same as iOS): offline errors and 401 stop the drain without counting; 404/410 drop the entry;
+  /// Policy: offline errors and 401 stop the drain without counting; 404/410 on a DELETE count as done;
   /// 5xx/408/429 back off that entry (and later entries for the same target) and the drain continues;
   /// other 4xx dead-letter at once. Each success is removed immediately. [force] ignores back-off waits.
   Future<int> drainOutbox({bool force = false}) {
@@ -763,10 +763,12 @@ class AppState extends ChangeNotifier {
             authAborted = true;
             break;
           }
-          if (err.status == 404 || err.status == 410) {
+          if ((err.status == 404 || err.status == 410) && e.method.toUpperCase() == 'DELETE') {
+            // Deleting something that is already gone: done.
             outboxCount = await store.removeOutboxById(e.id);
             continue;
           }
+          // Any other refusal (a 404 too: it may be a server bug) goes to "Couldn't sync", kept until retried.
           final transient = err.isRetryLater || err.status >= 500 || err.status == 408 || err.status == 429;
           await store.recordOutboxFailure(e.id, permanent: !transient, now: clock());
           blocked..add(e.target)..add('key:${e.dedupeKey}');

@@ -189,6 +189,29 @@ void main() {
     expect((await OfflineStore.instance.readOutbox()).single.body?['v'], 2);
   });
 
+  test('a write that hit a server error is queued, a refusal is not', () {
+    for (final st in [500, 502, 503, 504, 408, 429]) {
+      expect(ApiException(st, 'x').shouldQueue, isTrue, reason: '$st');
+    }
+    expect(ApiException(0, 'x', offline: true).shouldQueue, isTrue);
+    expect(ApiException(409, 'x', body: {'retry': true}).shouldQueue, isTrue);
+    for (final st in [400, 403, 404, 409, 422]) {
+      expect(ApiException(st, 'x').shouldQueue, isFalse, reason: '$st');
+    }
+  });
+
+  test('a 404 on a queued answer keeps it under "Couldn\'t sync"; a 404 on a delete is done', () async {
+    final s = await signedIn((r) async => http.Response('{"detail":"Not Found"}', 404));
+    await s.queueOfflineWrite(
+        method: 'POST', path: '/api/bank/question/3/attempt', body: {'status': 'correct'}, idempotencyKey: 'k3');
+    await s.queueOfflineWrite(method: 'DELETE', path: '/api/notes/annotations/a1', dedupeKey: 'note_ann_del:a1');
+    await s.drainOutbox(force: true);
+    expect(await OfflineStore.instance.readOutbox(), isEmpty);
+    final dead = await OfflineStore.instance.readDeadLetters();
+    expect(dead.map((e) => e.path), ['/api/bank/question/3/attempt']);
+    expect(dead.single.idempotencyKey, 'k3');
+  });
+
   test('legacy entry without a key is still sent, without the header',
       () async {
     final s = await signedIn((r) async => ok());

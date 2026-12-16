@@ -127,19 +127,23 @@ void main() {
       expect((await store.readOutbox()).map((e) => e.dedupeKey), ['a', 'b']);
     });
 
-    test('400 dead-letters at once; 404 is removed without dead letter', () async {
+    test('400/404/410 dead-letter at once (kept, never deleted); a DELETE that gets 404/410 is done', () async {
       final s = await signedIn();
       status['/api/x/1'] = 400;
       status['/api/x/2'] = 404;
       status['/api/x/3'] = 410;
+      status['/api/x/5'] = 404;
+      status['/api/x/6'] = 410;
       await q(s, 1);
       await q(s, 2);
       await q(s, 3);
       await q(s, 4);
+      await q(s, 5, method: 'DELETE');
+      await q(s, 6, method: 'DELETE');
       expect(await s.drainOutbox(), 1);
       expect(await store.readOutbox(), isEmpty);
-      expect((await store.readDeadLetters()).map((e) => e.path), ['/api/x/1']);
-      expect(s.deadLetterCount, 1);
+      expect((await store.readDeadLetters()).map((e) => e.path), ['/api/x/1', '/api/x/2', '/api/x/3']);
+      expect(s.deadLetterCount, 3);
       expect(s.outboxCount, 0);
     });
 
