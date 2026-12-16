@@ -246,8 +246,9 @@ class _QuestionCardState extends State<QuestionCard> {
         );
       }
     }
+    final idemKey = Api.newIdempotencyKey();
     try {
-      final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body)));
+      final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body, const Duration(seconds: 75), idemKey)));
       if (r['question'] != null) {
         final merged = asMap(r['question']);
         q.raw.addAll(merged);
@@ -257,12 +258,13 @@ class _QuestionCardState extends State<QuestionCard> {
       if (mounted) setState(() {});
       return true;
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.shouldQueue) {
         await s.queueOfflineWrite(
           method: 'POST',
           path: '/api/bank/question/${q.id}/attempt',
           body: body,
           dedupeKey: 'attempt:${q.id}:$_passId',
+          idempotencyKey: idemKey,
         );
         widget.onChanged?.call();
         if (mounted) {
@@ -384,7 +386,7 @@ class _QuestionCardState extends State<QuestionCard> {
     try {
       await s.write(() => s.api.post('/api/bank/question/${q.id}/user-state', payload));
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.shouldQueue) {
         await s.queueOfflineWrite(
           method: 'POST',
           path: '/api/bank/question/${q.id}/user-state',
@@ -560,7 +562,7 @@ class _QuestionCardState extends State<QuestionCard> {
       }
     } on ApiException catch (e) {
       if (_disposed) {
-        if (e.offline) {
+        if (e.shouldQueue) {
           unawaited(appRef.queueOfflineWrite(
             method: 'PUT',
             path: '/api/bank/question/$qId/scratchpad',
@@ -571,7 +573,7 @@ class _QuestionCardState extends State<QuestionCard> {
       } else if (e.status == 409 && e.body != null && asBool(e.body!['conflict'])) {
         hadConflict = true;
         pendingConflictBody = e.body!;
-      } else if (e.offline) {
+      } else if (e.shouldQueue) {
         await appRef.queueOfflineWrite(
           method: 'PUT',
           path: '/api/bank/question/$qId/scratchpad',

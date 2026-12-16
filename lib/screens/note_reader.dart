@@ -525,7 +525,7 @@ class _NoteReaderState extends State<NoteReader> {
         _queuedSavePages.add(page);
       }
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.shouldQueue) {
         await _app.queueOfflineWrite(
           method: 'PUT',
           path: '/api/notes/${note.id}/canvas/$page',
@@ -979,7 +979,11 @@ class _NoteReaderState extends State<NoteReader> {
       final quoteText = quoteCtl.text.trim();
       if (bodyText.isEmpty) return;
 
+      // The note's id is chosen here and sent with the first try, so a queued retry updates this same note
+      // instead of adding a second one if the first try did reach the server.
+      final localId = 'local_${DateTime.now().millisecondsSinceEpoch}_${Api.newIdempotencyKey().substring(0, 8)}';
       final payload = {
+        'annotation_id': localId,
         'page_num': currentPage,
         'anchor_offset': currentPage * 1000000,
         'quote_text': quoteText,
@@ -997,8 +1001,7 @@ class _NoteReaderState extends State<NoteReader> {
           }
         });
       } on ApiException catch (e) {
-        if (e.offline) {
-          final localId = 'local_${DateTime.now().millisecondsSinceEpoch}';
+        if (e.shouldQueue) {
           await _app.queueOfflineWrite(
             method: 'POST',
             path: '/api/notes/${note.id}/annotations',
@@ -1028,7 +1031,7 @@ class _NoteReaderState extends State<NoteReader> {
       await _app.write(() => _app.api.delete('/api/notes/annotations/${Uri.encodeComponent(annId)}'));
       if (mounted) setState(() => annotations.removeWhere((x) => _annotationId(x) == annId));
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (e.shouldQueue) {
         await _app.queueOfflineWrite(
           method: 'DELETE',
           path: '/api/notes/annotations/${Uri.encodeComponent(annId)}',

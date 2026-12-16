@@ -71,6 +71,10 @@ class OutboxEntry {
   /// Bumped when a queued fresh attempt absorbs a later update, so a drain that already sent the old body can tell.
   final int rev;
 
+  /// Sent as the `Idempotency-Key` header on every replay, so a retry after a timeout cannot write twice.
+  /// Null on entries queued before this existed (they replay without it).
+  final String? idempotencyKey;
+
   const OutboxEntry({
     required this.id,
     required this.method,
@@ -82,6 +86,7 @@ class OutboxEntry {
     this.firstFailedAt,
     this.retryAt,
     this.rev = 0,
+    this.idempotencyKey,
   });
 
   /// Requests that target the same resource; a failing entry blocks later ones for the same target.
@@ -100,6 +105,7 @@ class OutboxEntry {
         firstFailedAt: firstFailedAt ?? this.firstFailedAt,
         retryAt: retryAt ?? this.retryAt,
         rev: rev ?? this.rev,
+        idempotencyKey: idempotencyKey,
       );
 
   /// Same request with fresh retry counters (used when the user retries dead-lettered changes).
@@ -111,6 +117,7 @@ class OutboxEntry {
         dedupeKey: dedupeKey,
         createdAt: createdAt,
         rev: rev,
+        idempotencyKey: idempotencyKey,
       );
 
   factory OutboxEntry.fromJson(Map<String, dynamic> m) => OutboxEntry(
@@ -124,6 +131,7 @@ class OutboxEntry {
         firstFailedAt: DateTime.tryParse('${m['first_failed_at'] ?? ''}'),
         retryAt: DateTime.tryParse('${m['retry_at'] ?? ''}'),
         rev: (m['rev'] as num?)?.toInt() ?? 0,
+        idempotencyKey: (m['idem_key'] is String && (m['idem_key'] as String).isNotEmpty) ? m['idem_key'] as String : null,
       );
 
   Map<String, dynamic> toJson() => {
@@ -139,6 +147,7 @@ class OutboxEntry {
         if (firstFailedAt != null) 'first_failed_at': firstFailedAt!.toUtc().toIso8601String(),
         if (retryAt != null) 'retry_at': retryAt!.toUtc().toIso8601String(),
         if (rev > 0) 'rev': rev,
+        if (idempotencyKey != null) 'idem_key': idempotencyKey,
       };
 }
 
@@ -392,6 +401,7 @@ class OfflineStore {
     required String path,
     Map<String, dynamic>? body,
     String? dedupeKey,
+    String? idempotencyKey,
   }) =>
       _withOutboxLock(() async {
         if (_scope == 'anon') return 0;
@@ -403,7 +413,11 @@ class OfflineStore {
             // A re-mark / error-tag on an attempt that is still queued belongs to that attempt: fold it in
             // and keep it a fresh attempt. (The server's update_latest rewrites the user's LATEST attempt,
             // which would be the previous pass's, and the new attempt would never be recorded.)
-            final i = list.lastIndexWhere((e) => e.dedupeKey == key && _isAttemptPath(e.path) && e.body?['update_latest'] != true);
+            // Not into an entry with an idempotency key: it may already have reached the server (reply lost), and
+            // its replay returns the first stored answer, so a change folded into it would be lost. The re-mark is
+            // queued after it instead; the drain blocks it while the attempt has not gone through.
+            final i = list.lastIndexWhere((e) =>
+                e.dedupeKey == key && _isAttemptPath(e.path) && e.body?['update_latest'] != true && e.idempotencyKey == null);
             if (i >= 0) {
               final merged = Map<String, dynamic>.from(list[i].body ?? const {});
               body!.forEach((k, v) {
@@ -418,8 +432,10 @@ class OfflineStore {
             }
           }
           // Otherwise append in order; never collapse attempt writes.
-        } else {
-          list.removeWhere((e) => e.dedupeKey == key);
+        } else if (idempotencyKey == null) {
+          // Unkeyed writes are state (the latest one wins). A keyed write is its own action (a card review, a
+          // session): it never replaces, and is never replaced by, another queued write.
+          list.removeWhere((e) => e.dedupeKey == key && e.idempotencyKey == null);
         }
         list.add(OutboxEntry(
           id: '${DateTime.now().microsecondsSinceEpoch}',
@@ -428,6 +444,7 @@ class OfflineStore {
           body: body,
           dedupeKey: key,
           createdAt: DateTime.now(),
+          idempotencyKey: idempotencyKey,
         ));
         await _saveOutbox(list);
         return list.length;
@@ -542,6 +559,41 @@ class OfflineStore {
       return const [];
     }
   }
+
+  // ---------- Superseded (a newer version is already in the account; kept aside, never retried or nagged) ----------
+  Future<File> _supersededFile() async {
+    final dir = Directory('${(await _support()).path}/pp_outbox');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return File('${dir.path}/$_scope.superseded.json');
+  }
+
+  Future<List<OutboxEntry>> readSuperseded() async {
+    if (_scope == 'anon') return const [];
+    try {
+      final f = await _supersededFile();
+      if (!await f.exists()) return const [];
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is! List) return const [];
+      return raw.whereType<Map>().map((e) => OutboxEntry.fromJson(Map<String, dynamic>.from(e))).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Moves entry [id] out of the outbox into the superseded list (written first, so a crash duplicates, never loses).
+  /// Returns the new outbox size.
+  Future<int> setAsideSuperseded(String id) => _withOutboxLock(() async {
+        if (_scope == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox());
+        final i = list.indexWhere((e) => e.id == id);
+        if (i < 0) return list.length;
+        final kept = List<OutboxEntry>.from(await readSuperseded())..add(list[i]);
+        final f = await _supersededFile();
+        await _atomicWriteString(f, jsonEncode(kept.map((e) => e.toJson()).toList()));
+        list.removeAt(i);
+        await _saveOutbox(list);
+        return list.length;
+      });
 
   Future<void> _saveDeadLetters(List<OutboxEntry> entries) async {
     if (_scope == 'anon') return;

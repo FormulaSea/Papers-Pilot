@@ -323,7 +323,9 @@ class _PerfPainter extends CustomPainter {
 class SplitFlap extends StatelessWidget {
   final String text;
   final double size;
-  const SplitFlap(this.text, {super.key, this.size = 15});
+  /// Colour of the split across each flap; defaults to the page background (right on a light page).
+  final Color? line;
+  const SplitFlap(this.text, {super.key, this.size = 15, this.line});
 
   @override
   Widget build(BuildContext context) {
@@ -334,7 +336,7 @@ class SplitFlap extends StatelessWidget {
     return Row(mainAxisSize: MainAxisSize.min, children: [
       for (var i = 0; i < text.length; i++) ...[
         if (i > 0) const SizedBox(width: 2),
-        _Flap(char: text[i], size: size, tile: tile, ink: ink, line: c.bg, reduce: reduce, delay: i * 70),
+        _Flap(char: text[i], size: size, tile: tile, ink: ink, line: line ?? c.bg, reduce: reduce, delay: i * 70),
       ],
     ]);
   }

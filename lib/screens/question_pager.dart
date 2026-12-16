@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/api.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
@@ -122,12 +123,14 @@ class QuestionPagerState extends State<QuestionPager> {
     try {
       final app = _app;
       if (app == null) return;
-      unawaited(app.api.post('/api/sessions', payload).catchError((_) async {
+      final idemKey = Api.newIdempotencyKey();
+      unawaited(app.api.post('/api/sessions', payload, const Duration(seconds: 75), idemKey).catchError((_) async {
         await app.queueOfflineWrite(
           method: 'POST',
           path: '/api/sessions',
           body: payload,
           dedupeKey: 'sess:${_startedAt.millisecondsSinceEpoch}',
+          idempotencyKey: idemKey,
         );
         return null;
       }));

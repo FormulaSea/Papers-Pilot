@@ -67,6 +67,11 @@ jobs:
             echo "::error::Version must look like 1.0.2 (got '$VERSION')"; exit 1
           fi
           MAJ=${BASH_REMATCH[1]}; MIN=${BASH_REMATCH[2]}; PAT=${BASH_REMATCH[3]}
+          # one version everywhere: the code being released must say the same in pubspec.yaml
+          PUB=$(sed -nE 's/^version:[[:space:]]*([0-9]+[.][0-9]+[.][0-9]+).*/\1/p' pubspec.yaml | head -1)
+          if [ "$PUB" != "$VERSION" ]; then
+            echo "::error::pubspec.yaml says version $PUB but this release is $VERSION. Set 'version: $VERSION+$(( MAJ * 10000 + MIN * 100 + PAT ))' in pubspec.yaml (and kAppVersion/kAppBuild in lib/config.dart) first."; exit 1
+          fi
           if [ "$MIN" -gt 99 ] || [ "$PAT" -gt 99 ]; then echo "::error::Minor and patch must be 0–99"; exit 1; fi
           # Android needs a build number that only goes up: 1.2.3 → 10203.
           BUILD=$(( MAJ * 10000 + MIN * 100 + PAT ))

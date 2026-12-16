@@ -605,6 +605,7 @@ class AppState extends ChangeNotifier {
     required String path,
     Map<String, dynamic>? body,
     String? dedupeKey,
+    String? idempotencyKey,
   }) async {
     if (tourSandboxActive || Api.tourSandboxActive) return;
     outboxCount = await store.enqueueWrite(
@@ -612,6 +613,7 @@ class AppState extends ChangeNotifier {
       path: path,
       body: body,
       dedupeKey: dedupeKey,
+      idempotencyKey: idempotencyKey,
     );
     sync = SyncState.offline;
     notifyListeners();
@@ -657,10 +659,43 @@ class AppState extends ChangeNotifier {
 
   /// Drains queued offline mutations in FIFO order when connectivity is back.
   ///
-  /// Policy (same as iOS): offline errors and 401 stop the drain without counting; 404/410 drop the entry;
+  /// Policy: offline errors and 401 stop the drain without counting; 404/410 on a DELETE count as done;
   /// 5xx/408/429 back off that entry (and later entries for the same target) and the drain continues;
   /// other 4xx dead-letter at once. Each success is removed immediately. [force] ignores back-off waits.
-  Future<int> drainOutbox({bool force = false}) async {
+  Future<int> drainOutbox({bool force = false}) {
+    // Single-flight: the in-flight guard used to be set only after an await, so two callers both sent every entry.
+    // A call that arrives mid-drain (e.g. a fresh answer was queued) triggers one follow-up pass afterwards.
+    final running = _drainFlight;
+    if (running != null) {
+      _drainAgain = true;
+      _drainAgainForce = _drainAgainForce || force;
+      return running;
+    }
+    return _drainFlight = _drainLoop(force);
+  }
+
+  Future<int>? _drainFlight;
+  bool _drainAgain = false;
+  bool _drainAgainForce = false;
+
+  Future<int> _drainLoop(bool force) async {
+    try {
+      var total = await _drainOutbox(force: force);
+      while (_drainAgain) {
+        final f = _drainAgainForce;
+        _drainAgain = false;
+        _drainAgainForce = false;
+        total += await _drainOutbox(force: f);
+      }
+      return total;
+    } finally {
+      _drainAgain = false;
+      _drainAgainForce = false;
+      _drainFlight = null;
+    }
+  }
+
+  Future<int> _drainOutbox({bool force = false}) async {
     final startUid = user?.id;
     if (_drainingOutbox || auth != AuthStatus.signedIn || startUid == null || startUid <= 0) return 0;
     final startScope = store.userScope;
@@ -693,9 +728,10 @@ class AppState extends ChangeNotifier {
         }
         try {
           try {
-            await api.request(e.method, e.path, body: e.body);
+            await api.request(e.method, e.path,
+                body: e.body, idempotencyKey: e.idempotencyKey, actionAge: DateTime.now().difference(e.createdAt));
           } on ApiException catch (err) {
-            if (err.status == 409 && e.method.toUpperCase() == 'PUT' && e.body is Map) {
+            if (err.status == 409 && !err.isRetryLater && !err.isSuperseded && e.method.toUpperCase() == 'PUT' && e.body is Map) {
               // Non-destructive auto-merge for concurrent offline canvas/scratchpad edits.
               if (stale()) {
                 authAborted = true;
@@ -728,11 +764,18 @@ class AppState extends ChangeNotifier {
             authAborted = true;
             break;
           }
-          if (err.status == 404 || err.status == 410) {
+          if (err.isSuperseded) {
+            // A newer version is already saved: kept aside (not retried, not shown as "Couldn't sync").
+            outboxCount = await store.setAsideSuperseded(e.id);
+            continue;
+          }
+          if ((err.status == 404 || err.status == 410) && e.method.toUpperCase() == 'DELETE') {
+            // Deleting something that is already gone: done.
             outboxCount = await store.removeOutboxById(e.id);
             continue;
           }
-          final transient = err.status >= 500 || err.status == 408 || err.status == 429;
+          // Any other refusal (a 404 too: it may be a server bug) goes to "Couldn't sync", kept until retried.
+          final transient = err.isRetryLater || err.status >= 500 || err.status == 408 || err.status == 429;
           await store.recordOutboxFailure(e.id, permanent: !transient, now: clock());
           blocked..add(e.target)..add('key:${e.dedupeKey}');
         } catch (_) {

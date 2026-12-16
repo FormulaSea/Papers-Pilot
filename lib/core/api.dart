@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' show Random;
 import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show visibleForTesting;
@@ -16,11 +17,30 @@ class ApiException implements Exception {
   final int retryAfter;
   final Map<String, dynamic>? body;
 
+  /// 409 `{"retry": true}`: the same Idempotency-Key is still being processed. Not a success and not a
+  /// failure: keep the action queued and send it again later.
+  /// 409 `{"superseded": true}`: a newer version of this change is already saved (from another device). Retrying
+  /// cannot change that; the change is set aside, not deleted.
+  bool get isSuperseded => status == 409 && body?['superseded'] == true;
+
+  bool get isRetryLater {
+    if (status != 409) return false;
+    final b = body;
+    if (b == null) return false;
+    final d = b['detail'];
+    return b['retry'] == true || (d is Map && d['retry'] == true);
+  }
+
   /// True when the server definitively refused the request (4xx other than timeout/rate-limit/expired
   /// session), so optimistic local state for it must be rolled back. Offline, 401, 408, 429 and 5xx are
   /// transient or ambiguous: a 401 means the session ran out, not that the data was wrong.
+  /// A write that failed like this may still succeed later: queue it instead of dropping it (no connection, the
+  /// server busy or broken for a moment, or the same request still running).
+  bool get shouldQueue => offline || isRetryLater || status >= 500 || status == 408 || status == 429;
+
   bool get isDefinitiveRejection =>
-      !offline && status >= 400 && status < 500 && status != 401 && status != 408 && status != 429;
+      !offline &&
+      !isRetryLater && status >= 400 && status < 500 && status != 401 && status != 408 && status != 429;
 
   ApiException(
     this.status,
@@ -184,8 +204,14 @@ class Api {
   Future<dynamic> get(String path, {Map<String, String>? query, Duration timeout = const Duration(seconds: 65)}) =>
       _send('GET', path, query: query, timeout: timeout);
 
-  Future<dynamic> post(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
-      _send('POST', path, body: body, timeout: timeout);
+  Future<dynamic> post(String path, [Object? body, Duration timeout = const Duration(seconds: 75), String? idempotencyKey]) =>
+      _send('POST', path, body: body, timeout: timeout, idempotencyKey: idempotencyKey);
+
+  static final Random _idemRng = Random.secure();
+
+  /// One per user action (answer, logged session, card review): 32 hex chars, well under the server's 128 limit.
+  /// Send it as `Idempotency-Key` and keep it in the outbox entry so a replay reuses it.
+  static String newIdempotencyKey() => List.generate(16, (_) => _idemRng.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 
   Future<dynamic> put(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
       _send('PUT', path, body: body, timeout: timeout);
@@ -196,8 +222,11 @@ class Api {
   Future<dynamic> delete(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
       _send('DELETE', path, body: body, timeout: timeout);
 
-  Future<dynamic> request(String method, String path, {Map<String, String>? query, Object? body}) =>
-      _send(method, path, query: query, body: body);
+  /// [actionAge]: for a replayed queued change, how long ago the student made it. Sent as X-PP-Action-Age so the
+  /// server never lets a late change overwrite newer work (relative, so a wrong device clock cannot mislead).
+  Future<dynamic> request(String method, String path,
+          {Map<String, String>? query, Object? body, String? idempotencyKey, Duration? actionAge}) =>
+      _send(method, path, query: query, body: body, idempotencyKey: idempotencyKey, actionAge: actionAge);
 
   /// When true (Interactive App Tour sandbox), all mutating HTTP requests return a synthetic
   /// 200 OK without touching the server or user account.
@@ -209,6 +238,8 @@ class Api {
     Map<String, String>? query,
     Object? body,
     Duration timeout = const Duration(seconds: 75),
+    String? idempotencyKey,
+    Duration? actionAge,
   }) async {
     if (tourSandboxActive && method.toUpperCase() != 'GET') {
       return <String, dynamic>{
@@ -223,6 +254,8 @@ class Api {
     final reqEpoch = _sessionEpoch;
     final req = http.Request(method, uri(path, query));
     req.headers.addAll(authHeaders);
+    if (idempotencyKey != null && idempotencyKey.isNotEmpty) req.headers['Idempotency-Key'] = idempotencyKey;
+    if (actionAge != null && !actionAge.isNegative) req.headers['X-PP-Action-Age'] = '${actionAge.inMilliseconds}';
     if (body != null) {
       req.headers['Content-Type'] = 'application/json';
       req.body = jsonEncode(body);
