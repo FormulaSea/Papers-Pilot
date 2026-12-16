@@ -86,24 +86,27 @@ struct YouView: View {
     @State private var mySubjectsOnly = true
     @State private var expandedUnits: Set<String> = []
     @State private var savedNotesCount = 0
+    @State private var plan: J?
 
     var body: some View {
         PageScroll {
             VStack(alignment: .leading, spacing: 18) {
                 header
                 if let h = home {
-                    tiles
                     PPColumns {
-                        streakCard(h)
+                        profileCard
+                        planCard
                         figures(h)
+                        streakCard(h)
                         if layout.wide { activity(h) }
                     } right: {
-                        planCard
                         if !focus.isEmpty { focusNext.id("focus") }
                         if !mistakePatterns.isEmpty { mistakePatternsCard }
+                        if layout.wide { settingsList }
                     }
                     if !layout.wide { activity(h) }
                     topicMap.id("map")
+                    if !layout.wide { settingsList }
                 } else if let error = error {
                     MessageView(title: "Couldn't load your progress", message: error, actionLabel: "Try again") {
                         Task { await load() }
@@ -176,6 +179,20 @@ struct YouView: View {
                 focus = Array(recs.prefix(3))
             }
         }
+        if let p = try? await app.api.get("/api/study-plan") { plan = p }
+    }
+
+    /// Days to the nearest exam in your study plan, when you've set dates.
+    private var examDays: Int? {
+        guard let p = plan, p["enabled"].bool else { return nil }
+        var best: Int?
+        for e in p["exam_calendar"].list {
+            guard let d = Dates.parse(e["exam_date"].string) else { continue }
+            let n = Dates.daysUntil(d)
+            if n < 0 { continue }
+            if best == nil || n < (best ?? 0) { best = n }
+        }
+        return best
     }
 
     private func reloadAnalytics() async {
@@ -194,77 +211,73 @@ struct YouView: View {
     // MARK: Header
 
     private var header: some View {
+        LargeTitle("You", subtitle: "Progress and settings") {
+            V5IconButton(icon: "gearshape", label: "Settings") { showSettings = true }
+        }
+    }
+
+    private var profileCard: some View {
         HStack(spacing: 14) {
-            Text(app.user?.initial ?? "U")
-                .font(PPFont.display(24, .semibold))
-                .foregroundStyle(c.onPrimary)
-                .frame(width: 58, height: 58)
-                .background(c.primary, in: Circle())
-                .overlay(alignment: .bottomTrailing) {
-                    Circle()
-                        .fill(app.offline ? c.line2 : c.ok)
-                        .frame(width: 14, height: 14)
-                        .overlay(Circle().strokeBorder(c.bg, lineWidth: 2.5))
-                }
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 1) {
+            V5Avatar(size: 58)
+            VStack(alignment: .leading, spacing: 2) {
                 Text(app.user?.name ?? "You")
-                    .font(PPFont.display(layout.wide ? 32 : 28, .semibold))
+                    .font(PPFont.display(22, .bold))
                     .foregroundStyle(c.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
-                    .accessibilityAddTraits(.isHeader)
                 Text("@\(app.user?.username ?? "you") · \(app.offline ? "Offline" : "Synced")")
-                    .font(PPFont.body(14))
+                    .font(PPFont.body(13.5))
                     .foregroundStyle(c.muted)
                     .lineLimit(1)
+                Text(subjectLine)
+                    .font(PPFont.body(12.5, .medium))
+                    .foregroundStyle(c.ink2)
+                    .lineLimit(2)
             }
-            Spacer(minLength: 4)
-            Button {
-                showSettings = true
-            } label: {
-                Image(systemName: "gearshape")
-                    .font(.system(size: 19))
-                    .foregroundStyle(c.ink)
-                    .frame(width: 46, height: 46)
-                    .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
+            Spacer(minLength: 0)
+        }
+        .padding(16)
+        .v5Card(c)
+        .accessibilityElement(children: .combine)
+    }
+
+    /// Settings as a grouped list, as in iOS Settings.
+    private var settingsList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            V5Section(title: "Settings")
+            V5List {
+                settingsRow("Offline downloads", savedNotesCount > 0 ? "\(savedNotesCount) note\(savedNotesCount == 1 ? "" : "s") saved" : "Not downloaded", icon: "arrow.down.circle", tint: c.accent)
+                settingsRow("Reminders", Reminders.isOn ? "Daily · \(String(format: "%02d:%02d", Reminders.hour, Reminders.minute))" : "Off", icon: "bell", tint: Color(hex: 0xD9521C))
+                settingsRow("Subjects and exams", "Levels, exam dates, study plan", icon: "calendar", tint: Color(hex: 0x2F6FDE))
+                settingsRow("Appearance", "Theme and accent colour", icon: "paintpalette", tint: Color(hex: 0x7B4AE2))
+                settingsRow("Account", "Password, sign out", icon: "person.crop.circle", tint: c.ink2, last: true)
             }
-            .buttonStyle(PressStyle())
-            .accessibilityLabel("Settings")
         }
     }
 
-    // MARK: Android-style pieces: tiles, streak, figures, study plan
-
-    private var tiles: some View {
-        HStack(spacing: 10) {
-            tile("Offline downloads", savedNotesCount > 0 ? "\(savedNotesCount) note\(savedNotesCount == 1 ? "" : "s") saved" : "Not downloaded", icon: "arrow.down.circle")
-            tile("Notifications", Reminders.isOn ? "Daily · \(String(format: "%02d:%02d", Reminders.hour, Reminders.minute))" : "Off", icon: "bell")
-        }
-    }
-
-    private func tile(_ title: String, _ sub: String, icon: String) -> some View {
+    private func settingsRow(_ title: String, _ sub: String, icon: String, tint: Color, last: Bool = false) -> some View {
         Button {
             showSettings = true
         } label: {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 16, weight: .medium)).foregroundStyle(c.accent)
+            HStack(spacing: 12) {
+                V5LeadIcon(icon: icon, tint: tint, size: 32)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(PPFont.body(14, .semibold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
-                    Text(sub).font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(1)
+                    Text(title).font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
+                    Text(sub).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(1)
                 }
-                Spacer(minLength: 0)
+                Spacer(minLength: 4)
+                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
             }
-            .padding(12)
-            .frame(maxWidth: .infinity, minHeight: 60, alignment: .leading)
-            .background(c.paper, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+            .padding(.horizontal, 14)
+            .frame(minHeight: 58)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(title): \(sub)")
-        .accessibilityAddTraits(.isButton)
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 58) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens settings")
     }
 
     private func streakCard(_ h: J) -> some View {
@@ -275,7 +288,7 @@ struct YouView: View {
         let done = st["today_done"].bool
         let left = max(0, goal - today)
         let days = Array(h["calendar"].list.suffix(7))
-        return PPCard {
+        return VStack {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
                     Image(systemName: "flame.fill").font(.system(size: 22)).foregroundStyle(current > 0 ? c.accent : c.line2)
@@ -294,6 +307,8 @@ struct YouView: View {
                 if !days.isEmpty { WeekDots(days: days, size: 28) }
             }
         }
+        .padding(16)
+        .v5Card(c)
         .accessibilityElement(children: .combine)
     }
 
@@ -307,70 +322,77 @@ struct YouView: View {
         let mistakes = h["totals"]["mistakes"].int
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 12) {
             figureCell("Mastery", overall == nil ? "—" : "\(Int((overall ?? 0).rounded()))%", art: "target", tint: c.accent)
-            figureCell("This week", "\(weekTotal)", bars: week, art: "chart.bar.fill", tint: Color(hex: 0x2F6FDE))
-            figureCell("Syllabus covered", coveredPct == nil ? "—" : "\(coveredPct ?? 0)%", art: "map.fill", tint: Color(hex: 0x1F9D6B))
-            figureCell("To review", "\(mistakes)", color: mistakes > 0 ? c.bad : nil, art: "arrow.uturn.backward.circle.fill", tint: c.bad)
+            figureCell("This week", "\(weekTotal)", bars: week, art: "chart.bar", tint: Color(hex: 0x2F6FDE))
+            figureCell("Syllabus covered", coveredPct == nil ? "—" : "\(coveredPct ?? 0)%", art: "map", tint: Color(hex: 0x1F9D6B))
+            figureCell("To review", "\(mistakes)", color: mistakes > 0 ? c.bad : nil, art: "arrow.uturn.backward", tint: c.bad)
         }
     }
 
-    /// A stat card with a faint drawing in its corner, as on the website's profile.
+    /// A stat card: icon, big number, label (and this week's bars).
     private func figureCell(_ label: String, _ value: String, bars: [Int] = [], color: Color? = nil, art: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            MonoLabel(label)
+        VStack(alignment: .leading, spacing: 8) {
+            V5LeadIcon(icon: art, tint: tint, size: 30)
             HStack(alignment: .bottom, spacing: 10) {
-                Text(value).font(PPFont.display(30, .semibold)).foregroundStyle(color ?? c.ink).lineLimit(1).minimumScaleFactor(0.7)
+                Text(value).font(PPFont.display(26, .bold)).foregroundStyle(color ?? c.ink).lineLimit(1).minimumScaleFactor(0.7)
                 if !bars.isEmpty {
                     let top = max(1, bars.max() ?? 1)
                     HStack(alignment: .bottom, spacing: 3) {
                         ForEach(Array(bars.enumerated()), id: \.offset) { i, v in
                             RoundedRectangle(cornerRadius: 2)
                                 .fill(v == 0 ? c.line : (i == bars.count - 1 ? tint : tint.opacity(0.4)))
-                                .frame(width: 7, height: max(3, 22 * CGFloat(v) / CGFloat(top)))
+                                .frame(width: 6, height: max(3, 20 * CGFloat(v) / CGFloat(top)))
                         }
                     }
                     .padding(.bottom, 6)
                     .accessibilityHidden(true)
                 }
             }
+            Text(label).font(PPFont.body(12.5, .medium)).foregroundStyle(c.muted).lineLimit(1)
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
-        .background(alignment: .bottomTrailing) {
-            Image(systemName: art)
-                .font(.system(size: 54, weight: .semibold))
-                .foregroundStyle(tint.opacity(c.dark ? 0.22 : 0.14))
-                .rotationEffect(.degrees(-8))
-                .offset(x: 10, y: 12)
-                .accessibilityHidden(true)
-        }
-        // The colour strip sits inside the card's rounded shape, so nothing pokes out at the corners.
-        .background(alignment: .top) { tint.frame(height: 4) }
-        .background(c.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .v5Card(c, radius: 18)
         .accessibilityElement(children: .combine)
     }
 
+    /// The dark card: days to your exams, or a nudge to set the dates.
     private var planCard: some View {
-        Button {
+        let days = examDays
+        return Button {
             showSettings = true
         } label: {
-            HStack(spacing: 12) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Set your exam dates").font(PPFont.body(16, .semibold))
-                    Text("A daily plan for your weakest topics").font(PPFont.body(13)).opacity(0.75)
+            HStack(spacing: 14) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(days == nil ? "EXAM COUNTDOWN" : "YOUR EXAMS")
+                        .font(PPFont.mono(10, .semibold))
+                        .tracking(0.8)
+                        .opacity(0.65)
+                    Text(days.map { "\($0) days to go" } ?? "Set your exam dates")
+                        .font(PPFont.display(22, .bold))
+                    Text(days == nil ? "A daily plan for your weakest topics" : "Your plan follows your weakest topics")
+                        .font(PPFont.body(13))
+                        .opacity(0.75)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.system(size: 14, weight: .semibold))
+                if let d = days {
+                    Text("\(d)")
+                        .font(PPFont.display(40, .bold))
+                        .foregroundStyle(c.accent)
+                        .minimumScaleFactor(0.6)
+                        .lineLimit(1)
+                } else {
+                    Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold))
+                }
             }
             .foregroundStyle(c.onPrimary)
             .padding(.horizontal, 20)
-            .frame(maxWidth: .infinity, minHeight: 68, alignment: .leading)
-            .background(c.primary, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            .padding(.vertical, 18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(c.primary, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("Set your exam dates. Opens settings.")
+        .accessibilityLabel(days.map { "Exams in \($0) days. Opens settings." } ?? "Set your exam dates. Opens settings.")
     }
 
     private var subjectLine: String {
@@ -490,15 +512,15 @@ struct YouView: View {
 
     private var focusNext: some View {
         VStack(alignment: .leading, spacing: 10) {
-            SectionHead("Focus next")
-            PPCard(padding: 0) {
+            V5Section(title: "Focus next")
+            V5List {
                 VStack(spacing: 0) {
                     ForEach(Array(focus.enumerated()), id: \.element.id) { index, t in
                         Button {
                             app.openBank(BankRequest(subject: t.subject, topic: t.topic, sort: "weakest"))
                         } label: {
                             HStack(spacing: 12) {
-                                MasteryRing(value: t.mastery.map { $0 / 100 }, size: 40, lineWidth: 3.5, showLabel: true)
+                                V5Ring(value: t.mastery.map { $0 / 100 }, size: 42, line: 4)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(Syllabus.title(t.topic).isEmpty ? t.topic : Syllabus.title(t.topic))
                                         .font(PPFont.body(15, .semibold))

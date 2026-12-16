@@ -66,7 +66,7 @@ enum Accents {
         switch theme {
         case .light:
             return [
-                AccentOption(id: "clay", label: "Clay", color: Color(hex: 0xC4410C)),
+                AccentOption(id: "clay", label: "Clay", color: Color(hex: 0xC2410C)),
                 AccentOption(id: "crimson", label: "Crimson", color: Color(hex: 0xB4233C)),
                 AccentOption(id: "blue", label: "Blue", color: Color(hex: 0x2456C7)),
                 AccentOption(id: "violet", label: "Violet", color: Color(hex: 0x6B3FC2)),
@@ -175,16 +175,17 @@ struct Palette {
                 brandFold: Color(hex: 0xC4410C), dark: true
             )
         case .light:
-            let bg = Color(hex: 0xFAF9F7)
+            // The website's default palette (Dec 2026): cool grey page, white cards, navy ink.
+            let bg = Color(hex: 0xF6F7F9)
             return Palette(
-                bg: bg, surface2: Color(hex: 0xF0EEE9), paper: Color(hex: 0xFFFFFF),
-                line: Color(hex: 0xE7E4DD), line2: Color(hex: 0xD4D0C7),
-                ink: Color(hex: 0x141414), ink2: Color(hex: 0x34322E), muted: Color(hex: 0x6A665E),
-                primary: Color(hex: 0x141414), onPrimary: Color(hex: 0xFAF9F7),
-                ok: Color(hex: 0x2E7A4B), okSoft: Color(hex: 0xE6F1E9),
-                warn: Color(hex: 0x9A5B0A), warnSoft: Color(hex: 0xF7EEDD),
-                bad: Color(hex: 0xB3261E), badSoft: Color(hex: 0xF8E7E4),
-                accent: accent, accentSoft: accent.blended(over: bg, opacity: 0.14), onAccent: .white,
+                bg: bg, surface2: Color(hex: 0xEDF0F4), paper: Color(hex: 0xFFFFFF),
+                line: Color(hex: 0xE3E6EB), line2: Color(hex: 0xD0D6DF),
+                ink: Color(hex: 0x14213D), ink2: Color(hex: 0x2B3650), muted: Color(hex: 0x5B6474),
+                primary: Color(hex: 0x14213D), onPrimary: Color(hex: 0xFFFFFF),
+                ok: Color(hex: 0x15803D), okSoft: Color(hex: 0xE8F5EC),
+                warn: Color(hex: 0xB45309), warnSoft: Color(hex: 0xFEF3E2),
+                bad: Color(hex: 0xB91C1C), badSoft: Color(hex: 0xFDECEC),
+                accent: accent, accentSoft: accent.blended(over: bg, opacity: 0.12), onAccent: .white,
                 brandFold: Color(hex: 0xF08A4B), dark: false
             )
         }
@@ -192,7 +193,7 @@ struct Palette {
 }
 
 private struct PaletteKey: EnvironmentKey {
-    static let defaultValue: Palette = Palette.build(.light, accent: Color(hex: 0xC4410C))
+    static let defaultValue: Palette = Palette.build(.light, accent: Color(hex: 0xC2410C))
 }
 
 extension EnvironmentValues {

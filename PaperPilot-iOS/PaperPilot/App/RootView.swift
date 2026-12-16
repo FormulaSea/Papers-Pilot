@@ -78,18 +78,19 @@ struct MainTabs: View {
     @State private var width: CGFloat = 390
     @State private var visited: Set<Int> = [0]
 
+    /// Five tabs. Cards has tag 5 so older links to Notes (2) and You (3) still work.
     private let phoneTabs: [RailItem] = [
         RailItem(id: "today", tag: 0, title: "Today", icon: "house"),
         RailItem(id: "practice", tag: 1, title: "Practice", icon: "square.and.pencil"),
+        RailItem(id: "cards", tag: 5, title: "Cards", icon: "rectangle.on.rectangle.angled"),
         RailItem(id: "notes", tag: 2, title: "Notes", icon: "book"),
         RailItem(id: "you", tag: 3, title: "You", icon: "person.crop.circle"),
     ]
 
     private let railItems: [RailItem] = [
         RailItem(id: "today", tag: 0, title: "Today", icon: "house"),
-        RailItem(id: "questions", tag: 1, title: "Questions", icon: "square.and.pencil", practice: 0),
-        RailItem(id: "cards", tag: 1, title: "Cards", icon: "rectangle.on.rectangle.angled", practice: 1),
-        RailItem(id: "packs", tag: 1, title: "Packs", icon: "tray.full", practice: 2),
+        RailItem(id: "questions", tag: 1, title: "Practice", icon: "square.and.pencil"),
+        RailItem(id: "cards", tag: 5, title: "Cards", icon: "rectangle.on.rectangle.angled"),
         RailItem(id: "notes", tag: 2, title: "Notes", icon: "book", shelf: 0),
         RailItem(id: "iaee", tag: 2, title: "IA & EE", icon: "doc.text.magnifyingglass", shelf: 1),
     ]
@@ -101,6 +102,7 @@ struct MainTabs: View {
         switch tag {
         case 0: NavigationStack { TodayView() }
         case 1: NavigationStack { PracticeView() }
+        case 5: NavigationStack { FlashcardsView().ppPage(c).toolbar(.hidden, for: .navigationBar) }
         case 2: NavigationStack { NotesRoot() }.id(app.notesShelf)
         default: NavigationStack { YouView() }
         }
@@ -133,7 +135,7 @@ struct MainTabs: View {
                 HStack(spacing: 0) {
                     SideRail(items: railItems)
                     ZStack {
-                        ForEach([0, 1, 2, 3], id: \.self) { tag in
+                        ForEach([0, 1, 5, 2, 3], id: \.self) { tag in
                             if visited.contains(tag) || app.tab == tag {
                                 let on = app.tab == tag
                                 root(tag)
@@ -165,16 +167,27 @@ struct MainTabs: View {
                 app.openCoursework()
                 return
             }
+            // Cards used to be a segment of Practice; it is its own tab now.
+            if tab == 1 && app.practiceTab == 1 {
+                app.practiceTab = 0
+                app.tab = 5
+                return
+            }
             visited.insert(tab)
+        }
+        .onChange(of: app.practiceTab) { p in
+            if p == 1 {
+                app.practiceTab = 0
+                app.tab = 5
+            }
         }
         .task { await app.pullPackDraft() }
         .onAppear {
             switch Launch.screen {
             case "tour": app.showTour = true
-            case "questions", "questionlist", "questionscroll", "questionrows", "filters", "msheet", "banners", "question", "timed", "scratchpad", "booklet": app.tab = 1
-            case "flashcards", "cardslist", "cardsstudy":
-                app.practiceTab = 1
-                app.tab = 1
+            case "questions", "questionlist", "questionscroll", "questionrows", "filters", "msheet", "banners", "question", "timed", "scratchpad", "booklet", "subject": app.tab = 1
+            case "flashcards", "cardslist", "cardsstudy", "cardsflip":
+                app.tab = 5
             case "packs", "packpdf":
                 app.practiceTab = 2
                 app.tab = 1

@@ -175,6 +175,8 @@ jobs:
           shot 06b-question-markscheme msheet light
           shot 08b-cards-list cardslist light
           shot 08c-cards-study cardsstudy light
+          shot 08d-cards-flipped cardsflip light
+          shot 50e-subject-page subject light
           shot 51-banners banners light
           shot 52-banners-midnight banners midnight
           shot 53-coursework coursework light

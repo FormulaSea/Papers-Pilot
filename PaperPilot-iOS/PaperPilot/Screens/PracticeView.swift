@@ -174,7 +174,8 @@ final class BankModel: ObservableObject {
     }
 }
 
-/// Practice: Questions, Cards and Packs under one tab.
+/// Practice: subjects → topics → questions, with practice modes up front.
+/// The pack opens as a sheet; Cards has its own tab.
 struct PracticeView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
@@ -183,59 +184,45 @@ struct PracticeView: View {
     @State private var route: PagerRoute?
     @State private var showPager = false
 
-    var body: some View {
-        VStack(spacing: 0) {
-            Group {
-                let kickers = ["Question bank · Past IB papers", "Exam essentials · Markscheme wording", "Practice packs · Print or on screen"]
-                let titles = ["My IB Subjects", "Cards", "Packs"]
-                let tab = min(max(app.practiceTab, 0), 2)
-                let heading = VStack(alignment: .leading, spacing: 3) {
-                    Text(kickers[tab].uppercased())
-                        .font(PPFont.mono(10.5, .medium))
-                        .tracking(0.8)
-                        .foregroundStyle(c.accent)
-                        .lineLimit(1)
-                    Text(titles[tab])
-                        .font(PPFont.display(layout.wide ? 32 : 31, .bold))
-                        .foregroundStyle(c.ink)
-                        .accessibilityAddTraits(.isHeader)
-                }
-                if layout.wide {
-                    HStack(alignment: .bottom, spacing: 20) {
-                        heading
-                        Spacer(minLength: 0)
-                        Segmented(options: [(0, "Questions"), (1, "Cards"), (2, "Packs")], value: $app.practiceTab)
-                            .frame(maxWidth: 440)
-                    }
-                } else {
-                    VStack(alignment: .leading, spacing: 12) {
-                        heading
-                        Segmented(options: [(0, "Questions"), (1, "Cards"), (2, "Packs")], value: $app.practiceTab)
-                    }
-                }
-            }
-            .padding(.horizontal, layout.gutter)
-            .padding(.top, layout.wide ? 20 : 8)
-            .padding(.bottom, 10)
-            .ppContentWidth()
+    /// practiceTab 2 used to be the Packs segment; it now opens the pack sheet.
+    private var packsShown: Binding<Bool> {
+        Binding(get: { app.practiceTab == 2 }, set: { if !$0 { app.practiceTab = 0 } })
+    }
 
-            switch app.practiceTab {
-            case 1: FlashcardsView()
-            case 2: PacksView(open: open)
-            default: QuestionsView(bank: bank, open: open)
+    var body: some View {
+        QuestionsView(bank: bank, open: open)
+            .ppPage(c)
+            .toolbar(.hidden, for: .navigationBar)
+            .navigationDestination(isPresented: $showPager) {
+                if let r = route {
+                    QuestionPagerView(route: r)
+                }
             }
-        }
-        .ppPage(c)
-        .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(isPresented: $showPager) {
-            if let r = route {
-                QuestionPagerView(route: r)
+            .sheet(isPresented: packsShown) {
+                NavigationStack {
+                    PacksView(open: { r in
+                        app.practiceTab = 0
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { open(r) }
+                    })
+                    .padding(.top, 8)
+                    .background(c.bg.ignoresSafeArea())
+                    .navigationTitle("Your pack")
+                    .navigationBarTitleDisplayMode(.inline)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { app.practiceTab = 0 }.fontWeight(.semibold)
+                        }
+                    }
+                }
+                .environmentObject(app)
+                .environment(\.pp, c)
+                .environment(\.ppLayout, layout)
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
             }
-        }
-        .onChange(of: app.practiceTab) { _ in showPager = false }
-        .onReceive(NotificationCenter.default.publisher(for: .ppTabReselected)) { n in
-            if (n.object as? Int) == 1 { showPager = false }
-        }
+            .onReceive(NotificationCenter.default.publisher(for: .ppTabReselected)) { n in
+                if (n.object as? Int) == 1 { showPager = false }
+            }
     }
 
     private func open(_ r: PagerRoute) {
@@ -260,6 +247,8 @@ struct QuestionsView: View {
     @AppStorage("pp_bank_view") private var viewMode = BankViewMode.one.rawValue
     /// The question shown in One.
     @State private var focus = 0
+    /// A subject's own page (its topics), between Practice and a list of questions.
+    @State private var subjectPage: DirSubject?
 
     private let statuses: [(String, String)] = [
         ("", "All"), ("unseen", "Unseen"), ("mistakes", "Mistakes"), ("correct", "Mastered"), ("bookmarked", "Saved"),
@@ -277,19 +266,38 @@ struct QuestionsView: View {
 
     var body: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 12) {
-                HStack(spacing: 10) {
-                    searchField
-                    filterMenu
-                    practiceMenu
-                }
-                if bank.narrowed { topicRow }
+            LazyVStack(alignment: .leading, spacing: 14) {
                 if app.api.demo && Launch.screen == "banners" {
                     bannerGallery
+                } else if let s = subjectPage, bank.showsDirectory {
+                    SubjectPage(
+                        subject: s,
+                        level: myLevels[Syllabus.canonicalSubjectKey(s.name)] ?? "",
+                        onBack: { withAnimation(.easeOut(duration: 0.18)) { subjectPage = nil } },
+                        onTopic: { topic, sort in
+                            bank.clearFilters()
+                            bank.subject = s.name
+                            bank.topic = topic
+                            if let sort = sort { bank.sort = sort }
+                            reload()
+                        },
+                        onBrowse: { paper in
+                            bank.clearFilters()
+                            bank.subject = s.name
+                            bank.paper = paper
+                            reload()
+                        }
+                    )
                 } else if bank.showsDirectory {
-                    directory
-                    if layout.wide { wideSections }
+                    practiceHome
                 } else {
+                    resultsHeader
+                    HStack(spacing: 10) {
+                        searchField
+                        filterMenu
+                        practiceMenu
+                    }
+                    if bank.narrowed { topicRow }
                     if !bank.topic.isEmpty && (bank.matchMode == "unit" || bank.matchMode == "subtopic") && !bank.matchedLabel.isEmpty {
                         matchedNote
                     }
@@ -298,14 +306,23 @@ struct QuestionsView: View {
                 }
             }
             .padding(.horizontal, layout.gutter)
+            .padding(.top, 8)
             .padding(.bottom, 24)
             .ppContentWidth()
+        }
+        .sheet(isPresented: $showFilters) {
+            filterSheet
+                .environment(\.pp, c)
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
         }
         .scrollDismissesKeyboard(.immediately)
         .refreshable { await bank.reload() }
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !bank.showsDirectory && !bank.questions.isEmpty && viewMode != BankViewMode.one.rawValue {
                 startBar
+            } else if bank.showsDirectory && !app.packItems.isEmpty {
+                packPill
             }
         }
         .onChange(of: bank.contentKey) { _ in focus = 0 }
@@ -349,6 +366,11 @@ struct QuestionsView: View {
     }
 
     private func demoJump() {
+        if app.api.demo && !demoOpened && Launch.screen == "subject", let first = directorySubjects.first {
+            demoOpened = true
+            subjectPage = first
+            return
+        }
         if !app.api.demo || demoOpened || bank.questions.isEmpty { return }
         let screen = Launch.screen
         if ["question", "timed", "scratchpad", "booklet", "msheet"].contains(screen) {
@@ -449,12 +471,6 @@ struct QuestionsView: View {
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel(active > 0 ? "Filters, \(active) on" : "Filters")
-        .sheet(isPresented: $showFilters) {
-            filterSheet
-                .environment(\.pp, c)
-                .presentationDetents([.medium, .large])
-                .presentationDragIndicator(.visible)
-        }
     }
 
     private var filterSheet: some View {
@@ -782,6 +798,19 @@ struct QuestionsView: View {
     }
 
     /// 15, 30 or 60 minutes of questions from the current list, about 90 s per mark.
+    /// Timed set from Practice home: from the loaded questions, or every question.
+    private func timedFromHome(_ minutes: Int) {
+        if !bank.questions.isEmpty {
+            timed(minutes, from: bank.questions)
+            return
+        }
+        Task {
+            bank.browseAll = true
+            await bank.reload()
+            timed(minutes, from: bank.questions)
+        }
+    }
+
     private func timed(_ minutes: Int, from pool: [Question]) {
         var picked: [Question] = []
         var seconds = 0
@@ -913,6 +942,184 @@ struct QuestionsView: View {
             out.append(s)
         }
         return out.isEmpty ? bank.directory : out
+    }
+
+    // MARK: Practice home
+
+    private var practiceHome: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            LargeTitle("Practice", subtitle: "Past IB papers") {
+                V5IconButton(icon: "line.3.horizontal.decrease", label: "Filters") { showFilters = true }
+                V5IconButton(icon: "tray.full", label: "Your pack", badge: app.packItems.count) { app.practiceTab = 2 }
+            }
+            searchField
+            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)] + (layout.wide ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)] : []), spacing: 12) {
+                modeTile("Redo mistakes", sub: "Your wrong and partly right ones", icon: "arrow.counterclockwise", tint: c.bad) {
+                    bank.clearFilters()
+                    bank.status = "mistakes"
+                    bank.sort = "weakest"
+                    reload()
+                }
+                Menu {
+                    Section("Questions that fit the minutes") {
+                        ForEach([15, 25, 45, 60], id: \.self) { m in
+                            Button("\(m) minutes") { timedFromHome(m) }
+                        }
+                    }
+                } label: {
+                    modeTileLabel("Timed paper", sub: "15, 25, 45 or 60 min", icon: "timer", tint: c.accent)
+                }
+                modeTile("Unseen set", sub: "Questions you haven't tried", icon: "sparkles", tint: BannerArt.tone("Physics", dark: c.dark)) {
+                    bank.clearFilters()
+                    bank.status = "unseen"
+                    reload()
+                }
+                modeTile("Paper 1", sub: "Multiple choice", icon: "list.bullet.circle", tint: BannerArt.tone("Chemistry", dark: c.dark)) {
+                    bank.clearFilters()
+                    bank.paper = "Paper 1"
+                    reload()
+                }
+            }
+            V5Section(title: "My subjects", action: "All IB") {
+                bank.clearFilters()
+                bank.browseAll = true
+                reload()
+            }
+            let list = directorySubjects
+            if list.isEmpty {
+                if bank.loading { LoadingView().frame(height: 160) }
+            } else {
+                V5List {
+                    ForEach(Array(list.enumerated()), id: \.element.id) { i, s in
+                        Button {
+                            withAnimation(.easeOut(duration: 0.18)) { subjectPage = s }
+                        } label: {
+                            subjectRow(s, last: i == list.count - 1)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+            Text("Mastery comes from how you marked yourself. Tap a subject for its topics.")
+                .font(PPFont.body(13))
+                .foregroundStyle(c.muted)
+                .padding(.horizontal, 4)
+            if layout.wide { wideSections }
+        }
+    }
+
+    private func subjectRow(_ s: DirSubject, last: Bool) -> some View {
+        let m = s.mastery.map { $0 / 100 }
+        let level = myLevels[Syllabus.canonicalSubjectKey(s.name)] ?? ""
+        return HStack(spacing: 12) {
+            V5SubjectIcon(subject: s.name, size: 42)
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Text(Syllabus.shortSubject(s.name)).font(PPFont.body(16, .bold)).foregroundStyle(c.ink).lineLimit(1)
+                    if !level.isEmpty { LevelTag(level: level) }
+                    Spacer(minLength: 4)
+                    Text(m == nil ? "—" : "\(Int(((m ?? 0) * 100).rounded()))%")
+                        .font(PPFont.body(14, .bold))
+                        .foregroundStyle(V5.masteryTint(m, c))
+                }
+                V5Bar(value: m ?? 0, tint: V5.masteryTint(m, c))
+                Text("\(s.count.formatted()) questions\(s.triedCount > 0 ? " · \(s.triedCount) tried" : "")")
+                    .font(PPFont.body(12.5))
+                    .foregroundStyle(c.muted)
+            }
+            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .contentShape(Rectangle())
+        .overlay(alignment: .bottom) {
+            if !last { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 16) }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityHint("Opens its topics")
+    }
+
+    private func modeTile(_ title: String, sub: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            modeTileLabel(title, sub: sub, icon: icon, tint: tint)
+        }
+        .buttonStyle(PressStyle())
+    }
+
+    private func modeTileLabel(_ title: String, sub: String, icon: String, tint: Color) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            V5LeadIcon(icon: icon, tint: tint, size: 36)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(PPFont.body(15, .bold)).foregroundStyle(c.ink)
+                Text(sub).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(2).multilineTextAlignment(.leading)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .v5Card(c)
+        .contentShape(Rectangle())
+    }
+
+    /// Back to Practice (or the subject), with what this list is.
+    private var resultsHeader: some View {
+        let s = directorySubjects.first { Syllabus.sameSubject($0.name, bank.subject) } ?? bank.directory.first { Syllabus.sameSubject($0.name, bank.subject) }
+        let backToSubject = !bank.subject.isEmpty && !bank.topics.isEmpty && s != nil
+        let title: String = {
+            if let t = bank.topics.first, bank.topics.count == 1 {
+                let code = Syllabus.code(t), name = Syllabus.title(t)
+                return code.isEmpty ? t : "\(code) \(name)"
+            }
+            if bank.topics.count > 1 { return "\(bank.topics.count) topics" }
+            if !bank.subject.isEmpty { return Syllabus.shortSubject(bank.subject) }
+            if bank.status == "mistakes" { return "Redo mistakes" }
+            if bank.status == "unseen" { return "Unseen set" }
+            if bank.paper == "Paper 1" { return "Paper 1" }
+            return bank.browseAll ? "All IB questions" : "Questions"
+        }()
+        return V5BackBar(backToSubject ? Syllabus.shortSubject(bank.subject) : "Practice", title: title,
+                         subtitle: bank.loaded ? "\(bank.total) question\(bank.total == 1 ? "" : "s")" : "") {
+            let target = backToSubject ? s : nil
+            bank.clearFilters()
+            bank.search = ""
+            subjectPage = target
+            reload()
+        } trailing: {
+            V5IconButton(icon: "tray.full", label: "Your pack", badge: app.packItems.count) { app.practiceTab = 2 }
+        }
+    }
+
+    /// Your pack, floating above the tab bar until you open it.
+    private var packPill: some View {
+        let marks = app.packItems.reduce(0) { $0 + max(0, $1.marks) }
+        return Button {
+            app.practiceTab = 2
+        } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "tray.full").font(.system(size: 17, weight: .semibold))
+                (Text("Pack · \(app.packItems.count) question\(app.packItems.count == 1 ? "" : "s")").font(PPFont.body(15, .semibold))
+                 + Text(marks > 0 ? " · \(marks) marks" : "").font(PPFont.body(15)).foregroundColor(c.muted))
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("Open")
+                    .font(PPFont.body(14, .semibold))
+                    .foregroundStyle(c.onPrimary)
+                    .padding(.horizontal, 16)
+                    .frame(height: 38)
+                    .background(c.primary, in: Capsule())
+            }
+            .foregroundStyle(c.ink)
+            .padding(.leading, 18)
+            .padding(.trailing, 8)
+            .frame(height: 54)
+            .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
+            .contentShape(Capsule())
+        }
+        .buttonStyle(PressStyle())
+        .padding(.horizontal, layout.gutter)
+        .padding(.bottom, 8)
+        .frame(maxWidth: layout.wide ? 520 : .infinity)
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("Your pack, \(app.packItems.count) questions. Open")
     }
 
     private var directory: some View {
