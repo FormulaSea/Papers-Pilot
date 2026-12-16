@@ -315,7 +315,7 @@ final class API: NSObject, URLSessionTaskDelegate {
     /// Captures the session epoch & user ID so switching accounts mid-flush never replays across users.
     /// Going offline stops the flush without counting. Any other failure counts against that entry only: the
     /// entry (and later ones for the same request) is skipped and the rest continue. Permanent 4xx refusals
-    /// dead-letter at once; temporary ones only after 10 failures over 24 h; 404/410 are dropped; PUT 409 retries
+    /// dead-letter at once (kept, retryable); temporary ones only after 10 failures over 24 h; 404/410 only end a DELETE; PUT 409 retries
     /// once with `force_resolution: "merge"` before failing. `force` (Sync now) ignores the back-off wait.
     func flushOutbox(force: Bool = false) async {
         if demo { return }
@@ -356,10 +356,6 @@ final class API: NSObject, URLSessionTaskDelegate {
                     } catch let me as APIError {
                         if me.offline || me.status == 401 { return }
                         if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
-                        if me.status == 404 || me.status == 410 {
-                            Offline.shared.removePending(id: id, forUser: startUser)
-                            continue
-                        }
                         let transient = me.status >= 500 || me.status == 408 || me.status == 429
                         Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
                         skipped.insert(target)
@@ -368,11 +364,12 @@ final class API: NSObject, URLSessionTaskDelegate {
                         return
                     }
                 }
-                if e.status == 404 || e.status == 410 {
-                    // The target is gone: nothing left to sync.
+                if (e.status == 404 || e.status == 410) && method == "DELETE" {
+                    // Deleting something that is already gone: done.
                     Offline.shared.removePending(id: id, forUser: startUser)
                     continue
                 }
+                // Any other refusal (a 404 too: it may be a server bug) goes to the kept dead-letter list, never deleted.
                 // 409 for a keyed write means "the same action is still being saved": keep it and try again later
                 let transient = e.status >= 500 || e.status == 408 || e.status == 429 || (e.status == 409 && idem != nil)
                 Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
