@@ -728,9 +728,10 @@ class AppState extends ChangeNotifier {
         }
         try {
           try {
-            await api.request(e.method, e.path, body: e.body, idempotencyKey: e.idempotencyKey);
+            await api.request(e.method, e.path,
+                body: e.body, idempotencyKey: e.idempotencyKey, actionAge: DateTime.now().difference(e.createdAt));
           } on ApiException catch (err) {
-            if (err.status == 409 && !err.isRetryLater && e.method.toUpperCase() == 'PUT' && e.body is Map) {
+            if (err.status == 409 && !err.isRetryLater && !err.isSuperseded && e.method.toUpperCase() == 'PUT' && e.body is Map) {
               // Non-destructive auto-merge for concurrent offline canvas/scratchpad edits.
               if (stale()) {
                 authAborted = true;
@@ -762,6 +763,11 @@ class AppState extends ChangeNotifier {
           if (stale()) {
             authAborted = true;
             break;
+          }
+          if (err.isSuperseded) {
+            // A newer version is already saved: kept aside (not retried, not shown as "Couldn't sync").
+            outboxCount = await store.setAsideSuperseded(e.id);
+            continue;
           }
           if ((err.status == 404 || err.status == 410) && e.method.toUpperCase() == 'DELETE') {
             // Deleting something that is already gone: done.

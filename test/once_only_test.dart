@@ -212,6 +212,29 @@ void main() {
     expect(dead.single.idempotencyKey, 'k3');
   });
 
+  test('a replayed change says how old it is; a superseded one is set aside, not deleted or nagged', () async {
+    final s = await signedIn((r) async => http.Response(
+        jsonEncode({'detail': 'A newer change was saved on another device.', 'superseded': true}), 409,
+        headers: {'content-type': 'application/json'}));
+    await s.queueOfflineWrite(
+        method: 'POST', path: '/api/bank/question/4/user-state', body: {'user_notes': 'old'}, dedupeKey: 'qstate:4');
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await s.drainOutbox(force: true);
+    final age = int.parse(reqs.single.headers['X-PP-Action-Age']!);
+    expect(age, greaterThanOrEqualTo(30));
+    expect(age, lessThan(60000));
+    expect(await OfflineStore.instance.readOutbox(), isEmpty);
+    expect(await OfflineStore.instance.readDeadLetters(), isEmpty); // not a "Couldn't sync" item
+    expect((await OfflineStore.instance.readSuperseded()).single.body?['user_notes'], 'old');
+    expect(s.deadLetterCount, 0);
+  });
+
+  test('a live request carries no action age', () async {
+    final s = await signedIn((r) async => ok());
+    await s.api.post('/api/bank/question/4/user-state', {'user_notes': 'now'});
+    expect(reqs.single.headers.containsKey('X-PP-Action-Age'), isFalse);
+  });
+
   test('legacy entry without a key is still sent, without the header',
       () async {
     final s = await signedIn((r) async => ok());

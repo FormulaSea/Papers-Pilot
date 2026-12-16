@@ -19,6 +19,10 @@ class ApiException implements Exception {
 
   /// 409 `{"retry": true}`: the same Idempotency-Key is still being processed. Not a success and not a
   /// failure: keep the action queued and send it again later.
+  /// 409 `{"superseded": true}`: a newer version of this change is already saved (from another device). Retrying
+  /// cannot change that; the change is set aside, not deleted.
+  bool get isSuperseded => status == 409 && body?['superseded'] == true;
+
   bool get isRetryLater {
     if (status != 409) return false;
     final b = body;
@@ -218,8 +222,11 @@ class Api {
   Future<dynamic> delete(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
       _send('DELETE', path, body: body, timeout: timeout);
 
-  Future<dynamic> request(String method, String path, {Map<String, String>? query, Object? body, String? idempotencyKey}) =>
-      _send(method, path, query: query, body: body, idempotencyKey: idempotencyKey);
+  /// [actionAge]: for a replayed queued change, how long ago the student made it. Sent as X-PP-Action-Age so the
+  /// server never lets a late change overwrite newer work (relative, so a wrong device clock cannot mislead).
+  Future<dynamic> request(String method, String path,
+          {Map<String, String>? query, Object? body, String? idempotencyKey, Duration? actionAge}) =>
+      _send(method, path, query: query, body: body, idempotencyKey: idempotencyKey, actionAge: actionAge);
 
   /// When true (Interactive App Tour sandbox), all mutating HTTP requests return a synthetic
   /// 200 OK without touching the server or user account.
@@ -232,6 +239,7 @@ class Api {
     Object? body,
     Duration timeout = const Duration(seconds: 75),
     String? idempotencyKey,
+    Duration? actionAge,
   }) async {
     if (tourSandboxActive && method.toUpperCase() != 'GET') {
       return <String, dynamic>{
@@ -247,6 +255,7 @@ class Api {
     final req = http.Request(method, uri(path, query));
     req.headers.addAll(authHeaders);
     if (idempotencyKey != null && idempotencyKey.isNotEmpty) req.headers['Idempotency-Key'] = idempotencyKey;
+    if (actionAge != null && !actionAge.isNegative) req.headers['X-PP-Action-Age'] = '${actionAge.inMilliseconds}';
     if (body != null) {
       req.headers['Content-Type'] = 'application/json';
       req.body = jsonEncode(body);

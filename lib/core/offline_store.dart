@@ -560,6 +560,41 @@ class OfflineStore {
     }
   }
 
+  // ---------- Superseded (a newer version is already in the account; kept aside, never retried or nagged) ----------
+  Future<File> _supersededFile() async {
+    final dir = Directory('${(await _support()).path}/pp_outbox');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return File('${dir.path}/$_scope.superseded.json');
+  }
+
+  Future<List<OutboxEntry>> readSuperseded() async {
+    if (_scope == 'anon') return const [];
+    try {
+      final f = await _supersededFile();
+      if (!await f.exists()) return const [];
+      final raw = jsonDecode(await f.readAsString());
+      if (raw is! List) return const [];
+      return raw.whereType<Map>().map((e) => OutboxEntry.fromJson(Map<String, dynamic>.from(e))).toList();
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  /// Moves entry [id] out of the outbox into the superseded list (written first, so a crash duplicates, never loses).
+  /// Returns the new outbox size.
+  Future<int> setAsideSuperseded(String id) => _withOutboxLock(() async {
+        if (_scope == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox());
+        final i = list.indexWhere((e) => e.id == id);
+        if (i < 0) return list.length;
+        final kept = List<OutboxEntry>.from(await readSuperseded())..add(list[i]);
+        final f = await _supersededFile();
+        await _atomicWriteString(f, jsonEncode(kept.map((e) => e.toJson()).toList()));
+        list.removeAt(i);
+        await _saveOutbox(list);
+        return list.length;
+      });
+
   Future<void> _saveDeadLetters(List<OutboxEntry> entries) async {
     if (_scope == 'anon') return;
     try {
