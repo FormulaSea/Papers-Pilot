@@ -209,7 +209,8 @@ final class Offline {
         if replace {
             list.removeAll(where: { ($0["method"] as? String) == method && ($0["path"] as? String) == path })
         }
-        var entry: [String: Any] = ["id": UUID().uuidString, "method": method, "path": path]
+        // "at": when the student made the change (seconds since 1970), so a late replay can say how old it is.
+        var entry: [String: Any] = ["id": UUID().uuidString, "method": method, "path": path, "at": Date().timeIntervalSince1970]
         if let body = body { entry["body"] = body }
         if let idem = idem, !idem.isEmpty { entry["idem"] = idem }
         list.append(entry)
@@ -233,6 +234,31 @@ final class Offline {
         if let expected = forUser, expected != userID { return }
         var list = loadOutbox()
         list.removeAll(where: { ($0["id"] as? String) == id })
+        saveOutbox(list)
+    }
+
+    /// A newer version of this change is already saved (409 superseded): moves it out of the queue into a kept
+    /// "superseded" list (not retried, not shown as a failed change). Written first, so a crash duplicates, never loses.
+    func setAsideSuperseded(id: String, forUser: Int? = nil) {
+        lock.lock()
+        defer { lock.unlock() }
+        if userID <= 0 { return }
+        if let expected = forUser, expected != userID { return }
+        var list = loadOutbox()
+        guard let index = list.firstIndex(where: { ($0["id"] as? String) == id }) else { return }
+        var kept: [[String: Any]] = []
+        if let data = read("state", "superseded.json"),
+           let obj = try? JSONSerialization.jsonObject(with: data),
+           let saved = obj as? [[String: Any]] {
+            kept = saved
+        }
+        kept.append(list[index])
+        if let data = try? JSONSerialization.data(withJSONObject: kept) {
+            write("state", "superseded.json", data)
+        } else {
+            return // could not keep it: leave it queued rather than lose it
+        }
+        list.remove(at: index)
         saveOutbox(list)
     }
 
