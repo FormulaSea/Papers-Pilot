@@ -6,6 +6,10 @@ struct APIError: LocalizedError {
     let status: Int
     let message: String
     var offline: Bool = false
+    /// 409 {"retry": true}: the same action is still being saved; try again later (any other 409 is final).
+    var retryLater: Bool = false
+    /// 409 {"superseded": true}: a newer version is already saved; set aside, never retried.
+    var superseded: Bool = false
 
     var errorDescription: String? { message }
 }
@@ -338,8 +342,15 @@ final class API: NSObject, URLSessionTaskDelegate {
             }
             let body = entry["body"] as? [String: Any]
             let idem = entry["idem"] as? String
+            // How long ago the student made this change (relative, so a wrong clock cannot mislead): the server
+            // never lets a late change overwrite newer work. Entries queued before this field have none.
+            var age: Int? = nil
+            if let at = (entry["at"] as? NSNumber)?.doubleValue {
+                let ms = (Date().timeIntervalSince1970 - at) * 1000
+                if ms >= 0 { age = Int(ms) }
+            }
             do {
-                _ = try await sendLive(method, path, query: [:], body: body, idem: idem)
+                _ = try await sendLive(method, path, query: [:], body: body, idem: idem, actionAgeMs: age)
                 if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
                 Offline.shared.removePending(id: id, forUser: startUser)
             } catch let e as APIError {
@@ -370,8 +381,13 @@ final class API: NSObject, URLSessionTaskDelegate {
                     continue
                 }
                 // Any other refusal (a 404 too: it may be a server bug) goes to the kept dead-letter list, never deleted.
-                // 409 for a keyed write means "the same action is still being saved": keep it and try again later
-                let transient = e.status >= 500 || e.status == 408 || e.status == 429 || (e.status == 409 && idem != nil)
+                if e.superseded {
+                    Offline.shared.setAsideSuperseded(id: id, forUser: startUser)
+                    continue
+                }
+                // 409 {"retry": true} means "the same action is still being saved": keep it and try again later.
+                // Any other 409 (e.g. "superseded": a newer change exists) goes to the kept dead-letter list.
+                let transient = e.status >= 500 || e.status == 408 || e.status == 429 || (e.status == 409 && e.retryLater)
                 Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
                 skipped.insert(target)
             } catch {
@@ -380,7 +396,7 @@ final class API: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    private func sendLive(_ method: String, _ path: String, query: [String: String], body: [String: Any]?, idem: String? = nil) async throws -> (J, Data) {
+    private func sendLive(_ method: String, _ path: String, query: [String: String], body: [String: Any]?, idem: String? = nil, actionAgeMs: Int? = nil) async throws -> (J, Data) {
         guard var comps = URLComponents(string: API.server + path) else {
             throw APIError(status: 0, message: "Bad address")
         }
@@ -399,6 +415,7 @@ final class API: NSObject, URLSessionTaskDelegate {
         req.setValue("PaperPilotApp", forHTTPHeaderField: "X-Requested-With")
         if let cookie = cookieHeader() { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         if let idem = idem { req.setValue(idem, forHTTPHeaderField: "Idempotency-Key") }
+        if let age = actionAgeMs { req.setValue(String(age), forHTTPHeaderField: "X-PP-Action-Age") }
         if let body = body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -451,7 +468,10 @@ final class API: NSObject, URLSessionTaskDelegate {
             let handler = onUnauthorized
             DispatchQueue.main.async { handler?() }
         }
-        throw APIError(status: resp.statusCode, message: detail)
+        let root = J(obj)
+        let retryLater = resp.statusCode == 409 && (root["retry"].bool || root["detail"]["retry"].bool)
+        let superseded = resp.statusCode == 409 && root["superseded"].bool
+        throw APIError(status: resp.statusCode, message: detail, retryLater: retryLater, superseded: superseded)
     }
 
     // MARK: Files
