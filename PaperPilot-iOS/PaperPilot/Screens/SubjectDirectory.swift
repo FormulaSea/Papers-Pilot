@@ -312,8 +312,8 @@ struct SubjectPage: View {
             .padding(.vertical, 4)
             .background(alignment: .topTrailing) {
                 SubjectBanner(subject: subject.name, height: 110)
-                    .frame(width: 220)
-                    .opacity(0.35)
+                    .frame(width: 180)
+                    .opacity(0.18)
                     .mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
                     .allowsHitTesting(false)
             }

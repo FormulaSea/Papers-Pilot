@@ -206,7 +206,6 @@ struct PracticeView: View {
                     })
                     .padding(.top, 8)
                     .background(c.bg.ignoresSafeArea())
-                    .navigationTitle("Your pack")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .confirmationAction) {
