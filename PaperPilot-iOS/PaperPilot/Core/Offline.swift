@@ -213,10 +213,9 @@ final class Offline {
         if let body = body { entry["body"] = body }
         if let idem = idem, !idem.isEmpty { entry["idem"] = idem }
         list.append(entry)
-        // A safety limit only: answers, sessions and reviews are small, and notes/canvas entries replace each other,
-        // so a student offline for weeks stays far below it. (It was 400, which a busy offline week could reach,
-        // silently dropping the oldest answers.)
-        if list.count > 5000 { list.removeFirst(list.count - 5000) }
+        // No size limit: a queued change leaves only when the server accepts it (or it moves to the kept
+        // dead-letter list). Entries are small and notes/canvas entries replace each other. (A limit of 400 used to
+        // drop the oldest answers silently.)
         saveOutbox(list)
     }
 
