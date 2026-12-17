@@ -573,6 +573,31 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     NotificationService.instance.refreshDevicePowerState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && NotificationService.instance.prefs.enabled) _maybeExplainExactAlarms();
+    });
+  }
+
+  /// One-time explainer (Android 12+, exact alarms off). Declining keeps the slightly looser inexact alarms.
+  Future<void> _maybeExplainExactAlarms() async {
+    final ns = NotificationService.instance;
+    if (!await ns.claimExactAlarmPrompt() || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: PPColors.of(ctx).bg,
+        title: const Text('Exact reminder times?'),
+        content: const Text(
+          'Android only lets reminders ring at the exact minute if you allow "Alarms & reminders" for PaperPilot. '
+          'Without it, reminders can arrive a few minutes late. You can change this later in Notifications.',
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Allow')),
+        ],
+      ),
+    );
+    if (ok == true) await ns.requestExactAlarms();
   }
 
   @override
@@ -667,7 +692,10 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                             ),
                             Switch(
                               value: p.enabled,
-                              onChanged: (v) => ns.updatePrefs(p.copyWith(enabled: v)),
+                              onChanged: (v) async {
+                                await ns.updatePrefs(p.copyWith(enabled: v));
+                                if (v && mounted) await _maybeExplainExactAlarms();
+                              },
                             ),
                           ]),
                         ),

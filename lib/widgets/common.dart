@@ -437,21 +437,54 @@ class LoadingView extends StatelessWidget {
   }
 }
 
-class MessageView extends StatelessWidget {
+/// Unified empty/message state used across all PaperPilot screens.
+/// Scrollable so it never overflows vertically under banners or 2.0x text scale.
+class PPEmptyState extends StatelessWidget {
   final String title;
   final String? body;
+  final String? icon;
+  final Widget? illustration;
   final String? actionLabel;
   final VoidCallback? onAction;
-  const MessageView({super.key, required this.title, this.body, this.actionLabel, this.onAction});
+  final EdgeInsetsGeometry padding;
+
+  const PPEmptyState({
+    super.key,
+    required this.title,
+    this.body,
+    this.icon,
+    this.illustration,
+    this.actionLabel,
+    this.onAction,
+    this.padding = const EdgeInsets.all(32),
+  });
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     return Center(
       child: SingleChildScrollView(
         primary: false,
-        padding: const EdgeInsets.all(32),
+        padding: padding,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(title, textAlign: TextAlign.center, style: PPType.display(context, size: 20)),
+          if (illustration != null) ...[
+            illustration!,
+            const SizedBox(height: 12),
+          ] else if (icon != null) ...[
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: c.surface2,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.line),
+              ),
+              alignment: Alignment.center,
+              child: PPIcon(icon!, size: 22, color: c.muted),
+            ),
+            const SizedBox(height: 12),
+          ],
+          Text(title, textAlign: TextAlign.center, style: PPType.display(context, size: PPType.sizeTitle)),
           if (body != null) ...[
             const SizedBox(height: 6),
             Text(body!, textAlign: TextAlign.center, style: PPType.body(context, size: 14, color: c.muted)),
@@ -464,6 +497,21 @@ class MessageView extends StatelessWidget {
       ),
     );
   }
+}
+
+class MessageView extends StatelessWidget {
+  final String title;
+  final String? body;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  const MessageView({super.key, required this.title, this.body, this.actionLabel, this.onAction});
+  @override
+  Widget build(BuildContext context) => PPEmptyState(
+        title: title,
+        body: body,
+        actionLabel: actionLabel,
+        onAction: onAction,
+      );
 }
 
 void toast(BuildContext context, String msg) {
@@ -1008,10 +1056,8 @@ Future<Set<String>?> showSearchablePickerSheet({
   final searchCtl = TextEditingController();
   var query = '';
   try {
-    final confirmed = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
+    final confirmed = await PPSheet.show<bool>(
+      context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         final qLow = query.trim().toLowerCase();

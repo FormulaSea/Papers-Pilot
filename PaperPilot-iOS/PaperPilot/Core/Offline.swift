@@ -467,9 +467,26 @@ final class Offline {
         return dir.appendingPathComponent(Offline.key(key))
     }
 
+    private static func imageKeyCandidates(_ url: String) -> [String] {
+        var out = [url]
+        guard var comps = URLComponents(string: url),
+              let host = comps.host?.lowercased() else { return out }
+        let known = ["www.paperpilot.page", "paperpilot.page", "ibpaperpilot.onrender.com"]
+        guard known.contains(host) else { return out }
+        for alt in known where alt != host {
+            comps.host = alt
+            if let s = comps.string, !out.contains(s) { out.append(s) }
+        }
+        return out
+    }
+
     func image(_ url: String) -> Data? {
-        guard let file = imageURL(url) else { return nil }
-        return try? Data(contentsOf: file)
+        for candidate in Self.imageKeyCandidates(url) {
+            if let file = imageURL(candidate), let data = try? Data(contentsOf: file) {
+                return data
+            }
+        }
+        return nil
     }
 
     func storeImage(_ url: String, _ data: Data) {

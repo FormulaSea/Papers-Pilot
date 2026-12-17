@@ -434,7 +434,7 @@ struct QuestionsView: View {
         } label: {
             HStack(spacing: 4) {
                 Text("Practice").font(PPFont.body(14, .semibold))
-                Image(systemName: "chevron.down").font(.system(size: 11, weight: .bold))
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
             }
             .foregroundStyle(c.ink)
             .padding(.horizontal, 12)
@@ -453,7 +453,7 @@ struct QuestionsView: View {
             showFilters = true
         } label: {
             Image(systemName: "line.3.horizontal.decrease")
-                .font(.system(size: 17, weight: .semibold))
+                .font(.body.weight(.semibold))
                 .foregroundStyle(c.ink)
                 .frame(width: 48, height: 48)
                 .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
@@ -503,7 +503,7 @@ struct QuestionsView: View {
                                     .foregroundStyle(c.ink)
                                     .lineLimit(1)
                                 Spacer()
-                                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted)
+                                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted)
                             }
                             .padding(.horizontal, 14)
                             .frame(minHeight: 48)
@@ -634,7 +634,7 @@ struct QuestionsView: View {
         } label: {
             HStack(spacing: 5) {
                 Text(value.map { "\($0)" } ?? title).font(PPFont.body(15, .medium)).foregroundStyle(c.ink)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 11, weight: .semibold)).foregroundStyle(c.muted)
+                Image(systemName: "chevron.up.chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(c.muted)
             }
             .padding(.horizontal, 12)
             .frame(minHeight: 44)
@@ -692,12 +692,12 @@ struct QuestionsView: View {
         Button(action: action) {
             HStack(spacing: 12) {
                 if let icon = icon {
-                    Image(systemName: icon).font(.system(size: 14, weight: .semibold)).foregroundStyle(c.muted).frame(width: 20)
+                    Image(systemName: icon).font(.subheadline.weight(.semibold)).foregroundStyle(c.muted).frame(width: 20)
                 }
                 Text(title).font(PPFont.body(15.5)).foregroundStyle(c.ink)
                 Spacer()
                 if on {
-                    Image(systemName: "checkmark").font(.system(size: 14, weight: .bold)).foregroundStyle(c.accent)
+                    Image(systemName: "checkmark").font(.subheadline.weight(.bold)).foregroundStyle(c.accent)
                 }
             }
             .padding(.horizontal, 14)
@@ -753,7 +753,7 @@ struct QuestionsView: View {
             app.togglePack(q)
         } label: {
             Image(systemName: inPack ? "checkmark" : "plus")
-                .font(.system(size: 14, weight: .semibold))
+                .font(.subheadline.weight(.semibold))
                 .foregroundStyle(inPack ? c.onPrimary : c.ink)
                 .frame(width: 32, height: 32)
                 .background(inPack ? c.primary : Color.clear, in: Circle())
@@ -774,7 +774,7 @@ struct QuestionsView: View {
                     app.practiceTab = 2
                 } label: {
                     HStack(spacing: 7) {
-                        Image(systemName: "tray.full").font(.system(size: 15, weight: .medium))
+                        Image(systemName: "tray.full").font(.subheadline.weight(.medium))
                         Text("\(app.packItems.count)").font(PPFont.body(16, .semibold))
                     }
                     .foregroundStyle(c.ink)
@@ -864,7 +864,7 @@ struct QuestionsView: View {
                                 Text([Syllabus.code(q.topic).isEmpty ? Syllabus.title(q.topic) : Syllabus.code(q.topic), q.paper, q.marks > 0 ? "\(q.marks) marks" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
                                     .font(PPFont.body(14)).foregroundStyle(c.ink).lineLimit(1)
                                 Spacer(minLength: 4)
-                                Image(systemName: "chevron.right").font(.system(size: 11, weight: .semibold)).foregroundStyle(c.line2)
+                                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(c.line2)
                             }
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
@@ -1027,7 +1027,7 @@ struct QuestionsView: View {
                     .font(PPFont.body(12.5))
                     .foregroundStyle(c.muted)
             }
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 14)
@@ -1095,7 +1095,7 @@ struct QuestionsView: View {
             app.practiceTab = 2
         } label: {
             HStack(spacing: 10) {
-                Image(systemName: "tray.full").font(.system(size: 17, weight: .semibold))
+                Image(systemName: "tray.full").font(.body.weight(.semibold))
                 (Text("Pack · \(app.packItems.count) question\(app.packItems.count == 1 ? "" : "s")").font(PPFont.body(15, .semibold))
                  + Text(marks > 0 ? " · \(marks) marks" : "").font(PPFont.body(15)).foregroundColor(c.muted))
                     .lineLimit(1)
@@ -1198,7 +1198,7 @@ struct QuestionsView: View {
     private var matchedNote: some View {
         HStack(alignment: .top, spacing: 8) {
             Image(systemName: "arrow.triangle.branch")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.caption.weight(.semibold))
                 .foregroundStyle(c.muted)
                 .padding(.top, 2)
             Text(bank.matchMode == "unit"
@@ -1362,7 +1362,7 @@ struct ChipLabel: View {
         HStack(spacing: 6) {
             Text(title).font(PPFont.body(14, selected ? .semibold : .medium)).lineLimit(1)
             if let icon = icon {
-                Image(systemName: icon).font(.system(size: 11, weight: .semibold))
+                Image(systemName: icon).font(.caption2.weight(.semibold))
             }
         }
         .foregroundStyle(selected ? c.onPrimary : c.ink)
@@ -1471,7 +1471,7 @@ struct QuestionRow: View {
                         .accessibilityHidden(true)
                     }
                     if question.bookmarked {
-                        Image(systemName: "bookmark.fill").font(.system(size: 11)).foregroundStyle(c.accent)
+                        Image(systemName: "bookmark.fill").font(.caption2).foregroundStyle(c.accent)
                     }
                     // Neutral "Tried" so earlier right/wrong outcomes stay hidden on revisit.
                     if tried {
@@ -1509,7 +1509,7 @@ struct ScanThumb: View {
                     .scaledToFill()
                     .frame(width: 92, height: 60, alignment: .top)
             } else {
-                Image(systemName: "doc.text").font(.system(size: 16)).foregroundStyle(Color.black.opacity(0.25)).padding(.top, 20)
+                Image(systemName: "doc.text").font(.body).foregroundStyle(c.muted.opacity(0.45)).padding(.top, 20)
             }
         }
         .frame(width: 92, height: 60)
@@ -1571,7 +1571,7 @@ struct TopicPicker: View {
     private func row(_ name: String, count: Int?, on: Bool) -> some View {
         HStack(spacing: 10) {
             Image(systemName: on ? "checkmark.square.fill" : "square")
-                .font(.system(size: 18))
+                .font(.title3)
                 .foregroundStyle(on ? c.accent : c.muted)
             Text(name).font(PPFont.body(15)).foregroundStyle(c.ink).multilineTextAlignment(.leading)
             Spacer()

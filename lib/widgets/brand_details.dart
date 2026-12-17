@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
@@ -485,12 +485,18 @@ class _RunwayPainter extends CustomPainter {
     final strip = RRect.fromRectAndRadius(Rect.fromLTWH(0, 6, size.width, size.height - 12), const Radius.circular(4));
     canvas.drawRRect(strip, Paint()..color = c.surface2);
     final y = size.height / 2;
-    // Centre line.
+    const startX = 18.0;
+    final endX = size.width - 18.0;
+    final clampedT = t.clamp(0.0, 1.0);
+    final px = startX + (endX - startX) * clampedT;
+    // Remaining centreline dashes ONLY ahead of the plane nose (matching web .lp-top-track:
+    // no grey track behind or underneath the orange line or plane).
     final cl = Paint()
       ..color = c.line2
       ..strokeWidth = 2;
-    for (var x = 18.0; x < size.width - 18; x += 16) {
-      canvas.drawLine(Offset(x, y), Offset(x + 8, y), cl);
+    for (var x = math.max(startX, px + 12.0); x < endX; x += 16) {
+      final segEnd = math.min(endX, x + 8);
+      if (segEnd > x) canvas.drawLine(Offset(x, y), Offset(segEnd, y), cl);
     }
     // Threshold bars at both ends.
     final th = Paint()..color = c.line2;
@@ -498,19 +504,27 @@ class _RunwayPainter extends CustomPainter {
       canvas.drawRect(Rect.fromLTWH(4, 9 + i * 4.0, 7, 2), th);
       canvas.drawRect(Rect.fromLTWH(size.width - 11, 9 + i * 4.0, 7, 2), th);
     }
-    // Lights at each task.
+    // Lights at each task, inset inside [20, width - 20] clear of the threshold bars.
+    final lightStart = math.min(20.0, size.width / 2);
+    final lightSpan = math.max(0.0, size.width - 40.0);
     for (var i = 1; i <= stops; i++) {
-      final x = 14 + (size.width - 28) * i / stops;
+      final x = lightStart + lightSpan * i / stops;
       final lit = t * stops >= i - 0.001;
       canvas.drawCircle(Offset(x, 6), 2.6, Paint()..color = lit ? c.ok : c.line2);
       canvas.drawCircle(Offset(x, size.height - 6), 2.6, Paint()..color = lit ? c.ok : c.line2);
     }
-    // Rolled distance + plane.
-    final px = 14 + (size.width - 28) * t;
-    canvas.drawLine(Offset(14, y), Offset(px, y), Paint()
-      ..color = c.accent
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round);
+    // Rolled distance stops cleanly at the plane's tail notch so it never pokes through the plane.
+    final trailEnd = px - 5.0;
+    if (trailEnd > startX) {
+      canvas.drawLine(
+        Offset(startX, y),
+        Offset(trailEnd, y),
+        Paint()
+          ..color = c.accent
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round,
+      );
+    }
     canvas.save();
     canvas.translate(px, y);
     final body = Path()
@@ -581,18 +595,28 @@ class _ClockLinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.width < 12 || size.height <= 0) return;
     final y = size.height / 2;
+    final px = size.width * t.clamp(0.0, 1.0);
+    final planeX = px.clamp(8.0, math.max(8.0, size.width - 8.0)).toDouble();
+    // Draw remaining grey dashes ONLY ahead of the plane nose (never behind/under the orange track).
     final p = Paint()
       ..color = line
       ..strokeWidth = 1.4;
-    for (var x = 0.0; x < size.width; x += 8) {
-      canvas.drawLine(Offset(x, y), Offset(math.min(size.width, x + 4), y), p);
+    for (var x = planeX + 10.0; x < size.width; x += 8) {
+      final segEnd = math.min(size.width, x + 4);
+      if (segEnd > x) canvas.drawLine(Offset(x, y), Offset(segEnd, y), p);
     }
-    final px = size.width * t.clamp(0.0, 1.0);
-    canvas.drawLine(Offset(0, y), Offset(px, y), Paint()
-      ..color = fill
-      ..strokeWidth = 2.4);
+    final trailEnd = planeX - 3.0;
+    if (trailEnd > 0) {
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(trailEnd, y),
+        Paint()
+          ..color = fill
+          ..strokeWidth = 2.4,
+      );
+    }
     canvas.save();
-    canvas.translate(px.clamp(8.0, math.max(8.0, size.width - 2)).toDouble(), y);
+    canvas.translate(planeX, y);
     final body = Path()
       ..moveTo(8, 0)
       ..lineTo(-6, -5)
@@ -764,7 +788,7 @@ Route<T> notebookOpenRoute<T>({required WidgetBuilder builder, Rect? from, requi
                       decoration: BoxDecoration(
                         color: page,
                         borderRadius: BorderRadius.circular(10 * (1 - grow)),
-                        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18 * (1 - grow)), blurRadius: 14)],
+                        boxShadow: [BoxShadow(color: const Color(0xFF000000).withValues(alpha: 0.18 * (1 - grow)), blurRadius: 14)],
                       ),
                     ),
                   ),

@@ -59,7 +59,6 @@ final class InkDoc {
             "base_updated_at": updatedAt,
             "client_id": InkDoc.clientID,
             "deleted_ids": Array(del),
-            "force_resolution": "merge",
         ]
         if objects.isEmpty && !del.isEmpty { body["clear_all"] = false }
         return (body, localVersion, del)
@@ -410,7 +409,7 @@ struct InkToolbar: View {
             Spacer(minLength: 0)
             Button(action: onUndo) {
                 Image(systemName: "arrow.uturn.backward")
-                    .font(.system(size: 17, weight: .medium))
+                    .font(.body.weight(.medium))
                     .foregroundStyle(c.ink)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -430,7 +429,7 @@ struct InkToolbar: View {
             tools.tool = tool
         } label: {
             Image(systemName: icon)
-                .font(.system(size: 17, weight: .medium))
+                .font(.body.weight(.medium))
                 .foregroundStyle(on ? c.onPrimary : c.ink)
                 .frame(width: 44, height: 40)
                 .background(on ? c.primary : Color.clear, in: RoundedRectangle(cornerRadius: 10, style: .continuous))

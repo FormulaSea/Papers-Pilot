@@ -770,10 +770,8 @@ class _NoteReaderState extends State<NoteReader> {
   void _showVideosSheet() {
     if (_videos.isEmpty) return;
     final totalMin = (_videos.fold<int>(0, (a, v) => a + v.secs) / 60).round().clamp(1, 999);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
+    PPSheet.show<void>(
+      context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         return SafeArea(
@@ -937,10 +935,8 @@ class _NoteReaderState extends State<NoteReader> {
     String color = 'amber';
     bool? ok;
     try {
-      ok = await showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
-        sheetAnimationStyle: PPMotion.sheetStyle(context),
+      ok = await PPSheet.show<bool>(
+        context,
         showDragHandle: true,
         builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
           final c = PPColors.of(ctx);
@@ -1070,11 +1066,8 @@ class _NoteReaderState extends State<NoteReader> {
   void _showToc() {
     final terms = note.keyTerms;
     if (terms.isEmpty) return;
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
+    PPSheet.show<void>(
+      context,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.55,
@@ -1112,11 +1105,8 @@ class _NoteReaderState extends State<NoteReader> {
   }
 
   void _showMarginNotes() {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
+    PPSheet.show<void>(
+      context,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.6,
@@ -1217,10 +1207,8 @@ class _NoteReaderState extends State<NoteReader> {
   }
 
   void _showOptions() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
+    PPSheet.show<void>(
+      context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         void both(VoidCallback fn) {
           setState(fn);
@@ -1461,6 +1449,8 @@ class _NoteReaderState extends State<NoteReader> {
                 final sheetColor = comfort == 'night'
                     ? const Color(0xFF1F1F1E)
                     : (comfort == 'ivory' ? const Color(0xFFF6EBD3) : Colors.white);
+                final dpr = MediaQuery.devicePixelRatioOf(context);
+                final imgCacheW = (pageW * dpr).round().clamp(1, 4096);
                 Widget img = p.image == null
                     ? Container(
                         color: sheetColor,
@@ -1477,7 +1467,14 @@ class _NoteReaderState extends State<NoteReader> {
                               : const CircularProgressIndicator(strokeWidth: 2),
                         ),
                       )
-                    : Image.memory(p.image!, width: pageW, height: h, fit: BoxFit.fill, gaplessPlayback: true);
+                    : Image.memory(
+                        p.image!,
+                        width: pageW,
+                        height: h,
+                        cacheWidth: imgCacheW,
+                        fit: BoxFit.fill,
+                        gaplessPlayback: true,
+                      );
                 final f = _comfortFilter;
                 if (f != null && p.image != null) img = ColorFiltered(colorFilter: f, child: img);
                 return Padding(

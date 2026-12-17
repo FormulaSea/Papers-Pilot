@@ -108,7 +108,11 @@ class _PacksScreenState extends State<PacksScreen> {
     } catch (_) {}
   }
 
+  int _topicsGen = 0;
+  int _previewGen = 0;
+
   Future<void> _loadTopics() async {
+    final myGen = ++_topicsGen;
     final s = context.read<AppState>();
     topicOptions = [];
     if (subject.isEmpty) {
@@ -118,12 +122,12 @@ class _PacksScreenState extends State<PacksScreen> {
     }
     try {
       final r = asMap(await s.api.get('/api/topics', query: {'subject': subject}));
-      if (mounted) {
+      if (mounted && myGen == _topicsGen) {
         setState(() => topicOptions =
             asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList());
       }
     } catch (_) {}
-    _schedulePreview();
+    if (mounted && myGen == _topicsGen) _schedulePreview();
   }
 
   Map<String, dynamic> _autofillBody(AppState s) {
@@ -157,10 +161,11 @@ class _PacksScreenState extends State<PacksScreen> {
 
   Future<void> _fetchPreview() async {
     if (!mounted) return;
+    final myGen = ++_previewGen;
     final s = context.read<AppState>();
     try {
       final r = asMap(await s.api.post('/api/packs/autofill-preview', _autofillBody(s)));
-      if (!mounted) return;
+      if (!mounted || myGen != _previewGen) return;
       final tc = <String, int>{};
       final rawTc = asMap(r['topic_counts']);
       rawTc.forEach((k, v) => tc[k] = asInt(v));

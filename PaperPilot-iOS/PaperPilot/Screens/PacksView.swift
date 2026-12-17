@@ -13,6 +13,8 @@ struct PacksView: View {
     @State private var status = ""
     @State private var count = 10
     @State private var matching: Int?
+    @State private var previewGen = 0
+    @State private var previewTask: Task<Void, Never>?
     @State private var filling = false
     @State private var saving = false
     @State private var name = ""
@@ -76,6 +78,10 @@ struct PacksView: View {
             Button("Clear pack", role: .destructive) { app.setPack([]) }
             Button("Cancel", role: .cancel) {}
         }
+        .onDisappear {
+            previewTask?.cancel()
+            previewTask = nil
+        }
     }
 
     // MARK: Data
@@ -114,15 +120,19 @@ struct PacksView: View {
     }
 
     private func preview() async {
+        previewGen += 1
+        let myGen = previewGen
         guard let d = try? await app.api.post("/api/packs/autofill-preview", requestBody()) else {
-            matching = nil
+            if myGen == previewGen && !Task.isCancelled { matching = nil }
             return
         }
+        guard myGen == previewGen && !Task.isCancelled else { return }
         matching = d["matched_count"].int(d["total_matching"].int)
     }
 
     private func refreshPreview() {
-        Task { await preview() }
+        previewTask?.cancel()
+        previewTask = Task { await preview() }
     }
 
     private func build() async {
@@ -230,7 +240,7 @@ struct PacksView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 12) {
                         Image(systemName: "tray.full")
-                            .font(.system(size: 18, weight: .medium))
+                            .font(.title3.weight(.medium))
                             .foregroundStyle(c.ink)
                             .frame(width: 40, height: 40)
                             .background(c.surface2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -307,7 +317,7 @@ struct PacksView: View {
                 app.removeFromPack(q)
             } label: {
                 Image(systemName: "minus.circle")
-                    .font(.system(size: 18))
+                    .font(.title3)
                     .foregroundStyle(c.muted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())
@@ -415,7 +425,7 @@ struct PacksView: View {
                 }
             } label: {
                 Image(systemName: "ellipsis")
-                    .font(.system(size: 17))
+                    .font(.body)
                     .foregroundStyle(c.muted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())

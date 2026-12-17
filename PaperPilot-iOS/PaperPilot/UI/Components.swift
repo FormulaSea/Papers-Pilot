@@ -145,14 +145,14 @@ struct PPButton: View {
                 if busy {
                     ProgressView().tint(fg)
                 } else if let icon = icon {
-                    Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+                    Image(systemName: icon).font(.subheadline.weight(.semibold))
                 }
                 Text(title)
                     .font(PPFont.body(15, .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if let trailing = trailingIcon {
-                    Image(systemName: trailing).font(.system(size: 14, weight: .semibold))
+                    Image(systemName: trailing).font(.subheadline.weight(.semibold))
                 }
             }
             .foregroundStyle(fg)
@@ -219,7 +219,7 @@ struct Chip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let icon = icon {
-                    Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                    Image(systemName: icon).font(.footnote.weight(.medium))
                 }
                 Text(title).font(PPFont.body(14, selected ? .semibold : .medium)).lineLimit(1)
             }

@@ -107,7 +107,7 @@ struct SubjectDirectoryCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 12) {
                     Image(systemName: Syllabus.symbol(subject.name))
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.title3.weight(.medium))
                         .foregroundStyle(c.ink)
                         .frame(width: 42, height: 42)
                         .background(c.paper, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -387,7 +387,7 @@ struct SubjectPage: View {
                     Text("\(t.count) Qs").font(PPFont.body(12, .medium)).foregroundStyle(c.muted).frame(width: 60, alignment: .trailing)
                 }
             }
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

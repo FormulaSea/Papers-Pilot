@@ -128,7 +128,7 @@ struct TodayView: View {
         } catch {
             if home == nil { self.error = error.localizedDescription }
         }
-        if let p = try? await app.api.get("/api/study-plan") { plan = p }
+        if let p = try? await app.api.get("/api/study-plan", query: ["tz_offset": "\(tz)"]) { plan = p }
         if let a = try? await app.api.get("/api/analytics", query: ["my_subjects_only": "true"]) {
             topics = a["analytics"].list
         }
@@ -214,12 +214,12 @@ struct TodayView: View {
                         trail: mistakes > 0 ? "\(mistakes)" : "", done: false, last: false) {
                     app.openBank(BankRequest(status: "mistakes"))
                 }
-                todoRow(icon: "rectangle.on.rectangle.angled", tint: Color(hex: 0x7B4AE2), title: due > 0 ? "Review cards" : "Learn new cards",
+                todoRow(icon: "rectangle.on.rectangle.angled", tint: c.tintViolet, title: due > 0 ? "Review cards" : "Learn new cards",
                         sub: due > 0 ? "Due today, in markscheme wording" : "A few new cards a day",
                         trail: due > 0 ? "\(due)" : "", done: false, last: false) {
                     app.tab = 5
                 }
-                todoRow(icon: "book.closed", tint: Color(hex: 0xD9521C), title: opened > 0 ? "Keep reading" : "Read a note",
+                todoRow(icon: "book.closed", tint: c.tintOrange, title: opened > 0 ? "Keep reading" : "Read a note",
                         sub: opened > 0 ? "\(opened) note\(opened == 1 ? "" : "s") opened" : "Start with your weakest topic",
                         trail: "", done: false, last: true) {
                     app.openNotes(subject: nil)
@@ -235,7 +235,7 @@ struct TodayView: View {
                     V5LeadIcon(icon: icon, tint: tint, size: 34)
                 } else {
                     Image(systemName: done ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 24))
+                        .font(.title2)
                         .foregroundStyle(done ? c.ok : c.line2)
                         .frame(width: 34)
                 }
@@ -258,7 +258,7 @@ struct TodayView: View {
                         .frame(minWidth: 26, minHeight: 24)
                         .background(tint.opacity(0.12), in: Capsule())
                 }
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 62)
@@ -320,7 +320,7 @@ struct TodayView: View {
             ? (topic.isEmpty ? "Picked from your subjects. Finishing a pack of 3 or more keeps your streak alive." : "Your next topic. A pack of 3 keeps the streak alive.")
             : reason
         let art = ZStack {
-            SubjectBanner(subject: subject.isEmpty ? "default" : subject, height: layout.extraWide ? 270 : (layout.wide ? 170 : 128))
+            SubjectBanner(subject: subject.isEmpty ? "default" : subject, height: layout.extraWide ? 270 : (layout.wide ? 170 : 128), animated: true)
                 .opacity(0.9)
             PaperStack(subject: subject, label: name.isEmpty ? "Your subjects" : name)
         }
@@ -350,9 +350,9 @@ struct TodayView: View {
             if layout.extraWide {
                 HStack(spacing: 0) {
                     text.padding(22).frame(maxWidth: .infinity, alignment: .leading)
-                    art.frame(width: 280)
+                    art.frame(width: 280).frame(maxHeight: .infinity)
                 }
-                .frame(height: 270)
+                .frame(minHeight: 270)
             } else {
                 VStack(alignment: .leading, spacing: 0) {
                     art
@@ -431,7 +431,7 @@ struct TodayView: View {
         return VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 Image(systemName: "flame.fill")
-                    .font(.system(size: 20, weight: .semibold))
+                    .font(.title3.weight(.semibold))
                     .foregroundStyle(current > 0 ? c.accent : c.line2)
                     .frame(width: 40, height: 40)
                     .background((current > 0 ? c.accent : c.line2).opacity(0.12), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
@@ -501,7 +501,7 @@ struct TodayView: View {
                         Button(action: task.action) {
                             HStack(spacing: 12) {
                                 Image(systemName: task.done ? "checkmark.circle.fill" : "circle")
-                                    .font(.system(size: 22))
+                                    .font(.title2)
                                     .foregroundStyle(task.done ? c.ok : c.line2)
                                 VStack(alignment: .leading, spacing: 1) {
                                     Text(task.title)
@@ -514,7 +514,7 @@ struct TodayView: View {
                                 Spacer(minLength: 4)
                                 if !task.done {
                                     Text(task.time).font(PPFont.mono(11)).foregroundStyle(c.muted)
-                                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted)
+                                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(c.muted)
                                 }
                             }
                             .padding(.horizontal, 16)
@@ -611,7 +611,7 @@ struct PaperStack: View {
             VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 6) {
                     if !subject.isEmpty {
-                        Image(systemName: Syllabus.symbol(subject)).font(.system(size: 11, weight: .semibold)).foregroundStyle(BannerArt.tone(subject, dark: c.dark))
+                        Image(systemName: Syllabus.symbol(subject)).font(.caption2.weight(.semibold)).foregroundStyle(BannerArt.tone(subject, dark: c.dark))
                     }
                     Text(label).font(PPFont.body(11, .semibold)).foregroundStyle(c.ink).lineLimit(1)
                 }

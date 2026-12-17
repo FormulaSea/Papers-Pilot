@@ -7,7 +7,7 @@ struct CourseworkView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @Environment(\.ppLayout) private var layout
-    @StateObject private var store = CourseworkStore.shared
+    @ObservedObject private var store = CourseworkStore.shared
 
     @State private var kind = "IA"
     @State private var subject = ""
@@ -951,7 +951,7 @@ struct CWRailList: View {
                         } label: {
                             HStack(alignment: .top, spacing: 10) {
                                 Image(systemName: on ? "checkmark.square.fill" : "square")
-                                    .font(.system(size: 19))
+                                    .font(.title3)
                                     .foregroundStyle(on ? c.accent : c.line2)
                                 Text(note.lost ? "Avoid: \(note.title)" : "Do: \(note.title)")
                                     .font(PPFont.body(14.5))

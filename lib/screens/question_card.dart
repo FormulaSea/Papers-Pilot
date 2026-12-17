@@ -631,11 +631,9 @@ class _QuestionCardState extends State<QuestionCard> {
     final mergedCount = asInt(conflictBody['merged_count']);
 
     try {
-      final choice = await showModalBottomSheet<String>(
-        context: context,
+      final choice = await PPSheet.show<String>(
+        context,
         showDragHandle: true,
-        isScrollControlled: true,
-        sheetAnimationStyle: PPMotion.sheetStyle(context),
         builder: (ctx) {
           final c = PPColors.of(ctx);
           return SafeArea(
@@ -700,9 +698,9 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 
   void _openMore(AppState app) {
-    showModalBottomSheet(
-      context: context,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
+    PPSheet.show<void>(
+      context,
+      isScrollControlled: false,
       builder: (ctx) {
         final c = PPColors.of(ctx);
         final inPack = app.inPack(q.id);
@@ -726,10 +724,12 @@ class _QuestionCardState extends State<QuestionCard> {
             const SheetHandle(),
             row('pack', inPack ? 'Remove from pack' : 'Add to pack', '${app.packItems.length} in pack', () => app.togglePack(q)),
             row('star', q.bookmarked ? 'Unsave question' : 'Save question', '', () {
+              if (!mounted) return;
               setState(() => q.bookmarked = !q.bookmarked);
               _saveState();
             }),
             row('pen', drawOnQuestion ? 'Stop drawing on question' : 'Draw directly on question', '', () async {
+              if (!mounted) return;
               setState(() {
                 drawOnQuestion = !drawOnQuestion;
                 if (drawOnQuestion && _spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
@@ -737,7 +737,9 @@ class _QuestionCardState extends State<QuestionCard> {
               _syncDrawLock();
               if (drawOnQuestion) await _ensureScratchpadLoaded();
             }),
-            row('note', q.userNotes.isNotEmpty ? 'Edit your note' : 'Add a note', '', () => setState(() => notesOpen = true)),
+            row('note', q.userNotes.isNotEmpty ? 'Edit your note' : 'Add a note', '', () {
+              if (mounted) setState(() => notesOpen = true);
+            }),
             const SizedBox(height: 10),
           ])),
         );

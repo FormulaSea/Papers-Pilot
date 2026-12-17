@@ -185,7 +185,7 @@ class QuestionPagerState extends State<QuestionPager> {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final n = _qs.length;
-    if (n == 0) return const MessageView(title: 'No questions here', body: 'Try different filters.');
+    if (n == 0) return const PPEmptyState(title: 'No questions here', body: 'Try different filters.');
     final q = _qs[index];
     final last = index == n - 1 && !(widget.loadMore != null && n < _total);
     final title = widget.title.isNotEmpty ? widget.title : (q.topic.isNotEmpty ? q.topic : q.subject);

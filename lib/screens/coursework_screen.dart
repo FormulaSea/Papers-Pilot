@@ -345,7 +345,7 @@ class _CourseworkScreenState extends State<CourseworkScreen> {
       Kicker('${list.length} ${list.length == 1 ? 'sample' : 'samples'}'),
       const SizedBox(height: 10),
       if (list.isEmpty)
-        MessageView(
+        PPEmptyState(
           title: 'No samples match these filters',
           body: 'Try another subject or grade.',
           actionLabel: 'Clear filters',
@@ -847,11 +847,9 @@ class _CourseworkReaderScreenState extends State<CourseworkReaderScreen> {
 
   void _openNotesSheet() {
     final c = PPColors.of(context);
-    showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    PPSheet.show<void>(
+      context,
       backgroundColor: c.bg,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
       builder: (sheetCtx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
           final vis = _visible;
@@ -1411,7 +1409,7 @@ class CWRailList extends StatelessWidget {
     final visSet = visible.toSet();
     final notes = sample.notes.where((n) => visSet.contains(n.n)).toList();
     if (notes.isEmpty) {
-      return [Text('No notes for this filter.', style: PPType.body(context, size: 14, color: c.muted))];
+      return const [PPEmptyState(padding: EdgeInsets.symmetric(vertical: 20, horizontal: 16), title: 'No notes for this filter.')];
     }
     final holistic = data.scheme(sample).criteria.length <= 1;
     final out = <Widget>[];

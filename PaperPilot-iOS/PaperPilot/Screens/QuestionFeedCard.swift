@@ -126,7 +126,7 @@ struct QuestionFeedCard: View {
                 Task { _ = try? await app.api.post("/api/bank/question/\(id)/user-state", payload) }
             } label: {
                 Image(systemName: question.bookmarked ? "star.fill" : "star")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(question.bookmarked ? c.accent : c.ink)
                     .frame(width: 40, height: 40)
             }
@@ -187,7 +187,7 @@ struct QuestionFeedCard: View {
                 app.togglePack(question)
             } label: {
                 Image(systemName: app.inPack(question) ? "checkmark" : "plus")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(app.inPack(question) ? c.onPrimary : c.ink)
                     .frame(width: 40, height: 40)
                     .background(app.inPack(question) ? c.primary : c.paper, in: Circle())
@@ -201,7 +201,7 @@ struct QuestionFeedCard: View {
     private func toolButton(_ title: String, icon: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+                Image(systemName: icon).font(.footnote.weight(.semibold))
                 Text(title).font(PPFont.body(13.5, .medium)).lineLimit(1)
             }
             .foregroundStyle(on ? c.onPrimary : c.ink)
@@ -231,7 +231,7 @@ struct QuestionFeedCard: View {
             Task { await mark(status) }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundStyle(tone)
+                Image(systemName: icon).font(.footnote.weight(.bold)).foregroundStyle(tone)
                 Text(title).font(PPFont.body(13, .semibold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, minHeight: 48)

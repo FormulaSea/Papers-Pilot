@@ -104,7 +104,7 @@ struct MainTabs: View {
         case 0: NavigationStack { TodayView() }
         case 1: NavigationStack { PracticeView() }
         case 5: NavigationStack { FlashcardsView().ppPage(c).toolbar(.hidden, for: .navigationBar) }
-        case 2: NavigationStack { NotesRoot() }.id(app.notesShelf)
+        case 2: NavigationStack { NotesRoot() }
         default: NavigationStack { YouView() }
         }
     }

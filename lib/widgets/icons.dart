@@ -1,6 +1,6 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../theme/motion.dart';
 import 'package:flutter_svg/flutter_svg.dart';
@@ -129,7 +129,7 @@ class PPIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final col = color ?? DefaultTextStyle.of(context).style.color ?? IconTheme.of(context).color ?? Colors.black;
+    final col = color ?? DefaultTextStyle.of(context).style.color ?? IconTheme.of(context).color ?? const Color(0xFF000000);
     final body = kIconPaths[name] ?? kIconPaths['subj-tok']!;
     final svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${_hex(col)}" '
         'stroke-opacity="${col.a.toStringAsFixed(3)}" stroke-width="$stroke" stroke-linecap="round" stroke-linejoin="round">$body</svg>';

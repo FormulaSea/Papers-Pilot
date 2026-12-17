@@ -15,7 +15,6 @@ import '../core/models.dart';
 import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
-import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
@@ -45,6 +44,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _loadPlan();
       OfflineVaultSync.instance.refreshStats();
       _loadZkState();
@@ -65,7 +65,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadPlan() async {
     try {
-      final p = asMap(await context.read<AppState>().api.get('/api/study-plan'));
+      final tz = DateTime.now().timeZoneOffset.inMinutes;
+      final p = asMap(await context.read<AppState>().api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
       if (mounted) setState(() => plan = p);
     } catch (_) {}
   }
@@ -242,10 +243,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     String? generatedKey;
     String? err;
     var busy = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
+    await PPSheet.show<void>(
+      context,
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
@@ -695,16 +694,20 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
   Map<String, dynamic>? plan;
   String? error;
   bool saving = false;
+  bool _openingSubjectSheet = false;
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
   }
 
   Future<void> _load() async {
     try {
-      final p = asMap(await context.read<AppState>().api.get('/api/study-plan'));
+      final tz = DateTime.now().timeZoneOffset.inMinutes;
+      final p = asMap(await context.read<AppState>().api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
       if (mounted) {
         setState(() {
           plan = p;
@@ -745,6 +748,16 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
   }
 
   Future<void> _openSubjectPlanSheet(Map<String, dynamic> entry) async {
+    if (_openingSubjectSheet) return;
+    _openingSubjectSheet = true;
+    try {
+      await _openSubjectPlanSheetBody(entry);
+    } finally {
+      _openingSubjectSheet = false;
+    }
+  }
+
+  Future<void> _openSubjectPlanSheetBody(Map<String, dynamic> entry) async {
     final subject = asStr(entry['subject']);
     final iso = asStr(entry['exam_date']);
     final respMap = asMap(plan?['responsible_topics']);
@@ -756,11 +769,8 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     } catch (_) {}
     if (!mounted) return;
     final selected = Set<String>.from(currentSel);
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
-      showDragHandle: true,
+    await PPSheet.show<void>(
+      context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         return DraggableScrollableSheet(

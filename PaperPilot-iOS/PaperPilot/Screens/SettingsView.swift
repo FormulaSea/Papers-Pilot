@@ -1,11 +1,19 @@
 import SwiftUI
 import UIKit
 
+/// Named anchor sections inside `SettingsView` for deep-linking from `YouView`.
+enum SettingsSection: String, Identifiable {
+    case appearance, study, offline, account
+    var id: String { rawValue }
+}
+
 /// Settings: Appearance, Study, Account.
 struct SettingsView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var initialSection: SettingsSection? = nil
 
     @State private var showSubjects = false
     @State private var showStudyPlan = false
@@ -34,29 +42,38 @@ struct SettingsView: View {
     }
 
     var body: some View {
-        PageScroll {
-            VStack(alignment: .leading, spacing: 22) {
-                appearance
-                study.id("study")
-                offlineSection.id("offline")
-                account.id("account")
-                about
+        ScrollViewReader { proxy in
+            PageScroll {
+                VStack(alignment: .leading, spacing: 22) {
+                    appearance.id(SettingsSection.appearance.rawValue)
+                    study.id(SettingsSection.study.rawValue)
+                    offlineSection.id(SettingsSection.offline.rawValue)
+                    account.id(SettingsSection.account.rawValue)
+                    about
+                }
+                .padding(.horizontal, 20)
+                .padding(.top, 8)
+                .padding(.bottom, 28)
+                .ppContentWidth(wide: 760)
             }
-            .padding(.horizontal, 20)
-            .padding(.top, 8)
-            .padding(.bottom, 28)
-            .ppContentWidth(wide: 760)
+            .onAppear {
+                displayName = app.user?.displayName ?? ""
+                refreshUsage()
+                if estimate == nil { Task { await loadEstimate() } }
+                if let target = initialSection {
+                    DispatchQueue.main.async {
+                        PPMotion.with(PPMotion.medium, reduced: reduceMotion) {
+                            proxy.scrollTo(target.rawValue, anchor: .top)
+                        }
+                    }
+                }
+            }
         }
         .scrollDismissesKeyboard(.interactively)
         .ppPage(c)
         .navigationTitle("Settings")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar(.visible, for: .navigationBar)
-        .onAppear {
-            displayName = app.user?.displayName ?? ""
-            refreshUsage()
-            if estimate == nil { Task { await loadEstimate() } }
-        }
         .sheet(isPresented: $showStudyPlan) {
             StudyPlanSheet()
                 .environmentObject(app)
@@ -74,9 +91,13 @@ struct SettingsView: View {
         }
         .confirmationDialog("Remove everything saved for offline use?", isPresented: $confirmRemove, titleVisibility: .visible) {
             Button("Remove downloads", role: .destructive) {
-                Offline.shared.removeDownloads()
-                refreshUsage()
-                app.show("Downloads removed")
+                Task {
+                    await Task.detached(priority: .userInitiated) {
+                        Offline.shared.removeDownloads()
+                    }.value
+                    refreshUsage()
+                    app.show("Downloads removed")
+                }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
@@ -117,11 +138,10 @@ struct SettingsView: View {
                     }
                     VStack(alignment: .leading, spacing: 8) {
                         MonoLabel("Accent colour")
-                        HStack(spacing: 6) {
+                        LazyVGrid(columns: [GridItem(.adaptive(minimum: 44), spacing: 6)], alignment: .leading, spacing: 6) {
                             ForEach(Accents.options(for: app.theme)) { option in
                                 accentDot(option)
                             }
-                            Spacer(minLength: 0)
                         }
                     }
                     Text("Your theme follows you to the website.")
@@ -174,7 +194,7 @@ struct SettingsView: View {
                     Circle().strokeBorder(c.ink, lineWidth: 2).frame(width: 40, height: 40)
                 }
             }
-            .frame(width: 46, height: 46)
+            .frame(minWidth: 44, minHeight: 44)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
@@ -192,13 +212,13 @@ struct SettingsView: View {
                     showSubjects = true
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "books.vertical").font(.system(size: 17)).foregroundStyle(c.ink).frame(width: 28)
+                        Image(systemName: "books.vertical").font(.body).foregroundStyle(c.ink).frame(width: 28)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Subjects").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
                             Text(subjectSummary).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(2).multilineTextAlignment(.leading)
                         }
                         Spacer(minLength: 4)
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(c.muted)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -212,13 +232,13 @@ struct SettingsView: View {
                     showStudyPlan = true
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "calendar.badge.clock").font(.system(size: 17)).foregroundStyle(c.ink).frame(width: 28)
+                        Image(systemName: "calendar.badge.clock").font(.body).foregroundStyle(c.ink).frame(width: 28)
                         VStack(alignment: .leading, spacing: 1) {
                             Text("Study plan").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
                             Text("Daily minutes, pace, and exam dates").font(PPFont.body(12.5)).foregroundStyle(c.muted)
                         }
                         Spacer(minLength: 4)
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(c.muted)
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 10)
@@ -250,10 +270,10 @@ struct SettingsView: View {
                     app.showTour = true
                 } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "map").font(.system(size: 17)).foregroundStyle(c.ink).frame(width: 28)
+                        Image(systemName: "map").font(.body).foregroundStyle(c.ink).frame(width: 28)
                         Text("Tour").font(PPFont.body(15, .semibold)).foregroundStyle(c.ink)
                         Spacer(minLength: 4)
-                        Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted)
+                        Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(c.muted)
                     }
                     .padding(.horizontal, 14)
                     .frame(minHeight: 56)
@@ -326,7 +346,7 @@ struct SettingsView: View {
             // 1. Core JSON endpoints
             downloadStage = "Caching dashboard & plan..."
             _ = try? await app.api.get("/api/home", query: ["tz_offset": "\(tz)"])
-            _ = try? await app.api.get("/api/study-plan")
+            _ = try? await app.api.get("/api/study-plan", query: ["tz_offset": "\(tz)"])
             _ = try? await app.api.get("/api/analytics", query: ["my_subjects_only": "true"])
             _ = try? await app.api.get("/api/concept-cards", query: ["due_only": "true", "my_subjects_only": "true"])
             if Task.isCancelled { return }
@@ -579,7 +599,7 @@ struct SettingsView: View {
                             HStack {
                                 Text("Open the website").font(PPFont.body(15)).foregroundStyle(c.ink)
                                 Spacer()
-                                Image(systemName: "arrow.up.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted)
+                                Image(systemName: "arrow.up.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted)
                             }
                             .frame(minHeight: 44)
                             .contentShape(Rectangle())
@@ -685,7 +705,7 @@ struct SubjectsEditor: View {
             } label: {
                 HStack(spacing: 12) {
                     Image(systemName: on ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 22))
+                        .font(.title2)
                         .foregroundStyle(on ? c.accent : c.line2)
                     Text(Syllabus.shortSubject(name))
                         .font(PPFont.body(15, on ? .semibold : .regular))
@@ -844,7 +864,7 @@ struct StudyPlanSheet: View {
                     examDates[subj] = nil
                 } label: {
                     Image(systemName: "xmark.circle.fill")
-                        .font(.system(size: 16))
+                        .font(.body)
                         .foregroundStyle(c.muted)
                         .frame(width: 36, height: 36)
                 }
@@ -868,7 +888,8 @@ struct StudyPlanSheet: View {
 
     private func load() async {
         loading = true
-        if let p = try? await app.api.get("/api/study-plan") {
+        let tz = TimeZone.current.secondsFromGMT() / 60
+        if let p = try? await app.api.get("/api/study-plan", query: ["tz_offset": "\(tz)"]) {
             if p["enabled"].exists { enabled = p["enabled"].bool }
             let mins = p["effective_daily_minutes"].int(p["daily_minutes"].int(45))
             if mins >= 15 { dailyMinutes = min(240, max(15, (mins / 15) * 15)) }

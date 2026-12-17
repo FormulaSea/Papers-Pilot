@@ -122,10 +122,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     final pwCtl = TextEditingController();
     String? err;
     var saving = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      sheetAnimationStyle: PPMotion.sheetStyle(context),
+    await PPSheet.show<void>(
+      context,
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);

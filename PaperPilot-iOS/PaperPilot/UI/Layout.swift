@@ -184,7 +184,7 @@ struct SideRail: View {
         } label: {
             VStack(spacing: 3) {
                 Image(systemName: item.icon)
-                    .font(.system(size: 18, weight: on ? .semibold : .regular))
+                    .font(.title3.weight(on ? .semibold : .regular))
                     .frame(height: 24)
                 Text(item.title)
                     .font(PPFont.body(10.5, on ? .semibold : .medium))

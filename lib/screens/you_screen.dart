@@ -42,15 +42,18 @@ class _YouScreenState extends State<YouScreen> {
   List<Note> _notes = [];
   int _seenVisit = -1;
   int _seenSubjectsVer = -1;
+  int _loadGen = 0;
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final myGen = ++_loadGen;
     final s = context.read<AppState>();
     final api = s.api;
     if (data == null) {
       final ca = await s.store.readJson('analytics_my');
       final ch = await s.store.readJson('home');
       final cp = await s.store.readJson('study_plan');
-      if (mounted && (ca is Map || ch is Map || cp is Map)) {
+      if (mounted && myGen == _loadGen && (ca is Map || ch is Map || cp is Map)) {
         setState(() {
           if (ca is Map) data = asMap(ca);
           if (ch is Map) home = asMap(ch);
@@ -62,17 +65,18 @@ class _YouScreenState extends State<YouScreen> {
       final q = <String, String>{};
       if (mySubjectsOnly && (s.user?.subjects ?? []).isNotEmpty) q['my_subjects_only'] = 'true';
       final d = asMap(await api.get('/api/analytics', query: q));
+      if (!mounted || myGen != _loadGen) return;
       if (mySubjectsOnly) s.store.writeJson('analytics_my', d);
-      if (mounted) {
-        setState(() {
-          data = d;
-          error = null;
-        });
-      }
+      setState(() {
+        data = d;
+        error = null;
+      });
     } on ApiException catch (e) {
-      if (e.offline) {
+      if (!mounted || myGen != _loadGen) return;
+      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final vq = await s.store.readVaultQuestions();
         final la = await s.store.readLocalAttempts();
+        if (!mounted || myGen != _loadGen) return;
         if (vq.isNotEmpty) {
           final offAn = LocalAnalytics.buildOfflineAnalytics(
             vq,
@@ -82,29 +86,28 @@ class _YouScreenState extends State<YouScreen> {
           );
           final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: s.user, cachedHome: home);
           final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
-          if (mounted) {
-            setState(() {
-              data = offAn;
-              home = offHome;
-              plan = offPlan;
-              error = null;
-            });
-          }
+          setState(() {
+            data = offAn;
+            home = offHome;
+            plan = offPlan;
+            error = null;
+          });
           return;
         }
       }
-      if (mounted && data == null) setState(() => error = e.message);
+      if (mounted && myGen == _loadGen && data == null) setState(() => error = e.message);
     }
     try {
       final tz = DateTime.now().timeZoneOffset.inMinutes;
       final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
       s.store.writeJson('home', h);
-      if (mounted) setState(() => home = h);
+      if (mounted && myGen == _loadGen) setState(() => home = h);
     } catch (_) {}
     try {
-      final p = asMap(await api.get('/api/study-plan'));
+      final tz = DateTime.now().timeZoneOffset.inMinutes;
+      final p = asMap(await api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
       s.store.writeJson('study_plan', p);
-      if (mounted) setState(() => plan = p);
+      if (mounted && myGen == _loadGen) setState(() => plan = p);
     } catch (_) {}
   }
 
@@ -147,10 +150,14 @@ class _YouScreenState extends State<YouScreen> {
     if (nav.index == 3 && nav.visit != _seenVisit) {
       _seenVisit = nav.visit;
       _seenSubjectsVer = s.subjectsVersion;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
     } else if (_seenSubjectsVer != -1 && s.subjectsVersion != _seenSubjectsVer) {
       _seenSubjectsVer = s.subjectsVersion;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _load();
+      });
     }
     final u = s.user;
     final d = data ?? const <String, dynamic>{};
@@ -691,7 +698,9 @@ class _YouScreenState extends State<YouScreen> {
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
-        onTap: () => openStudyPlan(context).then((_) => _load()),
+        onTap: () => openStudyPlan(context).then((_) {
+          if (mounted) _load();
+        }),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
           child: Row(children: [

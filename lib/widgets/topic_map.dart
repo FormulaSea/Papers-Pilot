@@ -1056,12 +1056,9 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
   final partial = asInt(t['partial']);
   final wrong = asInt(t['wrong']);
   final pct = attempted > 0 ? asDoubleOrNull(t['mastery_pct']) : null;
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
-    sheetAnimationStyle: PPMotion.sheetStyle(context),
+  return PPSheet.show<void>(
+    context,
     backgroundColor: c.bg,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
     builder: (ctx) => SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),

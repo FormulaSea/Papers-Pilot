@@ -219,7 +219,7 @@ struct LiveTourOverlay: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Image(systemName: current.icon)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(c.accent)
                         .frame(width: 34, height: 34)
                         .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -317,7 +317,7 @@ struct AnnouncementCard: View {
             .accessibilityLabel("Announcement: \(item.title)")
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(c.muted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())

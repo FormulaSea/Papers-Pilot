@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
@@ -381,7 +380,7 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
     if (raw.right < 0 || raw.left > screen.width || raw.bottom < 0 || raw.top > screen.height) {
       return null;
     }
-    final pad = 6.0;
+    const pad = 6.0;
     return Rect.fromLTRB(
       (raw.left - pad).clamp(6.0, screen.width - 18.0),
       (raw.top - pad).clamp(6.0, screen.height - 18.0),

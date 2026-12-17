@@ -11,7 +11,7 @@ extension View {
             .padding(padding ?? 0)
             .background(c.paper, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: radius, style: .continuous).strokeBorder(c.line, lineWidth: 1))
-            .shadow(color: c.dark ? .clear : Color(hex: 0x14213D).opacity(0.04), radius: 1, y: 1)
+            .shadow(color: c.dark ? .clear : c.ink.opacity(0.04), radius: 1, y: 1)
     }
 }
 
@@ -106,7 +106,7 @@ struct V5Avatar: View {
             .background(c.primary, in: Circle())
             .overlay(alignment: .bottomTrailing) {
                 Circle()
-                    .fill(app.offline ? c.line2 : Color(hex: 0x22A05A))
+                    .fill(app.offline ? c.line2 : c.ok)
                     .frame(width: size * 0.28, height: size * 0.28)
                     .overlay(Circle().strokeBorder(c.bg, lineWidth: 2))
             }
@@ -135,13 +135,13 @@ struct V5BackBar<Trailing: View>: View {
         HStack(spacing: 8) {
             Button(action: onBack) {
                 HStack(spacing: 2) {
-                    Image(systemName: "chevron.left").font(.system(size: 16, weight: .semibold))
+                    Image(systemName: "chevron.left").font(.body.weight(.semibold))
                     Text(back).font(PPFont.body(15, .semibold)).lineLimit(1)
                 }
                 .foregroundStyle(c.ink)
                 .padding(.leading, 8)
                 .padding(.trailing, 14)
-                .frame(height: 40)
+                .frame(minHeight: 44)
                 .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
                 .contentShape(Capsule())
             }
@@ -187,7 +187,7 @@ struct V5Section: View {
                 Button(action, action: onAction)
                     .font(PPFont.body(14, .semibold))
                     .foregroundStyle(c.accent)
-                    .frame(minHeight: 36)
+                    .frame(minHeight: 44)
             }
         }
         .padding(.horizontal, 4)
@@ -257,7 +257,7 @@ struct V5Row<Lead: View, Trail: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             trail
             if chevron {
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
             }
         }
         .padding(.horizontal, 16)

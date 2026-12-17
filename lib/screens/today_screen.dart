@@ -70,6 +70,7 @@ class _TodayScreenState extends State<TodayScreen> {
   int _seenSubjectsVer = -1;
   int _lastNavIndex = 0;
   int _ticketGen = 0;
+  int _loadGen = 0;
 
   Future<void> _refreshToday() async {
     if (mounted) setState(() => _ticketGen++);
@@ -79,20 +80,25 @@ class _TodayScreenState extends State<TodayScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final myGen = ++_loadGen;
     final app = context.read<AppState>();
     final api = app.api;
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted || myGen != _loadGen) return;
     dismissed = (prefs.getStringList('pp_dismissed_ann') ?? []).toSet();
 
     // Seed from per-user offline SWR cache immediately for instant first paint.
     if (home == null) {
       final ch = await app.store.readJson('home');
       final cp = await app.store.readJson('study_plan');
-      if (mounted && (ch is Map || cp is Map)) {
+      if (mounted && myGen == _loadGen && (ch is Map || cp is Map)) {
         setState(() {
           if (ch is Map) home = asMap(ch);
           if (cp is Map) plan = asMap(cp);
@@ -104,7 +110,7 @@ class _TodayScreenState extends State<TodayScreen> {
       final tz = DateTime.now().timeZoneOffset.inMinutes;
       final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
       app.store.writeJson('home', h);
-      if (!mounted) return;
+      if (!mounted || myGen != _loadGen) return;
       final totals = asMap(h['totals']);
       // Same count as the Cards screen, web and iOS: exam cards first, old concept cards as fallback.
       final dueKey = totals.containsKey('exam_cards_due') ? 'exam_cards_due' : 'cards_due';
@@ -117,16 +123,18 @@ class _TodayScreenState extends State<TodayScreen> {
       final u = h['user'];
       if (u != null) app.setUser(User.fromJson(u));
     } on ApiException catch (e) {
+      if (!mounted || myGen != _loadGen) return;
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final vq = await app.store.readVaultQuestions();
         final la = await app.store.readLocalAttempts();
+        if (!mounted || myGen != _loadGen) return;
         if (vq.isNotEmpty) {
           final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: app.user, cachedHome: home);
           final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
           final offAn = LocalAnalytics.buildOfflineAnalytics(vq);
           final offDue = await app.store.queryOfflineConcepts(dueOnly: true);
           final recs = asList(offAn['recommendations']).map(asMap).toList();
-          if (mounted) {
+          if (mounted && myGen == _loadGen) {
             setState(() {
               home = offHome;
               plan = offPlan;
@@ -139,17 +147,18 @@ class _TodayScreenState extends State<TodayScreen> {
           return;
         }
       }
-      if (mounted && home == null) setState(() => error = e.message);
+      if (mounted && myGen == _loadGen && home == null) setState(() => error = e.message);
     }
+    if (!mounted || myGen != _loadGen) return;
     // The rest is extra; each part fails quietly.
-    _loadPlan(api);
-    _loadAnnouncements(api);
+    _loadPlan(api, myGen);
+    _loadAnnouncements(api, myGen);
     final dueTotals = asMap(home?['totals']);
     if (!dueTotals.containsKey('exam_cards_due') && !dueTotals.containsKey('cards_due')) {
-      _loadDueCards(api);
+      _loadDueCards(api, myGen);
     }
     final homeTotals = asMap(home?['totals']);
-    if (mounted && mistakes == null && homeTotals.containsKey('mistakes')) {
+    if (mounted && myGen == _loadGen && mistakes == null && homeTotals.containsKey('mistakes')) {
       setState(() => mistakes = asInt(homeTotals['mistakes']));
     }
     try {
@@ -163,7 +172,7 @@ class _TodayScreenState extends State<TodayScreen> {
       } else if (a['kpis'] != null) {
         m = asInt(asMap(a['kpis'])['mistakes']);
       }
-      if (mounted) {
+      if (mounted && myGen == _loadGen) {
         setState(() {
           rec = recs.isNotEmpty ? recs.first : null;
           mistakes = m;
@@ -172,27 +181,30 @@ class _TodayScreenState extends State<TodayScreen> {
     } catch (_) {}
   }
 
-  Future<void> _loadPlan(Api api) async {
+  Future<void> _loadPlan(Api api, int gen) async {
     try {
-      final p = asMap(await api.get('/api/study-plan'));
-      if (mounted) {
+      final tz = DateTime.now().timeZoneOffset.inMinutes;
+      final p = asMap(await api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
+      if (mounted && gen == _loadGen) {
         context.read<AppState>().store.writeJson('study_plan', p);
         setState(() => plan = p);
       }
     } catch (_) {}
   }
 
-  Future<void> _loadAnnouncements(Api api) async {
+  Future<void> _loadAnnouncements(Api api, int gen) async {
     try {
       final a = asMap(await api.get('/api/announcements'));
-      if (mounted) setState(() => announcements = asList(a['announcements']).map(asMap).where((x) => x['active'] != false).toList());
+      if (mounted && gen == _loadGen) {
+        setState(() => announcements = asList(a['announcements']).map(asMap).where((x) => x['active'] != false).toList());
+      }
     } catch (_) {}
   }
 
-  Future<void> _loadDueCards(Api api) async {
+  Future<void> _loadDueCards(Api api, int gen) async {
     try {
       final m = asMap(await api.get('/api/concept-cards', query: {'due_only': 'true', 'my_subjects_only': 'true'}));
-      if (mounted) setState(() => dueCards = asInt(m['due_count'], asList(m['cards']).length));
+      if (mounted && gen == _loadGen) setState(() => dueCards = asInt(m['due_count'], asList(m['cards']).length));
     } catch (_) {}
   }
 
@@ -335,10 +347,16 @@ class _TodayScreenState extends State<TodayScreen> {
       final first = _seenVisit == -1;
       _seenVisit = nav.visit;
       _seenSubjectsVer = s.subjectsVersion;
-      if (!first) WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToday());
+      if (!first) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _refreshToday();
+        });
+      }
     } else if (_seenSubjectsVer != -1 && s.subjectsVersion != _seenSubjectsVer) {
       _seenSubjectsVer = s.subjectsVersion;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToday());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refreshToday();
+      });
     }
     final h = home;
     final streak = asMap(h?['streak']);
@@ -491,10 +509,8 @@ class _TodayScreenState extends State<TodayScreen> {
           child: GestureDetector(
             onTap: body.isEmpty
                 ? null
-                : () => showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
-                      sheetAnimationStyle: PPMotion.sheetStyle(context),
+                : () => PPSheet.show<void>(
+                      context,
                       showDragHandle: true,
                       builder: (ctx) => SafeArea(
                         child: SingleChildScrollView(
@@ -1354,7 +1370,7 @@ class FlightPathPainter extends CustomPainter {
     final total = metric.length;
 
     // Animated flowing dotted route (glides gently forward along the flight path).
-    final dashPeriod = 9.0;
+    const dashPeriod = 9.0;
     final dashShift = (phase * dashPeriod * 2) % dashPeriod;
     final dotPaint = Paint()
       ..color = line
@@ -1511,8 +1527,20 @@ class _PlaneMark extends CustomPainter {
   bool shouldRepaint(covariant _PlaneMark old) => old.ink != ink || old.accent != accent;
 }
 
+bool _openingSubjectsSheet = false;
+
 /// Edit "My IB subjects" with SL/HL per canonical subject (PATCH /api/auth/subjects).
 Future<void> showSubjectsEditor(BuildContext context) async {
+  if (_openingSubjectsSheet) return;
+  _openingSubjectsSheet = true;
+  try {
+    await _showSubjectsEditorBody(context);
+  } finally {
+    _openingSubjectsSheet = false;
+  }
+}
+
+Future<void> _showSubjectsEditorBody(BuildContext context) async {
   final s = context.read<AppState>();
   final rawChoices = <String>[];
   try {
@@ -1534,11 +1562,8 @@ Future<void> showSubjectsEditor(BuildContext context) async {
   final choices = dedupeCanonicalSubjects([...rawChoices, ...draft.keys])
     ..sort((a, b) => a.replaceFirst(RegExp(r'^IB\s+'), '').compareTo(b.replaceFirst(RegExp(r'^IB\s+'), '')));
   if (!context.mounted) return;
-  await showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    sheetAnimationStyle: PPMotion.sheetStyle(context),
-    showDragHandle: true,
+  await PPSheet.show<void>(
+    context,
     builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
       final c = PPColors.of(ctx);
       return DraggableScrollableSheet(

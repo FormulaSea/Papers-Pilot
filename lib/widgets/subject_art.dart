@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../theme/tokens.dart';
@@ -42,7 +42,7 @@ Map<String, int> _pal(String key) => kBannerPalette[key] ?? kBannerPalette['defa
 /// One strong colour per subject (bars, numbers, notebook bands).
 Color subjectTone(String name, {bool dark = false}) {
   final t = Color(_pal(subjectArtKey(name))['tone']!);
-  return dark ? Color.lerp(t, Colors.white, 0.35)! : t;
+  return dark ? Color.lerp(t, const Color(0xFFFFFFFF), 0.35)! : t;
 }
 
 const Map<String, int> _darkInk = {
@@ -191,7 +191,7 @@ class _PatternPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final a = dark ? .10 : .55;
     final p = Paint()
-      ..color = Colors.white.withValues(alpha: a)
+      ..color = const Color(0xFFFFFFFF).withValues(alpha: a)
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.2;
     canvas.save();
@@ -232,7 +232,7 @@ class _PatternPainter extends CustomPainter {
         }
         break;
       default:
-        final f = Paint()..color = Colors.white.withValues(alpha: dark ? .10 : .55);
+        final f = Paint()..color = const Color(0xFFFFFFFF).withValues(alpha: dark ? .10 : .55);
         const step = 20.0;
         for (var y = step / 2; y < size.height; y += step) {
           for (var x = step / 2; x < size.width; x += step) {

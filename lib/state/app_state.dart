@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
@@ -23,9 +23,25 @@ enum SyncState { synced, syncing, offline, retry }
 /// App-wide state: who is signed in, look-and-feel choices, the practice pack
 /// being built, local on-device PDFs, and offline write outbox status.
 class AppState extends ChangeNotifier {
-  final Api api = Api.instance;
-  final OfflineStore store = OfflineStore.instance;
+  final Api api;
+  final OfflineStore store;
   SharedPreferences? _prefs;
+  bool _disposed = false;
+  bool get isDisposed => _disposed;
+
+  void Function(bool slow)? _onSlowCb;
+  void Function()? _onUnauthorizedCb;
+  void Function(String reason)? _onMaintenanceCb;
+
+  AppState({Api? api, OfflineStore? store})
+      : api = api ?? Api.instance,
+        store = store ?? OfflineStore.instance;
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
 
   static const _kCachedUser = 'pp_cached_user';
 
@@ -125,7 +141,9 @@ class AppState extends ChangeNotifier {
   /// Fast local-only initialization (never blocks `runApp()` on network I/O).
   Future<void> init() async {
     _prefs = await SharedPreferences.getInstance();
+    if (_disposed) return;
     await api.load();
+    if (_disposed) return;
 
     var cid = _prefs!.getString('pp_client_id_v1');
     if (cid == null || cid.length < 6) {
@@ -155,12 +173,14 @@ class AppState extends ChangeNotifier {
       } catch (_) {}
     }
 
-    api.onSlow = (slow) {
-      if (serverWaking == slow) return;
+    _onSlowCb = (slow) {
+      if (_disposed || serverWaking == slow) return;
       serverWaking = slow;
       notifyListeners();
     };
-    api.onUnauthorized = () {
+    api.onSlow = _onSlowCb;
+    _onUnauthorizedCb = () {
+      if (_disposed) return;
       if (auth == AuthStatus.signedIn) {
         OfflineVaultSync.instance.cancel();
         ZkVaultSession.instance.lock();
@@ -168,6 +188,8 @@ class AppState extends ChangeNotifier {
         user = null;
         _localAvatar = null;
         store.setUserScope(null);
+        unawaited(NotificationService.instance.cancelAll());
+        NotificationService.instance.setUserScope(null);
         packItems.clear();
         _clearNoteState();
         localPdfs = const [];
@@ -175,21 +197,24 @@ class AppState extends ChangeNotifier {
         deadLetterCount = 0;
         unawaited(api.clearSession());
         FcmService.instance.clearRegistrationCache();
-        unawaited(NotificationService.instance.cancelAll());
         notifyListeners();
       }
     };
-    api.onMaintenance = (reason) {
+    api.onUnauthorized = _onUnauthorizedCb;
+    _onMaintenanceCb = (reason) {
+      if (_disposed) return;
       if (maintenance != reason) {
         maintenance = reason;
         maintenanceDismissed = false;
         notifyListeners();
       }
     };
+    api.onMaintenance = _onMaintenanceCb;
 
     if (!api.hasSession) {
       auth = AuthStatus.signedOut;
       store.setUserScope(null);
+      NotificationService.instance.setUserScope(null);
       unawaited(api.warmUp());
     } else {
       // Restore cached user immediately so first frame renders instantly without ANR/hang.
@@ -198,6 +223,7 @@ class AppState extends ChangeNotifier {
         try {
           user = User.fromJson(jsonDecode(rawUser));
           store.setUserScope(user?.id);
+          NotificationService.instance.setUserScope(user?.id);
           _applyUiPrefsFromUser(user);
         } catch (_) {}
       }
@@ -420,6 +446,7 @@ class AppState extends ChangeNotifier {
         await p.setInt(_kLastUserId, nextUser.id);
         user = nextUser;
         store.setUserScope(nextUser.id);
+        NotificationService.instance.setUserScope(nextUser.id);
         _cacheUser(nextUser);
         _applyUiPrefsFromUser(nextUser);
         auth = AuthStatus.signedIn;
@@ -436,6 +463,8 @@ class AppState extends ChangeNotifier {
         user = null;
         _localAvatar = null;
         store.setUserScope(null);
+        unawaited(NotificationService.instance.cancelAll());
+        NotificationService.instance.setUserScope(null);
         packItems.clear();
         _clearNoteState();
         localPdfs = const [];
@@ -443,7 +472,6 @@ class AppState extends ChangeNotifier {
         deadLetterCount = 0;
         _cacheUser(null);
         FcmService.instance.clearRegistrationCache();
-        unawaited(NotificationService.instance.cancelAll());
       }
     } on ApiException catch (e) {
       // Only sign out on genuine 401 unauthorized; keep signed-in cached state on offline or transient 5xx/429 server hiccups!
@@ -454,11 +482,14 @@ class AppState extends ChangeNotifier {
         user = null;
         _localAvatar = null;
         store.setUserScope(null);
+        unawaited(NotificationService.instance.cancelAll());
+        NotificationService.instance.setUserScope(null);
         packItems.clear();
         _clearNoteState();
         localPdfs = const [];
         outboxCount = 0;
         deadLetterCount = 0;
+        unawaited(NotificationService.instance.cancelAll());
       } else {
         auth = AuthStatus.signedIn;
         if (e.offline || e.status >= 500 || e.status == 429) sync = SyncState.offline;
@@ -500,6 +531,7 @@ class AppState extends ChangeNotifier {
     await p.setInt(_kLastUserId, nextUser.id);
     user = nextUser;
     store.setUserScope(user!.id);
+    NotificationService.instance.setUserScope(user!.id);
     _cacheUser(user);
     _applyUiPrefsFromUser(user);
     auth = AuthStatus.signedIn;
@@ -535,6 +567,7 @@ class AppState extends ChangeNotifier {
     await api.clearSession();
     await store.purgeAllUserData();
     await NotificationService.instance.cancelAll();
+    NotificationService.instance.setUserScope(null);
     unawaited(OfflineVaultSync.instance.refreshStats());
 
     final p = _prefs ?? await SharedPreferences.getInstance();
@@ -861,8 +894,13 @@ class AppState extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
+    _noteReadTimer?.cancel();
     _lastNoteSyncTimer?.cancel();
     _packDraftSyncTimer?.cancel();
+    if (identical(api.onSlow, _onSlowCb)) api.onSlow = null;
+    if (identical(api.onUnauthorized, _onUnauthorizedCb)) api.onUnauthorized = null;
+    if (identical(api.onMaintenance, _onMaintenanceCb)) api.onMaintenance = null;
     super.dispose();
   }
 

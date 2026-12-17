@@ -502,31 +502,32 @@ class _NotesScreenState extends State<NotesScreen> {
         if (myOnly && mineNorm.isNotEmpty && activeSubs.isEmpty && notes.isNotEmpty) ...[
           const SizedBox(height: 16),
           Container(
-            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: c.paper,
               border: Border.all(color: c.line),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('No notes for your selected subjects yet', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Text('Switch to All IB to browse the full revision library.', style: PPType.body(context, size: 13, color: c.muted)),
-              const SizedBox(height: 12),
-              PPButton('Show All IB', kind: BtnKind.primary, height: 38, onPressed: () => setState(() {
+            child: PPEmptyState(
+              padding: const EdgeInsets.all(20),
+              title: 'No notes for your selected subjects yet',
+              body: 'Switch to All IB to browse the full revision library.',
+              actionLabel: 'Show All IB',
+              onAction: () => setState(() {
                 myOnly = false;
                 if (subs.isNotEmpty) subject = subs.first;
-              })),
-            ]),
+              }),
+            ),
           ),
         ],
         const SizedBox(height: 12),
         if (loading && notes.isEmpty) const LoadingView(),
         if (error != null && notes.isEmpty) MessageView(title: 'Couldn\'t load notes', body: error, actionLabel: 'Try again', onAction: _load),
+        if (!loading && error == null && notes.isEmpty)
+          const PPEmptyState(title: 'No notes for these subjects', body: 'Check back soon or switch to All IB.'),
         if (!loading && error == null && notes.isNotEmpty && shelf.isEmpty)
-          const MessageView(title: 'No notes for this subject yet', body: 'Try another subject or level.'),
+          const PPEmptyState(title: 'No notes for this subject yet', body: 'Try another subject or level.'),
         if (q.isNotEmpty) ...[
-          if (results.isEmpty) MessageView(title: 'Nothing matches "$search"', body: 'Search by topic name or syllabus code, like A.2.'),
+          if (results.isEmpty) PPEmptyState(title: 'Nothing matches "$search"', body: 'Search by topic name or syllabus code, like A.2.'),
           for (final i in results) _resultRow(context, c, nav, i),
         ] else if (shelf.isNotEmpty) ...[
           _shelfTop(context, c, effectiveSubj, shelf, wide),

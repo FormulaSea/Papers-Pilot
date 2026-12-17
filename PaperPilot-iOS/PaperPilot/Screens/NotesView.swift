@@ -34,8 +34,40 @@ struct NotesView: View {
     /// Mastery per note, keyed by subject and syllabus code, from /api/analytics.
     @State private var mastery: [String: Double] = [:]
 
+    private static let levelSuffixRegex = try? NSRegularExpression(pattern: "\\s*\\[(?:SL|HL|AHL)\\]\\s*$", options: [.caseInsensitive])
+    private static let cleanTitleLock = NSLock()
+    private static var cleanTitleCache: [String: String] = [:]
+
+    private static func normalizedTitle(_ title: String) -> String {
+        cleanTitleLock.lock()
+        if let cached = cleanTitleCache[title] {
+            cleanTitleLock.unlock()
+            return cached
+        }
+        cleanTitleLock.unlock()
+        let cleaned: String
+        if let re = levelSuffixRegex {
+            let range = NSRange(title.startIndex..<title.endIndex, in: title)
+            cleaned = re.stringByReplacingMatches(in: title, options: [], range: range, withTemplate: "")
+                .trimmingCharacters(in: .whitespacesAndNewlines)
+                .lowercased()
+        } else {
+            cleaned = title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        }
+        cleanTitleLock.lock()
+        cleanTitleCache[title] = cleaned
+        cleanTitleLock.unlock()
+        return cleaned
+    }
+
     private func refreshSaved() {
-        saved = Set(notes.filter { Offline.shared.hasNotePDF($0.id, expectedSHA256: $0.pdfSHA256) }.map { $0.id })
+        let items = notes.map { ($0.id, $0.pdfSHA256) }
+        Task {
+            let ids = await Task.detached(priority: .userInitiated) {
+                Set(items.filter { Offline.shared.hasNotePDF($0.0, expectedSHA256: $0.1) }.map { $0.0 })
+            }.value
+            saved = ids
+        }
     }
 
     /// Saves every note of a subject on the phone, one at a time.
@@ -87,10 +119,7 @@ struct NotesView: View {
         var byKey: [String: Note] = [:]
         var orderedKeys: [String] = []
         for note in filtered {
-            let cleanTitle = note.title
-                .replacingOccurrences(of: "\\s*\\[(?:SL|HL|AHL)\\]\\s*$", with: "", options: [.regularExpression, .caseInsensitive])
-                .trimmingCharacters(in: .whitespacesAndNewlines)
-                .lowercased()
+            let cleanTitle = Self.normalizedTitle(note.title)
             let key = "\(Syllabus.canonicalSubjectKey(note.subject))::\(note.unit.lowercased())::\(cleanTitle)"
             if let existing = byKey[key] {
                 if !existing.isHLOnly && note.isHLOnly {
@@ -491,7 +520,7 @@ struct NotesView: View {
                     .lineLimit(3)
                     .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
-                HStack { Spacer(); Image(systemName: "arrow.right").font(.system(size: 14, weight: .semibold)).foregroundStyle(c.ink) }
+                HStack { Spacer(); Image(systemName: "arrow.right").font(.subheadline.weight(.semibold)).foregroundStyle(c.ink) }
             }
             .padding(14)
             .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
@@ -624,11 +653,11 @@ struct NotesView: View {
                     Text(title).font(PPFont.body(15, .semibold)).foregroundStyle(note.hasPDF ? c.ink : c.muted).lineLimit(2).multilineTextAlignment(.leading)
                     HStack(spacing: 8) {
                         if finished {
-                            Image(systemName: "checkmark.circle.fill").font(.system(size: 12)).foregroundStyle(c.ok)
+                            Image(systemName: "checkmark.circle.fill").font(.caption).foregroundStyle(c.ok)
                         }
                         Text(status).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(1)
                         if saved.contains(note.id) {
-                            Image(systemName: "arrow.down.circle.fill").font(.system(size: 12)).foregroundStyle(c.accent)
+                            Image(systemName: "arrow.down.circle.fill").font(.caption).foregroundStyle(c.accent)
                         }
                         if progress > 0 && !finished {
                             V5Bar(value: progress, tint: tone, height: 4).frame(maxWidth: 70)
@@ -644,7 +673,7 @@ struct NotesView: View {
                         .frame(minHeight: 22)
                         .background(V5.masteryTint(m / 100, c).opacity(0.12), in: Capsule())
                 }
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
@@ -717,7 +746,7 @@ struct NotesView: View {
                         .padding(.top, 9)
                     if finished {
                         Image(systemName: "checkmark")
-                            .font(.system(size: 10, weight: .heavy))
+                            .font(.caption2.weight(.heavy))
                             .foregroundStyle(c.dark ? c.bg : .white)
                             .frame(width: 20, height: 20)
                             .background(c.ok, in: Circle())
@@ -757,7 +786,7 @@ struct NotesView: View {
         .overlay(alignment: .topTrailing) {
             if saved.contains(note.id) {
                 Image(systemName: "arrow.down.circle.fill")
-                    .font(.system(size: 13))
+                    .font(.footnote)
                     .foregroundStyle(c.accent)
                     .padding(8)
                     .padding(.top, 108)
