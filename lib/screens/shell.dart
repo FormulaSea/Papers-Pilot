@@ -321,7 +321,8 @@ class _ShellRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final (navIndex, practiceTab) = context.select<NavController, (int, int)>((n) => (n.index, n.practiceTab));
+    final (navIndex, practiceTab, notesShelf) =
+        context.select<NavController, (int, int, int)>((n) => (n.index, n.practiceTab, n.notesShelf));
     final (pdfReady, pdfBuilding, avatar, initial, sync) =
         context.select<AppState, (bool, bool, String?, String, SyncState)>(
       (s) => (s.readyPdfs > 0, s.pdfBuilding, s.avatar, s.user?.initial ?? 'U', s.sync),
@@ -329,30 +330,34 @@ class _ShellRail extends StatelessWidget {
     final n = context.read<NavController>();
     final animDur = PPMotion.of(context, PPMotion.short);
 
-    Widget railItem({required int tab, int? practice, required String label, String iconName = '', Key? key}) {
-      final on = navIndex == tab && (practice == null || practiceTab == practice);
+    Widget railItem({required int tab, int? practice, int? shelf, required String label, String iconName = '', Key? key}) {
+      final on = navIndex == tab &&
+          (practice == null || practiceTab == practice) &&
+          (shelf == null || notesShelf == shelf);
       final Widget glyph;
       if (tab == 3) {
         glyph = _shellTabIcon(c, 3, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding, avatar: avatar, initial: initial, sync: sync);
+      } else if (iconName.isNotEmpty) {
+        if (practice == 2 && (pdfBuilding || pdfReady)) {
+          glyph = Stack(clipBehavior: Clip.none, children: [
+            PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
+            Positioned(
+              right: -3,
+              top: -2,
+              child: Container(
+                width: 10,
+                height: 10,
+                decoration: BoxDecoration(color: pdfReady ? c.accent : c.warn, shape: BoxShape.circle, border: Border.all(color: c.bg, width: 2)),
+              ),
+            ),
+          ]);
+        } else {
+          glyph = PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
+        }
       } else if (practice == null) {
         glyph = _shellTabIcon(c, tab, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding, avatar: avatar, initial: initial, sync: sync);
-      } else if (practice == 0) {
-        glyph = PPIcon('bank', size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
-      } else if (practice == 2 && (pdfBuilding || pdfReady)) {
-        glyph = Stack(clipBehavior: Clip.none, children: [
-          PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
-          Positioned(
-            right: -3,
-            top: -2,
-            child: Container(
-              width: 10,
-              height: 10,
-              decoration: BoxDecoration(color: pdfReady ? c.accent : c.warn, shape: BoxShape.circle, border: Border.all(color: c.bg, width: 2)),
-            ),
-          ),
-        ]);
       } else {
-        glyph = PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
+        glyph = PPIcon('bank', size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
       }
       return Semantics(
         key: key,
@@ -365,6 +370,8 @@ class _ShellRail extends StatelessWidget {
           onTap: () {
             if (practice != null) {
               n.goPractice(practice);
+            } else if (shelf != null) {
+              n.setNotesShelf(shelf);
             } else {
               n.go(tab);
             }
@@ -374,16 +381,18 @@ class _ShellRail extends StatelessWidget {
             duration: animDur,
             curve: PPMotion.easeOut,
             width: 72,
-            padding: const EdgeInsets.symmetric(vertical: 9),
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 9),
             decoration: BoxDecoration(color: on ? c.ink.withValues(alpha: c.dark ? .14 : .07) : Colors.transparent, borderRadius: BorderRadius.circular(18)),
             child: Column(mainAxisSize: MainAxisSize.min, children: [
               glyph,
               const SizedBox(height: 4),
-              Text(label,
-                  maxLines: 1,
-                  softWrap: false,
-                  overflow: TextOverflow.fade,
-                  style: PPType.body(context, size: 11, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.accent : c.ink, height: 1.1)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(label,
+                    maxLines: 1,
+                    softWrap: false,
+                    style: PPType.body(context, size: 11, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.accent : c.ink, height: 1.1)),
+              ),
             ]),
           ),
         ),
@@ -405,7 +414,9 @@ class _ShellRail extends StatelessWidget {
           const SizedBox(height: 4),
           railItem(tab: 1, practice: 2, label: 'Packs', iconName: 'pack'),
           const SizedBox(height: 4),
-          railItem(tab: 2, label: 'Notes', key: tabKeys[2]),
+          railItem(tab: 2, shelf: 0, label: 'Notes', key: tabKeys[2]),
+          const SizedBox(height: 4),
+          railItem(tab: 2, shelf: 1, label: 'IA & EE', iconName: 'coursework'),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Container(width: 32, height: 1, color: c.line),

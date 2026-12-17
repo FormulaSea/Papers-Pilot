@@ -666,7 +666,8 @@ class WideSegmented<T> extends StatelessWidget {
                 child: AnimatedContainer(
                   duration: PPMotion.of(context, PPMotion.short),
                   curve: PPMotion.easeOut,
-                  height: 38,
+                  constraints: const BoxConstraints(minHeight: 38),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: o.$1 == value ? c.paper : Colors.transparent,

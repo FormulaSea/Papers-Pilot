@@ -514,6 +514,37 @@ void main() {
     expect(heightAt13, greaterThan(176.0));
   });
 
+  testWidgets('Today cards-due tile uses exam_cards_due like the Cards screen, web and iOS', (tester) async {
+    _setPhoneViewport(tester);
+    final s = AppState()
+      ..auth = AuthStatus.signedIn
+      ..user = _testUser();
+    final nav = NavController();
+    addTearDown(() {
+      nav.dispose();
+      s.dispose();
+    });
+    Api.instance.testClient = MockClient((req) async {
+      if (req.url.path == '/api/home') {
+        return http.Response(jsonEncode({
+          'streak': {'current': 0, 'best': 1, 'daily_goal_questions': 8, 'today_distinct_questions': 0},
+          'subject_cards': [],
+          'totals': {'exam_cards_due': 37, 'cards_due': 99},
+        }), 200, headers: {'content-type': 'application/json'});
+      }
+      return http.Response('{}', 200, headers: {'content-type': 'application/json'});
+    });
+    await tester.pumpWidget(_wrapApp(Scaffold(body: TodayScreen()), appState: s, nav: nav));
+    for (var i = 0; i < 3; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await tester.drag(find.byType(ListView).first, const Offset(0, -500));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.text('37', skipOffstage: false), findsWidgets);
+    expect(find.text('99', skipOffstage: false), findsNothing);
+  });
+
   testWidgets('A-015: AppShell bottom nav scales labels cleanly without fade clipping', (tester) async {
     _setPhoneViewport(tester);
     final s = AppState()

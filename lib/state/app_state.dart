@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/coursework.dart';
 import '../core/fcm_service.dart';
 import '../core/models.dart';
 import '../core/notification_service.dart';
@@ -320,6 +321,7 @@ class AppState extends ChangeNotifier {
   /// Forgets everything about the signed-in student's reading: the last note, local
   /// reading progress and any pending sync, so nothing leaks into the next account.
   void _clearNoteState() {
+    CourseworkStore.instance.reset();
     lastNote = {};
     noteReads.clear();
     noteReadsVersion++;

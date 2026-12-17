@@ -216,6 +216,13 @@ class Api {
   /// Send it as `Idempotency-Key` and keep it in the outbox entry so a replay reuses it.
   static String newIdempotencyKey() => List.generate(16, (_) => _idemRng.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 
+  /// Secret API paths whose responses must never be logged or persisted in plain form on disk
+  /// (mirrors iOS `API.swift:269`).
+  static bool isSecretPath(String path) =>
+      path.startsWith('/api/auth/zk') ||
+      path.startsWith('/api/auth/recovery') ||
+      path.startsWith('/api/coursework');
+
   Future<dynamic> put(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
       _send('PUT', path, body: body, timeout: timeout);
 

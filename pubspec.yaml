@@ -38,6 +38,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/fonts/
+    - assets/coursework_samples.json
   fonts:
     - family: Inter
       fonts:

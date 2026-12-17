@@ -393,7 +393,9 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
                 child: Row(children: [
                   IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-                  Text('Settings', style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                  Expanded(
+                    child: Text('Settings', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 20, weight: FontWeight.w600)),
+                  ),
                 ]),
               ),
             ),

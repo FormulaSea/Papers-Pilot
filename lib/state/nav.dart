@@ -10,11 +10,12 @@ class BankRequest {
   const BankRequest({this.subject = '', this.topic = '', this.status = '', this.paper = '', this.sort = ''});
 }
 
-/// Tabs: 0 Today, 1 Practice, 2 Notes, 3 You.
+/// Tabs: 0 Today, 1 Practice, 2 Notes (shelf 0 = Notes, shelf 1 = IA & EE), 3 You.
 /// Practice has its own tabs: 0 Questions, 1 Flashcards, 2 Packs.
 class NavController extends ChangeNotifier {
   int index = 0;
   int practiceTab = 0;
+  int notesShelf = 0; // 0 = Notes, 1 = IA & EE (Coursework)
   BankRequest? pendingBank;
   int? pendingNoteId;
   String? pendingNoteTopic;
@@ -35,6 +36,13 @@ class NavController extends ChangeNotifier {
     go(1);
   }
 
+  void setNotesShelf(int shelf) {
+    notesShelf = shelf;
+    go(2);
+  }
+
+  void openCoursework() => setNotesShelf(1);
+
   void openBank(BankRequest r) {
     pendingBank = r;
     goPractice(0);
@@ -52,6 +60,7 @@ class NavController extends ChangeNotifier {
     pendingNoteId = id;
     pendingNoteSubject = subject;
     pendingNoteTopic = topic;
+    notesShelf = 0;
     go(2);
   }
 

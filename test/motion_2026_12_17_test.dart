@@ -501,7 +501,7 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump(const Duration(milliseconds: 250));
       }
-      _expectRectClose(tester.getRect(find.text('Notes').first), const Rect.fromLTRB(224.4, 874.5, 280.6, 886.5), reason: 'Notes nav');
+      _expectRectClose(tester.getRect(find.text('Notes').last), const Rect.fromLTRB(224.4, 874.5, 280.6, 886.5), reason: 'Notes nav');
 
       // You tab
       await tester.tap(find.text('You').last);

@@ -106,10 +106,12 @@ class _TodayScreenState extends State<TodayScreen> {
       app.store.writeJson('home', h);
       if (!mounted) return;
       final totals = asMap(h['totals']);
-      final hasHomeDue = totals.containsKey('cards_due');
+      // Same count as the Cards screen, web and iOS: exam cards first, old concept cards as fallback.
+      final dueKey = totals.containsKey('exam_cards_due') ? 'exam_cards_due' : 'cards_due';
+      final hasHomeDue = totals.containsKey(dueKey);
       setState(() {
         home = h;
-        if (hasHomeDue) dueCards = asInt(totals['cards_due']);
+        if (hasHomeDue) dueCards = asInt(totals[dueKey]);
         error = null;
       });
       final u = h['user'];
@@ -142,7 +144,8 @@ class _TodayScreenState extends State<TodayScreen> {
     // The rest is extra; each part fails quietly.
     _loadPlan(api);
     _loadAnnouncements(api);
-    if (!asMap(home?['totals']).containsKey('cards_due')) {
+    final dueTotals = asMap(home?['totals']);
+    if (!dueTotals.containsKey('exam_cards_due') && !dueTotals.containsKey('cards_due')) {
       _loadDueCards(api);
     }
     final homeTotals = asMap(home?['totals']);

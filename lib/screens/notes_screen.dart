@@ -16,6 +16,7 @@ import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/subject_art.dart';
+import 'coursework_screen.dart';
 import 'note_reader.dart';
 
 /// Revision notes as a notebook shelf (same as the website): one shelf per unit,
@@ -379,6 +380,9 @@ class _NotesScreenState extends State<NotesScreen> {
     );
     final s = context.read<AppState>();
     final nav = context.watch<NavController>();
+    if (nav.notesShelf == 1) {
+      return const CourseworkScreen();
+    }
     if (nav.index == 2 && nav.pendingNoteId == null && nav.pendingNoteTopic == null && nav.pendingNoteSubject != null) {
       // "Notes for Physics" from Today: open that subject's shelf.
       _wantSubject = nav.pendingNoteSubject;
@@ -431,14 +435,23 @@ class _NotesScreenState extends State<NotesScreen> {
       padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 12, wide ? 36 : 16, 28),
       children: [
         Column(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(
-            [
-              effectiveSubj.isEmpty ? 'Your shelf' : 'Your ${shortSubject(effectiveSubj)} shelf',
-              if (shelf.isNotEmpty) '${shelf.length} notebook${shelf.length == 1 ? '' : 's'}',
-            ].join(' · ').toUpperCase(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              Text(
+                [
+                  effectiveSubj.isEmpty ? 'Your shelf' : 'Your ${shortSubject(effectiveSubj)} shelf',
+                  if (shelf.isNotEmpty) '${shelf.length} notebook${shelf.length == 1 ? '' : 's'}',
+                ].join(' · ').toUpperCase(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8),
+              ),
+              if (!wide) const NotesShelfSwitch(),
+            ],
           ),
           const SizedBox(height: 4),
           Text('Revision notes', style: PPType.display(context, size: wide ? 34 : 30, weight: FontWeight.w700)),
