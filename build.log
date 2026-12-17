@@ -1,0 +1,745 @@
+Command line invocation:
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/xcodebuild -project PaperPilot-iOS/PaperPilot.xcodeproj -target PaperPilot -configuration Debug -sdk iphonesimulator CODE_SIGNING_ALLOWED=NO ARCHS=arm64 ONLY_ACTIVE_ARCH=YES SYMROOT=/Users/runner/work/Papers-Pilot/Papers-Pilot/build
+
+Build settings from command line:
+    ARCHS = arm64
+    CODE_SIGNING_ALLOWED = NO
+    ONLY_ACTIVE_ARCH = YES
+    SDKROOT = iphonesimulator26.5
+    SYMROOT = /Users/runner/work/Papers-Pilot/Papers-Pilot/build
+
+ComputePackagePrebuildTargetDependencyGraph
+
+Prepare packages
+
+CreateBuildRequest
+
+SendProjectDescription
+
+CreateBuildOperation
+
+ComputeTargetDependencyGraph
+note: Building targets in dependency order
+note: Target dependency graph (1 target)
+    Target 'PaperPilot' in project 'PaperPilot' (no dependencies)
+
+GatherProvisioningInputs
+
+CreateBuildDescription
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/actool --print-asset-tag-combinations --output-format xml1 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Assets.xcassets
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -v -E -dM -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -x c -c /dev/null
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/actool --version --output-format xml1
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc --version
+
+ExecuteExternalTool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/ld -version_details
+
+Build description signature: d7147dd789e7dc78ee971fa186709d67
+Build description path: /Users/runner/work/Papers-Pilot/Papers-Pilot/build/XCBuildData/d7147dd789e7dc78ee971fa186709d67.xcbuilddata
+ClangStatCache /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/C/com.apple.DeveloperTools/26.6-17F113/Xcode/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot.xcodeproj
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang-stat-cache /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -o /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/C/com.apple.DeveloperTools/26.6-17F113/Xcode/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache
+
+CreateBuildDirectory /Users/runner/work/Papers-Pilot/Papers-Pilot/build
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot.xcodeproj
+    builtin-create-build-directory /Users/runner/work/Papers-Pilot/Papers-Pilot/build
+
+CreateBuildDirectory /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot.xcodeproj
+    builtin-create-build-directory /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot-41b69b2045254d1bec4b0cf90bcd4944-VFS-iphonesimulator/all-product-headers.yaml
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot.xcodeproj
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot-41b69b2045254d1bec4b0cf90bcd4944-VFS-iphonesimulator/all-product-headers.yaml
+
+CreateBuildDirectory /Users/runner/work/Papers-Pilot/Papers-Pilot/build/ExplicitPrecompiledModules
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot.xcodeproj
+    builtin-create-build-directory /Users/runner/work/Papers-Pilot/Papers-Pilot/build/ExplicitPrecompiledModules
+
+CreateBuildDirectory /Users/runner/work/Papers-Pilot/Papers-Pilot/build/EagerLinkingTBDs/Debug-iphonesimulator
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot.xcodeproj
+    builtin-create-build-directory /Users/runner/work/Papers-Pilot/Papers-Pilot/build/EagerLinkingTBDs/Debug-iphonesimulator
+
+CreateBuildDirectory /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot.xcodeproj
+    builtin-create-build-directory /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/empty-PaperPilot.plist (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/empty-PaperPilot.plist
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.hmap (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.hmap
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.DependencyStaticMetadataFileList (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.DependencyStaticMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.DependencyMetadataFileList (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.DependencyMetadataFileList
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-project-headers.hmap (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-project-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-own-target-headers.hmap (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-own-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-generated-files.hmap (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-generated-files.hmap
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-all-target-headers.hmap (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-all-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-all-non-framework-target-headers.hmap (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-all-non-framework-target-headers.hmap
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot_const_extract_protocols.json (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot_const_extract_protocols.json
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftFileList (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftFileList
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftConstValuesFileList (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftConstValuesFileList
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.LinkFileList (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.LinkFileList
+
+WriteAuxiliaryFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-OutputFileMap.json (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    write-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-OutputFileMap.json
+
+MkDir /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /bin/mkdir -p /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+MkDir /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/unthinned (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /bin/mkdir -p /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/unthinned
+
+MkDir /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/thinned (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /bin/mkdir -p /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/thinned
+
+GenerateAssetSymbols /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Assets.xcassets (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/actool /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Assets.xcassets --compile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app --output-format human-readable-text --notices --warnings --export-dependency-info /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_dependencies --output-partial-info-plist /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_generated_info.plist --app-icon AppIcon --accent-color AccentColor --compress-pngs --enable-on-demand-resources YES --development-region en --target-device iphone --target-device ipad --minimum-deployment-target 16.0 --platform iphonesimulator --bundle-identifier org.paperpilot.paperpilot --generate-swift-asset-symbols /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/GeneratedAssetSymbols.swift --generate-objc-asset-symbols /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/GeneratedAssetSymbols.h --generate-asset-symbol-index /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/GeneratedAssetSymbols-Index.plist
+/* com.apple.actool.compilation-results */
+/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/GeneratedAssetSymbols-Index.plist
+/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/GeneratedAssetSymbols.h
+/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/GeneratedAssetSymbols.swift
+
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/katex.min.js /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/katex.min.js (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/katex.min.js /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/katex.min.css /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/katex.min.css (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/katex.min.css /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/coursework_samples.json /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/coursework_samples.json (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/coursework_samples.json /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/auto-render.min.js /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/auto-render.min.js (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/auto-render.min.js /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/SourceSerif4-SemiBold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/SourceSerif4-SemiBold.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/SourceSerif4-SemiBold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/SourceSerif4-Regular.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/SourceSerif4-Regular.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/SourceSerif4-Regular.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/SourceSerif4-Italic.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/SourceSerif4-Italic.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/SourceSerif4-Italic.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/SourceSerif4-Bold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/SourceSerif4-Bold.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/SourceSerif4-Bold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Typewriter-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Typewriter-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Typewriter-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Size4-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Size4-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Size4-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Size3-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Size3-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Size3-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Size2-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Size2-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Size2-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Size1-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Size1-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Size1-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Script-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Script-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Script-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_SansSerif-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_SansSerif-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_SansSerif-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_SansSerif-Italic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_SansSerif-Italic.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_SansSerif-Italic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_SansSerif-Bold.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_SansSerif-Bold.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_SansSerif-Bold.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Math-Italic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Math-Italic.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Math-Italic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Math-BoldItalic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Math-BoldItalic.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Math-BoldItalic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Main-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Main-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Main-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Main-Italic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Main-Italic.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Main-Italic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Main-BoldItalic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Main-BoldItalic.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Main-BoldItalic.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Main-Bold.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Main-Bold.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Main-Bold.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Fraktur-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Fraktur-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Fraktur-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Fraktur-Bold.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Fraktur-Bold.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Fraktur-Bold.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Caligraphic-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Caligraphic-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Caligraphic-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_Caligraphic-Bold.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Caligraphic-Bold.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_Caligraphic-Bold.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX_AMS-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_AMS-Regular.woff2 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX_AMS-Regular.woff2 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/KaTeX-LICENSE.txt /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX-LICENSE.txt (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/KaTeX/KaTeX-LICENSE.txt /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/JetBrainsMono-SemiBold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/JetBrainsMono-SemiBold.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/JetBrainsMono-SemiBold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/JetBrainsMono-Regular.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/JetBrainsMono-Regular.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/JetBrainsMono-Regular.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/JetBrainsMono-Medium.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/JetBrainsMono-Medium.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/JetBrainsMono-Medium.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/InterTight-SemiBold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/InterTight-SemiBold.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/InterTight-SemiBold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/InterTight-Medium.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/InterTight-Medium.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/InterTight-Medium.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/InterTight-Bold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/InterTight-Bold.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/InterTight-Bold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Inter-SemiBold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/Inter-SemiBold.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/Inter-SemiBold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Inter-Regular.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/Inter-Regular.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/Inter-Regular.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Inter-Medium.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/Inter-Medium.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/Inter-Medium.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CpResource /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Inter-Bold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/Inter-Bold.ttf (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Resources/Fonts/Inter-Bold.ttf /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+CompileAssetCatalogVariant thinned /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Assets.xcassets (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /Applications/Xcode_26.6.app/Contents/Developer/usr/bin/actool /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Assets.xcassets --compile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/thinned --output-format human-readable-text --notices --warnings --export-dependency-info /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_dependencies_thinned --output-partial-info-plist /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_generated_info.plist_thinned --app-icon AppIcon --accent-color AccentColor --compress-pngs --enable-on-demand-resources YES --development-region en --target-device iphone --target-device ipad --minimum-deployment-target 16.0 --platform iphonesimulator
+/* com.apple.actool.compilation-results */
+/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_generated_info.plist_thinned
+/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/thinned/AppIcon60x60@2x.png
+/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/thinned/AppIcon76x76@2x~ipad.png
+/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/thinned/Assets.car
+
+
+SwiftDriver PaperPilot normal arm64 com.apple.xcode.tools.swift.compiler (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-SwiftDriver -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PaperPilot -Onone @/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftFileList -DDEBUG -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios16.0-simulator -g -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 5 -I /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator -F /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator -emit-localized-strings -emit-localized-strings-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64 -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/C/com.apple.DeveloperTools/26.6-17F113/Xcode/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-generated-files.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-own-target-headers.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-project-headers.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-Swift.h -working-directory /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS -experimental-emit-module-separately -disable-cmo
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_stdbool-8BJFQ99OV5ZSEA1J7ZWKQ40KQ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_float-63DS6KR2IERMSSAIGPC05HDJ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_stdarg-D0QANB652RD8DEV1VEBQAOKJY.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/ptrcheck-1PXUE785MDEGPX0R9HRLWTPPD.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/SwiftShims-5U8XQN2HZ4D44I53COKSTK14F.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_stddef-52YTRILGZ347EAD041QTZCEVY.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_SwiftConcurrencyShims-D7F4WH0DRQUKTB2HEHLT3WYRU.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/ptrauth-EBEUSYY4S6BMXVUADFOZ43HWA.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_AvailabilityInternal-5QL4TIIZSOSLUEN14NIOUFB88.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/DeveloperToolsSupport-E1WFSK4FR5GEI09MI8Y43RLOG.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_DarwinFoundation1-MAD57028Z6OWCXWJXAMCX89A.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_limits-39YWFXVVAK6DXLYZ4Y3598C94.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_DarwinFoundation2-1SGF14C0I67L2H1SKKM1DOAKH.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_tgmath-BT78GGC9QYOTRVC8MOP29EWHU.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/sys_types-CV20ZJMXGIEDGC2Y3TKUSTE4X.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_stdint-4ANNQK0AWGS2U0YHJVD89SARD.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_intrinsics-67W7QT6I5Z1C1T8EXBAUX6XKW.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_stdatomic-34UEKE6GEF2WBIXE03Y1N5HEN.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_DarwinFoundation3-30X2BJ4X7SPKQ2ZLO47OJ35Z4.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/_Builtin_inttypes-CMVXO6QHJQBYAPK5V1BNREBCZ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CommonCrypto-1ZVQ9YJ06VQB202QEIIEN0D89.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Darwin-22MZF5716753ZY94UDYW5AU5A.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/simd-809AO1CH0IWZQ4F8N7GUMV49L.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/MachO-DZCFUGDTKI3NSNNWSWVGR37GN.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/ObjectiveC-ANM1BSCSIOSTL82RSRO46A3RZ.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Spatial-BA12U8QIL1PZIGHXMJ3X3BSBF.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/os_object-6NVL4BZZ83IOBBT051IFL53JC.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/os_workgroup-AQSE9J5S710XOSHSOHR0KRUF8.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Dispatch-843GNFUAH23GFZH4ADAXTBSF5.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/dnssd-EU1AQYY69D8049Z920JG66HSY.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CoreFoundation-35JELGN2LKQI1FJPA735N31PD.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/XPC-1G5UABGO46FQGWGZTO3DRI26N.pcm
+
+LinkAssetCatalog /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Assets.xcassets (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-linkAssetCatalog --thinned /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/thinned --thinned-dependencies /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_dependencies_thinned --thinned-info-plist-content /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_generated_info.plist_thinned --unthinned /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_output/unthinned --unthinned-dependencies /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_dependencies_unthinned --unthinned-info-plist-content /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_generated_info.plist_unthinned --output /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app --plist-output /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_generated_info.plist
+note: Emplaced /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Assets.car (in target 'PaperPilot' from project 'PaperPilot')
+note: Emplaced /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/AppIcon60x60@2x.png (in target 'PaperPilot' from project 'PaperPilot')
+note: Emplaced /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/AppIcon76x76@2x~ipad.png (in target 'PaperPilot' from project 'PaperPilot')
+
+ProcessInfoPlistFile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Info.plist /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/empty-PaperPilot.plist (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-infoPlistUtility /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/empty-PaperPilot.plist -producttype com.apple.product-type.application -genpkginfo /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/PkgInfo -expandbuildsettings -format binary -platform iphonesimulator -additionalcontentfile /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/assetcatalog_generated_info.plist -o /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Info.plist
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/os-D713HFPUGJV3S2HZIU32B17QY.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CFNetwork-2MBGM3SFHHC1K3AVE8PACNQN4.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Security-3Q0R4RXB6G1AZGHQNGJ98IA9Q.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CoreGraphics-179WK94GSE6ULXHAIUJ4CWI8F.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Foundation-7DDD3ZRC7LFP0OXR07H7CEINO.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CoreText-ESNAQF7UHM1OMAOI68P5QVKC6.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/ImageIO-49X5AXMEBJETR3QRXAYE3JB3S.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Symbols-6T17YBG7PNZMTI08ZAE12BUP6.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Network-67T70DQ59L1MTS0PM8A6V1CMC.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CoreData-CY3AM7NCGDD5M1H3D92BMTNUI.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/ModelIO-A9FCVYJ17TSS8XKMWYK07GRU9.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Accessibility-91BAMUHD7A67YF1E79J4T1CTF.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/FileProvider-3HH7X9SLQUXBFURQT27F22S7Z.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/DataDetection-BHQLALNRAJ6QPY21JMLVG0JNV.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/IOSurface-3GBD0B4FD53CNOZNMH6G3PBXO.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/LocalAuthentication-A78IW7ZDKAYLEPH8RF0ZVL4F5.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CoreTransferable-BXETYZSKKV0J46JRBYH64DSZ3.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/OpenGLES-8WCD24I1YQMZD7OV4D4WPLI9Q.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/Metal-1OCAG0Y9L2KMHWS3WLSSY7Z0S.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/UIUtilities-EX9OQ9HADA51T7RW51VFEJI0K.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/UserNotifications-5074BAFGHIKO5UM45XU7H124N.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/OSLog-8IKAVOE959RGELZ59V80KFY2F.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/UniformTypeIdentifiers-B12G6LYL3J7L7ZRZM4MG92OP2.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CoreVideo-C2P5ZGEWWKKM3MJS7EUXC4U2B.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/CoreImage-3SYD5G0STE407B008ZLQ2CGW7.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/QuartzCore-E30CPZ13R1Z6MF9O2DRHJESL2.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/SwiftUICore-A0VWQEYNB5IJ9K7XVD6HZXDSO.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/UIKit-5N9N81YE6MRN30K8P1KKZNU75.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/SwiftUI-2RKP63CYFYD0JBK9FOUWVHR4H.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/PDFKit-5LMMLOGBI2AT5RUE0HO7Y0YB.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/WebKit-8DWJYAKBTLIMPHI7T8WFLP5GM.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/MetalKit-4DSLPXJT2CGW252OYTUGJXGV3.pcm
+
+SwiftExplicitDependencyGeneratePcm arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules/PencilKit-4ZFNNXMBFJQXXLOKGEY3T2ZUK.pcm
+
+SwiftEmitModule normal arm64 Emitting\ module\ for\ PaperPilot (in target 'PaperPilot' from project 'PaperPilot')
+
+EmitSwiftModule normal arm64 (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 Compiling\ PaperPilotApp.swift,\ RootView.swift,\ API.swift,\ AppState.swift,\ Coursework.swift,\ Demo.swift,\ ExamCards.swift,\ JSON.swift,\ Models.swift,\ NoteVideos.swift,\ Offline.swift,\ PackPDF.swift,\ Reminders.swift,\ ZKVault.swift,\ CourseworkView.swift,\ Extras.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/App/PaperPilotApp.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/App/RootView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/API.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/AppState.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Coursework.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Demo.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/ExamCards.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/JSON.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Models.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/NoteVideos.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Offline.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/PackPDF.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Reminders.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/ZKVault.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/CourseworkView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/Extras.swift (in target 'PaperPilot' from project 'PaperPilot')
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/App/PaperPilotApp.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/App/RootView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/API.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/AppState.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Coursework.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Demo.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/ExamCards.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/JSON.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Models.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/NoteVideos.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+/Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/NoteVideos.swift:103:61: warning: main actor-isolated static property 'seenKey' can not be referenced from a nonisolated context; this is an error in the Swift 6 language mode
+        let arr = UserDefaults.standard.stringArray(forKey: seenKey) ?? []
+                                                            ^
+/Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/NoteVideos.swift:21:24: note: static property declared here
+    private static let seenKey = "pp_note_vid_seen_v1"
+                       ^
+/Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/NoteVideos.swift:108:61: warning: main actor-isolated static property 'seenKey' can not be referenced from a nonisolated context; this is an error in the Swift 6 language mode
+        var arr = UserDefaults.standard.stringArray(forKey: seenKey) ?? []
+                                                            ^
+/Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/NoteVideos.swift:21:24: note: static property declared here
+    private static let seenKey = "pp_note_vid_seen_v1"
+                       ^
+/Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/NoteVideos.swift:112:52: warning: main actor-isolated static property 'seenKey' can not be referenced from a nonisolated context; this is an error in the Swift 6 language mode
+            UserDefaults.standard.set(arr, forKey: seenKey)
+                                                   ^
+/Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/NoteVideos.swift:21:24: note: static property declared here
+    private static let seenKey = "pp_note_vid_seen_v1"
+                       ^
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Offline.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/PackPDF.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/Reminders.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Core/ZKVault.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/CourseworkView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/Extras.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 Compiling\ Theme.swift,\ BannerArt.swift,\ BannerArtData.swift,\ Brand.swift,\ Components.swift,\ FlipCard.swift,\ Glass.swift,\ Ink.swift,\ Layout.swift,\ MathView.swift,\ PencilInk.swift,\ TopicCover.swift,\ TopicCoverData.swift,\ V5.swift,\ GeneratedAssetSymbols.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Theme/Theme.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/BannerArt.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/BannerArtData.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Brand.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Components.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/FlipCard.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Glass.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Ink.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Layout.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/MathView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/PencilInk.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/TopicCover.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/TopicCoverData.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/V5.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/GeneratedAssetSymbols.swift (in target 'PaperPilot' from project 'PaperPilot')
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Theme/Theme.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/BannerArt.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/BannerArtData.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Brand.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Components.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/FlipCard.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Glass.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Ink.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/Layout.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/MathView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/PencilInk.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/TopicCover.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/TopicCoverData.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/UI/V5.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/GeneratedAssetSymbols.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 Compiling\ FlashcardsView.swift,\ LoginView.swift,\ NoteReaderView.swift,\ NotesView.swift,\ PacksView.swift,\ PracticeView.swift,\ QuestionDetailView.swift,\ QuestionFeedCard.swift,\ SearchScreen.swift,\ SecurityViews.swift,\ SettingsView.swift,\ SubjectDirectory.swift,\ TodayView.swift,\ YouView.swift,\ Motion.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/FlashcardsView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/LoginView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/NoteReaderView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/NotesView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/PacksView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/PracticeView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/QuestionDetailView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/QuestionFeedCard.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SearchScreen.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SecurityViews.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SettingsView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SubjectDirectory.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/TodayView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/YouView.swift /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Theme/Motion.swift (in target 'PaperPilot' from project 'PaperPilot')
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/FlashcardsView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/LoginView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/NoteReaderView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/NotesView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/PacksView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/PracticeView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/QuestionDetailView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/QuestionFeedCard.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SearchScreen.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SecurityViews.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SettingsView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SubjectDirectory.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+/Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/SubjectDirectory.swift:104:13: warning: initialization of immutable value 'rowsShown' was never used; consider replacing with assignment to '_' or removing it
+        let rowsShown = showAll ? Int.max : previewRows
+        ~~~~^~~~~~~~~
+        _
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/TodayView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Screens/YouView.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftCompile normal arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS/PaperPilot/Theme/Motion.swift (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    
+
+SwiftDriverJobDiscovery normal arm64 Emitting module for PaperPilot (in target 'PaperPilot' from project 'PaperPilot')
+
+SwiftDriver\ Compilation\ Requirements PaperPilot normal arm64 com.apple.xcode.tools.swift.compiler (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-Swift-Compilation-Requirements -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PaperPilot -Onone @/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftFileList -DDEBUG -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios16.0-simulator -g -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 5 -I /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator -F /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator -emit-localized-strings -emit-localized-strings-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64 -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/C/com.apple.DeveloperTools/26.6-17F113/Xcode/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-generated-files.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-own-target-headers.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-project-headers.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-Swift.h -working-directory /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS -experimental-emit-module-separately -disable-cmo
+
+SwiftDriverJobDiscovery normal arm64 Compiling Theme.swift, BannerArt.swift, BannerArtData.swift, Brand.swift, Components.swift, FlipCard.swift, Glass.swift, Ink.swift, Layout.swift, MathView.swift, PencilInk.swift, TopicCover.swift, TopicCoverData.swift, V5.swift, GeneratedAssetSymbols.swift (in target 'PaperPilot' from project 'PaperPilot')
+
+SwiftMergeGeneratedHeaders /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/PaperPilot-Swift.h /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-Swift.h (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-swiftHeaderTool -arch arm64 /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-Swift.h -o /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/PaperPilot-Swift.h
+
+Copy /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.swiftmodule/arm64-apple-ios-simulator.swiftmodule /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftmodule (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftmodule /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.swiftmodule/arm64-apple-ios-simulator.swiftmodule
+
+Copy /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.swiftmodule/arm64-apple-ios-simulator.swiftdoc /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftdoc (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftdoc /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.swiftmodule/arm64-apple-ios-simulator.swiftdoc
+
+Copy /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.swiftmodule/arm64-apple-ios-simulator.abi.json /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.abi.json (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.abi.json /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.swiftmodule/arm64-apple-ios-simulator.abi.json
+
+Copy /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftsourceinfo (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-copy -exclude .DS_Store -exclude CVS -exclude .svn -exclude .git -exclude .hg -resolve-src-symlinks -rename /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftsourceinfo /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.swiftmodule/Project/arm64-apple-ios-simulator.swiftsourceinfo
+
+SwiftDriverJobDiscovery normal arm64 Compiling PaperPilotApp.swift, RootView.swift, API.swift, AppState.swift, Coursework.swift, Demo.swift, ExamCards.swift, JSON.swift, Models.swift, NoteVideos.swift, Offline.swift, PackPDF.swift, Reminders.swift, ZKVault.swift, CourseworkView.swift, Extras.swift (in target 'PaperPilot' from project 'PaperPilot')
+
+SwiftDriverJobDiscovery normal arm64 Compiling FlashcardsView.swift, LoginView.swift, NoteReaderView.swift, NotesView.swift, PacksView.swift, PracticeView.swift, QuestionDetailView.swift, QuestionFeedCard.swift, SearchScreen.swift, SecurityViews.swift, SettingsView.swift, SubjectDirectory.swift, TodayView.swift, YouView.swift, Motion.swift (in target 'PaperPilot' from project 'PaperPilot')
+
+SwiftDriver\ Compilation PaperPilot normal arm64 com.apple.xcode.tools.swift.compiler (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-Swift-Compilation -- /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/swiftc -module-name PaperPilot -Onone @/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftFileList -DDEBUG -enable-bare-slash-regex -enable-experimental-feature DebugDescriptionMacro -sdk /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -target arm64-apple-ios16.0-simulator -g -Xfrontend -serialize-debugging-options -enable-testing -Xcc -D_LIBCPP_HARDENING_MODE\=_LIBCPP_HARDENING_MODE_DEBUG -swift-version 5 -I /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator -F /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator -emit-localized-strings -emit-localized-strings-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64 -c -j3 -enable-batch-mode -incremental -Xcc -ivfsstatcache -Xcc /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/C/com.apple.DeveloperTools/26.6-17F113/Xcode/SDKStatCaches.noindex/iphonesimulator26.5-23F81a-688ef53f1462e2c8f657fdc38a81448ff45c64a1807a658693f2a61704f17a36.sdkstatcache -output-file-map /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-OutputFileMap.json -use-frontend-parseable-output -save-temps -no-color-diagnostics -explicit-module-build -module-cache-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/SwiftExplicitPrecompiledModules -serialize-diagnostics -emit-dependencies -emit-module -emit-module-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftmodule -validate-clang-modules-once -clang-build-session-file /var/folders/td/609dj45d7gl546wl1mn7dsbh0000gn/C/org.llvm.clang/ModuleCache.noindex/Session.modulevalidation -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/swift-overrides.hmap -emit-const-values -Xfrontend -const-gather-protocols-file -Xfrontend /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot_const_extract_protocols.json -Xcc -iquote -Xcc /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-generated-files.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-own-target-headers.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-all-target-headers.hmap -Xcc -iquote -Xcc /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot-project-headers.hmap -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/include -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources-normal/arm64 -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources/arm64 -Xcc -I/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/DerivedSources -Xcc -DDEBUG\=1 -emit-objc-header -emit-objc-header-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-Swift.h -working-directory /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS -experimental-emit-module-separately -disable-cmo
+
+Ld /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/PaperPilot normal (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang -Xlinker -reproducible -target arm64-apple-ios16.0-simulator -isysroot /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk -O0 -L/Users/runner/work/Papers-Pilot/Papers-Pilot/build/EagerLinkingTBDs/Debug-iphonesimulator -L/Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator -F/Users/runner/work/Papers-Pilot/Papers-Pilot/build/EagerLinkingTBDs/Debug-iphonesimulator -F/Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator -filelist /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.LinkFileList -Xlinker -rpath -Xlinker /usr/lib/swift -Xlinker -rpath -Xlinker @executable_path/Frameworks -Xlinker -dead_strip -Xlinker -object_path_lto -Xlinker /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot_lto.o -rdynamic -Xlinker -no_deduplicate -Xlinker -objc_abi_version -Xlinker 2 -Xlinker -dependency_info -Xlinker /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot_dependency_info.dat -fobjc-link-runtime -L/Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/lib/swift/iphonesimulator -L/usr/lib/swift -Xlinker -add_ast_path -Xlinker /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.swiftmodule @/Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot-linker-args.resp -o /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/PaperPilot
+
+ExtractAppIntentsMetadata (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsmetadataprocessor --toolchain-dir /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.CZ8RIH/Metal.xctoolchain --module-name PaperPilot --sdk-root /Applications/Xcode_26.6.app/Contents/Developer/Platforms/iPhoneSimulator.platform/Developer/SDKs/iPhoneSimulator26.5.sdk --xcode-version 17F113 --platform-family iOS --deployment-target 16.0 --bundle-identifier org.paperpilot.paperpilot --output /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app --target-triple arm64-apple-ios16.0-simulator --binary-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/PaperPilot --dependency-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot_dependency_info.dat --stringsdata-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/ExtractedAppShortcutsMetadata.stringsdata --source-file-list /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftFileList --metadata-file-list /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.DependencyMetadataFileList --static-metadata-file-list /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.DependencyStaticMetadataFileList --swift-const-vals-list /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/Objects-normal/arm64/PaperPilot.SwiftConstValuesFileList --compile-time-extraction --deployment-aware-processing --validate-assistant-intents --no-app-shortcuts-localization
+2026-12-17 22:43:47.286 appintentsmetadataprocessor[2665:11984] Starting appintentsmetadataprocessor export
+2026-12-17 22:43:47.295 appintentsmetadataprocessor[2665:11984] warning: Metadata extraction skipped. No AppIntents.framework dependency found.
+
+CopySwiftLibs /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-swiftStdLibTool --copy --verbose --scan-executable /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/PaperPilot --scan-folder /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Frameworks --scan-folder /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/PlugIns --scan-folder /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/SystemExtensions --scan-folder /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Extensions --platform iphonesimulator --toolchain /var/run/com.apple.security.cryptexd/mnt/com.apple.MobileAsset.MetalToolchain-v17.6.109.0.CZ8RIH/Metal.xctoolchain --toolchain /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain --destination /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Frameworks --strip-bitcode --strip-bitcode-tool /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/bitcode_strip --emit-dependency-info /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/SwiftStdLibToolInputDependencies.dep --filter-for-swift-os --back-deploy-swift-span
+Ignoring --strip-bitcode because --sign was not passed
+
+AppIntentsSSUTraining (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /Applications/Xcode_26.6.app/Contents/Developer/Toolchains/XcodeDefault.xctoolchain/usr/bin/appintentsnltrainingprocessor --infoplist-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Info.plist --temp-dir-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/ssu --bundle-id org.paperpilot.paperpilot --product-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app --extracted-metadata-path /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Metadata.appintents --metadata-file-list /Users/runner/work/Papers-Pilot/Papers-Pilot/build/PaperPilot.build/Debug-iphonesimulator/PaperPilot.build/PaperPilot.DependencyMetadataFileList --source-file /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app/Info.plist --archive-ssu-assets
+2026-12-17 22:43:47.332 appintentsnltrainingprocessor[2682:12053] Parsing options for appintentsnltrainingprocessor
+2026-12-17 22:43:47.333 appintentsnltrainingprocessor[2682:12053] Starting AppIntents SSU YAML Generation
+2026-12-17 22:43:47.337 appintentsnltrainingprocessor[2682:12053] No AppShortcuts found - Skipping.
+
+RegisterExecutionPolicyException /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-RegisterExecutionPolicyException /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+Validate /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    builtin-validationUtility /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app -shallow-bundle -infoplist-subpath Info.plist
+
+Touch /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app (in target 'PaperPilot' from project 'PaperPilot')
+    cd /Users/runner/work/Papers-Pilot/Papers-Pilot/PaperPilot-iOS
+    /usr/bin/touch -c /Users/runner/work/Papers-Pilot/Papers-Pilot/build/Debug-iphonesimulator/PaperPilot.app
+
+** BUILD SUCCEEDED **
+
