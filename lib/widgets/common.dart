@@ -445,7 +445,8 @@ class MessageView extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
+        primary: false,
         padding: const EdgeInsets.all(32),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Text(title, textAlign: TextAlign.center, style: PPType.display(context, size: 20)),

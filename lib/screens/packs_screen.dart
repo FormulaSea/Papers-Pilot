@@ -413,7 +413,7 @@ class _PacksScreenState extends State<PacksScreen> {
     return Column(key: AppTourTargets.packsBuilder, children: [
       Expanded(
         child: ListView(
-          padding: EdgeInsets.fromLTRB(hp, 16, hp, 20),
+          padding: EdgeInsets.fromLTRB(hp, 16, hp, 28 + MediaQuery.paddingOf(context).bottom),
           children: [
             Center(
               child: ConstrainedBox(
@@ -450,7 +450,7 @@ class _PacksScreenState extends State<PacksScreen> {
           ],
         ),
       ),
-      ActionBar(children: [
+      ActionBar(border: true, children: [
         if (step > 1) ...[
           PPIconButton('chev-left', tooltip: 'Back a step', size: 44, onPressed: () => _goStep(step - 1)),
           const SizedBox(width: 8),
@@ -764,22 +764,28 @@ class _PacksScreenState extends State<PacksScreen> {
           Row(children: [
             if (!fillAll) ...[
               Container(
-                height: 40,
+                constraints: const BoxConstraints(minHeight: 40),
                 decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(14)),
-                child: Row(children: [
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
                   IconButton(
                     tooltip: 'Fewer questions',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+                    style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(38, 38), padding: EdgeInsets.zero),
                     onPressed: count > 1 ? () => setState(() => count--) : null,
-                    icon: Text('−', style: PPType.body(context, size: 20, color: count > 1 ? c.ink : c.muted)),
+                    icon: Text('−', style: PPType.body(context, size: 20, height: 1, color: count > 1 ? c.ink : c.muted)),
                   ),
-                  SizedBox(
-                    width: 28,
-                    child: Text('$count', textAlign: TextAlign.center, style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 28),
+                    child: Text('$count', textAlign: TextAlign.center, style: PPType.body(context, size: 15, height: 1, weight: FontWeight.w600)),
                   ),
                   IconButton(
                     tooltip: 'More questions',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+                    style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(38, 38), padding: EdgeInsets.zero),
                     onPressed: count < 40 ? () => setState(() => count++) : null,
-                    icon: Text('+', style: PPType.body(context, size: 20, color: count < 40 ? c.ink : c.muted)),
+                    icon: Text('+', style: PPType.body(context, size: 20, height: 1, color: count < 40 ? c.ink : c.muted)),
                   ),
                 ]),
               ),

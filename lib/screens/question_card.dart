@@ -1225,10 +1225,10 @@ class _QuestionCardState extends State<QuestionCard> {
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: lockedOut ? null : () => _mark(status),
-            child: SizedBox(
-              height: 76,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 76),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   Container(
                     width: 28,

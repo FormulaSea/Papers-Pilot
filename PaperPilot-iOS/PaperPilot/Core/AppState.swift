@@ -85,6 +85,13 @@ final class AppState: ObservableObject {
             auth = .signedOut
             return
         }
+        if let saved = Offline.shared.cachedResponse("/api/auth/me?") {
+            let d = J(saved)
+            if d["user"].exists {
+                applyUser(User(d["user"]))
+                auth = .signedIn
+            }
+        }
         await refreshMe()
     }
 
@@ -119,20 +126,49 @@ final class AppState: ObservableObject {
                 auth = .signedOut
             }
         } catch let e as APIError {
-            if e.status == 401 || e.status == 403 {
+            if e.status == 401 {
                 api.clearSession()
                 clearLocalState()
                 Offline.shared.userID = 0
                 PencilStore.userID = 0
+                offline = false
                 user = nil
                 auth = .signedOut
             } else if auth == .unknown {
-                // Offline or the server is waking up: let them retry from the sign-in screen.
-                auth = .signedOut
-                show(e.message)
+                if api.hasSession {
+                    restoreOfflineSession(message: e.message)
+                } else {
+                    auth = .signedOut
+                    show(e.message)
+                }
+            } else if e.offline || e.status >= 500 || e.status == 429 {
+                offline = true
             }
         } catch {
-            if auth == .unknown { auth = .signedOut }
+            if error is CancellationError { return }
+            if auth == .unknown {
+                if api.hasSession {
+                    restoreOfflineSession()
+                } else {
+                    auth = .signedOut
+                }
+            } else {
+                offline = true
+            }
+        }
+    }
+
+    private func restoreOfflineSession(message: String? = nil) {
+        if user == nil, let saved = Offline.shared.cachedResponse("/api/auth/me?") {
+            let d = J(saved)
+            if d["user"].exists {
+                applyUser(User(d["user"]))
+            }
+        }
+        offline = true
+        auth = .signedIn
+        if let message = message, !message.isEmpty {
+            show(message)
         }
     }
 
@@ -213,6 +249,11 @@ final class AppState: ObservableObject {
         Offline.shared.userID = u.id
         PencilStore.userID = u.id
         defaults.set(u.id, forKey: "pp_last_user")
+        let payload: [String: Any] = ["user": u.raw]
+        if !api.demo && !offline && JSONSerialization.isValidJSONObject(payload),
+           let data = try? JSONSerialization.data(withJSONObject: payload) {
+            Offline.shared.storeResponse("/api/auth/me?", data)
+        }
         if packItems.isEmpty, let data = Offline.shared.read("state", "pack.json"),
            let obj = try? JSONSerialization.jsonObject(with: data), let saved = obj as? [[String: Any]] {
             packItems = saved.map { Question(J($0)) }

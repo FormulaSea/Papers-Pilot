@@ -140,11 +140,11 @@ class _AppShellState extends State<AppShell> {
               ]),
             ),
           Expanded(
-            child: IndexedStack(index: n.index, children: const [
-              TodayScreen(),
-              PracticeScreen(),
-              NotesScreen(),
-              YouScreen(),
+            child: IndexedStack(index: n.index, children: [
+              TickerMode(enabled: n.index == 0, child: const TodayScreen()),
+              TickerMode(enabled: n.index == 1, child: const PracticeScreen()),
+              TickerMode(enabled: n.index == 2, child: const NotesScreen()),
+              TickerMode(enabled: n.index == 3, child: const YouScreen()),
             ]),
           ),
         ]);
@@ -155,7 +155,7 @@ class _AppShellState extends State<AppShell> {
             return AvatarCircle(
               avatarId: s.avatar,
               initial: s.user?.initial ?? 'U',
-              size: 26,
+              size: 22,
               dot: syncColor(c, _syncIndex(s.sync)),
             );
           }
@@ -193,16 +193,19 @@ class _AppShellState extends State<AppShell> {
               },
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
-                height: 54,
+                constraints: const BoxConstraints(minHeight: 54),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
                 decoration: ShapeDecoration(shape: const StadiumBorder(), color: on ? c.ink.withValues(alpha: c.dark ? .14 : .07) : Colors.transparent),
-                child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                child: Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
                   icon(i, on),
-                  const SizedBox(height: 2),
-                  Text(labels[i],
-                      maxLines: 1,
-                      overflow: TextOverflow.fade,
-                      softWrap: false,
-                      style: PPType.body(context, size: 10.5, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.accent : c.ink, height: 1.1)),
+                  const SizedBox(height: 3),
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(labels[i],
+                        maxLines: 1,
+                        softWrap: false,
+                        style: PPType.body(context, size: 10.5, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.accent : c.ink, height: 1.1)),
+                  ),
                 ]),
               ),
             ),

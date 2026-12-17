@@ -996,8 +996,9 @@ class _TodayScreenState extends State<TodayScreen> {
         return Wrap(spacing: 12, runSpacing: 12, children: [for (final card in cards) SizedBox(width: w, child: tile(card))]);
       });
     }
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
     return SizedBox(
-      height: 176,
+      height: 176 + (scale - 1.0).clamp(0.0, 2.0) * 32,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         clipBehavior: Clip.none,
@@ -1156,7 +1157,7 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
   late final AnimationController _ambient = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 3600),
-  )..repeat();
+  );
 
   late final AnimationController _flight = AnimationController(
     vsync: this,
@@ -1164,6 +1165,8 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
   );
   late Animation<double> _progressAnim;
   double _currentFrac = 0.0;
+  bool _reduceMotion = false;
+  bool _flightStarted = false;
 
   double _targetFraction(int stops, List<bool> done, int todayQ) {
     final n = math.max(stops, 1);
@@ -1194,7 +1197,26 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
     _progressAnim = Tween<double>(begin: 0.0, end: target).animate(
       CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
     )..addListener(() => _currentFrac = _progressAnim.value);
-    _flight.forward(from: 0.0);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    _reduceMotion = reduce;
+    if (reduce) {
+      if (_ambient.isAnimating) _ambient.stop();
+      _ambient.value = 0.0;
+      if (_flight.isAnimating) _flight.stop();
+      _flight.value = 1.0;
+      _currentFrac = _progressAnim.value;
+    } else {
+      if (!_ambient.isAnimating) _ambient.repeat();
+      if (!_flightStarted) {
+        _flightStarted = true;
+        _flight.forward(from: 0.0);
+      }
+    }
   }
 
   @override
@@ -1205,7 +1227,12 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
       _progressAnim = Tween<double>(begin: _currentFrac, end: next).animate(
         CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
       )..addListener(() => _currentFrac = _progressAnim.value);
-      _flight.forward(from: 0.0);
+      if (_reduceMotion) {
+        _flight.value = 1.0;
+        _currentFrac = _progressAnim.value;
+      } else {
+        _flight.forward(from: 0.0);
+      }
     }
   }
 

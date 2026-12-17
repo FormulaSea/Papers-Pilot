@@ -187,11 +187,13 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                       color: isDownloaded ? c.ok : c.muted,
                                     ),
                                     const SizedBox(width: 7),
-                                    Text(
-                                      isFull
-                                          ? 'All subjects downloaded'
-                                          : (isDownloaded ? 'Downloaded for your subjects' : 'Not downloaded'),
-                                      style: PPType.body(context, size: 15.5, weight: FontWeight.w600),
+                                    Expanded(
+                                      child: Text(
+                                        isFull
+                                            ? 'All subjects downloaded'
+                                            : (isDownloaded ? 'Downloaded for your subjects' : 'Not downloaded'),
+                                        style: PPType.body(context, size: 15.5, weight: FontWeight.w600),
+                                      ),
                                     ),
                                   ]),
                                   const SizedBox(height: 3),
@@ -425,8 +427,8 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                               Row(children: [
                                 Expanded(
                                   child: Container(
-                                    height: 44,
-                                    padding: const EdgeInsets.symmetric(horizontal: 14),
+                                    constraints: const BoxConstraints(minHeight: 44),
+                                    padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
                                     decoration: BoxDecoration(
                                       color: c.surface2,
                                       borderRadius: BorderRadius.circular(12),
@@ -435,7 +437,14 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                                       Icon(Icons.check_circle_rounded, size: 16, color: c.ok.withValues(alpha: 0.82)),
                                       const SizedBox(width: 7),
-                                      Text('Downloaded', style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.muted)),
+                                      Flexible(
+                                        child: Text(
+                                          'Downloaded',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.muted),
+                                        ),
+                                      ),
                                     ]),
                                   ),
                                 ),

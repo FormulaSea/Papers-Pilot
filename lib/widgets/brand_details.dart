@@ -332,11 +332,12 @@ class SplitFlap extends StatelessWidget {
     final c = PPColors.of(context);
     final tile = c.dark ? c.surface2 : const Color(0xFF1C1B19);
     final ink = c.dark ? c.ink : const Color(0xFFF3EDE1);
+    final border = c.dark ? c.line2 : null;
     final reduce = _reduceMotion(context);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       for (var i = 0; i < text.length; i++) ...[
         if (i > 0) const SizedBox(width: 2),
-        _Flap(char: text[i], size: size, tile: tile, ink: ink, line: line ?? c.bg, reduce: reduce, delay: i * 70),
+        _Flap(char: text[i], size: size, tile: tile, ink: ink, line: line ?? c.bg, border: border, reduce: reduce, delay: i * 70),
       ],
     ]);
   }
@@ -348,9 +349,10 @@ class _Flap extends StatefulWidget {
   final Color tile;
   final Color ink;
   final Color line;
+  final Color? border;
   final bool reduce;
   final int delay;
-  const _Flap({required this.char, required this.size, required this.tile, required this.ink, required this.line, required this.reduce, required this.delay});
+  const _Flap({required this.char, required this.size, required this.tile, required this.ink, required this.line, this.border, required this.reduce, required this.delay});
   @override
   State<_Flap> createState() => _FlapState();
 }
@@ -414,7 +416,11 @@ class _FlapState extends State<_Flap> with SingleTickerProviderStateMixin {
         return Container(
           width: w,
           height: h,
-          decoration: BoxDecoration(color: widget.tile, borderRadius: BorderRadius.circular(3)),
+          decoration: BoxDecoration(
+            color: widget.tile,
+            borderRadius: BorderRadius.circular(3),
+            border: widget.border != null ? Border.all(color: widget.border!) : null,
+          ),
           child: Stack(alignment: Alignment.center, children: [
             Transform(
               alignment: Alignment.center,

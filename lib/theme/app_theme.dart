@@ -54,6 +54,7 @@ class PPType {
     final cs = PPColors.of(c);
     return TextStyle(
       fontFamily: 'JetBrainsMono',
+      fontFamilyFallback: const ['Inter'],
       fontSize: size < 10 ? 10 : size,
       fontWeight: weight,
       color: color ?? cs.muted,
@@ -70,6 +71,7 @@ class PPType {
     final cs = PPColors.of(c);
     return TextStyle(
       fontFamily: 'SourceSerif4',
+      fontFamilyFallback: const ['Inter'],
       fontSize: size,
       height: 1.6,
       fontWeight: weight,

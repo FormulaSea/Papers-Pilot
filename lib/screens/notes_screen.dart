@@ -528,12 +528,12 @@ class _NotesScreenState extends State<NotesScreen> {
       borderRadius: BorderRadius.circular(26),
       child: DecoratedBox(
         decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(26)),
-        child: Stack(children: [
-          Positioned(left: 0, right: 0, top: 0, height: 170, child: SubjectBanner(subject: subj, height: 170, artOpacity: .9)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Container(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Stack(children: [
+            Positioned.fill(child: SubjectBanner(subject: subj, artOpacity: .9)),
+            Padding(
+              padding: EdgeInsets.fromLTRB(12, 12, 12, top.isEmpty ? 12 : 10),
+              child: Container(
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                 decoration: BoxDecoration(color: c.paper.withValues(alpha: .92), borderRadius: BorderRadius.circular(18)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -559,10 +559,13 @@ class _NotesScreenState extends State<NotesScreen> {
                   ),
                 ]),
               ),
-              const SizedBox(height: 10),
-              ...top,
-            ]),
-          ),
+            ),
+          ]),
+          if (top.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: top),
+            ),
         ]),
       ),
     );
@@ -678,6 +681,7 @@ class _NotesScreenState extends State<NotesScreen> {
       final opened = items.where((i) => i.read != null).length;
       out.add(Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Expanded(child: Text(k, style: PPType.display(context, size: 17, weight: FontWeight.w600))),
+        const SizedBox(width: 10),
         Text('$opened of ${items.length} opened', style: PPType.body(context, size: 12, color: c.muted)),
       ]));
       out.add(const SizedBox(height: 10));
