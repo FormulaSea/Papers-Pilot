@@ -6,6 +6,10 @@ struct APIError: LocalizedError {
     let status: Int
     let message: String
     var offline: Bool = false
+    /// 409 {"retry": true}: the same action is still being saved; try again later (any other 409 is final).
+    var retryLater: Bool = false
+    /// 409 {"superseded": true}: a newer version is already saved; set aside, never retried.
+    var superseded: Bool = false
 
     var errorDescription: String? { message }
 }
@@ -258,6 +262,16 @@ final class API: NSObject, URLSessionTaskDelegate {
         lock.unlock()
     }
 
+    /// Writes that would count twice if repeated (an answer, a study session, a card review). Each one is sent with
+    /// an Idempotency-Key made for that one action; the server stores its first answer and replays it for the same key.
+    static func wantsIdempotency(_ method: String, _ path: String) -> Bool {
+        guard method == "POST" else { return false }
+        if path == "/api/sessions" { return true }
+        if path.hasPrefix("/api/bank/question/") && path.hasSuffix("/attempt") { return true }
+        if (path.hasPrefix("/api/concept-cards/") || path.hasPrefix("/api/exam-cards/")) && path.hasSuffix("/review") { return true }
+        return false
+    }
+
     private static func cacheKey(_ path: String, _ query: [String: String]) -> String {
         path + "?" + query.keys.sorted().map { "\($0)=\(query[$0] ?? "")" }.joined(separator: "&")
     }
@@ -270,8 +284,10 @@ final class API: NSObject, URLSessionTaskDelegate {
         let isAuthMutation = path.hasPrefix("/api/auth/") && method != "GET"
         let startEpoch = currentSessionEpoch
         let startUser = Offline.shared.userID
+        // one key per call: every call is a separate action, so two identical answers are both counted
+        let idem: String? = API.wantsIdempotency(method, path) ? UUID().uuidString : nil
         do {
-            let (json, data) = try await sendLive(method, path, query: query, body: body)
+            let (json, data) = try await sendLive(method, path, query: query, body: body, idem: idem)
             let sameSession = currentSessionEpoch == startEpoch && Offline.shared.userID == startUser
             if method == "GET" && !secret && sameSession && startUser > 0 {
                 Offline.shared.storeResponse(API.cacheKey(path, query), data)
@@ -291,7 +307,7 @@ final class API: NSObject, URLSessionTaskDelegate {
             }
             let rule = Offline.queueRule(method, path)
             if rule.ok && sameSession && startUser > 0 {
-                Offline.shared.enqueue(method: method, path: path, body: body, replace: rule.replace, forUser: startUser)
+                Offline.shared.enqueue(method: method, path: path, body: body, replace: rule.replace, forUser: startUser, idem: idem)
                 setOffline(true)
                 return J(["ok": true, "queued": true] as [String: Any])
             }
@@ -303,7 +319,7 @@ final class API: NSObject, URLSessionTaskDelegate {
     /// Captures the session epoch & user ID so switching accounts mid-flush never replays across users.
     /// Going offline stops the flush without counting. Any other failure counts against that entry only: the
     /// entry (and later ones for the same request) is skipped and the rest continue. Permanent 4xx refusals
-    /// dead-letter at once; temporary ones only after 10 failures over 24 h; 404/410 are dropped; PUT 409 retries
+    /// dead-letter at once (kept, retryable); temporary ones only after 10 failures over 24 h; 404/410 only end a DELETE; PUT 409 retries
     /// once with `force_resolution: "merge"` before failing. `force` (Sync now) ignores the back-off wait.
     func flushOutbox(force: Bool = false) async {
         if demo { return }
@@ -325,8 +341,16 @@ final class API: NSObject, URLSessionTaskDelegate {
                 continue
             }
             let body = entry["body"] as? [String: Any]
+            let idem = entry["idem"] as? String
+            // How long ago the student made this change (relative, so a wrong clock cannot mislead): the server
+            // never lets a late change overwrite newer work. Entries queued before this field have none.
+            var age: Int? = nil
+            if let at = (entry["at"] as? NSNumber)?.doubleValue {
+                let ms = (Date().timeIntervalSince1970 - at) * 1000
+                if ms >= 0 { age = Int(ms) }
+            }
             do {
-                _ = try await sendLive(method, path, query: [:], body: body)
+                _ = try await sendLive(method, path, query: [:], body: body, idem: idem, actionAgeMs: age)
                 if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
                 Offline.shared.removePending(id: id, forUser: startUser)
             } catch let e as APIError {
@@ -343,10 +367,6 @@ final class API: NSObject, URLSessionTaskDelegate {
                     } catch let me as APIError {
                         if me.offline || me.status == 401 { return }
                         if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
-                        if me.status == 404 || me.status == 410 {
-                            Offline.shared.removePending(id: id, forUser: startUser)
-                            continue
-                        }
                         let transient = me.status >= 500 || me.status == 408 || me.status == 429
                         Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
                         skipped.insert(target)
@@ -355,12 +375,19 @@ final class API: NSObject, URLSessionTaskDelegate {
                         return
                     }
                 }
-                if e.status == 404 || e.status == 410 {
-                    // The target is gone: nothing left to sync.
+                if (e.status == 404 || e.status == 410) && method == "DELETE" {
+                    // Deleting something that is already gone: done.
                     Offline.shared.removePending(id: id, forUser: startUser)
                     continue
                 }
-                let transient = e.status >= 500 || e.status == 408 || e.status == 429
+                // Any other refusal (a 404 too: it may be a server bug) goes to the kept dead-letter list, never deleted.
+                if e.superseded {
+                    Offline.shared.setAsideSuperseded(id: id, forUser: startUser)
+                    continue
+                }
+                // 409 {"retry": true} means "the same action is still being saved": keep it and try again later.
+                // Any other 409 (e.g. "superseded": a newer change exists) goes to the kept dead-letter list.
+                let transient = e.status >= 500 || e.status == 408 || e.status == 429 || (e.status == 409 && e.retryLater)
                 Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
                 skipped.insert(target)
             } catch {
@@ -369,7 +396,7 @@ final class API: NSObject, URLSessionTaskDelegate {
         }
     }
 
-    private func sendLive(_ method: String, _ path: String, query: [String: String], body: [String: Any]?) async throws -> (J, Data) {
+    private func sendLive(_ method: String, _ path: String, query: [String: String], body: [String: Any]?, idem: String? = nil, actionAgeMs: Int? = nil) async throws -> (J, Data) {
         guard var comps = URLComponents(string: API.server + path) else {
             throw APIError(status: 0, message: "Bad address")
         }
@@ -387,6 +414,8 @@ final class API: NSObject, URLSessionTaskDelegate {
         req.setValue("application/json", forHTTPHeaderField: "Accept")
         req.setValue("PaperPilotApp", forHTTPHeaderField: "X-Requested-With")
         if let cookie = cookieHeader() { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if let idem = idem { req.setValue(idem, forHTTPHeaderField: "Idempotency-Key") }
+        if let age = actionAgeMs { req.setValue(String(age), forHTTPHeaderField: "X-PP-Action-Age") }
         if let body = body {
             req.setValue("application/json", forHTTPHeaderField: "Content-Type")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
@@ -439,7 +468,10 @@ final class API: NSObject, URLSessionTaskDelegate {
             let handler = onUnauthorized
             DispatchQueue.main.async { handler?() }
         }
-        throw APIError(status: resp.statusCode, message: detail)
+        let root = J(obj)
+        let retryLater = resp.statusCode == 409 && (root["retry"].bool || root["detail"]["retry"].bool)
+        let superseded = resp.statusCode == 409 && root["superseded"].bool
+        throw APIError(status: resp.statusCode, message: detail, retryLater: retryLater, superseded: superseded)
     }
 
     // MARK: Files
