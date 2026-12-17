@@ -1,16 +1,17 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 
 /// Small aviation details shared with the website: each one uses a different
 /// mechanic (split-flap board, runway, flight clock, holding pattern, boarding pass).
 /// All of them respect the phone's "remove animations" setting.
 
-bool _reduceMotion(BuildContext context) => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+bool _reduceMotion(BuildContext context) => PPMotion.reduced(context);
 
 // ---------------------------------------------------------------------------
 // Navigation chart background (sign-in)
@@ -165,9 +166,11 @@ class _RouteArcState extends State<RouteArc> with SingleTickerProviderStateMixin
             padding: const EdgeInsets.only(top: 14),
             child: SizedBox(
               height: 40,
-              child: AnimatedBuilder(
-                animation: _a,
-                builder: (_, __) => CustomPaint(painter: _ArcPainter(Curves.easeInOut.transform(_a.value), c.line2, c.accent, c.ink)),
+              child: RepaintBoundary(
+                child: AnimatedBuilder(
+                  animation: _a,
+                  builder: (_, __) => CustomPaint(painter: _ArcPainter(PPMotion.easeInOut.transform(_a.value), c.line2, c.accent, c.ink)),
+                ),
               ),
             ),
           ),
@@ -332,11 +335,12 @@ class SplitFlap extends StatelessWidget {
     final c = PPColors.of(context);
     final tile = c.dark ? c.surface2 : const Color(0xFF1C1B19);
     final ink = c.dark ? c.ink : const Color(0xFFF3EDE1);
+    final border = c.dark ? c.line2 : null;
     final reduce = _reduceMotion(context);
     return Row(mainAxisSize: MainAxisSize.min, children: [
       for (var i = 0; i < text.length; i++) ...[
         if (i > 0) const SizedBox(width: 2),
-        _Flap(char: text[i], size: size, tile: tile, ink: ink, line: line ?? c.bg, reduce: reduce, delay: i * 70),
+        _Flap(char: text[i], size: size, tile: tile, ink: ink, line: line ?? c.bg, border: border, reduce: reduce, delay: i * 70),
       ],
     ]);
   }
@@ -348,15 +352,16 @@ class _Flap extends StatefulWidget {
   final Color tile;
   final Color ink;
   final Color line;
+  final Color? border;
   final bool reduce;
   final int delay;
-  const _Flap({required this.char, required this.size, required this.tile, required this.ink, required this.line, required this.reduce, required this.delay});
+  const _Flap({required this.char, required this.size, required this.tile, required this.ink, required this.line, this.border, required this.reduce, required this.delay});
   @override
   State<_Flap> createState() => _FlapState();
 }
 
 class _FlapState extends State<_Flap> with SingleTickerProviderStateMixin {
-  late final AnimationController _a = AnimationController(vsync: this, duration: const Duration(milliseconds: 260));
+  late final AnimationController _a = AnimationController(vsync: this, duration: PPMotion.medium);
   String _shown = ' ';
   Timer? _delayTimer;
 
@@ -414,7 +419,11 @@ class _FlapState extends State<_Flap> with SingleTickerProviderStateMixin {
         return Container(
           width: w,
           height: h,
-          decoration: BoxDecoration(color: widget.tile, borderRadius: BorderRadius.circular(3)),
+          decoration: BoxDecoration(
+            color: widget.tile,
+            borderRadius: BorderRadius.circular(3),
+            border: widget.border != null ? Border.all(color: widget.border!) : null,
+          ),
           child: Stack(alignment: Alignment.center, children: [
             Transform(
               alignment: Alignment.center,
@@ -452,11 +461,13 @@ class RunwayProgress extends StatelessWidget {
       excludeSemantics: true,
       child: SizedBox(
         height: 30,
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: t),
-          duration: _reduceMotion(context) ? Duration.zero : const Duration(milliseconds: 900),
-          curve: Curves.easeOutCubic,
-          builder: (_, v, __) => CustomPaint(painter: _RunwayPainter(v, total, c)),
+        child: RepaintBoundary(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: t),
+            duration: PPMotion.of(context, PPMotion.hero),
+            curve: PPMotion.easeOut,
+            builder: (_, v, __) => CustomPaint(painter: _RunwayPainter(v, total, c)),
+          ),
         ),
       ),
     );
@@ -474,12 +485,18 @@ class _RunwayPainter extends CustomPainter {
     final strip = RRect.fromRectAndRadius(Rect.fromLTWH(0, 6, size.width, size.height - 12), const Radius.circular(4));
     canvas.drawRRect(strip, Paint()..color = c.surface2);
     final y = size.height / 2;
-    // Centre line.
+    const startX = 18.0;
+    final endX = size.width - 18.0;
+    final clampedT = t.clamp(0.0, 1.0);
+    final px = startX + (endX - startX) * clampedT;
+    // Remaining centreline dashes ONLY ahead of the plane nose (matching web .lp-top-track:
+    // no grey track behind or underneath the orange line or plane).
     final cl = Paint()
       ..color = c.line2
       ..strokeWidth = 2;
-    for (var x = 18.0; x < size.width - 18; x += 16) {
-      canvas.drawLine(Offset(x, y), Offset(x + 8, y), cl);
+    for (var x = math.max(startX, px + 12.0); x < endX; x += 16) {
+      final segEnd = math.min(endX, x + 8);
+      if (segEnd > x) canvas.drawLine(Offset(x, y), Offset(segEnd, y), cl);
     }
     // Threshold bars at both ends.
     final th = Paint()..color = c.line2;
@@ -487,19 +504,27 @@ class _RunwayPainter extends CustomPainter {
       canvas.drawRect(Rect.fromLTWH(4, 9 + i * 4.0, 7, 2), th);
       canvas.drawRect(Rect.fromLTWH(size.width - 11, 9 + i * 4.0, 7, 2), th);
     }
-    // Lights at each task.
+    // Lights at each task, inset inside [20, width - 20] clear of the threshold bars.
+    final lightStart = math.min(20.0, size.width / 2);
+    final lightSpan = math.max(0.0, size.width - 40.0);
     for (var i = 1; i <= stops; i++) {
-      final x = 14 + (size.width - 28) * i / stops;
+      final x = lightStart + lightSpan * i / stops;
       final lit = t * stops >= i - 0.001;
       canvas.drawCircle(Offset(x, 6), 2.6, Paint()..color = lit ? c.ok : c.line2);
       canvas.drawCircle(Offset(x, size.height - 6), 2.6, Paint()..color = lit ? c.ok : c.line2);
     }
-    // Rolled distance + plane.
-    final px = 14 + (size.width - 28) * t;
-    canvas.drawLine(Offset(14, y), Offset(px, y), Paint()
-      ..color = c.accent
-      ..strokeWidth = 3
-      ..strokeCap = StrokeCap.round);
+    // Rolled distance stops cleanly at the plane's tail notch so it never pokes through the plane.
+    final trailEnd = px - 5.0;
+    if (trailEnd > startX) {
+      canvas.drawLine(
+        Offset(startX, y),
+        Offset(trailEnd, y),
+        Paint()
+          ..color = c.accent
+          ..strokeWidth = 3
+          ..strokeCap = StrokeCap.round,
+      );
+    }
     canvas.save();
     canvas.translate(px, y);
     final body = Path()
@@ -549,7 +574,9 @@ class FlightClock extends StatelessWidget {
         Text('DEP ${_hm(departed)}', style: PPType.mono(context, size: 11, color: c.muted)),
         const SizedBox(width: 8),
         Expanded(
-          child: SizedBox(height: 18, child: CustomPaint(painter: _ClockLinePainter(t, c.line2, late ? c.bad : c.accent, c.ink))),
+          child: RepaintBoundary(
+            child: SizedBox(height: 18, child: CustomPaint(painter: _ClockLinePainter(t, c.line2, late ? c.bad : c.accent, c.ink))),
+          ),
         ),
         const SizedBox(width: 8),
         Text('ARR ${_hm(arr)}', style: PPType.mono(context, size: 11, color: late ? c.bad : c.muted)),
@@ -568,18 +595,28 @@ class _ClockLinePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     if (size.width < 12 || size.height <= 0) return;
     final y = size.height / 2;
+    final px = size.width * t.clamp(0.0, 1.0);
+    final planeX = px.clamp(8.0, math.max(8.0, size.width - 8.0)).toDouble();
+    // Draw remaining grey dashes ONLY ahead of the plane nose (never behind/under the orange track).
     final p = Paint()
       ..color = line
       ..strokeWidth = 1.4;
-    for (var x = 0.0; x < size.width; x += 8) {
-      canvas.drawLine(Offset(x, y), Offset(math.min(size.width, x + 4), y), p);
+    for (var x = planeX + 10.0; x < size.width; x += 8) {
+      final segEnd = math.min(size.width, x + 4);
+      if (segEnd > x) canvas.drawLine(Offset(x, y), Offset(segEnd, y), p);
     }
-    final px = size.width * t.clamp(0.0, 1.0);
-    canvas.drawLine(Offset(0, y), Offset(px, y), Paint()
-      ..color = fill
-      ..strokeWidth = 2.4);
+    final trailEnd = planeX - 3.0;
+    if (trailEnd > 0) {
+      canvas.drawLine(
+        Offset(0, y),
+        Offset(trailEnd, y),
+        Paint()
+          ..color = fill
+          ..strokeWidth = 2.4,
+      );
+    }
     canvas.save();
-    canvas.translate(px.clamp(8.0, math.max(8.0, size.width - 2)).toDouble(), y);
+    canvas.translate(planeX, y);
     final body = Path()
       ..moveTo(8, 0)
       ..lineTo(-6, -5)
@@ -637,9 +674,11 @@ class _HoldingPatternState extends State<HoldingPattern> with SingleTickerProvid
       child: SizedBox(
         height: widget.height,
         width: double.infinity,
-        child: AnimatedBuilder(
-          animation: _a,
-          builder: (_, __) => CustomPaint(painter: _HoldingPainter(_a.value, c.line2, c.accent, c.ink)),
+        child: RepaintBoundary(
+          child: AnimatedBuilder(
+            animation: _a,
+            builder: (_, __) => CustomPaint(painter: _HoldingPainter(_a.value, c.line2, c.accent, c.ink)),
+          ),
         ),
       ),
     );
@@ -714,57 +753,64 @@ class _HoldingPainter extends CustomPainter {
 /// no starting rectangle or animations are turned off.
 Route<T> notebookOpenRoute<T>({required WidgetBuilder builder, Rect? from, required Color cover, required Color page}) {
   return PageRouteBuilder<T>(
-    transitionDuration: const Duration(milliseconds: 620),
-    reverseTransitionDuration: const Duration(milliseconds: 420),
+    transitionDuration: PPMotion.hero,
+    reverseTransitionDuration: PPMotion.long,
     pageBuilder: (ctx, _, __) => builder(ctx),
     transitionsBuilder: (ctx, anim, _, child) {
-      final reduce = MediaQuery.maybeDisableAnimationsOf(ctx) ?? false;
-      if (from == null || reduce) return FadeTransition(opacity: anim, child: child);
-      return AnimatedBuilder(
-        animation: anim,
-        builder: (context, _) {
-          final t = anim.value;
-          double seg(double a, double b, [Curve curve = Curves.easeInOut]) => curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
-          final full = Offset.zero & MediaQuery.sizeOf(context);
-          final grow = seg(0.32, 0.82, Curves.easeInOutCubic);
-          final pageRect = Rect.lerp(from, full, grow)!;
-          final open = seg(0.0, 0.42);
-          final coverFade = 1 - seg(0.40, 0.52);
-          final pageFade = 1 - seg(0.84, 1.0);
-          final readerIn = seg(0.72, 1.0);
-          return Stack(children: [
-            Positioned.fill(child: Opacity(opacity: readerIn, child: child)),
-            if (pageFade > 0)
-              Positioned.fromRect(
-                rect: pageRect,
-                child: Opacity(
-                  opacity: pageFade,
-                  child: Container(
-                    decoration: BoxDecoration(
-                      color: page,
-                      borderRadius: BorderRadius.circular(10 * (1 - grow)),
-                      boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.18 * (1 - grow)), blurRadius: 14)],
+      if (from == null || PPMotion.reduced(ctx)) return FadeTransition(opacity: anim, child: child);
+      final readerOpacity = CurvedAnimation(parent: anim, curve: const Interval(0.72, 1.0, curve: PPMotion.easeOut));
+      final pageOpacity = Tween<double>(begin: 1.0, end: 0.0).animate(
+        CurvedAnimation(parent: anim, curve: const Interval(0.84, 1.0, curve: PPMotion.easeOut)),
+      );
+      final coverOpacity = Tween<double>(begin: 1.0, end: 0.0).animate(
+        CurvedAnimation(parent: anim, curve: const Interval(0.40, 0.52, curve: PPMotion.easeOut)),
+      );
+      return Stack(children: [
+        Positioned.fill(child: FadeTransition(opacity: readerOpacity, child: child)),
+        AnimatedBuilder(
+          animation: anim,
+          builder: (context, _) {
+            final t = anim.value;
+            double seg(double a, double b, [Curve curve = PPMotion.easeInOut]) => curve.transform(((t - a) / (b - a)).clamp(0.0, 1.0));
+            final full = Offset.zero & MediaQuery.sizeOf(context);
+            final grow = seg(0.32, 0.82, PPMotion.easeInOut);
+            final pageRect = Rect.lerp(from, full, grow)!;
+            final open = seg(0.0, 0.42);
+            final showPage = pageOpacity.value > 0;
+            final showCover = coverOpacity.value > 0;
+            return Stack(children: [
+              if (showPage)
+                Positioned.fromRect(
+                  rect: pageRect,
+                  child: FadeTransition(
+                    opacity: pageOpacity,
+                    child: Container(
+                      decoration: BoxDecoration(
+                        color: page,
+                        borderRadius: BorderRadius.circular(10 * (1 - grow)),
+                        boxShadow: [BoxShadow(color: const Color(0xFF000000).withValues(alpha: 0.18 * (1 - grow)), blurRadius: 14)],
+                      ),
                     ),
                   ),
                 ),
-              ),
-            if (coverFade > 0)
-              Positioned.fromRect(
-                rect: from,
-                child: Opacity(
-                  opacity: coverFade,
-                  child: Transform(
-                    alignment: Alignment.centerLeft,
-                    transform: Matrix4.identity()
-                      ..setEntry(3, 2, 0.0012)
-                      ..rotateY(-open * math.pi * 0.55),
-                    child: Container(decoration: BoxDecoration(color: cover, borderRadius: BorderRadius.circular(6))),
+              if (showCover)
+                Positioned.fromRect(
+                  rect: from,
+                  child: FadeTransition(
+                    opacity: coverOpacity,
+                    child: Transform(
+                      alignment: Alignment.centerLeft,
+                      transform: Matrix4.identity()
+                        ..setEntry(3, 2, 0.0012)
+                        ..rotateY(-open * math.pi * 0.55),
+                      child: Container(decoration: BoxDecoration(color: cover, borderRadius: BorderRadius.circular(6))),
+                    ),
                   ),
                 ),
-              ),
-          ]);
-        },
-      );
+            ]);
+          },
+        ),
+      ]);
     },
   );
 }

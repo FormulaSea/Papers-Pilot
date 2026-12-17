@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 import 'package:flutter_math_fork/flutter_math.dart';
 
 import 'net_image.dart';
@@ -69,7 +69,11 @@ class MathText extends StatelessWidget {
         ));
         spans.add(const TextSpan(text: '\n'));
       } else {
-        spans.add(WidgetSpan(alignment: PlaceholderAlignment.middle, baseline: TextBaseline.alphabetic, child: mathWidget));
+        spans.add(WidgetSpan(
+          alignment: PlaceholderAlignment.middle,
+          baseline: TextBaseline.alphabetic,
+          child: SingleChildScrollView(scrollDirection: Axis.horizontal, child: mathWidget),
+        ));
       }
       last = m.end;
     }

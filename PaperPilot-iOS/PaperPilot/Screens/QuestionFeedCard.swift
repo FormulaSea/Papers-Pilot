@@ -17,6 +17,7 @@ enum BankViewMode: String, CaseIterable {
 /// One / Scroll / List.
 struct BankViewSwitch: View {
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var mode: String
 
     var body: some View {
@@ -24,7 +25,7 @@ struct BankViewSwitch: View {
             ForEach(BankViewMode.allCases, id: \.rawValue) { m in
                 let on = mode == m.rawValue
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) { mode = m.rawValue }
+                    PPMotion.with(PPMotion.short, reduced: reduceMotion) { mode = m.rawValue }
                 } label: {
                     Text(m.title)
                         .font(PPFont.body(13.5, on ? .semibold : .medium))
@@ -51,6 +52,7 @@ struct BankViewSwitch: View {
 struct QuestionFeedCard: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var question: Question
     let number: Int
     /// Opens the question one at a time (to write on it, see the data booklet...).
@@ -124,7 +126,7 @@ struct QuestionFeedCard: View {
                 Task { _ = try? await app.api.post("/api/bank/question/\(id)/user-state", payload) }
             } label: {
                 Image(systemName: question.bookmarked ? "star.fill" : "star")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(question.bookmarked ? c.accent : c.ink)
                     .frame(width: 40, height: 40)
             }
@@ -177,7 +179,7 @@ struct QuestionFeedCard: View {
     private var tools: some View {
         HStack(spacing: 8) {
             toolButton(showMS ? "Hide markscheme" : "Markscheme", icon: "doc.text", on: showMS) {
-                withAnimation(.easeOut(duration: 0.2)) { showMS.toggle() }
+                PPMotion.with(PPMotion.medium, reduced: reduceMotion) { showMS.toggle() }
             }
             toolButton("Write", icon: "pencil.tip", on: false, action: onOpen)
             Spacer(minLength: 0)
@@ -185,7 +187,7 @@ struct QuestionFeedCard: View {
                 app.togglePack(question)
             } label: {
                 Image(systemName: app.inPack(question) ? "checkmark" : "plus")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(.subheadline.weight(.semibold))
                     .foregroundStyle(app.inPack(question) ? c.onPrimary : c.ink)
                     .frame(width: 40, height: 40)
                     .background(app.inPack(question) ? c.primary : c.paper, in: Circle())
@@ -199,7 +201,7 @@ struct QuestionFeedCard: View {
     private func toolButton(_ title: String, icon: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 13, weight: .semibold))
+                Image(systemName: icon).font(.footnote.weight(.semibold))
                 Text(title).font(PPFont.body(13.5, .medium)).lineLimit(1)
             }
             .foregroundStyle(on ? c.onPrimary : c.ink)
@@ -229,7 +231,7 @@ struct QuestionFeedCard: View {
             Task { await mark(status) }
         } label: {
             HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 13, weight: .bold)).foregroundStyle(tone)
+                Image(systemName: icon).font(.footnote.weight(.bold)).foregroundStyle(tone)
                 Text(title).font(PPFont.body(13, .semibold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, minHeight: 48)

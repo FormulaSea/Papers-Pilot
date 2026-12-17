@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
@@ -332,7 +333,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     }
   }
 
-  void _applyRequest(BankRequest r) {
+  Future<void> _applyRequest(BankRequest r) {
     _search.clear();
     f
       ..subject = r.subject
@@ -348,7 +349,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       ..search = ''
       ..bookmarked = false;
     if (r.sort.isNotEmpty) f.sort = r.sort;
-    _load();
+    return _load();
   }
 
   List<Question> _pickTimedQuestions(int minutes) {
@@ -382,6 +383,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final scope = f.subject.isNotEmpty ? shortSubject(f.subject) : (f.myOnly ? 'My subjects' : 'All IB');
     showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       backgroundColor: c.paper,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) {
@@ -492,18 +494,24 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         reload();
       }));
     }
-    if (f.level.isNotEmpty) out.add((f.level, () {
-          f.level = '';
-          reload();
-        }));
-    if (f.paper.isNotEmpty) out.add((f.paper, () {
-          f.paper = '';
-          reload();
-        }));
-    if (f.difficulty.isNotEmpty) out.add((capitalize(f.difficulty), () {
-          f.difficulty = '';
-          reload();
-        }));
+    if (f.level.isNotEmpty) {
+      out.add((f.level, () {
+        f.level = '';
+        reload();
+      }));
+    }
+    if (f.paper.isNotEmpty) {
+      out.add((f.paper, () {
+        f.paper = '';
+        reload();
+      }));
+    }
+    if (f.difficulty.isNotEmpty) {
+      out.add((capitalize(f.difficulty), () {
+        f.difficulty = '';
+        reload();
+      }));
+    }
     if (f.status.isNotEmpty) {
       const names = {'unseen': 'Unseen', 'mistakes': 'Mistakes', 'correct': 'Mastered', 'bookmarked': 'Saved'};
       out.add((names[f.status] ?? f.status, () {
@@ -569,10 +577,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       final req = nav.takeBank();
       if (req != null) {
         _started = true;
-        WidgetsBinding.instance.addPostFrameCallback((_) => _applyRequest(req));
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _applyRequest(req);
+        });
       } else if (!_started) {
         _started = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
           _load();
           _loadMastery();
         });
@@ -765,7 +776,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     } else if (questions.isEmpty) {
       contentSliver = SliverFillRemaining(
         hasScrollBody: false,
-        child: MessageView(
+        child: PPEmptyState(
           title: 'No questions match',
           body: 'Try removing a filter or switching to All IB.',
           actionLabel: (f.count > 0 || f.search.isNotEmpty) ? 'Clear filters' : null,
@@ -877,7 +888,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               controller: _scroll,
               physics: _drawingCards.isNotEmpty ? const NeverScrollableScrollPhysics() : const AlwaysScrollableScrollPhysics(),
               // Keep nearby cards built so scrolling back up doesn't rebuild (and resize) them.
-              cacheExtent: feed ? 2400 : 800,
+              scrollCacheExtent: ScrollCacheExtent.pixels(feed ? 2400 : 800),
               slivers: [
                 SliverToBoxAdapter(
                   child: Center(
@@ -925,8 +936,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           const SizedBox.shrink()
       else
         AnimatedSize(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
+          duration: PPMotion.of(context, PPMotion.medium),
+          curve: PPMotion.easeOut,
           alignment: Alignment.bottomCenter,
           child: barVisible
               ? ActionBar(children: [
@@ -1055,9 +1066,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final level = _levelFor(s, e.name);
     final ring = _subjectMastery[canonicalSubjectName(e.name).toLowerCase()];
     final shown = e.topics.take(3).toList();
-    void browse({String topic = ''}) {
+    Future<void> browse({String topic = ''}) {
       setState(() => _browseAll = false);
-      _applyRequest(BankRequest(subject: e.name, topic: topic));
+      return _applyRequest(BankRequest(subject: e.name, topic: topic));
     }
 
     return Material(
@@ -1116,15 +1127,12 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               ),
             const SizedBox(height: 8),
             Wrap(spacing: 6, runSpacing: 6, children: [
-              PPButton('Start ${shortSubject(e.name)}', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 40, onPressed: () {
-                browse();
-                WidgetsBinding.instance.addPostFrameCallback((_) async {
-                  for (var i = 0; i < 40 && (loading || questions.isEmpty); i++) {
-                    await Future<void>.delayed(const Duration(milliseconds: 100));
-                    if (!mounted) return;
-                  }
-                  if (mounted && questions.isNotEmpty) _openPager(0);
-                });
+              PPButton('Start ${shortSubject(e.name)}', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 40, onPressed: () async {
+                final loadFuture = browse();
+                final startGen = _loadGen;
+                await loadFuture;
+                if (!mounted || startGen != _loadGen) return;
+                if (questions.isNotEmpty) _openPager(0);
               }),
               PPButton('Browse all ${e.count}', kind: BtnKind.ghost, height: 40, onPressed: browse),
             ]),
@@ -1147,6 +1155,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
     showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       backgroundColor: Colors.transparent,
       elevation: 0,
       builder: (ctx) {
@@ -1341,9 +1350,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       ];
     }
 
-    await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
+    await PPSheet.show<bool>(
+      context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         final view = ctx.watch<AppState>().bankView;

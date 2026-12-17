@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -16,6 +17,7 @@ import '../core/models.dart';
 import '../core/note_videos.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/data_booklet_edge.dart';
@@ -23,6 +25,8 @@ import '../widgets/html_view.dart';
 import '../widgets/icons.dart';
 import '../widgets/ink.dart';
 import 'practice_session.dart';
+
+String _sha256HexBytes(Uint8List bytes) => sha256.convert(bytes).toString();
 
 /// Flushes one dirty note-canvas page during [NoteReader] dispose.
 /// Queues to the offline outbox on offline or transient errors (5xx/401/408/429/409);
@@ -159,8 +163,8 @@ class _NoteReaderState extends State<NoteReader> {
     }
     _scroll.animateTo(
       y.clamp(0.0, _scroll.position.maxScrollExtent).toDouble(),
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
+      duration: PPMotion.of(context, PPMotion.medium),
+      curve: PPMotion.easeOut,
     );
   }
 
@@ -339,7 +343,7 @@ class _NoteReaderState extends State<NoteReader> {
         if (await f.exists()) {
           final existing = await f.readAsBytes();
           if (Api.isValidPdfBytes(existing)) {
-            final matchesSha = expectedSha.isEmpty || sha256.convert(existing).toString() == expectedSha;
+            final matchesSha = expectedSha.isEmpty || (await compute(_sha256HexBytes, existing)) == expectedSha;
             if (matchesSha) {
               savedOffline = true;
               doc = await PdfDocument.openFile(f.path);
@@ -766,9 +770,8 @@ class _NoteReaderState extends State<NoteReader> {
   void _showVideosSheet() {
     if (_videos.isEmpty) return;
     final totalMin = (_videos.fold<int>(0, (a, v) => a + v.secs) / 60).round().clamp(1, 999);
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
+    PPSheet.show<void>(
+      context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         return SafeArea(
@@ -932,9 +935,8 @@ class _NoteReaderState extends State<NoteReader> {
     String color = 'amber';
     bool? ok;
     try {
-      ok = await showModalBottomSheet<bool>(
-        context: context,
-        isScrollControlled: true,
+      ok = await PPSheet.show<bool>(
+        context,
         showDragHandle: true,
         builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
           final c = PPColors.of(ctx);
@@ -1064,10 +1066,8 @@ class _NoteReaderState extends State<NoteReader> {
   void _showToc() {
     final terms = note.keyTerms;
     if (terms.isEmpty) return;
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
+    PPSheet.show<void>(
+      context,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.55,
@@ -1105,10 +1105,8 @@ class _NoteReaderState extends State<NoteReader> {
   }
 
   void _showMarginNotes() {
-    showModalBottomSheet(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
+    PPSheet.show<void>(
+      context,
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.6,
@@ -1209,9 +1207,8 @@ class _NoteReaderState extends State<NoteReader> {
   }
 
   void _showOptions() {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
+    PPSheet.show<void>(
+      context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         void both(VoidCallback fn) {
           setState(fn);
@@ -1452,6 +1449,8 @@ class _NoteReaderState extends State<NoteReader> {
                 final sheetColor = comfort == 'night'
                     ? const Color(0xFF1F1F1E)
                     : (comfort == 'ivory' ? const Color(0xFFF6EBD3) : Colors.white);
+                final dpr = MediaQuery.devicePixelRatioOf(context);
+                final imgCacheW = (pageW * dpr).round().clamp(1, 4096);
                 Widget img = p.image == null
                     ? Container(
                         color: sheetColor,
@@ -1468,7 +1467,14 @@ class _NoteReaderState extends State<NoteReader> {
                               : const CircularProgressIndicator(strokeWidth: 2),
                         ),
                       )
-                    : Image.memory(p.image!, width: pageW, height: h, fit: BoxFit.fill, gaplessPlayback: true);
+                    : Image.memory(
+                        p.image!,
+                        width: pageW,
+                        height: h,
+                        cacheWidth: imgCacheW,
+                        fit: BoxFit.fill,
+                        gaplessPlayback: true,
+                      );
                 final f = _comfortFilter;
                 if (f != null && p.image != null) img = ColorFiltered(colorFilter: f, child: img);
                 return Padding(

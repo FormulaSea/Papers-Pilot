@@ -177,11 +177,7 @@ struct RouteArc: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("From \(from), \(fromSub), to \(to), \(toSub)")
         .onAppear {
-            if reduceMotion {
-                progress = 1
-            } else {
-                withAnimation(.easeInOut(duration: 1.6)) { progress = 1 }
-            }
+            PPMotion.with(PPMotion.hero, reduced: reduceMotion) { progress = 1 }
         }
     }
 }
@@ -253,7 +249,7 @@ struct SplitFlap: View {
                         .font(.system(size: size, weight: .bold, design: .monospaced))
                         .foregroundStyle(ink)
                         .rotation3DEffect(.degrees(shown ? 0 : 90), axis: (x: 1, y: 0, z: 0))
-                        .animation(reduceMotion ? nil : Animation.easeOut(duration: 0.28).delay(Double(index) * 0.07), value: shown)
+                        .animation(PPMotion.anim(PPMotion.medium.delay(Double(index) * 0.07), reduced: reduceMotion), value: shown)
                     Rectangle().fill(c.bg.opacity(0.7)).frame(height: 1)
                 }
                 .frame(width: size * 1.0, height: size * 1.5)
@@ -278,33 +274,45 @@ private struct RunwayCanvas: View, Animatable {
 
     var body: some View {
         Canvas { ctx, size in
+            guard size.width >= 28, size.height > 12 else { return }
             let strip = CGRect(x: 0, y: 6, width: size.width, height: size.height - 12)
             ctx.fill(Path(roundedRect: strip, cornerRadius: 4), with: .color(c.surface2))
             let y = size.height / 2
-            var centre = Path()
-            centre.move(to: CGPoint(x: 18, y: y))
-            centre.addLine(to: CGPoint(x: size.width - 18, y: y))
-            ctx.stroke(centre, with: .color(c.line2), style: StrokeStyle(lineWidth: 2, dash: [8, 8]))
+            let startX: CGFloat = 18
+            let endX = size.width - 18
+            let clamped = CGFloat(max(0, min(1, t)))
+            let px = startX + (endX - startX) * clamped
+            // Remaining centreline dashes ONLY ahead of the plane nose (matching web .lp-top-track).
+            let dashStart = max(startX, px + 12)
+            if dashStart < endX {
+                var centre = Path()
+                centre.move(to: CGPoint(x: dashStart, y: y))
+                centre.addLine(to: CGPoint(x: endX, y: y))
+                ctx.stroke(centre, with: .color(c.line2), style: StrokeStyle(lineWidth: 2, dash: [8, 8]))
+            }
             for i in 0..<3 {
                 let yy = 9 + CGFloat(i) * 4
                 ctx.fill(Path(CGRect(x: 4, y: yy, width: 7, height: 2)), with: .color(c.line2))
                 ctx.fill(Path(CGRect(x: size.width - 11, y: yy, width: 7, height: 2)), with: .color(c.line2))
             }
-            let usable = size.width - 28
+            let lightStart = min(CGFloat(20), size.width / 2)
+            let lightSpan = max(CGFloat(0), size.width - 40)
             if stops > 0 {
                 for i in 1...stops {
-                    let x = 14 + usable * CGFloat(i) / CGFloat(stops)
+                    let x = lightStart + lightSpan * CGFloat(i) / CGFloat(stops)
                     let lit = t * Double(stops) >= Double(i) - 0.001
                     let col = lit ? c.ok : c.line2
                     ctx.fill(Path(ellipseIn: CGRect(x: x - 2.6, y: 6 - 2.6, width: 5.2, height: 5.2)), with: .color(col))
                     ctx.fill(Path(ellipseIn: CGRect(x: x - 2.6, y: size.height - 6 - 2.6, width: 5.2, height: 5.2)), with: .color(col))
                 }
             }
-            let px = 14 + usable * CGFloat(max(0, min(1, t)))
-            var rolled = Path()
-            rolled.move(to: CGPoint(x: 14, y: y))
-            rolled.addLine(to: CGPoint(x: px, y: y))
-            ctx.stroke(rolled, with: .color(c.accent), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            let trailEnd = px - 5
+            if trailEnd > startX {
+                var rolled = Path()
+                rolled.move(to: CGPoint(x: startX, y: y))
+                rolled.addLine(to: CGPoint(x: trailEnd, y: y))
+                ctx.stroke(rolled, with: .color(c.accent), style: StrokeStyle(lineWidth: 3, lineCap: .round))
+            }
             PlaneDrawing.draw(ctx, at: CGPoint(x: px, y: y), angle: 0, body: c.ink, wing: c.accent)
         }
     }
@@ -323,14 +331,10 @@ struct RunwayProgress: View {
         RunwayCanvas(t: progress, stops: total, c: c)
             .frame(height: 30)
             .onAppear {
-                if reduceMotion {
-                    progress = target
-                } else {
-                    withAnimation(.easeOut(duration: 0.9)) { progress = target }
-                }
+                PPMotion.with(PPMotion.hero, reduced: reduceMotion) { progress = target }
             }
             .onChange(of: done) { _ in
-                withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.6)) { progress = target }
+                PPMotion.with(PPMotion.hero, reduced: reduceMotion) { progress = target }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(done) of \(total) done")
@@ -345,10 +349,14 @@ struct FlightClock: View {
     let length: TimeInterval
     let elapsed: TimeInterval
 
-    private func hm(_ d: Date) -> String {
+    private static let hmFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        return f.string(from: d)
+        return f
+    }()
+
+    private func hm(_ d: Date) -> String {
+        Self.hmFormatter.string(from: d)
     }
 
     var body: some View {
@@ -358,17 +366,25 @@ struct FlightClock: View {
         HStack(spacing: 8) {
             Text("DEP \(hm(departed))").font(PPFont.mono(11)).foregroundStyle(c.muted)
             Canvas { ctx, size in
+                guard size.width >= 12, size.height > 0 else { return }
                 let y = size.height / 2
-                var line = Path()
-                line.move(to: CGPoint(x: 0, y: y))
-                line.addLine(to: CGPoint(x: size.width, y: y))
-                ctx.stroke(line, with: .color(c.line2), style: StrokeStyle(lineWidth: 1.4, dash: [4, 4]))
                 let px = size.width * CGFloat(t)
-                var done = Path()
-                done.move(to: CGPoint(x: 0, y: y))
-                done.addLine(to: CGPoint(x: px, y: y))
-                ctx.stroke(done, with: .color(late ? c.bad : c.accent), lineWidth: 2.4)
-                PlaneDrawing.draw(ctx, at: CGPoint(x: max(8, min(size.width - 2, px)), y: y), angle: 0, scale: 0.8, body: c.ink, wing: late ? c.bad : c.accent)
+                let planeX = max(CGFloat(8), min(max(CGFloat(8), size.width - 8), px))
+                let dashStart = planeX + 10
+                if dashStart < size.width {
+                    var line = Path()
+                    line.move(to: CGPoint(x: dashStart, y: y))
+                    line.addLine(to: CGPoint(x: size.width, y: y))
+                    ctx.stroke(line, with: .color(c.line2), style: StrokeStyle(lineWidth: 1.4, dash: [4, 4]))
+                }
+                let trailEnd = planeX - 3
+                if trailEnd > 0 {
+                    var done = Path()
+                    done.move(to: CGPoint(x: 0, y: y))
+                    done.addLine(to: CGPoint(x: trailEnd, y: y))
+                    ctx.stroke(done, with: .color(late ? c.bad : c.accent), lineWidth: 2.4)
+                }
+                PlaneDrawing.draw(ctx, at: CGPoint(x: planeX, y: y), angle: 0, scale: 0.8, body: c.ink, wing: late ? c.bad : c.accent)
             }
             .frame(height: 18)
             Text("ARR \(hm(departed.addingTimeInterval(length)))").font(PPFont.mono(11)).foregroundStyle(late ? c.bad : c.muted)

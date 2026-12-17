@@ -305,6 +305,9 @@ struct SubjectBanner: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let subject: String
     var height: CGFloat = 98
+    /// Only hero banners opt into live animation; grid/list cards stay static so scrolling
+    /// never spawns multiple 30fps `TimelineView` timers at once.
+    var animated: Bool = false
 
     var body: some View {
         let key = BannerArt.key(for: subject)
@@ -319,10 +322,10 @@ struct SubjectBanner: View {
                 startPoint: UnitPoint(x: 0, y: 0.2),
                 endPoint: UnitPoint(x: 1, y: 0.8)
             )
-            if reduceMotion {
+            if !animated || reduceMotion {
                 BannerCanvas(key: key, colours: colours, time: nil)
             } else {
-                TimelineView(.animation(minimumInterval: 1.0 / 30.0)) { context in
+                TimelineView(.animation(minimumInterval: 1.0 / 20.0)) { context in
                     BannerCanvas(key: key, colours: colours, time: context.date.timeIntervalSinceReferenceDate)
                 }
             }
@@ -378,10 +381,27 @@ private struct BannerPainter {
         return colours.pens[min(index, colours.pens.count) - 1]
     }
 
+    private static let pathCacheLock = NSLock()
+    private static var pathCache: [String: Path] = [:]
+
+    private static func cachedPath(_ d: String) -> Path {
+        pathCacheLock.lock()
+        if let hit = pathCache[d] {
+            pathCacheLock.unlock()
+            return hit
+        }
+        pathCacheLock.unlock()
+        let parsed = SVGPath.parse(d)
+        pathCacheLock.lock()
+        pathCache[d] = parsed
+        pathCacheLock.unlock()
+        return parsed
+    }
+
     // Shapes in drawing units, for both painting and finding a group's centre.
     private func shape(_ node: BnNode) -> Path? {
         switch node {
-        case .path(let d, _): return SVGPath.parse(d)
+        case .path(let d, _): return Self.cachedPath(d)
         case .ellipse(let cx, let cy, let rx, let ry, _): return Path(ellipseIn: CGRect(x: cx - rx, y: cy - ry, width: rx * 2, height: ry * 2))
         case .circle(let cx, let cy, let r, _): return Path(ellipseIn: CGRect(x: cx - r, y: cy - r, width: r * 2, height: r * 2))
         case .rect(let x, let y, let w, let h, let r, _): return Path(roundedRect: CGRect(x: x, y: y, width: w, height: h), cornerRadius: r)

@@ -5,6 +5,7 @@ import UIKit
 struct QuestionPagerView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let route: PagerRoute
     @State private var index: Int
     @State private var started = Date()
@@ -170,7 +171,7 @@ struct QuestionPagerView: View {
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: index)
+        .animation(PPMotion.anim(PPMotion.medium, reduced: reduceMotion), value: index)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Question \(index + 1) of \(count)")
     }
@@ -231,7 +232,7 @@ struct QuestionPagerView: View {
     private var bottomBar: some View {
         HStack(spacing: 8) {
             roundButton("chevron.left", "Previous question", enabled: index > 0) {
-                withAnimation { index = max(0, index - 1) }
+                PPMotion.with(PPMotion.medium, reduced: reduceMotion) { index = max(0, index - 1) }
             }
             PPGlassGroup {
                 HStack(spacing: 2) {
@@ -244,7 +245,7 @@ struct QuestionPagerView: View {
                 .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
             }
             roundButton("chevron.right", "Next question", enabled: index < count - 1, primary: true) {
-                withAnimation { index = min(count - 1, index + 1) }
+                PPMotion.with(PPMotion.medium, reduced: reduceMotion) { index = min(count - 1, index + 1) }
             }
         }
         .padding(.horizontal, 12)
@@ -258,10 +259,10 @@ struct QuestionPagerView: View {
 
     private func toolButton(_ icon: String, _ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(.easeOut(duration: 0.18)) { action() }
+            PPMotion.with(PPMotion.short, reduced: reduceMotion) { action() }
         } label: {
             VStack(spacing: 1) {
-                Image(systemName: icon).font(.system(size: 16, weight: .semibold))
+                Image(systemName: icon).font(.body.weight(.semibold))
                 Text(title).font(PPFont.body(10.5, .semibold)).lineLimit(1).minimumScaleFactor(0.8)
             }
             .foregroundStyle(on ? c.onPrimary : c.ink)
@@ -280,13 +281,13 @@ struct QuestionPagerView: View {
                 if primary {
                     // The one dark button on the screen: Next.
                     Image(systemName: icon)
-                        .font(.system(size: 17, weight: .bold))
+                        .font(.body.weight(.bold))
                         .foregroundStyle(c.onPrimary)
                         .frame(width: 54, height: 54)
                         .background(c.primary, in: Circle())
                 } else {
                     Image(systemName: icon)
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(c.ink)
                         .frame(width: 54, height: 54)
                         .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
@@ -351,6 +352,7 @@ struct QuestionDetailView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @Environment(\.ppLayout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var question: Question
     var onGraded: ((Int, String, Int, Int) -> Void)? = nil
     /// Position in the set, shown as "Q3" in the subject's colour.
@@ -548,7 +550,7 @@ struct QuestionDetailView: View {
                 // An earlier result stays hidden until you mark it again, so a revisit is a fair attempt.
                 if markedHere {
                     HStack(spacing: 5) {
-                        Image(systemName: StatusLook.icon(sessionGrade)).font(.system(size: 13))
+                        Image(systemName: StatusLook.icon(sessionGrade)).font(.footnote)
                         Text(StatusLook.label(sessionGrade)).font(PPFont.body(12.5, .medium))
                     }
                     .foregroundStyle(StatusLook.color(sessionGrade, c))
@@ -581,9 +583,9 @@ struct QuestionDetailView: View {
                         zoomed = true
                     } label: {
                         Image(systemName: "arrow.up.left.and.arrow.down.right")
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(Color.black.opacity(0.7))
-                            .frame(width: 36, height: 36)
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(c.ink.opacity(0.8))
+                            .frame(width: 44, height: 44)
                             .background(.ultraThinMaterial, in: Circle())
                     }
                     .buttonStyle(.plain)
@@ -641,18 +643,18 @@ struct QuestionDetailView: View {
             Text("Finger and Pencil write").font(PPFont.body(13.5, .medium)).foregroundStyle(c.ink)
             Spacer(minLength: 4)
             Button { PencilPicker.shared.undo() } label: {
-                Image(systemName: "arrow.uturn.backward").frame(width: 40, height: 40)
+                Image(systemName: "arrow.uturn.backward").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Undo")
             Button { PencilPicker.shared.redo() } label: {
-                Image(systemName: "arrow.uturn.forward").frame(width: 40, height: 40)
+                Image(systemName: "arrow.uturn.forward").frame(width: 44, height: 44).contentShape(Rectangle())
             }
             .accessibilityLabel("Redo")
             if !(paperPencil.empty && workPencil.empty) {
                 Button("Clear") { confirmClear = true }
                     .font(PPFont.body(13.5, .medium))
                     .foregroundStyle(c.muted)
-                    .frame(minHeight: 40)
+                    .frame(minHeight: 44)
             }
         }
         .buttonStyle(.plain)
@@ -665,7 +667,7 @@ struct QuestionDetailView: View {
     /// website or Android shows underneath, read-only; yours stays on this device.
     private var workingSpace: some View {
         let base: CGFloat = layout.wide ? 460 : 340
-        let paperColour = c.dark ? c.paper : Color.white
+        let paperColour = c.paper
         return VStack(alignment: .leading, spacing: 8) {
             HStack {
                 MonoLabel("Working")
@@ -699,7 +701,7 @@ struct QuestionDetailView: View {
                 Text("Saved on this \(PPDevice.noun)").font(PPFont.body(12)).foregroundStyle(c.muted)
                 Spacer()
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) { extraRoom += layout.wide ? 360 : 280 }
+                    PPMotion.with(PPMotion.medium, reduced: reduceMotion) { extraRoom += layout.wide ? 360 : 280 }
                 } label: {
                     Label("More room", systemImage: "plus").font(PPFont.body(13.5, .medium)).foregroundStyle(c.ink)
                         .frame(minHeight: 40)
@@ -759,7 +761,7 @@ struct QuestionDetailView: View {
         let rule = c.dark ? c.line : Color(hex: 0xB97828).opacity(0.18)
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: "pencil").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.accent)
+                Image(systemName: "pencil").font(.caption.weight(.semibold)).foregroundStyle(c.accent)
                 Text("MARKSCHEME\(question.marks > 0 ? " · \(question.marks) MARK\(question.marks == 1 ? "" : "S")" : "")")
                     .font(PPFont.mono(10.5, .semibold))
                     .tracking(0.8)
@@ -769,7 +771,7 @@ struct QuestionDetailView: View {
                     Text("Answer \(question.effectiveMcqAnswer)").font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
                 }
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) {
+                    PPMotion.with(PPMotion.medium, reduced: reduceMotion) {
                         revealed = false
                         tools.showMS = false
                     }
@@ -849,7 +851,7 @@ struct QuestionDetailView: View {
         } label: {
             VStack(spacing: 4) {
                 Image(systemName: icon)
-                    .font(.system(size: 14, weight: .bold))
+                    .font(.subheadline.weight(.bold))
                     .foregroundStyle(tone)
                     .frame(width: 28, height: 28)
                     .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
@@ -891,7 +893,7 @@ struct QuestionDetailView: View {
         if busy || markedHere || revealed || (pick != nil && !answer.isEmpty) { return }
         pick = letter
         if answer.isEmpty { return }
-        withAnimation(.easeOut(duration: 0.2)) { revealed = true }
+        PPMotion.with(PPMotion.medium, reduced: reduceMotion) { revealed = true }
         Task { await mark(letter == answer ? "correct" : "wrong", mcqLetter: letter) }
     }
 
@@ -1005,7 +1007,7 @@ struct ScanZoomView: View {
             }
             Button(action: onClose) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 16, weight: .bold))
+                    .font(.body.weight(.bold))
                     .foregroundStyle(.white)
                     .frame(width: 44, height: 44)
                     .background(.ultraThinMaterial, in: Circle())

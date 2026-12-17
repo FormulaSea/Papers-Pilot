@@ -8,6 +8,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
@@ -489,8 +490,8 @@ class _QuestionCardState extends State<QuestionCard> {
       if (!mounted || !_listScroll.hasClients) return;
       _listScroll.animateTo(
         _listScroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
+        duration: PPMotion.of(context, PPMotion.medium),
+        curve: PPMotion.easeOut,
       );
     });
   }
@@ -630,10 +631,9 @@ class _QuestionCardState extends State<QuestionCard> {
     final mergedCount = asInt(conflictBody['merged_count']);
 
     try {
-      final choice = await showModalBottomSheet<String>(
-        context: context,
+      final choice = await PPSheet.show<String>(
+        context,
         showDragHandle: true,
-        isScrollControlled: true,
         builder: (ctx) {
           final c = PPColors.of(ctx);
           return SafeArea(
@@ -698,8 +698,9 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 
   void _openMore(AppState app) {
-    showModalBottomSheet(
-      context: context,
+    PPSheet.show<void>(
+      context,
+      isScrollControlled: false,
       builder: (ctx) {
         final c = PPColors.of(ctx);
         final inPack = app.inPack(q.id);
@@ -723,10 +724,12 @@ class _QuestionCardState extends State<QuestionCard> {
             const SheetHandle(),
             row('pack', inPack ? 'Remove from pack' : 'Add to pack', '${app.packItems.length} in pack', () => app.togglePack(q)),
             row('star', q.bookmarked ? 'Unsave question' : 'Save question', '', () {
+              if (!mounted) return;
               setState(() => q.bookmarked = !q.bookmarked);
               _saveState();
             }),
             row('pen', drawOnQuestion ? 'Stop drawing on question' : 'Draw directly on question', '', () async {
+              if (!mounted) return;
               setState(() {
                 drawOnQuestion = !drawOnQuestion;
                 if (drawOnQuestion && _spTools.tool == InkTool.read) _spTools.setTool(InkTool.pen);
@@ -734,7 +737,9 @@ class _QuestionCardState extends State<QuestionCard> {
               _syncDrawLock();
               if (drawOnQuestion) await _ensureScratchpadLoaded();
             }),
-            row('note', q.userNotes.isNotEmpty ? 'Edit your note' : 'Add a note', '', () => setState(() => notesOpen = true)),
+            row('note', q.userNotes.isNotEmpty ? 'Edit your note' : 'Add a note', '', () {
+              if (mounted) setState(() => notesOpen = true);
+            }),
             const SizedBox(height: 10),
           ])),
         );
@@ -745,7 +750,7 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final app = context.watch<AppState>();
+    final app = context.read<AppState>();
     final content = _content(context, c, app);
     final anyDrawing = spOpen || drawOnQuestion;
 
@@ -788,9 +793,9 @@ class _QuestionCardState extends State<QuestionCard> {
         ),
       ),
       AnimatedSwitcher(
-        duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? Duration.zero : const Duration(milliseconds: 180),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
+        duration: PPMotion.of(context, PPMotion.short),
+        switchInCurve: PPMotion.easeOut,
+        switchOutCurve: PPMotion.easeOut,
         transitionBuilder: (child, anim) => SizeTransition(sizeFactor: anim, alignment: Alignment.topCenter, child: FadeTransition(opacity: anim, child: child)),
         child: anyDrawing
             ? Container(
@@ -1053,7 +1058,8 @@ class _QuestionCardState extends State<QuestionCard> {
             if (!onQ) _scrollToScratchpad();
           },
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
+            duration: PPMotion.of(context, PPMotion.short),
+            curve: PPMotion.easeOut,
             padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
             decoration: BoxDecoration(
               color: active ? c.ink : Colors.transparent,
@@ -1225,10 +1231,10 @@ class _QuestionCardState extends State<QuestionCard> {
           child: InkWell(
             borderRadius: BorderRadius.circular(16),
             onTap: lockedOut ? null : () => _mark(status),
-            child: SizedBox(
-              height: 76,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 76),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                 child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                   Container(
                     width: 28,
@@ -1389,12 +1395,12 @@ class _InteractiveMcqOptionState extends State<_InteractiveMcqOption> {
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
         child: AnimatedScale(
-          scale: _pressed ? 0.98 : (_hovered && !settled ? 1.012 : 1.0),
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
+          scale: _pressed ? PPMotion.pressScale : (_hovered && !settled ? 1.012 : 1.0),
+          duration: PPMotion.of(context, PPMotion.instant),
+          curve: PPMotion.easeOut,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
+            duration: PPMotion.of(context, PPMotion.short),
+            curve: PPMotion.easeOut,
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(16),
@@ -1425,10 +1431,11 @@ class _InteractiveMcqOptionState extends State<_InteractiveMcqOption> {
                   child: Row(children: [
                     AnimatedScale(
                       scale: activePreview ? 1.08 : 1.0,
-                      duration: const Duration(milliseconds: 150),
-                      curve: Curves.easeOutCubic,
+                      duration: PPMotion.of(context, PPMotion.short),
+                      curve: PPMotion.spring,
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
+                        duration: PPMotion.of(context, PPMotion.short),
+                        curve: PPMotion.easeOut,
                         width: 30,
                         height: 30,
                         decoration: BoxDecoration(color: dotBg, shape: BoxShape.circle),

@@ -185,7 +185,7 @@ class QuestionPagerState extends State<QuestionPager> {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final n = _qs.length;
-    if (n == 0) return const MessageView(title: 'No questions here', body: 'Try different filters.');
+    if (n == 0) return const PPEmptyState(title: 'No questions here', body: 'Try different filters.');
     final q = _qs[index];
     final last = index == n - 1 && !(widget.loadMore != null && n < _total);
     final title = widget.title.isNotEmpty ? widget.title : (q.topic.isNotEmpty ? q.topic : q.subject);
@@ -199,10 +199,15 @@ class QuestionPagerState extends State<QuestionPager> {
             constraints: const BoxConstraints(maxWidth: 800),
             child: Column(children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(4, 6, 4, 0),
+                padding: const EdgeInsets.fromLTRB(4, 6, 8, 0),
                 child: Row(children: [
                   if (widget.onClose != null)
-                    IconButton(tooltip: 'Back', onPressed: widget.onClose, icon: PPIcon('arrow-left', size: 22, color: c.ink)),
+                    IconButton(
+                      tooltip: 'Back',
+                      onPressed: widget.onClose,
+                      style: IconButton.styleFrom(backgroundColor: c.paper.withValues(alpha: 0.85)),
+                      icon: PPIcon('arrow-left', size: 22, color: c.ink),
+                    ),
                   if (widget.onClose == null) const SizedBox(width: 12),
                   Expanded(
                     child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2)),
@@ -215,11 +220,11 @@ class QuestionPagerState extends State<QuestionPager> {
                       constraints: const BoxConstraints(minHeight: 36, minWidth: 48),
                       alignment: Alignment.center,
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                      margin: const EdgeInsets.only(right: 4),
+                      margin: const EdgeInsets.only(right: 6),
                       decoration: BoxDecoration(
-                        color: _timerMode == 0 ? Colors.transparent : (_timerMode == 2 && _elapsedSec > _budgetSec ? c.badSoft : c.surface2),
+                        color: _timerMode == 0 ? c.paper.withValues(alpha: 0.85) : (_timerMode == 2 && _elapsedSec > _budgetSec ? c.badSoft : c.surface2),
                         borderRadius: BorderRadius.circular(8),
-                        border: Border.all(color: _timerMode == 0 ? c.line : Colors.transparent),
+                        border: Border.all(color: _timerMode == 0 ? c.line2 : Colors.transparent),
                       ),
                       child: Text(
                         _timerMode == 0
@@ -228,24 +233,35 @@ class QuestionPagerState extends State<QuestionPager> {
                         style: PPType.mono(
                           context,
                           size: 11,
-                          color: _timerMode == 2 && _elapsedSec > _budgetSec ? c.bad : (_timerMode == 0 ? c.muted : c.ink),
+                          color: _timerMode == 2 && _elapsedSec > _budgetSec ? c.bad : (_timerMode == 0 ? c.ink2 : c.ink),
                           weight: FontWeight.w600,
                         ),
                       ),
                     ),
                   ),
-                  IconButton(
-                    tooltip: 'Previous question',
-                    onPressed: index > 0 ? () => go(-1) : null,
-                    icon: PPIcon('chev-left', size: 20, color: index > 0 ? c.ink : c.line2),
-                  ),
-                  Text('${index + 1} / $_total', style: PPType.mono(context, size: 12, color: c.ink)),
-                  IconButton(
-                    tooltip: 'Next question',
-                    onPressed: _loading ? null : () => go(1),
-                    icon: _loading
-                        ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
-                        : PPIcon('chev-right', size: 20, color: c.ink),
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: c.paper.withValues(alpha: 0.85),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: c.line),
+                    ),
+                    child: Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                        tooltip: 'Previous question',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: index > 0 ? () => go(-1) : null,
+                        icon: PPIcon('chev-left', size: 20, color: index > 0 ? c.ink : c.muted.withValues(alpha: 0.45)),
+                      ),
+                      Text('${index + 1} / $_total', style: PPType.mono(context, size: 12, color: c.ink)),
+                      IconButton(
+                        tooltip: 'Next question',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _loading ? null : () => go(1),
+                        icon: _loading
+                            ? SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent))
+                            : PPIcon('chev-right', size: 20, color: c.ink),
+                      ),
+                    ]),
                   ),
                 ]),
               ),
@@ -296,8 +312,16 @@ class _Progress extends StatelessWidget {
       return c.line;
     }
 
-    Widget key(Color col, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(width: 9, height: 9, decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(3))),
+    Widget key(Color col, String t, {bool border = false}) => Row(mainAxisSize: MainAxisSize.min, children: [
+          Container(
+            width: 9,
+            height: 9,
+            decoration: BoxDecoration(
+              color: col,
+              borderRadius: BorderRadius.circular(3),
+              border: border ? Border.all(color: c.muted.withValues(alpha: 0.45)) : null,
+            ),
+          ),
           const SizedBox(width: 4),
           Text(t, style: PPType.body(context, size: 11, color: c.muted, height: 1.1)),
         ]);
@@ -322,7 +346,7 @@ class _Progress extends StatelessWidget {
           key(c.ok, 'Full'),
           key(c.warn, 'Partly'),
           key(c.bad, 'Review'),
-          key(c.line, 'Not yet'),
+          key(c.line, 'Not yet', border: true),
         ]),
       ),
     ]);

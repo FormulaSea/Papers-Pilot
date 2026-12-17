@@ -157,7 +157,7 @@ struct SearchScreen: View {
                     Text(Syllabus.shortSubject(n.subject)).font(PPFont.body(12.5)).foregroundStyle(c.muted)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.line2)
+                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(c.line2)
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 56)

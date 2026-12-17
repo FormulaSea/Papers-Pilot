@@ -89,6 +89,7 @@ struct DirSubject: Identifiable {
 struct SubjectDirectoryCard: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let subject: DirSubject
     let level: String
     let onTopic: (String) -> Void
@@ -106,7 +107,7 @@ struct SubjectDirectoryCard: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 12) {
                     Image(systemName: Syllabus.symbol(subject.name))
-                        .font(.system(size: 18, weight: .medium))
+                        .font(.title3.weight(.medium))
                         .foregroundStyle(c.ink)
                         .frame(width: 42, height: 42)
                         .background(c.paper, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -158,7 +159,7 @@ struct SubjectDirectoryCard: View {
                         }
                     }
                     Button {
-                        withAnimation(.easeOut(duration: 0.2)) { showAll.toggle() }
+                        PPMotion.with(PPMotion.medium, reduced: reduceMotion) { showAll.toggle() }
                     } label: {
                         Text(showAll ? "Show fewer topics" : "Show all \(flat.count) topics")
                             .font(PPFont.body(13.5, .medium))
@@ -257,7 +258,7 @@ struct StaggerIn: ViewModifier {
         }
         lastKey = key
         shown = false
-        withAnimation(.easeOut(duration: 0.28).delay(Double(index) * 0.04)) { shown = true }
+        PPMotion.with(PPMotion.medium.delay(Double(index) * 0.04), reduced: reduceMotion) { shown = true }
     }
 }
 
@@ -386,7 +387,7 @@ struct SubjectPage: View {
                     Text("\(t.count) Qs").font(PPFont.body(12, .medium)).foregroundStyle(c.muted).frame(width: 60, alignment: .trailing)
                 }
             }
-            Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 12)

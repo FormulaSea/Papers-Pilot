@@ -166,6 +166,7 @@ class NotificationService extends ChangeNotifier {
   static const _kStreakDoneDay = 'pp_notif_streak_done_day'; // yyyy-mm-dd the streak was locked on this device
   static const _kPaused = 'pp_notif_paused'; // set on sign-out/disable so cold boot never schedules while signed out
   static const _kLastTimeZoneId = 'pp_notif_tz_id'; // remembered: the device channel is missing in a background engine
+  static const _kExactPromptShown = 'pp_exact_alarm_prompt_shown'; // the exact-alarm explainer is shown once
   static const _kXiaomi = 'pp_device_xiaomi'; // remembered: the device channel is missing in a background engine
   static const _kCheckTag = 'pp_streak_check';
   static const _kCheckLead = Duration(minutes: 15); // the server check runs this long before a late alert
@@ -173,6 +174,8 @@ class NotificationService extends ChangeNotifier {
 
   final FlutterLocalNotificationsPlugin _plugin = FlutterLocalNotificationsPlugin();
   static const MethodChannel _powerChannel = MethodChannel('org.paperpilot/device_power');
+  int? _userId;
+  int? get userId => _userId;
   bool _initialized = false;
   bool _cancelledDuringBoot = false;
   bool _rescheduling = false;
@@ -184,7 +187,7 @@ class NotificationService extends ChangeNotifier {
   bool _workReady = false;
   bool _checking = false;
   bool permissionGranted = true;
-  bool exactAlarmsGranted = true;
+  bool exactAlarmsGranted = false;
   bool batteryUnrestricted = true;
   bool isXiaomiDevice = false;
   int scheduledCount = 0;
@@ -196,6 +199,104 @@ class NotificationService extends ChangeNotifier {
   List<(String, String)> _aiDailySlots = [];
   List<(String, String)> _aiMorningSlots = [];
 
+  String _scopedKey(String base, {int? userId}) {
+    final uid = userId ?? _userId;
+    return (uid != null && uid > 0) ? 'u_${uid}_$base' : base;
+  }
+
+  static int? _readCachedUserId(SharedPreferences sp) {
+    try {
+      final rawU = sp.getString('pp_cached_user');
+      if (rawU != null && rawU.isNotEmpty) {
+        final uid = asInt(asMap(jsonDecode(rawU))['id']);
+        if (uid > 0) return uid;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  bool _hasSignedInAccount(SharedPreferences sp) {
+    if (sp.getBool(_kPaused) ?? false) return false;
+    final hasCookies = Api.instance.hasSession || (sp.getString('pp_cookies') ?? '').trim().isNotEmpty;
+    if (!hasCookies) return false;
+    final uid = _userId ?? _readCachedUserId(sp);
+    return uid != null && uid > 0;
+  }
+
+  /// Sets the active signed-in user scope so reminder preferences, streak-lock days,
+  /// and cached AI copy never bleed across accounts on a shared device.
+  void setUserScope(int? userId) {
+    final next = (userId != null && userId > 0) ? userId : null;
+    if (_userId == next) return;
+    _userId = next;
+    prefs = const NotificationPrefs();
+    _aiDailyCopy = null;
+    _aiMorningCopy = null;
+    _aiDailySlots = [];
+    _aiMorningSlots = [];
+    lastCloudCoachData = null;
+    if (next != null) {
+      unawaited(reloadScopedPrefs(userId: next));
+    }
+    notifyListeners();
+  }
+
+  /// Reloads preferences and cached AI slots for the active user scope from disk.
+  Future<void> reloadScopedPrefs({int? userId, bool reloadFromDisk = false}) async {
+    final sp = await SharedPreferences.getInstance();
+    if (reloadFromDisk) {
+      try {
+        await sp.reload();
+      } catch (_) {}
+    }
+    await _loadScopedPrefs(sp, userId: userId ?? _userId);
+    notifyListeners();
+  }
+
+  Future<void> _loadScopedPrefs(SharedPreferences sp, {int? userId}) async {
+    final uid = userId ?? _userId;
+    final prefsKey = _scopedKey(_kPrefsKey, userId: uid);
+    var raw = sp.getString(prefsKey);
+    // One-time migration from legacy unscoped prefs for upgrading installs.
+    if ((raw == null || raw.isEmpty) && uid != null && uid > 0) {
+      final legacy = sp.getString(_kPrefsKey);
+      if (legacy != null && legacy.isNotEmpty) {
+        raw = legacy;
+        try {
+          await sp.setString(prefsKey, legacy);
+          await sp.remove(_kPrefsKey);
+        } catch (_) {}
+      }
+    }
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        prefs = NotificationPrefs.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
+      } catch (_) {
+        prefs = const NotificationPrefs();
+      }
+    } else {
+      prefs = const NotificationPrefs();
+    }
+    _aiDailyCopy = _decodePair(sp.getString(_scopedKey(_kCachedAiDaily, userId: uid)));
+    _aiMorningCopy = _decodePair(sp.getString(_scopedKey(_kCachedAiMorning, userId: uid)));
+    _aiDailySlots = _decodePairList(sp.getString(_scopedKey(_kCachedAiDailySlots, userId: uid)));
+    _aiMorningSlots = _decodePairList(sp.getString(_scopedKey(_kCachedAiMorningSlots, userId: uid)));
+  }
+
+  /// Pure schedule-mode selection (Play-policy compliant: uses exact alarms only when
+  /// runtime `SCHEDULE_EXACT_ALARM` permission is granted, otherwise falls back to
+  /// `inexactAllowWhileIdle` so reminders still fire within a few minutes).
+  @visibleForTesting
+  static List<AndroidScheduleMode> selectScheduleModes({
+    required bool isXiaomi,
+    required bool exactAlarmsGranted,
+  }) =>
+      <AndroidScheduleMode>[
+        if (isXiaomi && exactAlarmsGranted) AndroidScheduleMode.alarmClock,
+        if (exactAlarmsGranted) AndroidScheduleMode.exactAllowWhileIdle,
+        AndroidScheduleMode.inexactAllowWhileIdle,
+      ];
+
   /// [background]: started by WorkManager with no UI. Only loads prefs and the plugin; no re-plan and no
   /// progress listener (a re-plan from there would keep pushing the 7-day horizon forward on its own).
   Future<void> init({bool background = false}) {
@@ -206,6 +307,10 @@ class NotificationService extends ChangeNotifier {
 
   Future<void>? _initFlight;
 
+  /// Test hook: lets [rescheduleAll] run without the platform boot in [init].
+  @visibleForTesting
+  void debugMarkInitialized(bool value) => _initialized = value;
+
   /// Test hook: how many times the init body ran.
   @visibleForTesting
   int initRuns = 0;
@@ -214,16 +319,18 @@ class NotificationService extends ChangeNotifier {
     if (_initialized) return;
     initRuns++;
     final sp = await SharedPreferences.getInstance();
-    final raw = sp.getString(_kPrefsKey);
-    if (raw != null && raw.isNotEmpty) {
+    if (background) {
       try {
-        prefs = NotificationPrefs.fromJson(Map<String, dynamic>.from(jsonDecode(raw) as Map));
+        await sp.reload();
       } catch (_) {}
     }
-    _aiDailyCopy = _decodePair(sp.getString(_kCachedAiDaily));
-    _aiMorningCopy = _decodePair(sp.getString(_kCachedAiMorning));
-    _aiDailySlots = _decodePairList(sp.getString(_kCachedAiDailySlots));
-    _aiMorningSlots = _decodePairList(sp.getString(_kCachedAiMorningSlots));
+    if (_userId == null) {
+      final hasCookies = Api.instance.hasSession || (sp.getString('pp_cookies') ?? '').trim().isNotEmpty;
+      if (hasCookies) {
+        _userId = _readCachedUserId(sp);
+      }
+    }
+    await _loadScopedPrefs(sp, userId: _userId);
 
     if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) {
       try {
@@ -296,8 +403,10 @@ class NotificationService extends ChangeNotifier {
           } catch (_) {}
           await _scheduleStreakChecks(const []);
           scheduledCount = 0;
-        } else if (prefs.enabled && !(sp.getBool(_kPaused) ?? false)) {
+        } else if (prefs.enabled && _hasSignedInAccount(sp)) {
           unawaited(rescheduleAll());
+        } else {
+          scheduledCount = 0;
         }
       } catch (_) {}
     }
@@ -329,6 +438,27 @@ class NotificationService extends ChangeNotifier {
       if (ignoring != null) batteryUnrestricted = ignoring;
     } catch (_) {}
     notifyListeners();
+  }
+
+  /// True at most once per install: on Android 12+ when exact alarms are not allowed, so the settings screen can
+  /// explain why they help before sending the student to the system page. Declining keeps inexact alarms.
+  /// [isAndroid] and [exactGranted] are for tests.
+  Future<bool> claimExactAlarmPrompt({bool? isAndroid, bool? exactGranted}) async {
+    if (!(isAndroid ?? (!kIsWeb && Platform.isAndroid))) return false;
+    try {
+      var granted = exactGranted;
+      if (granted == null) {
+        final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+        granted = await androidImpl?.canScheduleExactNotifications();
+      }
+      if (granted ?? true) return false;
+      final sp = await SharedPreferences.getInstance();
+      if (sp.getBool(_kExactPromptShown) ?? false) return false;
+      await sp.setBool(_kExactPromptShown, true);
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> requestExactAlarms() async {
@@ -369,14 +499,19 @@ class NotificationService extends ChangeNotifier {
     required NotificationDetails details,
     DateTimeComponents? matchDateTimeComponents,
   }) async {
-    // Xiaomi HyperOS / MIUI aggressively drops inexact alarms in background.
-    // Use alarmClock on Xiaomi (never throttled by MIUI PowerKeeper) and exactAllowWhileIdle elsewhere,
-    // falling back cleanly if exact alarm permission is denied.
-    final candidates = <AndroidScheduleMode>[
-      if (isXiaomiDevice && exactAlarmsGranted) AndroidScheduleMode.alarmClock,
-      if (exactAlarmsGranted) AndroidScheduleMode.exactAllowWhileIdle,
-      AndroidScheduleMode.inexactAllowWhileIdle,
-    ];
+    if (!kIsWeb && Platform.isAndroid) {
+      try {
+        final androidImpl = _plugin.resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+        final exact = await androidImpl?.canScheduleExactNotifications();
+        if (exact != null) exactAlarmsGranted = exact;
+      } catch (_) {}
+    }
+    // Use exact alarms only when runtime SCHEDULE_EXACT_ALARM permission is granted;
+    // otherwise fall back cleanly to inexactAllowWhileIdle (fires within a few minutes).
+    final candidates = selectScheduleModes(
+      isXiaomi: isXiaomiDevice,
+      exactAlarmsGranted: exactAlarmsGranted,
+    );
     for (final mode in candidates) {
       try {
         await _plugin.zonedSchedule(
@@ -521,17 +656,21 @@ class NotificationService extends ChangeNotifier {
 
   Future<void> updatePrefs(NotificationPrefs next) async {
     prefs = next;
+    SharedPreferences? sp;
     try {
-      final sp = await SharedPreferences.getInstance();
-      await sp.setString(_kPrefsKey, jsonEncode(next.toJson()));
+      sp = await SharedPreferences.getInstance();
+      await sp.setString(_scopedKey(_kPrefsKey), jsonEncode(next.toJson()));
     } catch (_) {}
     if (next.enabled) {
-      try {
-        final sp = await SharedPreferences.getInstance();
-        await sp.remove(_kPaused);
-      } catch (_) {}
-      await requestPermission();
-      await rescheduleAll();
+      if (sp != null) {
+        try {
+          await sp.remove(_kPaused);
+        } catch (_) {}
+      }
+      if (sp != null && _hasSignedInAccount(sp)) {
+        await requestPermission();
+        await rescheduleAll();
+      }
     } else {
       await cancelAll();
     }
@@ -547,12 +686,17 @@ class NotificationService extends ChangeNotifier {
     try {
       final sp = await SharedPreferences.getInstance();
       await sp.setBool(_kPaused, true);
-      await sp.remove(_kCachedAiDaily);
-      await sp.remove(_kCachedAiMorning);
-      await sp.remove(_kCachedAiDailySlots);
-      await sp.remove(_kCachedAiMorningSlots);
-      await sp.remove(_kLastCoachCheck);
-      await sp.remove(_kStreakDoneDay);
+      for (final base in const [
+        _kCachedAiDaily,
+        _kCachedAiMorning,
+        _kCachedAiDailySlots,
+        _kCachedAiMorningSlots,
+        _kLastCoachCheck,
+        _kStreakDoneDay,
+      ]) {
+        await sp.remove(_scopedKey(base));
+        await sp.remove(base);
+      }
     } catch (_) {}
     if (_initialized) {
       try {
@@ -581,12 +725,14 @@ class NotificationService extends ChangeNotifier {
     if (sp.getBool(_kPaused) ?? false) return false;
 
     if (type == 'streak_locked') {
+      final uid = _userId ?? _readCachedUserId(sp);
+      final doneKey = _scopedKey(_kStreakDoneDay, userId: uid);
       final today = _dayKey(now ?? DateTime.now());
       final pushedDay = '${data['day'] ?? ''}'.trim();
       // Ignore stale delayed pushes from earlier days so they never silence today's reminders.
       if (pushedDay.isNotEmpty && pushedDay != today) return false;
-      if (sp.getString(_kStreakDoneDay) == today) return false;
-      await sp.setString(_kStreakDoneDay, today);
+      if (sp.getString(doneKey) == today) return false;
+      await sp.setString(doneKey, today);
       if (background && !_initialized) {
         await init(background: true);
       }
@@ -723,7 +869,7 @@ class NotificationService extends ChangeNotifier {
   Future<(String, String)> _nextLocalOfflineCopy({required bool morning}) async {
     final sp = await SharedPreferences.getInstance();
     final ctx = await _readLocalStudentContext();
-    final idxKey = '${_kOfflineLastIdx}_${morning ? 'm' : 'd'}';
+    final idxKey = _scopedKey('${_kOfflineLastIdx}_${morning ? 'm' : 'd'}');
     final lastIdx = sp.getInt(idxKey) ?? -1;
     final (pair, pickedIdx) = pickOfflineReminder(
       firstName: ctx.firstName,
@@ -910,7 +1056,9 @@ class NotificationService extends ChangeNotifier {
         await sp.reload();
       } catch (_) {}
       final now = DateTime.now();
-      if (sp.getString(_kStreakDoneDay) == _dayKey(now)) return; // already locked and re-planned
+      final doneKey = _scopedKey(_kStreakDoneDay);
+      if (sp.getString(doneKey) == _dayKey(now)) return; // already locked and re-planned
+      if (!_hasSignedInAccount(sp)) return;
       final store = OfflineStore.instance;
       final home = await store.readJson('home');
       final attempts = await store.readLocalAttempts();
@@ -930,7 +1078,7 @@ class NotificationService extends ChangeNotifier {
         } catch (_) {}
       }
       if (!done) return;
-      await sp.setString(_kStreakDoneDay, _dayKey(now));
+      await sp.setString(doneKey, _dayKey(now));
       await rescheduleAll();
     } catch (_) {}
   }
@@ -950,7 +1098,11 @@ class NotificationService extends ChangeNotifier {
       }
     } catch (_) {}
 
-    if (!prefs.enabled) {
+    final sp = await SharedPreferences.getInstance();
+    try {
+      await sp.reload();
+    } catch (_) {}
+    if (!prefs.enabled || !_hasSignedInAccount(sp)) {
       await _scheduleStreakChecks(const []);
       scheduledCount = 0;
       notifyListeners();
@@ -965,16 +1117,12 @@ class NotificationService extends ChangeNotifier {
       final aiDaily = _aiDailySlots.isNotEmpty ? _aiDailySlots : [if (_aiDailyCopy != null) _aiDailyCopy!];
       final aiMorning = _aiMorningSlots.isNotEmpty ? _aiMorningSlots : [if (_aiMorningCopy != null) _aiMorningCopy!];
 
-      final sp = await SharedPreferences.getInstance();
-      try {
-        await sp.reload();
-      } catch (_) {}
       final plan = planSchedule(
         now: tz.TZDateTime.now(tz.local),
         prefs: prefs,
         aiDaily: aiDaily,
         aiMorning: aiMorning,
-        todayDone: sp.getString(_kStreakDoneDay) == _dayKey(DateTime.now()),
+        todayDone: sp.getString(_scopedKey(_kStreakDoneDay)) == _dayKey(DateTime.now()),
         streak: ctx.streak,
         offlineCopy: (morning, dayIndex, when) {
           final (pair, idx) = pickOfflineReminder(
@@ -1059,21 +1207,24 @@ class NotificationService extends ChangeNotifier {
     Future<Map<String, dynamic>> Function()? fetchHome,
     Future<void> Function()? onLocked,
   }) async {
-    if (!prefs.enabled || !prefs.streakReminder) return false;
     final sp = await SharedPreferences.getInstance();
     try {
       await sp.reload();
     } catch (_) {}
     if (sp.getBool(_kPaused) ?? false) return false;
-    try {
-      final rawU = sp.getString('pp_cached_user');
-      if (rawU != null && rawU.isNotEmpty) {
-        final uid = asInt(asMap(jsonDecode(rawU))['id']);
-        if (uid > 0) OfflineStore.instance.setUserScope(uid);
-      }
-    } catch (_) {}
+    final uid = _readCachedUserId(sp) ?? _userId;
+    if (uid != null && uid > 0) {
+      OfflineStore.instance.setUserScope(uid);
+      _userId = uid;
+      await _loadScopedPrefs(sp, userId: uid);
+    } else if (fetchHome == null) {
+      // Signed out (no cached user): never query or schedule under the anonymous scope.
+      return false;
+    }
+    if (!prefs.enabled || !prefs.streakReminder) return false;
     final now = DateTime.now();
-    if (sp.getString(_kStreakDoneDay) == _dayKey(now)) return true;
+    final doneKey = _scopedKey(_kStreakDoneDay, userId: uid);
+    if (sp.getString(doneKey) == _dayKey(now)) return true;
     Map<String, dynamic> home;
     try {
       if (fetchHome != null) {
@@ -1081,7 +1232,7 @@ class NotificationService extends ChangeNotifier {
       } else {
         final api = Api.instance;
         if (!api.hasSession) await api.load();
-        if (!api.hasSession) return false; // guest: no server streak, the device's own count decides
+        if (!api.hasSession) return false; // signed out: never run background checks
         home = asMap(await api.get('/api/home', query: {'tz_offset': '${now.timeZoneOffset.inMinutes}'}));
       }
     } catch (_) {
@@ -1090,7 +1241,7 @@ class NotificationService extends ChangeNotifier {
     if (!asBool(asMap(home['streak'])['today_done'])) return false;
     // The answer is for the day it was asked on; a reply that lands after midnight is not today's.
     if (_dayKey(DateTime.now()) != _dayKey(now)) return false;
-    await sp.setString(_kStreakDoneDay, _dayKey(now));
+    await sp.setString(doneKey, _dayKey(now));
     _checking = true;
     try {
       await (onLocked ?? rescheduleAll)();
@@ -1175,7 +1326,8 @@ class NotificationService extends ChangeNotifier {
       unawaited(rescheduleAll());
     }
     final nowMs = DateTime.now().millisecondsSinceEpoch;
-    final lastMs = sp.getInt(_kLastCoachCheck) ?? 0;
+    final lastCheckKey = _scopedKey(_kLastCoachCheck);
+    final lastMs = sp.getInt(lastCheckKey) ?? 0;
     if (!force && (nowMs - lastMs) < const Duration(hours: 6).inMilliseconds) {
       return false;
     }
@@ -1196,7 +1348,7 @@ class NotificationService extends ChangeNotifier {
       // Only throttle for 6h when AI actually succeeded (if backend AI was temporarily unreachable,
       // retry on next session instead of locking out AI sync for 6h!).
       if (aiGenerated) {
-        await sp.setInt(_kLastCoachCheck, nowMs);
+        await sp.setInt(lastCheckKey, nowMs);
       }
 
       final nudges = asList(res['nudges']).map(asMap).toList();
@@ -1215,7 +1367,7 @@ class NotificationService extends ChangeNotifier {
             final b = asStr(n['body']);
             if (t.isNotEmpty && b.isNotEmpty) {
               _aiDailyCopy = (t, b);
-              await sp.setString(_kCachedAiDaily, jsonEncode({'title': t, 'body': b}));
+              await sp.setString(_scopedKey(_kCachedAiDaily), jsonEncode({'title': t, 'body': b}));
               if (nextDailySlots.isEmpty) nextDailySlots.add((t, b));
             }
           }
@@ -1224,11 +1376,11 @@ class NotificationService extends ChangeNotifier {
           _aiDailySlots = nextDailySlots;
           _aiDailyCopy = nextDailySlots.first;
           await sp.setString(
-            _kCachedAiDailySlots,
+            _scopedKey(_kCachedAiDailySlots),
             jsonEncode(nextDailySlots.map((p) => {'title': p.$1, 'body': p.$2}).toList()),
           );
           await sp.setString(
-            _kCachedAiDaily,
+            _scopedKey(_kCachedAiDaily),
             jsonEncode({'title': nextDailySlots.first.$1, 'body': nextDailySlots.first.$2}),
           );
         }
@@ -1244,18 +1396,18 @@ class NotificationService extends ChangeNotifier {
         final mbBody = asStr(mb['body']);
         if (mt.isNotEmpty && mbBody.isNotEmpty) {
           _aiMorningCopy = (mt, mbBody);
-          await sp.setString(_kCachedAiMorning, jsonEncode({'title': mt, 'body': mbBody}));
+          await sp.setString(_scopedKey(_kCachedAiMorning), jsonEncode({'title': mt, 'body': mbBody}));
           if (nextMorningSlots.isEmpty) nextMorningSlots.add((mt, mbBody));
         }
         if (nextMorningSlots.isNotEmpty) {
           _aiMorningSlots = nextMorningSlots;
           _aiMorningCopy = nextMorningSlots.first;
           await sp.setString(
-            _kCachedAiMorningSlots,
+            _scopedKey(_kCachedAiMorningSlots),
             jsonEncode(nextMorningSlots.map((p) => {'title': p.$1, 'body': p.$2}).toList()),
           );
           await sp.setString(
-            _kCachedAiMorning,
+            _scopedKey(_kCachedAiMorning),
             jsonEncode({'title': nextMorningSlots.first.$1, 'body': nextMorningSlots.first.$2}),
           );
         }

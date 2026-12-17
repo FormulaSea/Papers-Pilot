@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
+
+import '../theme/motion.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 /// Thin-line icons from the PaperPilot site (24×24, 1.8 stroke).
@@ -10,6 +12,13 @@ const Map<String, String> kIconPaths = {
   'bank': '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>',
   'cards': '<rect x="3" y="6" width="14" height="14" rx="2"/><path d="M7 6V4h14v14h-4"/>',
   'notes': '<path d="M4 5a2 2 0 0 1 2-2h6v18H6a2 2 0 0 1-2-2zM12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/>',
+  'coursework': '<path d="M6 3h9l4 4v14H6z"/><path d="M14 3v5h5"/><path d="M9 13l2 2 4-4"/>',
+  'checklist': '<path d="M9 6h11M9 12h11M9 18h11M4 6l1.2 1.2L7.4 5M4 12l1.2 1.2L7.4 11M4 18l1.2 1.2L7.4 17"/>',
+  'shield-check': '<path d="M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z"/><path d="M9 12l2 2 4-4"/>',
+  'grid': '<rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/>',
+  'info': '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4M12 8h.01"/>',
+  'flip': '<path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/>',
+  'seal': '<circle cx="12" cy="12" r="9"/><path d="M9 12l2 2 4-4"/>',
   'progress': '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   'pack': '<path d="M8 3h9a2 2 0 0 1 2 2v12"/><rect x="4" y="7" width="12" height="14" rx="2"/><path d="M7.5 11.5h5M7.5 15h5"/>',
   // actions
@@ -120,7 +129,7 @@ class PPIcon extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final col = color ?? DefaultTextStyle.of(context).style.color ?? IconTheme.of(context).color ?? Colors.black;
+    final col = color ?? DefaultTextStyle.of(context).style.color ?? IconTheme.of(context).color ?? const Color(0xFF000000);
     final body = kIconPaths[name] ?? kIconPaths['subj-tok']!;
     final svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="${_hex(col)}" '
         'stroke-opacity="${col.a.toStringAsFixed(3)}" stroke-width="$stroke" stroke-linecap="round" stroke-linejoin="round">$body</svg>';
@@ -177,6 +186,7 @@ class StreakFlame extends StatefulWidget {
 
 class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStateMixin {
   late final AnimationController _ctl;
+  bool _reduced = false;
 
   double get _effProgress {
     if (widget.progress != null) return widget.progress!.clamp(0.0, 1.0);
@@ -189,6 +199,12 @@ class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStat
   void initState() {
     super.initState();
     _ctl = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = PPMotion.reduced(context);
     _syncAnim();
   }
 
@@ -202,9 +218,9 @@ class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStat
 
   void _syncAnim() {
     final p = _effProgress;
-    if (p <= 0.01) {
-      _ctl.stop();
-      _ctl.value = 0.0;
+    if (_reduced || p <= 0.01) {
+      if (_ctl.isAnimating) _ctl.stop();
+      if (p <= 0.01) _ctl.value = 0.0;
     } else {
       final ms = (2400 - (p * 950)).round().clamp(1300, 2400);
       _ctl.duration = Duration(milliseconds: ms);
@@ -221,27 +237,22 @@ class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     final p = _effProgress;
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    if (reduced && _ctl.isAnimating) {
-      _ctl.stop();
-    } else if (!reduced && p > 0.01 && !_ctl.isAnimating) {
-      _ctl.repeat();
-    }
-
     final w = widget.size * 36 / 44;
     final h = widget.size;
-    return SizedBox(
-      width: w,
-      height: h,
-      child: AnimatedBuilder(
-        animation: _ctl,
-        builder: (context, _) => CustomPaint(
-          painter: _LivingFlamePainter(
-            progress: p,
-            phase: reduced ? 0.0 : _ctl.value * math.pi * 2,
-            accent: widget.accent,
-            off: widget.off,
-            showEmbers: widget.size >= 28,
+    return RepaintBoundary(
+      child: SizedBox(
+        width: w,
+        height: h,
+        child: AnimatedBuilder(
+          animation: _ctl,
+          builder: (context, _) => CustomPaint(
+            painter: _LivingFlamePainter(
+              progress: p,
+              phase: _reduced ? 0.0 : _ctl.value * math.pi * 2,
+              accent: widget.accent,
+              off: widget.off,
+              showEmbers: widget.size >= 28,
+            ),
           ),
         ),
       ),

@@ -14,6 +14,7 @@ import 'screens/login_screen.dart';
 import 'screens/shell.dart';
 import 'state/app_state.dart';
 import 'theme/app_theme.dart';
+import 'theme/motion.dart';
 import 'theme/tokens.dart';
 import 'widgets/icons.dart';
 import 'widgets/net_image.dart';
@@ -129,17 +130,19 @@ class PaperPilotApp extends StatelessWidget {
             title: kAppName,
             debugShowCheckedModeBanner: false,
             theme: theme,
-            // Follow the phone's text size, within a range the layouts are built for.
+            // Follow the phone's text size up to 2.0x for low-vision accessibility.
             builder: (context, child) {
               final mq = MediaQuery.of(context);
               return MediaQuery(
-                data: mq.copyWith(textScaler: mq.textScaler.clamp(minScaleFactor: 0.9, maxScaleFactor: 1.3)),
+                data: mq.copyWith(textScaler: mq.textScaler.clamp(minScaleFactor: 0.9, maxScaleFactor: 2.0)),
                 child: child!,
               );
             },
             home: RequiredUpdateGate(
               child: AnimatedSwitcher(
-                duration: const Duration(milliseconds: 220),
+                duration: PPMotion.of(context, PPMotion.medium),
+                switchInCurve: PPMotion.easeOut,
+                switchOutCurve: PPMotion.easeOut,
                 child: KeyedSubtree(key: ValueKey(auth), child: home),
               ),
             ),

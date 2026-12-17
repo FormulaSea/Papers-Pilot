@@ -4,9 +4,17 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:path_provider/path_provider.dart';
 
+import '../config.dart';
 import 'api.dart';
+
+const int _kLargeJsonChars = 32768;
+dynamic _decodeJsonString(String raw) => jsonDecode(raw);
+
+Future<dynamic> _decodeJsonOffMain(String raw) =>
+    raw.length >= _kLargeJsonChars ? compute(_decodeJsonString, raw) : Future<dynamic>.value(jsonDecode(raw));
 
 /// Metadata for a Practice Pack PDF generated on-device.
 class LocalPackPdf {
@@ -333,7 +341,8 @@ class OfflineStore {
     try {
       final f = await _jsonFile(key);
       if (!await f.exists()) return null;
-      final decoded = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final decoded = await _decodeJsonOffMain(rawStr);
       _memJson[key] = decoded;
       return decoded;
     } catch (_) {
@@ -377,7 +386,7 @@ class OfflineStore {
     try {
       final f = await _outboxFile(scope);
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final raw = await _decodeJsonOffMain(await f.readAsString());
       if (raw is! List) return const [];
       return raw.whereType<Map>().map((e) => OutboxEntry.fromJson(Map<String, dynamic>.from(e))).toList();
     } catch (_) {
@@ -552,7 +561,7 @@ class OfflineStore {
     try {
       final f = await _deadFile();
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final raw = await _decodeJsonOffMain(await f.readAsString());
       if (raw is! List) return const [];
       return raw.whereType<Map>().map((e) => OutboxEntry.fromJson(Map<String, dynamic>.from(e))).toList();
     } catch (_) {
@@ -572,7 +581,7 @@ class OfflineStore {
     try {
       final f = await _supersededFile();
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final raw = await _decodeJsonOffMain(await f.readAsString());
       if (raw is! List) return const [];
       return raw.whereType<Map>().map((e) => OutboxEntry.fromJson(Map<String, dynamic>.from(e))).toList();
     } catch (_) {
@@ -631,7 +640,7 @@ class OfflineStore {
     try {
       final idx = await _packsIndexFile();
       if (!await idx.exists()) return const [];
-      final raw = jsonDecode(await idx.readAsString());
+      final raw = await _decodeJsonOffMain(await idx.readAsString());
       if (raw is! List) return const [];
       final list = <LocalPackPdf>[];
       for (final item in raw) {
@@ -720,7 +729,7 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/meta.json');
       if (!await f.exists()) return const OfflineVaultMeta();
-      final raw = jsonDecode(await f.readAsString());
+      final raw = await _decodeJsonOffMain(await f.readAsString());
       if (raw is Map) {
         _memVaultMeta = OfflineVaultMeta.fromJson(Map<String, dynamic>.from(raw));
         return _memVaultMeta!;
@@ -744,7 +753,8 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/questions.json');
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final raw = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       if (raw is List) {
         _memVaultQuestions = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         return _memVaultQuestions!;
@@ -783,7 +793,8 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/concepts.json');
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final raw = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       if (raw is List) {
         _memVaultConcepts = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         return _memVaultConcepts!;
@@ -839,7 +850,8 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/notes_index.json');
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final raw = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       if (raw is List) {
         _memVaultNotes = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         return _memVaultNotes!;
@@ -864,7 +876,8 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/attempts_log.json');
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final raw = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       if (raw is List) {
         _memLocalAttempts = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         return _memLocalAttempts!;
@@ -1173,8 +1186,11 @@ class OfflineStore {
   Future<bool> hasVaultMedia(String url) async {
     if (_scope == 'anon') return false;
     try {
-      final f = File('${(await _vaultMediaDir()).path}/${_hashKey(url)}.bin');
-      return await f.exists();
+      final dir = (await _vaultMediaDir()).path;
+      for (final candidate in _imageUrlCandidates(url)) {
+        if (await File('$dir/${_hashKey(candidate)}.bin').exists()) return true;
+      }
+      return false;
     } catch (_) {
       return false;
     }
@@ -1194,16 +1210,42 @@ class OfflineStore {
     return dir;
   }
 
+  /// Candidate cache URLs for [url]: tries the exact URL first, then equivalent PaperPilot hosts
+  /// (`www.paperpilot.page` <-> `ibpaperpilot.onrender.com`) so cached offline media survives domain migration.
+  static List<String> _imageUrlCandidates(String url) {
+    final trimmed = url.trim();
+    final out = <String>[trimmed];
+    final parsed = Uri.tryParse(trimmed);
+    if (parsed == null || parsed.host.isEmpty) return out;
+    final host = parsed.host.toLowerCase();
+    final primaryHost = Uri.tryParse(kDefaultServer)?.host.toLowerCase() ?? '';
+    final fallbackHost = Uri.tryParse(kFallbackServer)?.host.toLowerCase() ?? '';
+    const knownHosts = {'www.paperpilot.page', 'paperpilot.page', 'ibpaperpilot.onrender.com'};
+    if (host == primaryHost || host == fallbackHost || knownHosts.contains(host)) {
+      for (final alt in {primaryHost, fallbackHost, ...knownHosts}) {
+        if (alt.isEmpty || alt == host) continue;
+        final candidate = parsed.replace(host: alt).toString();
+        if (!out.contains(candidate)) out.add(candidate);
+      }
+    }
+    return out;
+  }
+
   Future<Uint8List?> readCachedImage(String url) async {
     if (_scope == 'anon') return null;
     try {
-      // 1) Check persistent Full Offline Vault media first (never auto-evicted).
-      final vf = File('${(await _vaultMediaDir()).path}/${_hashKey(url)}.bin');
-      if (await vf.exists()) return await vf.readAsBytes();
-      // 2) Fall back to bounded user-scoped temporary image cache.
-      final f = File('${(await _imgCacheDir()).path}/${_hashKey(url)}.bin');
-      if (!await f.exists()) return null;
-      return await f.readAsBytes();
+      final vaultDir = (await _vaultMediaDir()).path;
+      final imgDir = (await _imgCacheDir()).path;
+      for (final candidate in _imageUrlCandidates(url)) {
+        final key = _hashKey(candidate);
+        // 1) Check persistent Full Offline Vault media first (never auto-evicted).
+        final vf = File('$vaultDir/$key.bin');
+        if (await vf.exists()) return await vf.readAsBytes();
+        // 2) Fall back to bounded user-scoped temporary image cache.
+        final f = File('$imgDir/$key.bin');
+        if (await f.exists()) return await f.readAsBytes();
+      }
+      return null;
     } catch (_) {
       return null;
     }

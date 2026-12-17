@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'icons.dart';
 
@@ -195,7 +196,8 @@ class Segmented<T> extends StatelessWidget {
               child: GestureDetector(
                 onTap: () => onChanged(o.$1),
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
+                  duration: PPMotion.of(context, PPMotion.short),
+                  curve: PPMotion.easeOut,
                   height: dense ? 36 : 40,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   alignment: Alignment.center,
@@ -435,20 +437,54 @@ class LoadingView extends StatelessWidget {
   }
 }
 
-class MessageView extends StatelessWidget {
+/// Unified empty/message state used across all PaperPilot screens.
+/// Scrollable so it never overflows vertically under banners or 2.0x text scale.
+class PPEmptyState extends StatelessWidget {
   final String title;
   final String? body;
+  final String? icon;
+  final Widget? illustration;
   final String? actionLabel;
   final VoidCallback? onAction;
-  const MessageView({super.key, required this.title, this.body, this.actionLabel, this.onAction});
+  final EdgeInsetsGeometry padding;
+
+  const PPEmptyState({
+    super.key,
+    required this.title,
+    this.body,
+    this.icon,
+    this.illustration,
+    this.actionLabel,
+    this.onAction,
+    this.padding = const EdgeInsets.all(32),
+  });
+
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.all(32),
+      child: SingleChildScrollView(
+        primary: false,
+        padding: padding,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Text(title, textAlign: TextAlign.center, style: PPType.display(context, size: 20)),
+          if (illustration != null) ...[
+            illustration!,
+            const SizedBox(height: 12),
+          ] else if (icon != null) ...[
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: c.surface2,
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: c.line),
+              ),
+              alignment: Alignment.center,
+              child: PPIcon(icon!, size: 22, color: c.muted),
+            ),
+            const SizedBox(height: 12),
+          ],
+          Text(title, textAlign: TextAlign.center, style: PPType.display(context, size: PPType.sizeTitle)),
           if (body != null) ...[
             const SizedBox(height: 6),
             Text(body!, textAlign: TextAlign.center, style: PPType.body(context, size: 14, color: c.muted)),
@@ -461,6 +497,21 @@ class MessageView extends StatelessWidget {
       ),
     );
   }
+}
+
+class MessageView extends StatelessWidget {
+  final String title;
+  final String? body;
+  final String? actionLabel;
+  final VoidCallback? onAction;
+  const MessageView({super.key, required this.title, this.body, this.actionLabel, this.onAction});
+  @override
+  Widget build(BuildContext context) => PPEmptyState(
+        title: title,
+        body: body,
+        actionLabel: actionLabel,
+        onAction: onAction,
+      );
 }
 
 void toast(BuildContext context, String msg) {
@@ -527,12 +578,13 @@ class PPCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: BorderSide(color: c.line));
-    return Material(
+    final card = Material(
       color: color ?? c.paper,
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: onTap == null ? Padding(padding: padding, child: child) : InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
     );
+    return onTap == null ? card : PPPressable(child: card);
   }
 }
 
@@ -660,8 +712,10 @@ class WideSegmented<T> extends StatelessWidget {
               child: GestureDetector(
                 onTap: () => onChanged(o.$1),
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
-                  height: 38,
+                  duration: PPMotion.of(context, PPMotion.short),
+                  curve: PPMotion.easeOut,
+                  constraints: const BoxConstraints(minHeight: 38),
+                  padding: const EdgeInsets.symmetric(vertical: 4),
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
                     color: o.$1 == value ? c.paper : Colors.transparent,
@@ -1002,9 +1056,8 @@ Future<Set<String>?> showSearchablePickerSheet({
   final searchCtl = TextEditingController();
   var query = '';
   try {
-    final confirmed = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
+    final confirmed = await PPSheet.show<bool>(
+      context,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         final qLow = query.trim().toLowerCase();

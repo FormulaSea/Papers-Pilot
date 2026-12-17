@@ -74,6 +74,7 @@ struct YouView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @Environment(\.ppLayout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var home: J?
     @State private var stats: [TopicStat] = []
@@ -82,8 +83,10 @@ struct YouView: View {
     @State private var loading = false
     @State private var selected: TopicStat?
     @State private var showSettings = false
+    @State private var settingsSection: SettingsSection? = nil
     @State private var demoOpened = false
     @State private var mySubjectsOnly = true
+    @State private var analyticsGen = 0
     @State private var expandedUnits: Set<String> = []
     @State private var savedNotesCount = 0
     @State private var plan: J?
@@ -123,7 +126,7 @@ struct YouView: View {
         .refreshable { await load() }
         .ppPage(c)
         .toolbar(.hidden, for: .navigationBar)
-        .navigationDestination(isPresented: $showSettings) { SettingsView() }
+        .navigationDestination(isPresented: $showSettings) { SettingsView(initialSection: settingsSection) }
         .sheet(item: $selected) { topic in
             TopicSheet(topic: topic)
                 .environmentObject(app)
@@ -179,7 +182,7 @@ struct YouView: View {
                 focus = Array(recs.prefix(3))
             }
         }
-        if let p = try? await app.api.get("/api/study-plan") { plan = p }
+        if let p = try? await app.api.get("/api/study-plan", query: ["tz_offset": "\(tz)"]) { plan = p }
     }
 
     /// Days to the nearest exam in your study plan, when you've set dates.
@@ -196,7 +199,10 @@ struct YouView: View {
     }
 
     private func reloadAnalytics() async {
+        analyticsGen += 1
+        let myGen = analyticsGen
         if let a = try? await app.api.get("/api/analytics", query: ["my_subjects_only": mySubjectsOnly ? "true" : "false"]) {
+            guard myGen == analyticsGen, !Task.isCancelled else { return }
             stats = a["analytics"].list.map { TopicStat($0) }.filter { !$0.topic.isEmpty }
             let recs = a["recommendations"].list.map { TopicStat($0) }.filter { !$0.topic.isEmpty }
             if recs.isEmpty {
@@ -212,7 +218,10 @@ struct YouView: View {
 
     private var header: some View {
         LargeTitle("You", subtitle: "Progress and settings") {
-            V5IconButton(icon: "gearshape", label: "Settings") { showSettings = true }
+            V5IconButton(icon: "gearshape", label: "Settings") {
+                settingsSection = nil
+                showSettings = true
+            }
         }
     }
 
@@ -246,17 +255,18 @@ struct YouView: View {
         VStack(alignment: .leading, spacing: 10) {
             V5Section(title: "Settings")
             V5List {
-                settingsRow("Offline downloads", savedNotesCount > 0 ? "\(savedNotesCount) note\(savedNotesCount == 1 ? "" : "s") saved" : "Not downloaded", icon: "arrow.down.circle", tint: c.accent)
-                settingsRow("Reminders", Reminders.isOn ? "Daily · \(String(format: "%02d:%02d", Reminders.hour, Reminders.minute))" : "Off", icon: "bell", tint: Color(hex: 0xD9521C))
-                settingsRow("Subjects and exams", "Levels, exam dates, study plan", icon: "calendar", tint: Color(hex: 0x2F6FDE))
-                settingsRow("Appearance", "Theme and accent colour", icon: "paintpalette", tint: Color(hex: 0x7B4AE2))
-                settingsRow("Account", "Password, sign out", icon: "person.crop.circle", tint: c.ink2, last: true)
+                settingsRow("Offline downloads", savedNotesCount > 0 ? "\(savedNotesCount) note\(savedNotesCount == 1 ? "" : "s") saved" : "Not downloaded", icon: "arrow.down.circle", tint: c.accent, section: .offline)
+                settingsRow("Reminders", Reminders.isOn ? "Daily · \(String(format: "%02d:%02d", Reminders.hour, Reminders.minute))" : "Off", icon: "bell", tint: c.tintOrange, section: .study)
+                settingsRow("Subjects and exams", "Levels, exam dates, study plan", icon: "calendar", tint: c.tintBlue, section: .study)
+                settingsRow("Appearance", "Theme and accent colour", icon: "paintpalette", tint: c.tintViolet, section: .appearance)
+                settingsRow("Account", "Password, sign out", icon: "person.crop.circle", tint: c.ink2, section: .account, last: true)
             }
         }
     }
 
-    private func settingsRow(_ title: String, _ sub: String, icon: String, tint: Color, last: Bool = false) -> some View {
+    private func settingsRow(_ title: String, _ sub: String, icon: String, tint: Color, section: SettingsSection, last: Bool = false) -> some View {
         Button {
+            settingsSection = section
             showSettings = true
         } label: {
             HStack(spacing: 12) {
@@ -266,7 +276,7 @@ struct YouView: View {
                     Text(sub).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(1)
                 }
                 Spacer(minLength: 4)
-                Image(systemName: "chevron.right").font(.system(size: 13, weight: .semibold)).foregroundStyle(c.muted.opacity(0.7))
+                Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
             }
             .padding(.horizontal, 14)
             .frame(minHeight: 58)
@@ -291,7 +301,7 @@ struct YouView: View {
         return VStack {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 10) {
-                    Image(systemName: "flame.fill").font(.system(size: 22)).foregroundStyle(current > 0 ? c.accent : c.line2)
+                    Image(systemName: "flame.fill").font(.title2).foregroundStyle(current > 0 ? c.accent : c.line2)
                     Text("\(current)-day streak").font(PPFont.display(21, .semibold)).foregroundStyle(c.ink)
                     Text(done ? "Done today" : "In progress")
                         .font(PPFont.mono(10))
@@ -322,8 +332,8 @@ struct YouView: View {
         let mistakes = h["totals"]["mistakes"].int
         return LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)], alignment: .leading, spacing: 12) {
             figureCell("Mastery", overall == nil ? "—" : "\(Int((overall ?? 0).rounded()))%", art: "target", tint: c.accent)
-            figureCell("This week", "\(weekTotal)", bars: week, art: "chart.bar", tint: Color(hex: 0x2F6FDE))
-            figureCell("Syllabus covered", coveredPct == nil ? "—" : "\(coveredPct ?? 0)%", art: "map", tint: Color(hex: 0x1F9D6B))
+            figureCell("This week", "\(weekTotal)", bars: week, art: "chart.bar", tint: c.tintBlue)
+            figureCell("Syllabus covered", coveredPct == nil ? "—" : "\(coveredPct ?? 0)%", art: "map", tint: c.ok)
             figureCell("To review", "\(mistakes)", color: mistakes > 0 ? c.bad : nil, art: "arrow.uturn.backward", tint: c.bad)
         }
     }
@@ -359,6 +369,7 @@ struct YouView: View {
     private var planCard: some View {
         let days = examDays
         return Button {
+            settingsSection = .study
             showSettings = true
         } label: {
             HStack(spacing: 14) {
@@ -381,7 +392,7 @@ struct YouView: View {
                         .minimumScaleFactor(0.6)
                         .lineLimit(1)
                 } else {
-                    Image(systemName: "chevron.right").font(.system(size: 15, weight: .semibold))
+                    Image(systemName: "chevron.right").font(.subheadline.weight(.semibold))
                 }
             }
             .foregroundStyle(c.onPrimary)
@@ -532,7 +543,7 @@ struct YouView: View {
                                         .lineLimit(1)
                                 }
                                 Spacer(minLength: 4)
-                                Image(systemName: "chevron.right").font(.system(size: 12, weight: .semibold)).foregroundStyle(c.muted)
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(c.muted)
                             }
                             .padding(.horizontal, 14)
                             .frame(minHeight: 62)
@@ -642,12 +653,12 @@ struct YouView: View {
                     PPCard {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
-                                Image(systemName: Syllabus.symbol(subject)).font(.system(size: 14, weight: .medium)).foregroundStyle(c.ink)
+                                Image(systemName: Syllabus.symbol(subject)).font(.subheadline.weight(.medium)).foregroundStyle(c.ink)
                                 Text(Syllabus.shortSubject(subject)).font(PPFont.display(17, .semibold)).foregroundStyle(c.ink)
                                 Spacer()
                                 if subjectGroups.count > 1 {
                                     Button(allOpen ? "Collapse all" : "Expand all") {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                        PPMotion.with(PPMotion.easeInOut, reduced: reduceMotion) {
                                             if allOpen {
                                                 for k in allKeys { expandedUnits.remove(k) }
                                             } else {
@@ -667,7 +678,7 @@ struct YouView: View {
                                 let avgPct: Int? = tried.isEmpty ? nil : Int((tried.compactMap { $0.mastery }.reduce(0, +) / Double(max(1, tried.count))).rounded())
                                 VStack(alignment: .leading, spacing: 8) {
                                     Button {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                        PPMotion.with(PPMotion.easeInOut, reduced: reduceMotion) {
                                             if expandedUnits.contains(unitKey) {
                                                 expandedUnits.remove(unitKey)
                                             } else {
@@ -687,7 +698,7 @@ struct YouView: View {
                                                     .foregroundStyle(c.muted)
                                                 if subjectGroups.count > 1 {
                                                     Image(systemName: isOpen ? "chevron.up" : "chevron.down")
-                                                        .font(.system(size: 11, weight: .semibold))
+                                                        .font(.caption2.weight(.semibold))
                                                         .foregroundStyle(c.muted)
                                                 }
                                             }

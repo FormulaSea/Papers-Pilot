@@ -20,7 +20,6 @@ import 'package:paperpilot/state/app_state.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/ink.dart';
-import 'package:paperpilot/widgets/tearable_boarding_pass.dart';
 
 /// setSurfaceSize no longer drives MediaQuery; size the view itself at 1x.
 void _setView(WidgetTester tester, Size size) {
@@ -564,62 +563,6 @@ void main() {
     final pts = doc.objects.first['points'] as List;
     final firstY = ((pts.first as List)[1] as num).toDouble();
     expect(firstY, closeTo(0.5, 0.015));
-  });
-
-  testWidgets('TearableBoardingPass tracks midway tear, continues tearing, navigates on full tear, and resets on generation bump', (tester) async {
-    _setView(tester, const Size(400, 800));
-    addTearDown(tester.view.reset);
-
-    var tornCount = 0;
-    var gen = 0;
-    late StateSetter setHostState;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildTheme(PPTheme.midnight, accentFor(PPTheme.midnight, 'clay')),
-        home: Scaffold(
-          body: StatefulBuilder(builder: (context, setState) {
-            setHostState = setState;
-            return Padding(
-              padding: const EdgeInsets.all(20),
-              child: TearableBoardingPass(
-                resetGeneration: gen,
-                onTearComplete: () => tornCount++,
-                topContent: const SizedBox(height: 110, child: Center(child: Text('TOP TICKET'))),
-                stubContent: const SizedBox(height: 60, child: Center(child: Text('STUB CONTENT'))),
-              ),
-            );
-          }),
-        ),
-      ),
-    );
-    await tester.pump();
-    expect(find.text('Slide to tear'), findsOneWidget);
-
-    // Drag halfway across (~180px of 360px card) and release -> stays torn (does not snap back!) & swings under gravity
-    final stubCenter = tester.getCenter(find.text('STUB CONTENT'));
-    final g1 = await tester.startGesture(Offset(stubCenter.dx - 120, stubCenter.dy));
-    await g1.moveBy(const Offset(180, 0));
-    await tester.pump(const Duration(milliseconds: 16));
-    await g1.up();
-    await tester.pump(const Duration(milliseconds: 120));
-
-    expect(tornCount, 0);
-    expect(find.textContaining('% torn'), findsOneWidget);
-
-    // Continue tearing the rest of the way -> detaches and fires onTearComplete
-    final g2 = await tester.startGesture(Offset(stubCenter.dx, stubCenter.dy));
-    await g2.moveBy(const Offset(220, 0));
-    await tester.pump(const Duration(milliseconds: 16));
-    await g2.up();
-    await tester.pump(const Duration(milliseconds: 350));
-
-    expect(tornCount, 1);
-
-    // Increment resetGeneration (e.g. refresh or tab change) -> regenerates cleanly to untorn state
-    setHostState(() => gen++);
-    await tester.pump();
-    expect(find.text('Slide to tear'), findsOneWidget);
   });
 
   test('UpdateInfo resolves exact device ABI, safely falls back to universal, and bundles skipped changelogs', () {

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
@@ -936,8 +937,8 @@ class _TopicMapState extends State<TopicMap> {
               const SizedBox(width: 8),
               AnimatedRotation(
                 turns: open ? 0.5 : 0.0,
-                duration: reduce ? Duration.zero : const Duration(milliseconds: 200),
-                curve: Curves.easeOutCubic,
+                duration: PPMotion.of(context, PPMotion.medium),
+                curve: PPMotion.easeOut,
                 child: PPIcon('chev-down', size: 16, color: c.muted),
               ),
             ]),
@@ -952,8 +953,8 @@ class _TopicMapState extends State<TopicMap> {
             const SizedBox.shrink()
         else
           AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
+            duration: PPMotion.medium,
+            curve: PPMotion.easeOut,
             alignment: Alignment.topCenter,
             child: open
                 ? Column(children: [
@@ -1055,11 +1056,9 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
   final partial = asInt(t['partial']);
   final wrong = asInt(t['wrong']);
   final pct = attempted > 0 ? asDoubleOrNull(t['mastery_pct']) : null;
-  return showModalBottomSheet<void>(
-    context: context,
-    isScrollControlled: true,
+  return PPSheet.show<void>(
+    context,
     backgroundColor: c.bg,
-    shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
     builder: (ctx) => SafeArea(
       child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),

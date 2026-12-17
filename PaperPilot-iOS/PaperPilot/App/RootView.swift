@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RootView: View {
     @EnvironmentObject private var app: AppState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         let c = app.palette
@@ -40,8 +41,8 @@ struct RootView: View {
                     .accessibilityAddTraits(.updatesFrequently)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: app.offline)
-        .animation(.easeOut(duration: 0.2), value: app.toast)
+        .animation(PPMotion.anim(PPMotion.medium, reduced: reduceMotion), value: app.offline)
+        .animation(PPMotion.anim(PPMotion.medium, reduced: reduceMotion), value: app.toast)
         .overlay {
             if app.showTour && app.auth == .signedIn {
                 LiveTourOverlay { app.finishTour() }
@@ -50,7 +51,7 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: app.showTour)
+        .animation(PPMotion.anim(PPMotion.medium, reduced: reduceMotion), value: app.showTour)
         .task {
             await app.start()
         }
@@ -103,7 +104,7 @@ struct MainTabs: View {
         case 0: NavigationStack { TodayView() }
         case 1: NavigationStack { PracticeView() }
         case 5: NavigationStack { FlashcardsView().ppPage(c).toolbar(.hidden, for: .navigationBar) }
-        case 2: NavigationStack { NotesRoot() }.id(app.notesShelf)
+        case 2: NavigationStack { NotesRoot() }
         default: NavigationStack { YouView() }
         }
     }

@@ -1,7 +1,16 @@
+/// The server the app ships with. The legacy-host fallback is allowed only while [kDefaultServer] equals this.
+const String kShippedDefaultServer = 'https://www.paperpilot.page';
+
 /// The PaperPilot server the app talks to (no trailing slash).
 /// Can be overridden at build time with `--dart-define=PP_SERVER=http://...` for local testing.
 const String kDefaultServer = String.fromEnvironment(
   'PP_SERVER',
+  defaultValue: 'https://www.paperpilot.page',
+);
+
+/// Automatic fallback host serving the same Render backend if DNS or TLS on [kDefaultServer] fails.
+const String kFallbackServer = String.fromEnvironment(
+  'PP_FALLBACK_SERVER',
   defaultValue: 'https://ibpaperpilot.onrender.com',
 );
 
@@ -9,8 +18,8 @@ const String kDefaultServer = String.fromEnvironment(
 const String kAppName = 'PaperPilot';
 
 /// Set by the Release workflow (--dart-define); local builds use these defaults.
-const String kAppVersion = String.fromEnvironment('PP_VERSION', defaultValue: '1.7.0');
-const int kAppBuild = int.fromEnvironment('PP_BUILD', defaultValue: 10700);
+const String kAppVersion = String.fromEnvironment('PP_VERSION', defaultValue: '1.8.0');
+const int kAppBuild = int.fromEnvironment('PP_BUILD', defaultValue: 10800);
 
 /// "owner/repo" of the GitHub repository whose Releases the app updates from.
 /// Filled in automatically by the workflows.

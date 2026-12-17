@@ -59,10 +59,19 @@ struct SectionHead: View {
 
 struct PressStyle: ButtonStyle {
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .opacity(configuration.isPressed ? 0.72 : 1)
-            .scaleEffect(configuration.isPressed ? 0.985 : 1)
-            .animation(.easeOut(duration: 0.12), value: configuration.isPressed)
+        PressBody(configuration: configuration)
+    }
+
+    private struct PressBody: View {
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        let configuration: Configuration
+
+        var body: some View {
+            configuration.label
+                .opacity(configuration.isPressed ? 0.72 : 1)
+                .scaleEffect(configuration.isPressed && !reduceMotion ? PPMotion.pressScale : 1)
+                .animation(PPMotion.anim(PPMotion.instant, reduced: reduceMotion), value: configuration.isPressed)
+        }
     }
 }
 
@@ -136,14 +145,14 @@ struct PPButton: View {
                 if busy {
                     ProgressView().tint(fg)
                 } else if let icon = icon {
-                    Image(systemName: icon).font(.system(size: 15, weight: .semibold))
+                    Image(systemName: icon).font(.subheadline.weight(.semibold))
                 }
                 Text(title)
                     .font(PPFont.body(15, .semibold))
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 if let trailing = trailingIcon {
-                    Image(systemName: trailing).font(.system(size: 14, weight: .semibold))
+                    Image(systemName: trailing).font(.subheadline.weight(.semibold))
                 }
             }
             .foregroundStyle(fg)
@@ -210,7 +219,7 @@ struct Chip: View {
         Button(action: action) {
             HStack(spacing: 6) {
                 if let icon = icon {
-                    Image(systemName: icon).font(.system(size: 13, weight: .medium))
+                    Image(systemName: icon).font(.footnote.weight(.medium))
                 }
                 Text(title).font(PPFont.body(14, selected ? .semibold : .medium)).lineLimit(1)
             }
@@ -228,6 +237,7 @@ struct Chip: View {
 /// Segmented control in the app's own look, for 2–3 choices.
 struct Segmented<T: Hashable>: View {
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let options: [(T, String)]
     @Binding var value: T
 
@@ -236,7 +246,7 @@ struct Segmented<T: Hashable>: View {
             ForEach(Array(options.enumerated()), id: \.offset) { _, option in
                 let on = option.0 == value
                 Button {
-                    withAnimation(.easeOut(duration: 0.15)) { value = option.0 }
+                    PPMotion.with(PPMotion.short, reduced: reduceMotion) { value = option.0 }
                 } label: {
                     Text(option.1)
                         .font(PPFont.body(14, on ? .semibold : .regular))

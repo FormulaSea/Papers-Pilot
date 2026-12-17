@@ -9,12 +9,14 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/subject_art.dart';
+import 'coursework_screen.dart';
 import 'note_reader.dart';
 
 /// Revision notes as a notebook shelf (same as the website): one shelf per unit,
@@ -366,8 +368,21 @@ class _NotesScreenState extends State<NotesScreen> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final s = context.watch<AppState>();
+    context.select<AppState, (int, int, int, int, int, int)>(
+      (s) => (
+        s.subjectsVersion,
+        s.user?.subjects.length ?? 0,
+        s.noteReads.length,
+        s.noteReadsVersion,
+        asInt(s.lastNote['id']),
+        asInt(s.lastNote['page']),
+      ),
+    );
+    final s = context.read<AppState>();
     final nav = context.watch<NavController>();
+    if (nav.notesShelf == 1) {
+      return const CourseworkScreen();
+    }
     if (nav.index == 2 && nav.pendingNoteId == null && nav.pendingNoteTopic == null && nav.pendingNoteSubject != null) {
       // "Notes for Physics" from Today: open that subject's shelf.
       _wantSubject = nav.pendingNoteSubject;
@@ -420,14 +435,23 @@ class _NotesScreenState extends State<NotesScreen> {
       padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 12, wide ? 36 : 16, 28),
       children: [
         Column(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(
-            [
-              effectiveSubj.isEmpty ? 'Your shelf' : 'Your ${shortSubject(effectiveSubj)} shelf',
-              if (shelf.isNotEmpty) '${shelf.length} notebook${shelf.length == 1 ? '' : 's'}',
-            ].join(' · ').toUpperCase(),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8),
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              Text(
+                [
+                  effectiveSubj.isEmpty ? 'Your shelf' : 'Your ${shortSubject(effectiveSubj)} shelf',
+                  if (shelf.isNotEmpty) '${shelf.length} notebook${shelf.length == 1 ? '' : 's'}',
+                ].join(' · ').toUpperCase(),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8),
+              ),
+              if (!wide) const NotesShelfSwitch(),
+            ],
           ),
           const SizedBox(height: 4),
           Text('Revision notes', style: PPType.display(context, size: wide ? 34 : 30, weight: FontWeight.w700)),
@@ -478,31 +502,32 @@ class _NotesScreenState extends State<NotesScreen> {
         if (myOnly && mineNorm.isNotEmpty && activeSubs.isEmpty && notes.isNotEmpty) ...[
           const SizedBox(height: 16),
           Container(
-            padding: const EdgeInsets.all(16),
             decoration: BoxDecoration(
               color: c.paper,
               border: Border.all(color: c.line),
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('No notes for your selected subjects yet', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
-              const SizedBox(height: 4),
-              Text('Switch to All IB to browse the full revision library.', style: PPType.body(context, size: 13, color: c.muted)),
-              const SizedBox(height: 12),
-              PPButton('Show All IB', kind: BtnKind.primary, height: 38, onPressed: () => setState(() {
+            child: PPEmptyState(
+              padding: const EdgeInsets.all(20),
+              title: 'No notes for your selected subjects yet',
+              body: 'Switch to All IB to browse the full revision library.',
+              actionLabel: 'Show All IB',
+              onAction: () => setState(() {
                 myOnly = false;
                 if (subs.isNotEmpty) subject = subs.first;
-              })),
-            ]),
+              }),
+            ),
           ),
         ],
         const SizedBox(height: 12),
         if (loading && notes.isEmpty) const LoadingView(),
         if (error != null && notes.isEmpty) MessageView(title: 'Couldn\'t load notes', body: error, actionLabel: 'Try again', onAction: _load),
+        if (!loading && error == null && notes.isEmpty)
+          const PPEmptyState(title: 'No notes for these subjects', body: 'Check back soon or switch to All IB.'),
         if (!loading && error == null && notes.isNotEmpty && shelf.isEmpty)
-          const MessageView(title: 'No notes for this subject yet', body: 'Try another subject or level.'),
+          const PPEmptyState(title: 'No notes for this subject yet', body: 'Try another subject or level.'),
         if (q.isNotEmpty) ...[
-          if (results.isEmpty) MessageView(title: 'Nothing matches "$search"', body: 'Search by topic name or syllabus code, like A.2.'),
+          if (results.isEmpty) PPEmptyState(title: 'Nothing matches "$search"', body: 'Search by topic name or syllabus code, like A.2.'),
           for (final i in results) _resultRow(context, c, nav, i),
         ] else if (shelf.isNotEmpty) ...[
           _shelfTop(context, c, effectiveSubj, shelf, wide),
@@ -528,12 +553,12 @@ class _NotesScreenState extends State<NotesScreen> {
       borderRadius: BorderRadius.circular(26),
       child: DecoratedBox(
         decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(26)),
-        child: Stack(children: [
-          Positioned(left: 0, right: 0, top: 0, height: 170, child: SubjectBanner(subject: subj, height: 170, artOpacity: .9)),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 12, 12, 2),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Container(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Stack(children: [
+            Positioned.fill(child: SubjectBanner(subject: subj, artOpacity: .9)),
+            Padding(
+              padding: EdgeInsets.fromLTRB(12, 12, 12, top.isEmpty ? 12 : 10),
+              child: Container(
                 padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
                 decoration: BoxDecoration(color: c.paper.withValues(alpha: .92), borderRadius: BorderRadius.circular(18)),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -559,10 +584,13 @@ class _NotesScreenState extends State<NotesScreen> {
                   ),
                 ]),
               ),
-              const SizedBox(height: 10),
-              ...top,
-            ]),
-          ),
+            ),
+          ]),
+          if (top.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 2),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: top),
+            ),
         ]),
       ),
     );
@@ -678,6 +706,7 @@ class _NotesScreenState extends State<NotesScreen> {
       final opened = items.where((i) => i.read != null).length;
       out.add(Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
         Expanded(child: Text(k, style: PPType.display(context, size: 17, weight: FontWeight.w600))),
+        const SizedBox(width: 10),
         Text('$opened of ${items.length} opened', style: PPType.body(context, size: 12, color: c.muted)),
       ]));
       out.add(const SizedBox(height: 10));
@@ -831,16 +860,17 @@ class _Notebook extends StatelessWidget {
           .where((e) => e.isNotEmpty)
           .join(', '),
       excludeSemantics: true,
-      child: SizedBox(
-        width: width,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            final box = context.findRenderObject() as RenderBox?;
-            final rect = box == null || !box.attached || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
-            onOpen(rect, c.dark ? c.surface2 : const Color(0xFFFFFDF8));
-          },
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: PPPressable(
+        child: SizedBox(
+          width: width,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              final box = context.findRenderObject() as RenderBox?;
+              final rect = box == null || !box.attached || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
+              onOpen(rect, c.dark ? c.surface2 : const Color(0xFFFFFDF8));
+            },
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
               height: coverHeight,
               child: Stack(clipBehavior: Clip.none, children: [
@@ -949,6 +979,7 @@ class _Notebook extends StatelessWidget {
             ),
           ]),
         ),
+      ),
       ),
     );
   }

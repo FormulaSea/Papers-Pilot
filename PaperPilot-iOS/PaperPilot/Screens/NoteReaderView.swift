@@ -70,6 +70,21 @@ final class NoteInk: ObservableObject {
                 let d = try await API.shared.put("/api/notes/\(noteID)/canvas/\(page)", snap.body)
                 target.accept(d, sentVersion: snap.version, sentDeleted: snap.deleted)
                 revision += 1
+            } catch let e as APIError where e.status == 409 {
+                // Multi-device conflict: retry once with force_resolution=merge (matching web & Android).
+                var mergeBody = snap.body
+                mergeBody["force_resolution"] = "merge"
+                do {
+                    let d = try await API.shared.put("/api/notes/\(noteID)/canvas/\(page)", mergeBody)
+                    target.accept(d, sentVersion: snap.version, sentDeleted: snap.deleted)
+                    revision += 1
+                } catch {
+                    target.dirty = true
+                    if let me = error as? APIError, me.status == 413 {
+                        onNotice?("This page is full. Erase some strokes, then try again.")
+                    }
+                    return
+                }
             } catch {
                 // The strokes stay on the page and in `target`; the server just won't take more.
                 target.dirty = true
@@ -105,6 +120,7 @@ final class NoteInk: ObservableObject {
 struct NoteReaderView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let note: Note
     let startPage: Int
 
@@ -172,21 +188,29 @@ struct NoteReaderView: View {
                 }
             }
             if writing {
-                HStack(spacing: 10) {
-                    Button { PencilPicker.shared.undo() } label: { Image(systemName: "arrow.uturn.backward") }
-                        .accessibilityLabel("Undo")
-                    Button { PencilPicker.shared.redo() } label: { Image(systemName: "arrow.uturn.forward") }
-                        .accessibilityLabel("Redo")
+                HStack(spacing: 4) {
+                    Button { PencilPicker.shared.undo() } label: {
+                        Image(systemName: "arrow.uturn.backward")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Undo")
+                    Button { PencilPicker.shared.redo() } label: {
+                        Image(systemName: "arrow.uturn.forward")
+                            .frame(minWidth: 44, minHeight: 44)
+                            .contentShape(Rectangle())
+                    }
+                    .accessibilityLabel("Redo")
                     Text("Apple Pencil or one finger writes · two fingers scroll · saved on this device")
                         .font(PPFont.body(12))
                         .foregroundStyle(c.muted)
                         .lineLimit(2)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
-                .font(.system(size: 17, weight: .semibold))
+                .font(.headline)
                 .foregroundStyle(c.ink)
-                .padding(.horizontal, 16)
-                .padding(.vertical, 8)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 4)
                 .background(c.paper)
             }
         }
@@ -216,7 +240,7 @@ struct NoteReaderView: View {
                 }
                 if document != nil {
                     Button {
-                        withAnimation(.easeOut(duration: 0.2)) { writing.toggle() }
+                        PPMotion.with(PPMotion.medium, reduced: reduceMotion) { writing.toggle() }
                         if !writing { Task { await ink.flush() } }
                     } label: {
                         Image(systemName: writing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")
@@ -265,7 +289,10 @@ struct NoteReaderView: View {
         error = nil
         do {
             let data = try await app.api.notePDF(id: note.id, expectedSHA256: note.pdfSHA256)
-            guard let doc = PDFDocument(data: data), doc.pageCount > 0 else {
+            let parsed = await Task.detached(priority: .userInitiated) {
+                PDFDocument(data: data)
+            }.value
+            guard let doc = parsed, doc.pageCount > 0 else {
                 error = "The PDF couldn't be read."
                 return
             }
@@ -457,7 +484,7 @@ struct NoteVideosSheet: View {
                         } label: {
                             HStack(spacing: 12) {
                                 Image(systemName: watched ? "checkmark.circle.fill" : "play.circle.fill")
-                                    .font(.system(size: 22))
+                                    .font(.title2)
                                     .foregroundStyle(watched ? c.accent : c.ink)
                                 VStack(alignment: .leading, spacing: 2) {
                                     Text(v.title)
@@ -477,7 +504,7 @@ struct NoteVideosSheet: View {
                                 }
                                 Spacer(minLength: 4)
                                 Image(systemName: "arrow.up.right")
-                                    .font(.system(size: 12, weight: .semibold))
+                                    .font(.caption.weight(.semibold))
                                     .foregroundStyle(c.muted)
                             }
                             .padding(12)

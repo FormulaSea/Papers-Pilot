@@ -12,6 +12,7 @@ import '../core/pack_pdf_engine.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
@@ -107,7 +108,11 @@ class _PacksScreenState extends State<PacksScreen> {
     } catch (_) {}
   }
 
+  int _topicsGen = 0;
+  int _previewGen = 0;
+
   Future<void> _loadTopics() async {
+    final myGen = ++_topicsGen;
     final s = context.read<AppState>();
     topicOptions = [];
     if (subject.isEmpty) {
@@ -117,12 +122,12 @@ class _PacksScreenState extends State<PacksScreen> {
     }
     try {
       final r = asMap(await s.api.get('/api/topics', query: {'subject': subject}));
-      if (mounted) {
+      if (mounted && myGen == _topicsGen) {
         setState(() => topicOptions =
             asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList());
       }
     } catch (_) {}
-    _schedulePreview();
+    if (mounted && myGen == _topicsGen) _schedulePreview();
   }
 
   Map<String, dynamic> _autofillBody(AppState s) {
@@ -156,10 +161,11 @@ class _PacksScreenState extends State<PacksScreen> {
 
   Future<void> _fetchPreview() async {
     if (!mounted) return;
+    final myGen = ++_previewGen;
     final s = context.read<AppState>();
     try {
       final r = asMap(await s.api.post('/api/packs/autofill-preview', _autofillBody(s)));
-      if (!mounted) return;
+      if (!mounted || myGen != _previewGen) return;
       final tc = <String, int>{};
       final rawTc = asMap(r['topic_counts']);
       rawTc.forEach((k, v) => tc[k] = asInt(v));
@@ -413,7 +419,7 @@ class _PacksScreenState extends State<PacksScreen> {
     return Column(key: AppTourTargets.packsBuilder, children: [
       Expanded(
         child: ListView(
-          padding: EdgeInsets.fromLTRB(hp, 16, hp, 20),
+          padding: EdgeInsets.fromLTRB(hp, 16, hp, 28 + MediaQuery.paddingOf(context).bottom),
           children: [
             Center(
               child: ConstrainedBox(
@@ -423,7 +429,9 @@ class _PacksScreenState extends State<PacksScreen> {
                   const SizedBox(height: 18),
                   // Steps slide in from the direction of travel.
                   AnimatedSwitcher(
-                    duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? Duration.zero : const Duration(milliseconds: 260),
+                    duration: PPMotion.of(context, PPMotion.medium),
+                    switchInCurve: PPMotion.easeOut,
+                    switchOutCurve: PPMotion.easeOut,
                     transitionBuilder: (child, anim) {
                       final forward = step >= _prevStep;
                       final isIn = child.key == ValueKey(step);
@@ -450,7 +458,7 @@ class _PacksScreenState extends State<PacksScreen> {
           ],
         ),
       ),
-      ActionBar(children: [
+      ActionBar(border: true, children: [
         if (step > 1) ...[
           PPIconButton('chev-left', tooltip: 'Back a step', size: 44, onPressed: () => _goStep(step - 1)),
           const SizedBox(width: 8),
@@ -483,7 +491,6 @@ class _PacksScreenState extends State<PacksScreen> {
   Widget _steps(BuildContext context, PPColors c, AppState s) {
     final labels = ['Pick', 'Review ${s.packItems.length}', 'Print'];
     final codes = ['PCK', 'REV', 'PRT'];
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.2);
     final railH = 34.0 + 30.0 * scale;
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -541,12 +548,16 @@ class _PacksScreenState extends State<PacksScreen> {
                 ),
               TweenAnimationBuilder<double>(
                 tween: Tween(end: xOf(step - 1)),
-                duration: reduce ? Duration.zero : const Duration(milliseconds: 520),
-                curve: Curves.easeInOutCubic,
+                duration: PPMotion.of(context, PPMotion.hero),
+                curve: PPMotion.easeInOut,
                 builder: (_, x, __) => Positioned(
                   left: x - 9,
                   top: -6,
-                  child: IgnorePointer(child: CustomPaint(size: const Size(18, 14), painter: _PlanePainter(c.ink, c.accent))),
+                  child: IgnorePointer(
+                    child: RepaintBoundary(
+                      child: CustomPaint(size: const Size(18, 14), painter: _PlanePainter(c.ink, c.accent)),
+                    ),
+                  ),
                 ),
               ),
             ]),
@@ -764,22 +775,28 @@ class _PacksScreenState extends State<PacksScreen> {
           Row(children: [
             if (!fillAll) ...[
               Container(
-                height: 40,
+                constraints: const BoxConstraints(minHeight: 40),
                 decoration: BoxDecoration(border: Border.all(color: c.line), borderRadius: BorderRadius.circular(14)),
-                child: Row(children: [
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
                   IconButton(
                     tooltip: 'Fewer questions',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+                    style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(38, 38), padding: EdgeInsets.zero),
                     onPressed: count > 1 ? () => setState(() => count--) : null,
-                    icon: Text('−', style: PPType.body(context, size: 20, color: count > 1 ? c.ink : c.muted)),
+                    icon: Text('−', style: PPType.body(context, size: 20, height: 1, color: count > 1 ? c.ink : c.muted)),
                   ),
-                  SizedBox(
-                    width: 28,
-                    child: Text('$count', textAlign: TextAlign.center, style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(minWidth: 28),
+                    child: Text('$count', textAlign: TextAlign.center, style: PPType.body(context, size: 15, height: 1, weight: FontWeight.w600)),
                   ),
                   IconButton(
                     tooltip: 'More questions',
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints.tightFor(width: 38, height: 38),
+                    style: IconButton.styleFrom(tapTargetSize: MaterialTapTargetSize.shrinkWrap, minimumSize: const Size(38, 38), padding: EdgeInsets.zero),
                     onPressed: count < 40 ? () => setState(() => count++) : null,
-                    icon: Text('+', style: PPType.body(context, size: 20, color: count < 40 ? c.ink : c.muted)),
+                    icon: Text('+', style: PPType.body(context, size: 20, height: 1, color: count < 40 ? c.ink : c.muted)),
                   ),
                 ]),
               ),

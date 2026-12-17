@@ -136,8 +136,11 @@ jobs:
           IPA="PaperPilot-$VERSION.ipa"
           NOTES="Unsigned iOS build for SideStore. Add this source in SideStore: https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG/source.json"
           if gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Atomic publish: upload the new IPA first, then swap source.json so SideStore
+            # never sees a missing IPA or vanishing release, then move the tag and prune old IPAs.
+            gh release upload "$TAG" "out/$IPA" --clobber -R "$GITHUB_REPOSITORY"
+            gh release upload "$TAG" out/source.json --clobber -R "$GITHUB_REPOSITORY"
             gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/tags/$TAG" -f sha="$GITHUB_SHA" -F force=true >/dev/null
-            gh release upload "$TAG" "out/$IPA" out/source.json --clobber -R "$GITHUB_REPOSITORY"
             gh release edit "$TAG" -R "$GITHUB_REPOSITORY" \
               --prerelease --latest=false \
               --title "iOS build $VERSION (SideStore)" \

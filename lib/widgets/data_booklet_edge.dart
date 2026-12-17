@@ -10,6 +10,7 @@ import 'package:pdfx/pdfx.dart';
 import '../core/api.dart';
 import '../core/offline_store.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 
 class DataBookletSection {
@@ -248,7 +249,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    _turnCtl = AnimationController(vsync: this, duration: const Duration(milliseconds: 350));
+    _turnCtl = AnimationController(vsync: this, duration: PPMotion.long);
     _zoomCtl.addListener(_onZoomChanged);
     _syncMatch();
   }
@@ -339,12 +340,15 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
     });
   }
 
+  int _openGen = 0;
+
   Future<void> _openBooklet(DataBookletMeta meta) async {
+    final myGen = ++_openGen;
     final key = '${meta.id}:${meta.version}';
     if (_loadedKey == key && _doc != null) {
       if (_frontBytes == null) {
         final b = await _renderPage(_page);
-        if (mounted) setState(() => _frontBytes = b);
+        if (mounted && myGen == _openGen) setState(() => _frontBytes = b);
       }
       return;
     }
@@ -353,7 +357,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
       _failed = false;
     });
     final file = await DataBookletRegistry.instance.ensureLocalPdf(meta);
-    if (!mounted) return;
+    if (!mounted || myGen != _openGen) return;
     if (file == null) {
       setState(() {
         _loadingDoc = false;
@@ -364,7 +368,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
     try {
       final oldDoc = _doc;
       final opened = await PdfDocument.openFile(file.path);
-      if (!mounted) {
+      if (!mounted || myGen != _openGen) {
         await opened.close();
         return;
       }
@@ -376,7 +380,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
       _page = DataBookletRegistry.instance.initialPageFor(meta).clamp(1, _totalPages);
       _resetZoom();
       final first = await _renderPage(_page);
-      if (!mounted) return;
+      if (!mounted || myGen != _openGen) return;
       setState(() {
         _frontBytes = first;
         _loadingDoc = false;
@@ -851,16 +855,19 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                                                               child: AnimatedBuilder(
                                                                 animation: _turnCtl,
                                                                 builder: (_, __) {
-                                                                  final t = Curves.easeInOutCubic.transform(_turnCtl.value);
+                                                                  final t = PPMotion.easeInOut.transform(_turnCtl.value);
                                                                   final angle = _turnDir == 1
                                                                       ? -math.pi * 0.48 * t
                                                                       : (_turnDir == -1 ? -math.pi * 0.48 * (1 - t) : 0.0);
+                                                                  final dpr = MediaQuery.devicePixelRatioOf(ctx);
+                                                                  final imgCacheW = (math.max(1.0, box.maxWidth) * dpr).round().clamp(1, 4096);
                                                                   return Stack(
                                                                     alignment: Alignment.center,
                                                                     children: [
                                                                       if (_underBytes != null)
                                                                         Image.memory(
                                                                           _underBytes!,
+                                                                          cacheWidth: imgCacheW,
                                                                           fit: BoxFit.contain,
                                                                           gaplessPlayback: true,
                                                                         ),
@@ -871,6 +878,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                                                                           ..rotateY(angle),
                                                                         child: Image.memory(
                                                                           _frontBytes!,
+                                                                          cacheWidth: imgCacheW,
                                                                           fit: BoxFit.contain,
                                                                           gaplessPlayback: true,
                                                                         ),

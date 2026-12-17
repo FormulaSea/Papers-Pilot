@@ -58,14 +58,66 @@ enum Keychain {
 /// signed in with the session cookie that login sets.
 final class API: NSObject, URLSessionTaskDelegate {
     static let shared = API()
-    static let server = "https://ibpaperpilot.onrender.com"
+    static let primaryServer = "https://www.paperpilot.page"
+    static let fallbackServer = "https://ibpaperpilot.onrender.com"
+    static var server: String { shared.currentServer }
 
     private static let cookieKey = "pp_cookies"
+    private static let sameServiceHosts: Set<String> = [
+        "www.paperpilot.page",
+        "paperpilot.page",
+        "ibpaperpilot.onrender.com",
+    ]
 
+    private var activeServer: String = API.primaryServer
     private var cookies: [String: String] = [:]
     private let lock = NSLock()
     private var session: URLSession!
     private var sessionEpoch = 0
+
+    private var currentServer: String {
+        lock.lock()
+        defer { lock.unlock() }
+        return activeServer
+    }
+
+    private static func isDnsOrTlsError(_ error: Error) -> Bool {
+        guard let urlErr = error as? URLError else { return false }
+        switch urlErr.code {
+        case .cannotFindHost,
+             .dnsLookupFailed,
+             .secureConnectionFailed,
+             .serverCertificateHasBadDate,
+             .serverCertificateUntrusted,
+             .serverCertificateHasUnknownRoot,
+             .serverCertificateNotYetValid:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private func activateFallbackIfEligible(_ error: Error) -> Bool {
+        guard API.isDnsOrTlsError(error) else { return false }
+        lock.lock()
+        defer { lock.unlock() }
+        // Already switched (by this or a concurrent request): tell the caller to rebuild and retry on the fallback.
+        if activeServer == API.fallbackServer { return true }
+        guard activeServer == API.primaryServer else { return false }
+        activeServer = API.fallbackServer
+        return true
+    }
+
+    private func rewriteURLToCurrentServer(_ url: URL) -> URL {
+        guard let base = URL(string: currentServer),
+              var comps = URLComponents(url: url, resolvingAgainstBaseURL: false) else {
+            return url
+        }
+        comps.scheme = base.scheme
+        comps.host = base.host
+        comps.port = base.port
+        return comps.url ?? url
+    }
 
     func bumpSessionEpoch() {
         lock.lock()
@@ -119,7 +171,8 @@ final class API: NSObject, URLSessionTaskDelegate {
     func logoutInBackground() {
         let header = cookieHeader()
         clearSession()
-        guard !demo, let header = header, let url = URL(string: API.server + "/api/auth/logout"), let urlSession = self.session else { return }
+        let base = currentServer
+        guard !demo, let header = header, let url = URL(string: base + "/api/auth/logout"), let urlSession = self.session else { return }
         var req = URLRequest(url: url, timeoutInterval: 10)
         req.httpMethod = "POST"
         req.httpShouldHandleCookies = false
@@ -128,23 +181,34 @@ final class API: NSObject, URLSessionTaskDelegate {
         req.setValue(header, forHTTPHeaderField: "Cookie")
         req.httpBody = Data("{}".utf8)
         let request = req
-        Task.detached {
-            _ = try? await urlSession.data(for: request)
+        Task.detached { [weak self] in
+            do {
+                _ = try await urlSession.data(for: request)
+            } catch {
+                if let self = self, self.activateFallbackIfEligible(error),
+                   let fallbackURL = URL(string: API.fallbackServer + "/api/auth/logout") {
+                    var fallbackReq = request
+                    fallbackReq.url = fallbackURL
+                    _ = try? await urlSession.data(for: fallbackReq)
+                }
+            }
         }
     }
 
-    private var host: String { URL(string: API.server)?.host?.lowercased() ?? "" }
+    private var host: String { URL(string: currentServer)?.host?.lowercased() ?? "" }
 
     private func sameOrigin(_ url: URL) -> Bool {
-        (url.host?.lowercased() ?? "") == host && url.scheme == "https"
+        guard url.scheme == "https", let h = url.host?.lowercased() else { return false }
+        return h == host || API.sameServiceHosts.contains(h)
     }
 
     /// Absolute URL for a path or link the server returns.
     func absolute(_ pathOrURL: String) -> URL? {
         let s = pathOrURL.trimmingCharacters(in: .whitespacesAndNewlines)
         if s.hasPrefix("http://") || s.hasPrefix("https://") { return URL(string: s) }
-        if s.hasPrefix("/") { return URL(string: API.server + s) }
-        return URL(string: API.server + "/" + s)
+        let base = currentServer
+        if s.hasPrefix("/") { return URL(string: base + s) }
+        return URL(string: base + "/" + s)
     }
 
     private func cookieHeader() -> String? {
@@ -397,33 +461,39 @@ final class API: NSObject, URLSessionTaskDelegate {
     }
 
     private func sendLive(_ method: String, _ path: String, query: [String: String], body: [String: Any]?, idem: String? = nil, actionAgeMs: Int? = nil) async throws -> (J, Data) {
-        guard var comps = URLComponents(string: API.server + path) else {
-            throw APIError(status: 0, message: "Bad address")
-        }
-        if !query.isEmpty {
-            var items = comps.queryItems ?? []
-            for key in query.keys.sorted() {
-                items.append(URLQueryItem(name: key, value: query[key]))
+        func buildRequest() throws -> URLRequest {
+            guard var comps = URLComponents(string: currentServer + path) else {
+                throw APIError(status: 0, message: "Bad address")
             }
-            comps.queryItems = items
+            if !query.isEmpty {
+                var items = comps.queryItems ?? []
+                for key in query.keys.sorted() {
+                    items.append(URLQueryItem(name: key, value: query[key]))
+                }
+                comps.queryItems = items
+            }
+            guard let url = comps.url else { throw APIError(status: 0, message: "Bad address") }
+            var r = URLRequest(url: url)
+            r.httpMethod = method
+            r.setValue("application/json", forHTTPHeaderField: "Accept")
+            r.setValue("PaperPilotApp", forHTTPHeaderField: "X-Requested-With")
+            if let cookie = cookieHeader() { r.setValue(cookie, forHTTPHeaderField: "Cookie") }
+            if let idem = idem { r.setValue(idem, forHTTPHeaderField: "Idempotency-Key") }
+            if let age = actionAgeMs { r.setValue(String(age), forHTTPHeaderField: "X-PP-Action-Age") }
+            if let body = body {
+                r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+                r.httpBody = try JSONSerialization.data(withJSONObject: body)
+            }
+            return r
         }
-        guard let url = comps.url else { throw APIError(status: 0, message: "Bad address") }
+
         let startEpoch = currentSessionEpoch
-        var req = URLRequest(url: url)
-        req.httpMethod = method
-        req.setValue("application/json", forHTTPHeaderField: "Accept")
-        req.setValue("PaperPilotApp", forHTTPHeaderField: "X-Requested-With")
-        if let cookie = cookieHeader() { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
-        if let idem = idem { req.setValue(idem, forHTTPHeaderField: "Idempotency-Key") }
-        if let age = actionAgeMs { req.setValue(String(age), forHTTPHeaderField: "X-PP-Action-Age") }
-        if let body = body {
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        }
+        var req = try buildRequest()
 
         // The free server sleeps when idle and can take up to a minute to wake, so
         // reads are retried; writes are sent once so nothing is saved twice.
         let attempts = method == "GET" ? 3 : 1
+        var usedFallback = false
         var data = Data()
         var http: HTTPURLResponse?
         var attempt = 1
@@ -445,6 +515,12 @@ final class API: NSObject, URLSessionTaskDelegate {
             } catch let e as URLError where e.code == .cancelled {
                 throw CancellationError()
             } catch {
+                if !usedFallback && activateFallbackIfEligible(error) {
+                    usedFallback = true
+                    req = try buildRequest()
+                    attempt = 1
+                    continue
+                }
                 if attempt >= attempts {
                     let timedOut = (error as? URLError)?.code == .timedOut
                     throw APIError(
@@ -487,6 +563,7 @@ final class API: NSObject, URLSessionTaskDelegate {
             if let cookie = cookieHeader() { req.setValue(cookie, forHTTPHeaderField: "Cookie") }
         }
         let maxAttempts = 3
+        var usedFallback = false
         var attempt = 1
         while true {
             do {
@@ -518,6 +595,12 @@ final class API: NSObject, URLSessionTaskDelegate {
             } catch let e as URLError where e.code == .cancelled {
                 throw CancellationError()
             } catch {
+                if !usedFallback && originRequest && activateFallbackIfEligible(error), let curURL = req.url {
+                    usedFallback = true
+                    req.url = rewriteURLToCurrentServer(curURL)
+                    attempt = 1
+                    continue
+                }
                 if attempt >= maxAttempts {
                     throw APIError(status: 0, message: "No connection. Check your internet.", offline: true)
                 }

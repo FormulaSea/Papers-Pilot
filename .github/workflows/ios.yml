@@ -87,7 +87,8 @@ jobs:
           mkdir -p shots
           xcrun simctl launch --console-pty "$UDID" "$BUNDLE" -PPCryptoTest YES > shots/crypto.log 2>&1 &
           CRYPTO=$!
-          for i in $(seq 1 40); do
+          # A cold simulator can need well over a minute before the app prints; allow 4 minutes.
+          for i in $(seq 1 120); do
             if grep -q "PPCrypto: done" shots/crypto.log 2>/dev/null; then break; fi
             sleep 2
           done

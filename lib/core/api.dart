@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io' show HandshakeException, SocketException, TlsException;
 import 'dart:math' show Random;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show compute, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
+
+const int _kLargeJsonBytes = 32768;
+dynamic _decodeUtf8Json(Uint8List bytes) => jsonDecode(utf8.decode(bytes));
 
 /// Error from the server, with the `detail` message the site shows and any JSON body.
 class ApiException implements Exception {
@@ -66,8 +70,77 @@ class Api {
   Api._();
   static final Api instance = Api._();
 
+  /// Creates an isolated [Api] instance (useful for dependency injection and tests).
+  factory Api.create({http.Client? client, String? baseUrl}) {
+    final a = Api._();
+    if (client != null) a._client = client;
+    if (baseUrl != null) a.baseUrl = baseUrl;
+    return a;
+  }
+
   static const _kServer = 'pp_server';
   static const _kCookies = 'pp_cookies';
+
+  /// Equivalent PaperPilot origins served by the exact same Render backend & session cookie jar.
+  static Set<String> get _sameServiceOrigins => {
+        _origin(kDefaultServer),
+        _origin(kFallbackServer),
+        'https://paperpilot.page',
+      };
+
+  /// True only for failures that happen before any request byte is sent: a TLS handshake/certificate failure or a
+  /// DNS host-lookup failure. Offline, refused and reset connections are NOT included (the host may be fine and a
+  /// write may already have reached it), so they never switch hosts.
+  static bool isDnsOrTlsError(Object error) {
+    if (error is HandshakeException || error is TlsException) return true;
+    if (error is SocketException) {
+      return _isHostLookupMessage('${error.message} ${error.osError?.message ?? ''}'.toLowerCase());
+    }
+    if (error is http.ClientException) {
+      final msg = error.message.toLowerCase();
+      return _isHostLookupMessage(msg) ||
+          msg.contains('handshakeexception') ||
+          msg.contains('handshake error') ||
+          msg.contains('certificate') ||
+          msg.contains('tlsexception') ||
+          msg.contains('ssl');
+    }
+    return false;
+  }
+
+  static bool _isHostLookupMessage(String m) =>
+      m.contains('failed host lookup') ||
+      m.contains('no address associated') ||
+      m.contains('name or service not known') ||
+      m.contains('nodename nor servname') ||
+      m.contains('temporary failure in name resolution');
+
+  /// The legacy host is only a fallback for the shipped default server. A `--dart-define=PP_SERVER` build or a
+  /// user-set custom server must never send cookies or logins to production.
+  bool get _canFallbackToLegacy {
+    final current = _origin(baseUrl.isEmpty ? kDefaultServer : baseUrl);
+    final primary = _origin(kDefaultServer);
+    final fallback = _origin(kFallbackServer);
+    return primary == _origin(kShippedDefaultServer) &&
+        current == primary &&
+        fallback.isNotEmpty &&
+        fallback != primary;
+  }
+
+  bool _activateFallbackIfEligible(Object error) {
+    if (!_canFallbackToLegacy || !isDnsOrTlsError(error)) return false;
+    baseUrl = kFallbackServer;
+    return true;
+  }
+
+  Uri _rewriteUriToBase(Uri target) {
+    final origin = Uri.parse(_origin(baseUrl.isEmpty ? kDefaultServer : baseUrl));
+    return target.replace(
+      scheme: origin.scheme,
+      host: origin.host,
+      port: origin.hasPort ? origin.port : null,
+    );
+  }
 
   http.Client _client = http.Client();
 
@@ -94,16 +167,32 @@ class Api {
     if (baseUrl.isEmpty) baseUrl = kDefaultServer;
     try {
       await _client.get(uri('/api/auth/me'), headers: authHeaders).timeout(const Duration(seconds: 70));
-    } catch (_) {}
+    } catch (e) {
+      if (_activateFallbackIfEligible(e)) {
+        try {
+          await _client.get(uri('/api/auth/me'), headers: authHeaders).timeout(const Duration(seconds: 70));
+        } catch (_) {}
+      }
+    }
   }
 
   Future<void> load() async {
     final p = await SharedPreferences.getInstance();
     final saved = p.getString(_kServer) ?? '';
     baseUrl = kDefaultServer;
-    if (saved.isNotEmpty && _origin(saved) != _origin(kDefaultServer)) {
-      await p.remove(_kServer);
-      await p.remove(_kCookies);
+    final defaultOrigin = _origin(kDefaultServer);
+    if (saved.isNotEmpty) {
+      final savedOrigin = _origin(saved);
+      if (savedOrigin == defaultOrigin) {
+        // Already on primary host.
+      } else if (_sameServiceOrigins.contains(savedOrigin)) {
+        // Seamless migration from legacy Render host (ibpaperpilot.onrender.com) -> www.paperpilot.page:
+        // preserve session cookies so no student is signed out.
+        await p.setString(_kServer, kDefaultServer);
+      } else {
+        await p.remove(_kServer);
+        await p.remove(_kCookies);
+      }
     }
     final raw = p.getString(_kCookies);
     if (raw != null && raw.isNotEmpty) {
@@ -213,6 +302,13 @@ class Api {
   /// Send it as `Idempotency-Key` and keep it in the outbox entry so a replay reuses it.
   static String newIdempotencyKey() => List.generate(16, (_) => _idemRng.nextInt(256).toRadixString(16).padLeft(2, '0')).join();
 
+  /// Secret API paths whose responses must never be logged or persisted in plain form on disk
+  /// (mirrors iOS `API.swift:269`).
+  static bool isSecretPath(String path) =>
+      path.startsWith('/api/auth/zk') ||
+      path.startsWith('/api/auth/recovery') ||
+      path.startsWith('/api/coursework');
+
   Future<dynamic> put(String path, [Object? body, Duration timeout = const Duration(seconds: 75)]) =>
       _send('PUT', path, body: body, timeout: timeout);
 
@@ -252,16 +348,22 @@ class Api {
     }
     if (baseUrl.isEmpty) baseUrl = kDefaultServer;
     final reqEpoch = _sessionEpoch;
-    final req = http.Request(method, uri(path, query));
-    req.headers.addAll(authHeaders);
-    if (idempotencyKey != null && idempotencyKey.isNotEmpty) req.headers['Idempotency-Key'] = idempotencyKey;
-    if (actionAge != null && !actionAge.isNegative) req.headers['X-PP-Action-Age'] = '${actionAge.inMilliseconds}';
-    if (body != null) {
-      req.headers['Content-Type'] = 'application/json';
-      req.body = jsonEncode(body);
+    http.Request buildReq() {
+      final r = http.Request(method, uri(path, query));
+      r.headers.addAll(authHeaders);
+      if (idempotencyKey != null && idempotencyKey.isNotEmpty) r.headers['Idempotency-Key'] = idempotencyKey;
+      if (actionAge != null && !actionAge.isNegative) r.headers['X-PP-Action-Age'] = '${actionAge.inMilliseconds}';
+      if (body != null) {
+        r.headers['Content-Type'] = 'application/json';
+        r.body = jsonEncode(body);
+      }
+      return r;
     }
+
+    var req = buildReq();
     late http.Response resp;
     final attempts = method == 'GET' ? 3 : 1;
+    var usedFallback = false;
     var slowShown = false;
     final slowTimer = Timer(const Duration(seconds: 4), () {
       slowShown = true;
@@ -284,6 +386,12 @@ class Api {
           }
           break;
         } catch (e) {
+          if (!usedFallback && _activateFallbackIfEligible(e)) {
+            usedFallback = true;
+            req = buildReq();
+            i = 0; // retry against the fallback host; writes too, because only DNS/TLS failures (nothing sent yet) trigger it
+            continue;
+          }
           if (i >= attempts) {
             throw ApiException(
               0,
@@ -306,7 +414,9 @@ class Api {
     final ct = resp.headers['content-type'] ?? '';
     if (resp.bodyBytes.isNotEmpty && ct.contains('json')) {
       try {
-        data = jsonDecode(utf8.decode(resp.bodyBytes));
+        data = resp.bodyBytes.length >= _kLargeJsonBytes
+            ? await compute(_decodeUtf8Json, resp.bodyBytes)
+            : jsonDecode(utf8.decode(resp.bodyBytes));
       } catch (_) {}
     }
     if (resp.statusCode >= 200 && resp.statusCode < 300) return data ?? <String, dynamic>{};
@@ -329,14 +439,17 @@ class Api {
     return c;
   }
 
-  /// True when [url] targets the same scheme+host+port as our PaperPilot server.
+  /// True when [url] targets the same scheme+host+port as our PaperPilot server (including
+  /// the primary/fallback host pair that fronts the same Render backend).
   /// Never send session cookies or custom CSRF headers to external CDNs (B2/R2/S3).
   bool isSameOrigin(String url) {
     final trimmed = url.trim();
     if (trimmed.isEmpty) return false;
     if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) return true;
     final serverOrigin = _origin(baseUrl.isEmpty ? kDefaultServer : baseUrl);
-    return _origin(trimmed) == serverOrigin;
+    final targetOrigin = _origin(trimmed);
+    if (targetOrigin == serverOrigin) return true;
+    return _sameServiceOrigins.contains(serverOrigin) && _sameServiceOrigins.contains(targetOrigin);
   }
 
   /// Checks `%PDF-` magic header within the first 1024 bytes so HTML/JSON error pages
@@ -417,11 +530,13 @@ class Api {
     });
 
     final reqEpoch = _sessionEpoch;
+    var activeInitialUri = initialUri;
+    var usedFallback = false;
     try {
       const maxAttempts = 4;
       for (var attempt = 1;; attempt++) {
         try {
-          var currentUri = initialUri;
+          var currentUri = activeInitialUri;
           http.StreamedResponse? streamed;
           for (var hop = 0; hop < 6; hop++) {
             final req = http.Request('GET', currentUri)
@@ -496,6 +611,12 @@ class Api {
               continue;
             }
             rethrow;
+          }
+          if (!usedFallback && isSameOrigin(activeInitialUri.toString()) && _activateFallbackIfEligible(e)) {
+            usedFallback = true;
+            activeInitialUri = _rewriteUriToBase(activeInitialUri);
+            attempt = 0;
+            continue;
           }
           if (attempt >= maxAttempts) {
             throw ApiException(

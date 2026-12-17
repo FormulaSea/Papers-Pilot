@@ -1,23 +1,36 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
 import 'tokens.dart';
 
 /// Typography helpers using locally bundled fonts (zero runtime network fetches).
 /// Inter for body, InterTight for headings, JetBrainsMono for codes,
 /// SourceSerif4 for question and note prose.
 class PPType {
-  /// Smallest text the app draws: below this, phone text is hard to read.
+  /// Centralized font family tokens (all bundled locally under `assets/fonts/`).
+  static const String fontSans = 'Inter';
+  static const String fontDisplay = 'InterTight';
+  static const String fontMono = 'JetBrainsMono';
+  static const String fontSerif = 'SourceSerif4';
+  static const List<String> fallbackSans = <String>[fontSans];
+
+  /// Semantic typography scale tokens.
   static const double minSize = 11;
+  static const double sizeCaption = 12;
+  static const double sizeBody = 15;
+  static const double sizeTitle = 20;
+  static const double sizeHeadline = 26;
+  static const double sizeDisplay = 32;
 
   static TextStyle display(
     BuildContext c, {
-    double size = 32,
+    double size = sizeDisplay,
     FontWeight weight = FontWeight.w500,
     Color? color,
   }) {
     final cs = PPColors.of(c);
     return TextStyle(
-      fontFamily: 'InterTight',
+      fontFamily: fontDisplay,
       fontSize: size,
       fontWeight: weight,
       letterSpacing: -0.02 * size,
@@ -28,7 +41,7 @@ class PPType {
 
   static TextStyle body(
     BuildContext c, {
-    double size = 15,
+    double size = sizeBody,
     FontWeight weight = FontWeight.w400,
     Color? color,
     double height = 1.5,
@@ -36,7 +49,7 @@ class PPType {
   }) {
     final cs = PPColors.of(c);
     return TextStyle(
-      fontFamily: 'Inter',
+      fontFamily: fontSans,
       fontSize: size < minSize ? minSize : size,
       fontWeight: weight,
       fontStyle: fontStyle,
@@ -47,13 +60,14 @@ class PPType {
 
   static TextStyle mono(
     BuildContext c, {
-    double size = 12,
+    double size = sizeCaption,
     Color? color,
     FontWeight weight = FontWeight.w500,
   }) {
     final cs = PPColors.of(c);
     return TextStyle(
-      fontFamily: 'JetBrainsMono',
+      fontFamily: fontMono,
+      fontFamilyFallback: fallbackSans,
       fontSize: size < 10 ? 10 : size,
       fontWeight: weight,
       color: color ?? cs.muted,
@@ -69,12 +83,47 @@ class PPType {
   }) {
     final cs = PPColors.of(c);
     return TextStyle(
-      fontFamily: 'SourceSerif4',
+      fontFamily: fontSerif,
+      fontFamilyFallback: fallbackSans,
       fontSize: size,
       height: 1.6,
       fontWeight: weight,
       fontStyle: fontStyle,
       color: color ?? cs.ink,
+    );
+  }
+}
+
+/// Centralized modal bottom-sheet design tokens and launcher.
+/// Enforces consistent 24px top corners, 620px max width, and reduced-motion-aware
+/// [PPMotion.sheetStyle] across every sheet in the app.
+abstract final class PPSheet {
+  static const double radius = 24.0;
+  static const double maxWidth = 620.0;
+  static const ShapeBorder shape = RoundedRectangleBorder(
+    borderRadius: BorderRadius.vertical(top: Radius.circular(radius)),
+  );
+  static const BoxConstraints constraints = BoxConstraints(maxWidth: maxWidth);
+
+  static Future<T?> show<T>(
+    BuildContext context, {
+    required WidgetBuilder builder,
+    bool isScrollControlled = true,
+    bool showDragHandle = false,
+    bool useSafeArea = true,
+    Color? backgroundColor,
+  }) {
+    final c = PPColors.of(context);
+    return showModalBottomSheet<T>(
+      context: context,
+      isScrollControlled: isScrollControlled,
+      useSafeArea: useSafeArea,
+      showDragHandle: showDragHandle,
+      backgroundColor: backgroundColor ?? c.bg,
+      shape: shape,
+      constraints: constraints,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
+      builder: builder,
     );
   }
 }
@@ -113,12 +162,13 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
     dividerColor: c.line,
     textTheme: text,
     extensions: [c],
+    pageTransitionsTheme: PPMotion.pageTransitionsTheme,
     splashFactory: InkSparkle.splashFactory,
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: c.bg,
       surfaceTintColor: Colors.transparent,
-      constraints: const BoxConstraints(maxWidth: 620),
-      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      constraints: PPSheet.constraints,
+      shape: PPSheet.shape,
     ),
     snackBarTheme: SnackBarThemeData(
       backgroundColor: c.ink,

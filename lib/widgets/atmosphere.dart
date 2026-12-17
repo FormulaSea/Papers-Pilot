@@ -1,7 +1,8 @@
 import 'dart:math' as math;
 
-import 'package:flutter/material.dart';
+import 'package:flutter/widgets.dart';
 
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 
 /// Lightweight, GPU-friendly atmospheric editorial backdrop for PaperPilot's hero pages.
@@ -32,7 +33,7 @@ class _AtmosphericBackdropState extends State<AtmosphericBackdrop> with SingleTi
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduce = PPMotion.reduced(context);
     if (!widget.animate || reduce) {
       if (_ctrl.isAnimating) _ctrl.stop();
     } else if (!_ctrl.isAnimating) {

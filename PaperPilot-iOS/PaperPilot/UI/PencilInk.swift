@@ -75,6 +75,8 @@ final class PencilPicker: ObservableObject {
     let picker = PKToolPicker()
     /// The canvas written on last, for Undo and Redo buttons.
     weak var lastCanvas: PKCanvasView?
+    /// The board written on last, so normalized boards preserve undo across layout passes.
+    weak var lastBoard: PencilBoard?
 
     func attach(_ canvas: PKCanvasView) {
         picker.addObserver(canvas)
@@ -86,12 +88,16 @@ final class PencilPicker: ObservableObject {
             if canvas.isFirstResponder { canvas.resignFirstResponder() }
         }
         picker.removeObserver(canvas)
-        if lastCanvas === canvas { lastCanvas = nil }
+        if lastCanvas === canvas {
+            lastCanvas = nil
+            lastBoard = nil
+        }
     }
 
     /// Shows the palette for [canvas] (and makes it the one being written on), or hides it.
+    /// Scopes `colorUserInterfaceStyle` strictly to the canvas actively presenting the palette.
     func show(_ visible: Bool, for canvas: PKCanvasView, dark: Bool? = nil) {
-        if let dark {
+        if visible, let dark {
             picker.colorUserInterfaceStyle = dark ? .dark : .light
         }
         picker.setVisible(visible, forFirstResponder: canvas)
@@ -109,10 +115,18 @@ final class PencilPicker: ObservableObject {
             if canvas.isFirstResponder { canvas.resignFirstResponder() }
         }
         lastCanvas = nil
+        lastBoard = nil
     }
 
-    func undo() { lastCanvas?.undoManager?.undo() }
-    func redo() { lastCanvas?.undoManager?.redo() }
+    func undo() {
+        if let board = lastBoard, board.undo() { return }
+        lastCanvas?.undoManager?.undo()
+    }
+
+    func redo() {
+        if let board = lastBoard, board.redo() { return }
+        lastCanvas?.undoManager?.redo()
+    }
 }
 
 /// A PencilKit canvas that loads and saves its drawing by key.
@@ -125,6 +139,9 @@ final class PencilBoard: UIView, PKCanvasViewDelegate {
     var onChange: (() -> Void)?
 
     private var stored: PKDrawing
+    private var undoStack: [PKDrawing] = []
+    private var redoStack: [PKDrawing] = []
+    private static let maxUndoDepth = 50
     private var shownWidth: CGFloat = 0
     private var applying = false
     private var saveTask: DispatchWorkItem?
@@ -210,20 +227,31 @@ final class PencilBoard: UIView, PKCanvasViewDelegate {
         if writing { lockScrolling(true) }  // pencilAlwaysWrites is on here
     }
 
+    private func applyStoredToCanvas() {
+        applying = true
+        if normalized {
+            let k = shownWidth > 0 ? (shownWidth / PencilStore.referenceWidth) : 1
+            canvas.drawing = stored.transformed(using: CGAffineTransform(scaleX: k, y: k))
+        } else {
+            canvas.drawing = stored
+        }
+        applying = false
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
         if canvas.frame != bounds { canvas.frame = bounds }
         if canvas.contentSize != bounds.size { canvas.contentSize = bounds.size }
         guard normalized, bounds.width > 0, abs(bounds.width - shownWidth) > 0.5 else { return }
         shownWidth = bounds.width
-        let k = bounds.width / PencilStore.referenceWidth
-        applying = true
-        canvas.drawing = stored.transformed(using: CGAffineTransform(scaleX: k, y: k))
-        applying = false
+        // Re-project normalized drawing for the new width; undoStack/redoStack live in
+        // normalized coordinates so layout passes and rotations never wipe undo history.
+        applyStoredToCanvas()
     }
 
     func canvasViewDrawingDidChange(_ canvasView: PKCanvasView) {
         if applying { return }
+        let previous = stored
         if normalized {
             guard shownWidth > 0 else { return }
             let k = PencilStore.referenceWidth / shownWidth
@@ -231,14 +259,51 @@ final class PencilBoard: UIView, PKCanvasViewDelegate {
         } else {
             stored = canvasView.drawing
         }
-        Task { @MainActor in PencilPicker.shared.lastCanvas = canvasView }
+        undoStack.append(previous)
+        if undoStack.count > Self.maxUndoDepth {
+            undoStack.removeFirst(undoStack.count - Self.maxUndoDepth)
+        }
+        redoStack.removeAll()
+        Task { @MainActor [weak self] in
+            PencilPicker.shared.lastCanvas = canvasView
+            PencilPicker.shared.lastBoard = self
+        }
         onChange?()
         scheduleSave()
+    }
+
+    @discardableResult
+    func undo() -> Bool {
+        guard let previous = undoStack.popLast() else { return false }
+        redoStack.append(stored)
+        stored = previous
+        applyStoredToCanvas()
+        onChange?()
+        scheduleSave()
+        return true
+    }
+
+    @discardableResult
+    func redo() -> Bool {
+        guard let next = redoStack.popLast() else { return false }
+        undoStack.append(stored)
+        stored = next
+        applyStoredToCanvas()
+        onChange?()
+        scheduleSave()
+        return true
     }
 
     var isEmpty: Bool { stored.strokes.isEmpty }
 
     func clear() {
+        if !stored.strokes.isEmpty {
+            undoStack.append(stored)
+            if undoStack.count > Self.maxUndoDepth {
+                undoStack.removeFirst(undoStack.count - Self.maxUndoDepth)
+            }
+            redoStack.removeAll()
+        }
         applying = true
         canvas.drawing = PKDrawing()
         applying = false
@@ -278,8 +343,14 @@ final class PencilController: ObservableObject {
     weak var board: PencilBoard?
     @Published var empty = true
 
-    @MainActor func undo() { board?.canvas.undoManager?.undo() }
-    @MainActor func redo() { board?.canvas.undoManager?.redo() }
+    @MainActor func undo() {
+        if board?.undo() == true { return }
+        board?.canvas.undoManager?.undo()
+    }
+    @MainActor func redo() {
+        if board?.redo() == true { return }
+        board?.canvas.undoManager?.redo()
+    }
     @MainActor func clear() {
         board?.clear()
         empty = true
@@ -306,7 +377,6 @@ struct PencilSurface: UIViewRepresentable {
         controller.board = board
         Task { @MainActor in
             ctl.empty = board.isEmpty
-            PencilPicker.shared.picker.colorUserInterfaceStyle = dark ? .dark : .light
         }
         return board
     }

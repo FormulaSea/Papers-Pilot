@@ -232,13 +232,28 @@ class InkTools extends ChangeNotifier {
   /// Optional docked sub-panel open in `InkToolbar` ('pen' | 'shapes' | null).
   String? openSubpanel;
 
+  bool _disposed = false;
+
   InkTools() {
     _loadPrefs();
+  }
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
   }
 
   Future<void> _loadPrefs() async {
     try {
       final p = await SharedPreferences.getInstance();
+      if (_disposed) return;
       var changed = false;
       final saved = p.getDouble(_kPenWidthPref);
       if (saved != null && saved >= 1.0 && saved <= 20.0 && saved != penWidth) {
@@ -250,7 +265,7 @@ class InkTools extends ChangeNotifier {
         stylusOnly = st;
         changed = true;
       }
-      if (changed) notifyListeners();
+      if (changed && !_disposed) notifyListeners();
     } catch (_) {}
   }
 
@@ -516,10 +531,10 @@ TextStyle _inkTextStyle(Map<String, dynamic> o, Color color, double opacity, dou
   final bold = o['bold'] == true || '${o['fontWeight'] ?? ''}'.toLowerCase() == 'bold';
   final italic = o['italic'] == true || '${o['fontStyle'] ?? ''}'.toLowerCase() == 'italic' || fontKey == 'hand';
   final family = switch (fontKey) {
-    'serif' => 'Newsreader',
-    'hand' => 'Newsreader',
-    'mono' => 'JetBrainsMono',
-    _ => 'Inter',
+    'serif' => PPType.fontSerif,
+    'hand' => PPType.fontSerif,
+    'mono' => PPType.fontMono,
+    _ => PPType.fontSans,
   };
   return TextStyle(
     fontFamily: family,

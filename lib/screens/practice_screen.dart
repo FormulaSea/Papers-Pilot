@@ -15,9 +15,10 @@ class PracticeScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final nav = context.watch<NavController>();
-    final s = context.watch<AppState>();
-    final screenW = MediaQuery.of(context).size.width;
+    final (navIndex, practiceTab) = context.select<NavController, (int, int)>((n) => (n.index, n.practiceTab));
+    final hasReadyPdfs = context.select<AppState, bool>((s) => s.readyPdfs > 0);
+    final nav = context.read<NavController>();
+    final screenW = MediaQuery.sizeOf(context).width;
     final wide = screenW >= 700;
     // Matches the two-column question list on tablets.
     final headerMax = screenW >= 1100 ? 1120.0 : 860.0;
@@ -34,8 +35,8 @@ class PracticeScreen extends StatelessWidget {
               ],
               GlassSegmented(
                 labels: const ['Questions', 'Cards', 'Packs'],
-                index: nav.practiceTab,
-                dots: s.readyPdfs > 0 ? const <int>{2} : const <int>{},
+                index: practiceTab,
+                dots: hasReadyPdfs ? const <int>{2} : const <int>{},
                 onChanged: nav.goPractice,
               ),
             ]),
@@ -43,10 +44,10 @@ class PracticeScreen extends StatelessWidget {
         ),
       ),
       Expanded(
-        child: IndexedStack(index: nav.practiceTab, children: [
-          TickerMode(enabled: nav.index == 1 && nav.practiceTab == 0, child: const QuestionsScreen()),
-          TickerMode(enabled: nav.index == 1 && nav.practiceTab == 1, child: const FlashcardsScreen()),
-          TickerMode(enabled: nav.index == 1 && nav.practiceTab == 2, child: const PacksScreen()),
+        child: IndexedStack(index: practiceTab, children: [
+          TickerMode(enabled: navIndex == 1 && practiceTab == 0, child: const QuestionsScreen()),
+          TickerMode(enabled: navIndex == 1 && practiceTab == 1, child: const FlashcardsScreen()),
+          TickerMode(enabled: navIndex == 1 && practiceTab == 2, child: const PacksScreen()),
         ]),
       ),
     ]);

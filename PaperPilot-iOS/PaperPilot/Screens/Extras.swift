@@ -179,6 +179,7 @@ struct BookletSheet: View {
 struct LiveTourOverlay: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onDone: () -> Void
     @State private var step = 0
 
@@ -218,7 +219,7 @@ struct LiveTourOverlay: View {
             VStack(alignment: .leading, spacing: 12) {
                 HStack(spacing: 10) {
                     Image(systemName: current.icon)
-                        .font(.system(size: 16, weight: .semibold))
+                        .font(.body.weight(.semibold))
                         .foregroundStyle(c.accent)
                         .frame(width: 34, height: 34)
                         .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
@@ -243,7 +244,7 @@ struct LiveTourOverlay: View {
                 HStack(spacing: 10) {
                     if step > 0 {
                         PPButton("Back", icon: "chevron.left", height: 44) {
-                            withAnimation(.easeOut(duration: 0.2)) {
+                            PPMotion.with(PPMotion.medium, reduced: reduceMotion) {
                                 step -= 1
                                 syncTab(for: step)
                             }
@@ -253,7 +254,7 @@ struct LiveTourOverlay: View {
                         if step == stops.count - 1 {
                             onDone()
                         } else {
-                            withAnimation(.easeOut(duration: 0.2)) {
+                            PPMotion.with(PPMotion.medium, reduced: reduceMotion) {
                                 step += 1
                                 syncTab(for: step)
                             }
@@ -316,7 +317,7 @@ struct AnnouncementCard: View {
             .accessibilityLabel("Announcement: \(item.title)")
             Button(action: onDismiss) {
                 Image(systemName: "xmark")
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.caption.weight(.semibold))
                     .foregroundStyle(c.muted)
                     .frame(width: 44, height: 44)
                     .contentShape(Rectangle())

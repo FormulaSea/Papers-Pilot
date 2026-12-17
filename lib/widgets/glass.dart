@@ -138,8 +138,8 @@ class GlassSegmented extends StatelessWidget {
                 child: InkWell(
                   customBorder: const StadiumBorder(),
                   onTap: () => onChanged(i),
-                  child: SizedBox(
-                    height: 40,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(minHeight: 40),
                     child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
                       Flexible(
                         child: Text(

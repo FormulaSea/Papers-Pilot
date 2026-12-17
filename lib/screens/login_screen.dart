@@ -8,6 +8,7 @@ import '../core/api.dart';
 import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/common.dart';
@@ -121,9 +122,8 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     final pwCtl = TextEditingController();
     String? err;
     var saving = false;
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
+    await PPSheet.show<void>(
+      context,
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
@@ -248,7 +248,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   Widget _sheet(BuildContext context, PPColors c, bool still, bool wide) {
     final reg = mode == 'register';
     final serverWaking = context.select<AppState, bool>((s) => s.serverWaking);
-    final grow = still ? Duration.zero : const Duration(milliseconds: 320);
+    final grow = still ? Duration.zero : PPMotion.long;
     Widget gap([double h = 12]) => SizedBox(height: h);
     return Container(
       padding: EdgeInsets.fromLTRB(22, 24, 22, 22 + MediaQuery.paddingOf(context).bottom),
@@ -263,7 +263,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       child: AutofillGroup(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           AnimatedSwitcher(
-            duration: still ? Duration.zero : const Duration(milliseconds: 260),
+            duration: still ? Duration.zero : PPMotion.medium,
             transitionBuilder: (child, a) => FadeTransition(
               opacity: a,
               child: SlideTransition(position: Tween(begin: const Offset(0, 0.25), end: Offset.zero).animate(a), child: child),
@@ -285,7 +285,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           gap(16),
           AnimatedSize(
             duration: grow,
-            curve: Curves.easeOutCubic,
+            curve: PPMotion.easeOut,
             alignment: Alignment.topCenter,
             child: reg
                 ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -339,7 +339,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
           ),
           AnimatedSize(
             duration: grow,
-            curve: Curves.easeOutCubic,
+            curve: PPMotion.easeOut,
             alignment: Alignment.topCenter,
             child: reg
                 ? Padding(
@@ -360,7 +360,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             TweenAnimationBuilder<double>(
               key: ValueKey(_errTick),
               tween: Tween(begin: still ? 1 : 0, end: 1),
-              duration: const Duration(milliseconds: 420),
+              duration: still ? Duration.zero : PPMotion.long,
               builder: (context, t, child) => Transform.translate(offset: Offset(math.sin(t * math.pi * 6) * (1 - t) * 8, 0), child: child),
               child: Semantics(
                 liveRegion: true,
@@ -406,7 +406,7 @@ class _ModeSwitch extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final reg = value == 'register';
-    final dur = still ? Duration.zero : const Duration(milliseconds: 300);
+    final dur = still ? Duration.zero : PPMotion.medium;
     Widget side(String v, String label) {
       final on = value == v;
       return Expanded(
@@ -438,7 +438,7 @@ class _ModeSwitch extends StatelessWidget {
         Positioned.fill(
           child: AnimatedAlign(
             duration: dur,
-            curve: Curves.easeOutBack,
+            curve: PPMotion.spring,
             alignment: reg ? Alignment.centerRight : Alignment.centerLeft,
             child: FractionallySizedBox(
               widthFactor: 0.5,
@@ -519,7 +519,7 @@ class _RoutePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final path = _route(size);
     // the plane parks a little before the end of the route, so it stays in the window at rest
-    final p = 0.82 * Curves.easeInOutCubic.transform(t.value.clamp(0.0, 1.0));
+    final p = 0.82 * PPMotion.easeInOut.transform(t.value.clamp(0.0, 1.0));
     final metric = path.computeMetrics().first;
     // the whole route, faint and dotted; the flown part, solid
     final dots = Paint()..color = accent.withValues(alpha: 0.35);

@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/atmosphere.dart';
@@ -69,6 +70,7 @@ class _TodayScreenState extends State<TodayScreen> {
   int _seenSubjectsVer = -1;
   int _lastNavIndex = 0;
   int _ticketGen = 0;
+  int _loadGen = 0;
 
   Future<void> _refreshToday() async {
     if (mounted) setState(() => _ticketGen++);
@@ -78,20 +80,25 @@ class _TodayScreenState extends State<TodayScreen> {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _load();
+    });
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final myGen = ++_loadGen;
     final app = context.read<AppState>();
     final api = app.api;
     final prefs = await SharedPreferences.getInstance();
+    if (!mounted || myGen != _loadGen) return;
     dismissed = (prefs.getStringList('pp_dismissed_ann') ?? []).toSet();
 
     // Seed from per-user offline SWR cache immediately for instant first paint.
     if (home == null) {
       final ch = await app.store.readJson('home');
       final cp = await app.store.readJson('study_plan');
-      if (mounted && (ch is Map || cp is Map)) {
+      if (mounted && myGen == _loadGen && (ch is Map || cp is Map)) {
         setState(() {
           if (ch is Map) home = asMap(ch);
           if (cp is Map) plan = asMap(cp);
@@ -103,27 +110,31 @@ class _TodayScreenState extends State<TodayScreen> {
       final tz = DateTime.now().timeZoneOffset.inMinutes;
       final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
       app.store.writeJson('home', h);
-      if (!mounted) return;
+      if (!mounted || myGen != _loadGen) return;
       final totals = asMap(h['totals']);
-      final hasHomeDue = totals.containsKey('cards_due');
+      // Same count as the Cards screen, web and iOS: exam cards first, old concept cards as fallback.
+      final dueKey = totals.containsKey('exam_cards_due') ? 'exam_cards_due' : 'cards_due';
+      final hasHomeDue = totals.containsKey(dueKey);
       setState(() {
         home = h;
-        if (hasHomeDue) dueCards = asInt(totals['cards_due']);
+        if (hasHomeDue) dueCards = asInt(totals[dueKey]);
         error = null;
       });
       final u = h['user'];
       if (u != null) app.setUser(User.fromJson(u));
     } on ApiException catch (e) {
+      if (!mounted || myGen != _loadGen) return;
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
         final vq = await app.store.readVaultQuestions();
         final la = await app.store.readLocalAttempts();
+        if (!mounted || myGen != _loadGen) return;
         if (vq.isNotEmpty) {
           final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: app.user, cachedHome: home);
           final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
           final offAn = LocalAnalytics.buildOfflineAnalytics(vq);
           final offDue = await app.store.queryOfflineConcepts(dueOnly: true);
           final recs = asList(offAn['recommendations']).map(asMap).toList();
-          if (mounted) {
+          if (mounted && myGen == _loadGen) {
             setState(() {
               home = offHome;
               plan = offPlan;
@@ -136,16 +147,18 @@ class _TodayScreenState extends State<TodayScreen> {
           return;
         }
       }
-      if (mounted && home == null) setState(() => error = e.message);
+      if (mounted && myGen == _loadGen && home == null) setState(() => error = e.message);
     }
+    if (!mounted || myGen != _loadGen) return;
     // The rest is extra; each part fails quietly.
-    _loadPlan(api);
-    _loadAnnouncements(api);
-    if (!asMap(home?['totals']).containsKey('cards_due')) {
-      _loadDueCards(api);
+    _loadPlan(api, myGen);
+    _loadAnnouncements(api, myGen);
+    final dueTotals = asMap(home?['totals']);
+    if (!dueTotals.containsKey('exam_cards_due') && !dueTotals.containsKey('cards_due')) {
+      _loadDueCards(api, myGen);
     }
     final homeTotals = asMap(home?['totals']);
-    if (mounted && mistakes == null && homeTotals.containsKey('mistakes')) {
+    if (mounted && myGen == _loadGen && mistakes == null && homeTotals.containsKey('mistakes')) {
       setState(() => mistakes = asInt(homeTotals['mistakes']));
     }
     try {
@@ -159,7 +172,7 @@ class _TodayScreenState extends State<TodayScreen> {
       } else if (a['kpis'] != null) {
         m = asInt(asMap(a['kpis'])['mistakes']);
       }
-      if (mounted) {
+      if (mounted && myGen == _loadGen) {
         setState(() {
           rec = recs.isNotEmpty ? recs.first : null;
           mistakes = m;
@@ -168,27 +181,30 @@ class _TodayScreenState extends State<TodayScreen> {
     } catch (_) {}
   }
 
-  Future<void> _loadPlan(Api api) async {
+  Future<void> _loadPlan(Api api, int gen) async {
     try {
-      final p = asMap(await api.get('/api/study-plan'));
-      if (mounted) {
+      final tz = DateTime.now().timeZoneOffset.inMinutes;
+      final p = asMap(await api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
+      if (mounted && gen == _loadGen) {
         context.read<AppState>().store.writeJson('study_plan', p);
         setState(() => plan = p);
       }
     } catch (_) {}
   }
 
-  Future<void> _loadAnnouncements(Api api) async {
+  Future<void> _loadAnnouncements(Api api, int gen) async {
     try {
       final a = asMap(await api.get('/api/announcements'));
-      if (mounted) setState(() => announcements = asList(a['announcements']).map(asMap).where((x) => x['active'] != false).toList());
+      if (mounted && gen == _loadGen) {
+        setState(() => announcements = asList(a['announcements']).map(asMap).where((x) => x['active'] != false).toList());
+      }
     } catch (_) {}
   }
 
-  Future<void> _loadDueCards(Api api) async {
+  Future<void> _loadDueCards(Api api, int gen) async {
     try {
       final m = asMap(await api.get('/api/concept-cards', query: {'due_only': 'true', 'my_subjects_only': 'true'}));
-      if (mounted) setState(() => dueCards = asInt(m['due_count'], asList(m['cards']).length));
+      if (mounted && gen == _loadGen) setState(() => dueCards = asInt(m['due_count'], asList(m['cards']).length));
     } catch (_) {}
   }
 
@@ -301,7 +317,23 @@ class _TodayScreenState extends State<TodayScreen> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final s = context.watch<AppState>();
+    context.select<AppState, (int, bool, String?, int, bool, bool, bool, int, int, String, Map<String, dynamic>)>(
+      (s) => (
+        s.subjectsVersion,
+        s.sync == SyncState.offline,
+        s.user?.name,
+        s.user?.subjects.length ?? 0,
+        asBool(s.onboarding['hidden']),
+        asBool(s.onboarding['note']),
+        asBool(s.onboarding['pack']),
+        asInt(s.lastNote['id']),
+        asInt(s.lastNote['page']),
+        asStr(s.lastNote['title']),
+        // identity: rememberNote replaces the map, so any field the tile reads (code, raw) triggers a rebuild
+        s.lastNote,
+      ),
+    );
+    final s = context.read<AppState>();
     final nav = context.watch<NavController>();
     // Regenerate any partially/fully torn boarding pass whenever the student leaves or returns to Today.
     if (nav.index != _lastNavIndex) {
@@ -315,10 +347,16 @@ class _TodayScreenState extends State<TodayScreen> {
       final first = _seenVisit == -1;
       _seenVisit = nav.visit;
       _seenSubjectsVer = s.subjectsVersion;
-      if (!first) WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToday());
+      if (!first) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _refreshToday();
+        });
+      }
     } else if (_seenSubjectsVer != -1 && s.subjectsVersion != _seenSubjectsVer) {
       _seenSubjectsVer = s.subjectsVersion;
-      WidgetsBinding.instance.addPostFrameCallback((_) => _refreshToday());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _refreshToday();
+      });
     }
     final h = home;
     final streak = asMap(h?['streak']);
@@ -471,9 +509,8 @@ class _TodayScreenState extends State<TodayScreen> {
           child: GestureDetector(
             onTap: body.isEmpty
                 ? null
-                : () => showModalBottomSheet(
-                      context: context,
-                      isScrollControlled: true,
+                : () => PPSheet.show<void>(
+                      context,
                       showDragHandle: true,
                       builder: (ctx) => SafeArea(
                         child: SingleChildScrollView(
@@ -945,45 +982,47 @@ class _TodayScreenState extends State<TodayScreen> {
         button: true,
         label: '${shortSubject(subject)} $level, ${att == 0 ? 'not started' : '${pct.round()}% mastery'}. Practise.',
         excludeSemantics: true,
-        child: Material(
-          color: c.paper,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
-          child: InkWell(
-            onTap: () => nav.openBank(BankRequest(subject: subject)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SubjectBanner(subject: subject, height: grid ? 96 : 72),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Row(children: [
-                    SubjectIcon(subject, size: 15, color: tone),
-                    const SizedBox(width: 6),
-                    Flexible(child: Text(shortSubject(subject), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2))),
-                    if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
-                  ]),
-                  const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: LinearProgressIndicator(value: pct / 100, minHeight: 4, color: tone, backgroundColor: c.line),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(children: [
-                    Expanded(
-                      child: Text(att == 0 ? (tot > 0 ? 'Not started · $tot' : 'Not started') : '${pct.round()}% · $att of $tot tried',
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, color: c.muted)),
+        child: PPPressable(
+          child: Material(
+            color: c.paper,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
+            child: InkWell(
+              onTap: () => nav.openBank(BankRequest(subject: subject)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                SubjectBanner(subject: subject, height: grid ? 96 : 72),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      SubjectIcon(subject, size: 15, color: tone),
+                      const SizedBox(width: 6),
+                      Flexible(child: Text(shortSubject(subject), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2))),
+                      if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
+                    ]),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(value: pct / 100, minHeight: 4, color: tone, backgroundColor: c.line),
                     ),
-                    InkWell(
-                      onTap: () => nav.openNote(subject: subject),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-                        child: Text('Notes', style: PPType.body(context, size: 11.5, weight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    Row(children: [
+                      Expanded(
+                        child: Text(att == 0 ? (tot > 0 ? 'Not started · $tot' : 'Not started') : '${pct.round()}% · $att of $tot tried',
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, color: c.muted)),
                       ),
-                    ),
+                      InkWell(
+                        onTap: () => nav.openNote(subject: subject),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                          child: Text('Notes', style: PPType.body(context, size: 11.5, weight: FontWeight.w600)),
+                        ),
+                      ),
+                    ]),
                   ]),
-                ]),
-              ),
-            ]),
+                ),
+              ]),
+            ),
           ),
         ),
       );
@@ -996,8 +1035,9 @@ class _TodayScreenState extends State<TodayScreen> {
         return Wrap(spacing: 12, runSpacing: 12, children: [for (final card in cards) SizedBox(width: w, child: tile(card))]);
       });
     }
+    final scale = MediaQuery.textScalerOf(context).scale(1.0);
     return SizedBox(
-      height: 176,
+      height: 176 + (scale - 1.0).clamp(0.0, 2.0) * 32,
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
         clipBehavior: Clip.none,
@@ -1156,7 +1196,7 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
   late final AnimationController _ambient = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 3600),
-  )..repeat();
+  );
 
   late final AnimationController _flight = AnimationController(
     vsync: this,
@@ -1164,6 +1204,8 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
   );
   late Animation<double> _progressAnim;
   double _currentFrac = 0.0;
+  bool _reduceMotion = false;
+  bool _flightStarted = false;
 
   double _targetFraction(int stops, List<bool> done, int todayQ) {
     final n = math.max(stops, 1);
@@ -1192,9 +1234,28 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
     super.initState();
     final target = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
     _progressAnim = Tween<double>(begin: 0.0, end: target).animate(
-      CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
+      CurvedAnimation(parent: _flight, curve: PPMotion.easeOut),
     )..addListener(() => _currentFrac = _progressAnim.value);
-    _flight.forward(from: 0.0);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final reduce = PPMotion.reduced(context);
+    _reduceMotion = reduce;
+    if (reduce) {
+      if (_ambient.isAnimating) _ambient.stop();
+      _ambient.value = 0.0;
+      if (_flight.isAnimating) _flight.stop();
+      _flight.value = 1.0;
+      _currentFrac = _progressAnim.value;
+    } else {
+      if (!_ambient.isAnimating) _ambient.repeat();
+      if (!_flightStarted) {
+        _flightStarted = true;
+        _flight.forward(from: 0.0);
+      }
+    }
   }
 
   @override
@@ -1203,9 +1264,14 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
     final next = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
     if ((next - _progressAnim.value).abs() > 0.005 || oldWidget.stops != widget.stops) {
       _progressAnim = Tween<double>(begin: _currentFrac, end: next).animate(
-        CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
+        CurvedAnimation(parent: _flight, curve: PPMotion.easeOut),
       )..addListener(() => _currentFrac = _progressAnim.value);
-      _flight.forward(from: 0.0);
+      if (_reduceMotion) {
+        _flight.value = 1.0;
+        _currentFrac = _progressAnim.value;
+      } else {
+        _flight.forward(from: 0.0);
+      }
     }
   }
 
@@ -1304,7 +1370,7 @@ class FlightPathPainter extends CustomPainter {
     final total = metric.length;
 
     // Animated flowing dotted route (glides gently forward along the flight path).
-    final dashPeriod = 9.0;
+    const dashPeriod = 9.0;
     final dashShift = (phase * dashPeriod * 2) % dashPeriod;
     final dotPaint = Paint()
       ..color = line
@@ -1461,8 +1527,20 @@ class _PlaneMark extends CustomPainter {
   bool shouldRepaint(covariant _PlaneMark old) => old.ink != ink || old.accent != accent;
 }
 
+bool _openingSubjectsSheet = false;
+
 /// Edit "My IB subjects" with SL/HL per canonical subject (PATCH /api/auth/subjects).
 Future<void> showSubjectsEditor(BuildContext context) async {
+  if (_openingSubjectsSheet) return;
+  _openingSubjectsSheet = true;
+  try {
+    await _showSubjectsEditorBody(context);
+  } finally {
+    _openingSubjectsSheet = false;
+  }
+}
+
+Future<void> _showSubjectsEditorBody(BuildContext context) async {
   final s = context.read<AppState>();
   final rawChoices = <String>[];
   try {
@@ -1484,10 +1562,8 @@ Future<void> showSubjectsEditor(BuildContext context) async {
   final choices = dedupeCanonicalSubjects([...rawChoices, ...draft.keys])
     ..sort((a, b) => a.replaceFirst(RegExp(r'^IB\s+'), '').compareTo(b.replaceFirst(RegExp(r'^IB\s+'), '')));
   if (!context.mounted) return;
-  await showModalBottomSheet(
-    context: context,
-    isScrollControlled: true,
-    showDragHandle: true,
+  await PPSheet.show<void>(
+    context,
     builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
       final c = PPColors.of(ctx);
       return DraggableScrollableSheet(
