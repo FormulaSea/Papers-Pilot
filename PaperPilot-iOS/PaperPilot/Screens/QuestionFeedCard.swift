@@ -17,6 +17,7 @@ enum BankViewMode: String, CaseIterable {
 /// One / Scroll / List.
 struct BankViewSwitch: View {
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var mode: String
 
     var body: some View {
@@ -24,7 +25,7 @@ struct BankViewSwitch: View {
             ForEach(BankViewMode.allCases, id: \.rawValue) { m in
                 let on = mode == m.rawValue
                 Button {
-                    withAnimation(.easeOut(duration: 0.18)) { mode = m.rawValue }
+                    PPMotion.with(PPMotion.short, reduced: reduceMotion) { mode = m.rawValue }
                 } label: {
                     Text(m.title)
                         .font(PPFont.body(13.5, on ? .semibold : .medium))
@@ -51,6 +52,7 @@ struct BankViewSwitch: View {
 struct QuestionFeedCard: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var question: Question
     let number: Int
     /// Opens the question one at a time (to write on it, see the data booklet...).
@@ -177,7 +179,7 @@ struct QuestionFeedCard: View {
     private var tools: some View {
         HStack(spacing: 8) {
             toolButton(showMS ? "Hide markscheme" : "Markscheme", icon: "doc.text", on: showMS) {
-                withAnimation(.easeOut(duration: 0.2)) { showMS.toggle() }
+                PPMotion.with(PPMotion.medium, reduced: reduceMotion) { showMS.toggle() }
             }
             toolButton("Write", icon: "pencil.tip", on: false, action: onOpen)
             Spacer(minLength: 0)

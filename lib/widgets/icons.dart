@@ -1,6 +1,8 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import '../theme/motion.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 /// Thin-line icons from the PaperPilot site (24×24, 1.8 stroke).
@@ -177,6 +179,7 @@ class StreakFlame extends StatefulWidget {
 
 class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStateMixin {
   late final AnimationController _ctl;
+  bool _reduced = false;
 
   double get _effProgress {
     if (widget.progress != null) return widget.progress!.clamp(0.0, 1.0);
@@ -189,6 +192,12 @@ class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStat
   void initState() {
     super.initState();
     _ctl = AnimationController(vsync: this, duration: const Duration(milliseconds: 2200));
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reduced = PPMotion.reduced(context);
     _syncAnim();
   }
 
@@ -202,9 +211,9 @@ class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStat
 
   void _syncAnim() {
     final p = _effProgress;
-    if (p <= 0.01) {
-      _ctl.stop();
-      _ctl.value = 0.0;
+    if (_reduced || p <= 0.01) {
+      if (_ctl.isAnimating) _ctl.stop();
+      if (p <= 0.01) _ctl.value = 0.0;
     } else {
       final ms = (2400 - (p * 950)).round().clamp(1300, 2400);
       _ctl.duration = Duration(milliseconds: ms);
@@ -221,27 +230,22 @@ class _StreakFlameState extends State<StreakFlame> with SingleTickerProviderStat
   @override
   Widget build(BuildContext context) {
     final p = _effProgress;
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    if (reduced && _ctl.isAnimating) {
-      _ctl.stop();
-    } else if (!reduced && p > 0.01 && !_ctl.isAnimating) {
-      _ctl.repeat();
-    }
-
     final w = widget.size * 36 / 44;
     final h = widget.size;
-    return SizedBox(
-      width: w,
-      height: h,
-      child: AnimatedBuilder(
-        animation: _ctl,
-        builder: (context, _) => CustomPaint(
-          painter: _LivingFlamePainter(
-            progress: p,
-            phase: reduced ? 0.0 : _ctl.value * math.pi * 2,
-            accent: widget.accent,
-            off: widget.off,
-            showEmbers: widget.size >= 28,
+    return RepaintBoundary(
+      child: SizedBox(
+        width: w,
+        height: h,
+        child: AnimatedBuilder(
+          animation: _ctl,
+          builder: (context, _) => CustomPaint(
+            painter: _LivingFlamePainter(
+              progress: p,
+              phase: _reduced ? 0.0 : _ctl.value * math.pi * 2,
+              accent: widget.accent,
+              off: widget.off,
+              showEmbers: widget.size >= 28,
+            ),
           ),
         ),
       ),

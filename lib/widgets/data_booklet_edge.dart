@@ -10,6 +10,7 @@ import 'package:pdfx/pdfx.dart';
 import '../core/api.dart';
 import '../core/offline_store.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 
 class DataBookletSection {
@@ -248,7 +249,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
   @override
   void initState() {
     super.initState();
-    _turnCtl = AnimationController(vsync: this, duration: const Duration(milliseconds: 350));
+    _turnCtl = AnimationController(vsync: this, duration: PPMotion.long);
     _zoomCtl.addListener(_onZoomChanged);
     _syncMatch();
   }
@@ -851,7 +852,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                                                               child: AnimatedBuilder(
                                                                 animation: _turnCtl,
                                                                 builder: (_, __) {
-                                                                  final t = Curves.easeInOutCubic.transform(_turnCtl.value);
+                                                                  final t = PPMotion.easeInOut.transform(_turnCtl.value);
                                                                   final angle = _turnDir == 1
                                                                       ? -math.pi * 0.48 * t
                                                                       : (_turnDir == -1 ? -math.pi * 0.48 * (1 - t) : 0.0);

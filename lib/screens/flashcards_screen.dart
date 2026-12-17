@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/app_tour.dart';
@@ -512,6 +513,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         Widget lbl(String t) => Padding(padding: const EdgeInsets.only(top: 16, bottom: 8), child: MonoLabel(t));
@@ -1007,7 +1009,8 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 label: subj.isEmpty ? 'All subjects deck' : '${shortSubject(subj)} deck',
                 excludeSemantics: true,
                 child: AnimatedSlide(
-                  duration: const Duration(milliseconds: 180),
+                  duration: PPMotion.of(context, PPMotion.short),
+                  curve: PPMotion.easeOut,
                   offset: Offset(0, on ? -0.06 : 0),
                   child: Transform.rotate(
                     angle: on ? -0.025 : (i.isEven ? 0.02 : -0.012),
@@ -1745,14 +1748,14 @@ class _LayeredCardDeckState extends State<_LayeredCardDeck> {
           Padding(
             padding: EdgeInsets.only(bottom: bottomPad),
             child: AnimatedContainer(
-              duration: Duration(milliseconds: _dragging || reduceMotion ? 0 : 180),
-              curve: Curves.easeOutCubic,
+              duration: _dragging ? Duration.zero : PPMotion.of(context, PPMotion.short),
+              curve: PPMotion.easeOut,
               transformAlignment: Alignment.bottomCenter,
               transform: Matrix4.identity()
                 ..translateByDouble(_dragDx, -_dragDx.abs() * 0.06, 0.0, 1.0)
                 ..rotateZ((_dragDx / 1100.0).clamp(-0.08, 0.08)),
               child: AnimatedSwitcher(
-                duration: Duration(milliseconds: reduceMotion ? 0 : 320),
+                duration: PPMotion.of(context, PPMotion.long),
                 layoutBuilder: (currentChild, previousChildren) {
                   // Physical z-order:
                   // Forward (Next): departing front card peels ON TOP while next card rises from Layer 1 underneath.
@@ -1776,69 +1779,76 @@ class _LayeredCardDeckState extends State<_LayeredCardDeck> {
                   if (reduceMotion) return w;
                   final isIncoming = w.key == widget.cardKey;
                   final forward = widget.direction >= 0;
-                  return AnimatedBuilder(
-                    animation: anim,
-                    child: w,
-                    builder: (_, child) {
-                      if (forward) {
-                        if (!isIncoming) {
-                          // Outgoing front card peels up-and-left off the bundle
-                          final p = Curves.easeInCubic.transform(1.0 - anim.value);
-                          return Opacity(
-                            opacity: (1.0 - p).clamp(0.0, 1.0),
-                            child: Transform(
+                  final Animation<double> fadeAnim;
+                  if (forward) {
+                    fadeAnim = !isIncoming
+                        ? Tween<double>(begin: 1.0, end: 0.0).animate(
+                            CurvedAnimation(parent: ReverseAnimation(anim), curve: PPMotion.easeOut),
+                          )
+                        : Tween<double>(begin: 0.80, end: 1.0).animate(
+                            CurvedAnimation(parent: anim, curve: PPMotion.easeOut),
+                          );
+                  } else {
+                    fadeAnim = isIncoming
+                        ? CurvedAnimation(parent: anim, curve: PPMotion.easeOut)
+                        : Tween<double>(begin: 1.0, end: 0.15).animate(
+                            CurvedAnimation(parent: ReverseAnimation(anim), curve: PPMotion.easeInOut),
+                          );
+                  }
+                  return FadeTransition(
+                    opacity: fadeAnim,
+                    child: AnimatedBuilder(
+                      animation: anim,
+                      child: w,
+                      builder: (_, child) {
+                        if (forward) {
+                          if (!isIncoming) {
+                            // Outgoing front card peels up-and-left off the bundle
+                            final p = PPMotion.easeOut.transform(1.0 - anim.value);
+                            return Transform(
                               alignment: Alignment.bottomCenter,
                               transform: Matrix4.identity()
                                 ..translateByDouble(-86.0 * p, -16.0 * p, 0.0, 1.0)
                                 ..rotateZ(-0.072 * p),
                               child: child,
-                            ),
-                          );
-                        }
-                        // Incoming next card promotes smoothly from Layer 1 -> Front
-                        final t = Curves.easeOutCubic.transform(anim.value);
-                        final sc = 0.962 + 0.038 * t;
-                        return Opacity(
-                          opacity: (0.80 + 0.20 * t).clamp(0.0, 1.0),
-                          child: Transform(
+                            );
+                          }
+                          // Incoming next card promotes smoothly from Layer 1 -> Front
+                          final t = PPMotion.easeOut.transform(anim.value);
+                          final sc = 0.962 + 0.038 * t;
+                          return Transform(
                             alignment: Alignment.bottomCenter,
                             transform: Matrix4.identity()
                               ..translateByDouble(0.0, 10.0 * (1.0 - t), 0.0, 1.0)
                               ..scaleByDouble(sc, sc, 1.0, 1.0),
                             child: child,
-                          ),
-                        );
-                      } else {
-                        if (isIncoming) {
-                          // Returning previous card swoops cleanly back onto Front of the bundle
-                          final t = Curves.easeOutCubic.transform(anim.value);
-                          final u = 1.0 - t;
-                          return Opacity(
-                            opacity: t.clamp(0.0, 1.0),
-                            child: Transform(
+                          );
+                        } else {
+                          if (isIncoming) {
+                            // Returning previous card swoops cleanly back onto Front of the bundle
+                            final t = PPMotion.easeOut.transform(anim.value);
+                            final u = 1.0 - t;
+                            return Transform(
                               alignment: Alignment.bottomCenter,
                               transform: Matrix4.identity()
                                 ..translateByDouble(-86.0 * u, -16.0 * u, 0.0, 1.0)
                                 ..rotateZ(-0.072 * u),
                               child: child,
-                            ),
-                          );
-                        }
-                        // Outgoing front card sinks smoothly back down into Layer 1
-                        final p = Curves.easeInOutCubic.transform(1.0 - anim.value);
-                        final sc = 1.0 - 0.038 * p;
-                        return Opacity(
-                          opacity: (1.0 - p * 0.85).clamp(0.0, 1.0),
-                          child: Transform(
+                            );
+                          }
+                          // Outgoing front card sinks smoothly back down into Layer 1
+                          final p = PPMotion.easeInOut.transform(1.0 - anim.value);
+                          final sc = 1.0 - 0.038 * p;
+                          return Transform(
                             alignment: Alignment.bottomCenter,
                             transform: Matrix4.identity()
                               ..translateByDouble(0.0, 10.0 * p, 0.0, 1.0)
                               ..scaleByDouble(sc, sc, 1.0, 1.0),
                             child: child,
-                          ),
-                        );
-                      }
-                    },
+                          );
+                        }
+                      },
+                    ),
                   );
                 },
                 child: KeyedSubtree(key: widget.cardKey, child: widget.child),
@@ -1874,7 +1884,7 @@ class _Flip3DCardState extends State<_Flip3DCard> with SingleTickerProviderState
     super.initState();
     _ctl = AnimationController(
       vsync: this,
-      duration: const Duration(milliseconds: 420),
+      duration: PPMotion.long,
       value: widget.flipped ? 1.0 : 0.0,
     );
   }
@@ -1883,8 +1893,7 @@ class _Flip3DCardState extends State<_Flip3DCard> with SingleTickerProviderState
   void didUpdateWidget(covariant _Flip3DCard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.flipped != widget.flipped) {
-      final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-      if (reduceMotion) {
+      if (PPMotion.reduced(context)) {
         _ctl.value = widget.flipped ? 1.0 : 0.0;
       } else if (widget.flipped) {
         _ctl.forward();
@@ -1905,7 +1914,7 @@ class _Flip3DCardState extends State<_Flip3DCard> with SingleTickerProviderState
     return AnimatedBuilder(
       animation: _ctl,
       builder: (_, __) {
-        final t = Curves.easeInOutCubic.transform(_ctl.value);
+        final t = PPMotion.easeInOut.transform(_ctl.value);
         final angle = t * math.pi;
         final showBack = angle > math.pi / 2;
         final displayAngle = showBack ? angle - math.pi : angle;
@@ -1964,11 +1973,11 @@ class _HoverSelectChoiceTileState extends State<_HoverSelectChoiceTile> {
       onExit: (_) => setState(() => _hovered = false),
       child: AnimatedScale(
         scale: _pressed ? 0.96 : (_hovered && !widget.selected ? 1.03 : 1.0),
-        duration: const Duration(milliseconds: 140),
-        curve: Curves.easeOutCubic,
+        duration: PPMotion.of(context, PPMotion.short),
+        curve: PPMotion.easeOut,
         child: AnimatedContainer(
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic,
+          duration: PPMotion.of(context, PPMotion.short),
+          curve: PPMotion.easeOut,
           decoration: BoxDecoration(
             color: bg,
             borderRadius: BorderRadius.circular(widget.radius),

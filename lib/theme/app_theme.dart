@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import 'motion.dart';
 import 'tokens.dart';
 
 /// Typography helpers using locally bundled fonts (zero runtime network fetches).
@@ -115,6 +116,7 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
     dividerColor: c.line,
     textTheme: text,
     extensions: [c],
+    pageTransitionsTheme: PPMotion.pageTransitionsTheme,
     splashFactory: InkSparkle.splashFactory,
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: c.bg,

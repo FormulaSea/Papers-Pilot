@@ -3,11 +3,14 @@ import 'dart:convert';
 import 'dart:math' show Random;
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show visibleForTesting;
+import 'package:flutter/foundation.dart' show compute, visibleForTesting;
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../config.dart';
+
+const int _kLargeJsonBytes = 32768;
+dynamic _decodeUtf8Json(Uint8List bytes) => jsonDecode(utf8.decode(bytes));
 
 /// Error from the server, with the `detail` message the site shows and any JSON body.
 class ApiException implements Exception {
@@ -306,7 +309,9 @@ class Api {
     final ct = resp.headers['content-type'] ?? '';
     if (resp.bodyBytes.isNotEmpty && ct.contains('json')) {
       try {
-        data = jsonDecode(utf8.decode(resp.bodyBytes));
+        data = resp.bodyBytes.length >= _kLargeJsonBytes
+            ? await compute(_decodeUtf8Json, resp.bodyBytes)
+            : jsonDecode(utf8.decode(resp.bodyBytes));
       } catch (_) {}
     }
     if (resp.statusCode >= 200 && resp.statusCode < 300) return data ?? <String, dynamic>{};

@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
@@ -101,19 +102,34 @@ class ZkCrypto {
     return Uint8List.fromList(await derived.extractBytes());
   }
 
-  static Future<Uint8List> derivePasswordKek(
+  static Future<Uint8List> _derivePasswordKekInIsolate(
     String password,
     Uint8List salt,
-    Map<String, dynamic> kdfParams,
+    int iters,
   ) async {
-    final iters = asInt(kdfParams['iterations'], 600000);
     final pbkdf2 = Pbkdf2(macAlgorithm: Hmac.sha256(), iterations: iters, bits: 256);
     final seedKey = await pbkdf2.deriveKey(
       secretKey: SecretKey(utf8.encode(password)),
       nonce: salt,
     );
     final seed = Uint8List.fromList(await seedKey.extractBytes());
-    return hkdfExpand(seed, 'pp-kek-pw-v1', salt: salt);
+    final hkdf = Hkdf(hmac: Hmac.sha256(), outputLength: 32);
+    final derived = await hkdf.deriveKey(
+      secretKey: SecretKey(seed),
+      nonce: salt,
+      info: utf8.encode('pp-kek-pw-v1'),
+    );
+    return Uint8List.fromList(await derived.extractBytes());
+  }
+
+  static Future<Uint8List> derivePasswordKek(
+    String password,
+    Uint8List salt,
+    Map<String, dynamic> kdfParams,
+  ) {
+    final iters = asInt(kdfParams['iterations'], 600000);
+    final saltCopy = Uint8List.fromList(salt);
+    return Isolate.run(() => _derivePasswordKekInIsolate(password, saltCopy, iters));
   }
 
   static Future<({Uint8List recKek, SimpleKeyPair edKeyPair, Uint8List edPubBytes})> deriveRecoveryKeys(

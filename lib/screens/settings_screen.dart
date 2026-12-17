@@ -15,6 +15,7 @@ import '../core/models.dart';
 import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
@@ -244,6 +245,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
@@ -755,6 +757,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       showDragHandle: true,
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);

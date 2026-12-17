@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/atmosphere.dart';
@@ -301,7 +302,23 @@ class _TodayScreenState extends State<TodayScreen> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final s = context.watch<AppState>();
+    context.select<AppState, (int, bool, String?, int, bool, bool, bool, int, int, String, Map<String, dynamic>)>(
+      (s) => (
+        s.subjectsVersion,
+        s.sync == SyncState.offline,
+        s.user?.name,
+        s.user?.subjects.length ?? 0,
+        asBool(s.onboarding['hidden']),
+        asBool(s.onboarding['note']),
+        asBool(s.onboarding['pack']),
+        asInt(s.lastNote['id']),
+        asInt(s.lastNote['page']),
+        asStr(s.lastNote['title']),
+        // identity: rememberNote replaces the map, so any field the tile reads (code, raw) triggers a rebuild
+        s.lastNote,
+      ),
+    );
+    final s = context.read<AppState>();
     final nav = context.watch<NavController>();
     // Regenerate any partially/fully torn boarding pass whenever the student leaves or returns to Today.
     if (nav.index != _lastNavIndex) {
@@ -474,6 +491,7 @@ class _TodayScreenState extends State<TodayScreen> {
                 : () => showModalBottomSheet(
                       context: context,
                       isScrollControlled: true,
+                      sheetAnimationStyle: PPMotion.sheetStyle(context),
                       showDragHandle: true,
                       builder: (ctx) => SafeArea(
                         child: SingleChildScrollView(
@@ -945,45 +963,47 @@ class _TodayScreenState extends State<TodayScreen> {
         button: true,
         label: '${shortSubject(subject)} $level, ${att == 0 ? 'not started' : '${pct.round()}% mastery'}. Practise.',
         excludeSemantics: true,
-        child: Material(
-          color: c.paper,
-          clipBehavior: Clip.antiAlias,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
-          child: InkWell(
-            onTap: () => nav.openBank(BankRequest(subject: subject)),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              SubjectBanner(subject: subject, height: grid ? 96 : 72),
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Row(children: [
-                    SubjectIcon(subject, size: 15, color: tone),
-                    const SizedBox(width: 6),
-                    Flexible(child: Text(shortSubject(subject), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2))),
-                    if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
-                  ]),
-                  const SizedBox(height: 8),
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: LinearProgressIndicator(value: pct / 100, minHeight: 4, color: tone, backgroundColor: c.line),
-                  ),
-                  const SizedBox(height: 6),
-                  Row(children: [
-                    Expanded(
-                      child: Text(att == 0 ? (tot > 0 ? 'Not started · $tot' : 'Not started') : '${pct.round()}% · $att of $tot tried',
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, color: c.muted)),
+        child: PPPressable(
+          child: Material(
+            color: c.paper,
+            clipBehavior: Clip.antiAlias,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
+            child: InkWell(
+              onTap: () => nav.openBank(BankRequest(subject: subject)),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                SubjectBanner(subject: subject, height: grid ? 96 : 72),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Row(children: [
+                      SubjectIcon(subject, size: 15, color: tone),
+                      const SizedBox(width: 6),
+                      Flexible(child: Text(shortSubject(subject), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2))),
+                      if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
+                    ]),
+                    const SizedBox(height: 8),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(value: pct / 100, minHeight: 4, color: tone, backgroundColor: c.line),
                     ),
-                    InkWell(
-                      onTap: () => nav.openNote(subject: subject),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-                        child: Text('Notes', style: PPType.body(context, size: 11.5, weight: FontWeight.w600)),
+                    const SizedBox(height: 6),
+                    Row(children: [
+                      Expanded(
+                        child: Text(att == 0 ? (tot > 0 ? 'Not started · $tot' : 'Not started') : '${pct.round()}% · $att of $tot tried',
+                            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, color: c.muted)),
                       ),
-                    ),
+                      InkWell(
+                        onTap: () => nav.openNote(subject: subject),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+                          child: Text('Notes', style: PPType.body(context, size: 11.5, weight: FontWeight.w600)),
+                        ),
+                      ),
+                    ]),
                   ]),
-                ]),
-              ),
-            ]),
+                ),
+              ]),
+            ),
           ),
         ),
       );
@@ -1195,14 +1215,14 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
     super.initState();
     final target = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
     _progressAnim = Tween<double>(begin: 0.0, end: target).animate(
-      CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
+      CurvedAnimation(parent: _flight, curve: PPMotion.easeOut),
     )..addListener(() => _currentFrac = _progressAnim.value);
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduce = PPMotion.reduced(context);
     _reduceMotion = reduce;
     if (reduce) {
       if (_ambient.isAnimating) _ambient.stop();
@@ -1225,7 +1245,7 @@ class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerPro
     final next = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
     if ((next - _progressAnim.value).abs() > 0.005 || oldWidget.stops != widget.stops) {
       _progressAnim = Tween<double>(begin: _currentFrac, end: next).animate(
-        CurvedAnimation(parent: _flight, curve: Curves.easeOutCubic),
+        CurvedAnimation(parent: _flight, curve: PPMotion.easeOut),
       )..addListener(() => _currentFrac = _progressAnim.value);
       if (_reduceMotion) {
         _flight.value = 1.0;
@@ -1514,6 +1534,7 @@ Future<void> showSubjectsEditor(BuildContext context) async {
   await showModalBottomSheet(
     context: context,
     isScrollControlled: true,
+    sheetAnimationStyle: PPMotion.sheetStyle(context),
     showDragHandle: true,
     builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
       final c = PPColors.of(ctx);

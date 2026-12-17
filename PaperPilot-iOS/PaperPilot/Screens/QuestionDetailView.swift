@@ -5,6 +5,7 @@ import UIKit
 struct QuestionPagerView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let route: PagerRoute
     @State private var index: Int
     @State private var started = Date()
@@ -170,7 +171,7 @@ struct QuestionPagerView: View {
                     .allowsHitTesting(false)
             }
         }
-        .animation(.easeOut(duration: 0.2), value: index)
+        .animation(PPMotion.anim(PPMotion.medium, reduced: reduceMotion), value: index)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("Question \(index + 1) of \(count)")
     }
@@ -231,7 +232,7 @@ struct QuestionPagerView: View {
     private var bottomBar: some View {
         HStack(spacing: 8) {
             roundButton("chevron.left", "Previous question", enabled: index > 0) {
-                withAnimation { index = max(0, index - 1) }
+                PPMotion.with(PPMotion.medium, reduced: reduceMotion) { index = max(0, index - 1) }
             }
             PPGlassGroup {
                 HStack(spacing: 2) {
@@ -244,7 +245,7 @@ struct QuestionPagerView: View {
                 .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
             }
             roundButton("chevron.right", "Next question", enabled: index < count - 1, primary: true) {
-                withAnimation { index = min(count - 1, index + 1) }
+                PPMotion.with(PPMotion.medium, reduced: reduceMotion) { index = min(count - 1, index + 1) }
             }
         }
         .padding(.horizontal, 12)
@@ -258,7 +259,7 @@ struct QuestionPagerView: View {
 
     private func toolButton(_ icon: String, _ title: String, on: Bool, action: @escaping () -> Void) -> some View {
         Button {
-            withAnimation(.easeOut(duration: 0.18)) { action() }
+            PPMotion.with(PPMotion.short, reduced: reduceMotion) { action() }
         } label: {
             VStack(spacing: 1) {
                 Image(systemName: icon).font(.system(size: 16, weight: .semibold))
@@ -351,6 +352,7 @@ struct QuestionDetailView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @Environment(\.ppLayout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var question: Question
     var onGraded: ((Int, String, Int, Int) -> Void)? = nil
     /// Position in the set, shown as "Q3" in the subject's colour.
@@ -699,7 +701,7 @@ struct QuestionDetailView: View {
                 Text("Saved on this \(PPDevice.noun)").font(PPFont.body(12)).foregroundStyle(c.muted)
                 Spacer()
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) { extraRoom += layout.wide ? 360 : 280 }
+                    PPMotion.with(PPMotion.medium, reduced: reduceMotion) { extraRoom += layout.wide ? 360 : 280 }
                 } label: {
                     Label("More room", systemImage: "plus").font(PPFont.body(13.5, .medium)).foregroundStyle(c.ink)
                         .frame(minHeight: 40)
@@ -769,7 +771,7 @@ struct QuestionDetailView: View {
                     Text("Answer \(question.effectiveMcqAnswer)").font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
                 }
                 Button {
-                    withAnimation(.easeOut(duration: 0.2)) {
+                    PPMotion.with(PPMotion.medium, reduced: reduceMotion) {
                         revealed = false
                         tools.showMS = false
                     }
@@ -891,7 +893,7 @@ struct QuestionDetailView: View {
         if busy || markedHere || revealed || (pick != nil && !answer.isEmpty) { return }
         pick = letter
         if answer.isEmpty { return }
-        withAnimation(.easeOut(duration: 0.2)) { revealed = true }
+        PPMotion.with(PPMotion.medium, reduced: reduceMotion) { revealed = true }
         Task { await mark(letter == answer ? "correct" : "wrong", mcqLetter: letter) }
     }
 

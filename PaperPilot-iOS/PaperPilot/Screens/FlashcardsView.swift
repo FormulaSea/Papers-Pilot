@@ -8,6 +8,7 @@ struct FlashcardsView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @Environment(\.ppLayout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var subjects: [ExamCardSubject] = []
     @State private var reviews: [String: ExamCardReview] = [:]
@@ -113,7 +114,7 @@ struct FlashcardsView: View {
                     studyMode = "flip"
                     startSession(listCards(Selection(today: true)), from: nil)
                     try? await Task.sleep(nanoseconds: 900_000_000)
-                    withAnimation(Flip.turn) { session?.revealed = true }
+                    PPMotion.with(Flip.turn, reduced: reduceMotion) { session?.revealed = true }
                 }
             }
         }
@@ -209,7 +210,7 @@ struct FlashcardsView: View {
         listSel = sel
         listFilter = ""
         shown = []
-        withAnimation(.easeOut(duration: 0.18)) { screen = .list }
+        PPMotion.with(PPMotion.short, reduced: reduceMotion) { screen = .list }
     }
 
     // MARK: Home
@@ -278,7 +279,7 @@ struct FlashcardsView: View {
         let tone = BannerArt.tone(name, dark: c.dark)
         let pc = counts(s.cards)
         return Button {
-            withAnimation(.easeOut(duration: 0.18)) {
+            PPMotion.with(PPMotion.short, reduced: reduceMotion) {
                 subj = s.key
                 tab = ""
                 heroFlipped = false
@@ -403,7 +404,7 @@ struct FlashcardsView: View {
                     .contentShape(Rectangle())
                     .onTapGesture {
                         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        withAnimation(Flip.turn) { heroFlipped.toggle() }
+                        PPMotion.with(Flip.turn, reduced: reduceMotion) { heroFlipped.toggle() }
                     }
                     .accessibilityAddTraits(.isButton)
                     .accessibilityHint(heroFlipped ? "Shows the question" : "Shows the answer")
@@ -604,7 +605,7 @@ struct FlashcardsView: View {
         let pct = shownCards.isEmpty ? 0 : Int((Double(known) / Double(shownCards.count) * 100).rounded())
         return ScrollView {
             VStack(alignment: .leading, spacing: 14) {
-                backRow("Cards") { withAnimation(.easeOut(duration: 0.18)) { screen = .home } }
+                backRow("Cards") { PPMotion.with(PPMotion.short, reduced: reduceMotion) { screen = .home } }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(shownCards.count) cards · \(pct)% known\(due > 0 ? " · \(due) due" : "")".uppercased())
                         .font(PPFont.mono(10.5, .medium))
@@ -709,7 +710,7 @@ struct FlashcardsView: View {
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            withAnimation(Flip.turn) {
+                            PPMotion.with(Flip.turn, reduced: reduceMotion) {
                                 if open { shown.remove(card.id) } else { shown.insert(card.id) }
                             }
                         }
@@ -762,7 +763,7 @@ struct FlashcardsView: View {
     private func deleteDeck(_ id: String) {
         decks.removeAll { $0.id == id }
         ExamDecks.save(decks, user: userID)
-        withAnimation { screen = .home }
+        PPMotion.with(PPMotion.medium, reduced: reduceMotion) { screen = .home }
     }
 
     private func backRow(_ title: String, action: @escaping () -> Void) -> some View {
@@ -792,11 +793,11 @@ struct FlashcardsView: View {
             return
         }
         session = Session(ids: ids, from: from)
-        withAnimation(.easeOut(duration: 0.18)) { screen = .study }
+        PPMotion.with(PPMotion.short, reduced: reduceMotion) { screen = .study }
     }
 
     private func leaveStudy() {
-        withAnimation(.easeOut(duration: 0.18)) {
+        PPMotion.with(PPMotion.short, reduced: reduceMotion) {
             if let from = session?.from {
                 listSel = from
                 screen = .list
@@ -898,7 +899,7 @@ struct FlashcardsView: View {
     /// Turn the card over.
     private func flip() {
         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-        withAnimation(Flip.turn) { session?.revealed.toggle() }
+        PPMotion.with(Flip.turn, reduced: reduceMotion) { session?.revealed.toggle() }
     }
 
     private func cardHeader(_ card: ExamCard) -> some View {
@@ -1078,7 +1079,7 @@ struct FlashcardsView: View {
                         app.show("Write your answer first.")
                     } else {
                         UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        withAnimation(Flip.turn) { session?.checked = true }
+                        PPMotion.with(Flip.turn, reduced: reduceMotion) { session?.checked = true }
                     }
                 }
             }
@@ -1111,7 +1112,7 @@ struct FlashcardsView: View {
         s.revealed = false
         s.checked = false
         s.typed = ""
-        withAnimation(.spring(response: 0.38, dampingFraction: 0.86)) { session = s }
+        PPMotion.with(PPMotion.long, reduced: reduceMotion) { session = s }
         UIImpactFeedbackGenerator(style: .light).impactOccurred()
         // Move on at once; save in the background (queued if offline).
         let id = card.id.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? card.id

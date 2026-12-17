@@ -114,6 +114,10 @@ class AppState extends ChangeNotifier {
   /// Reading progress recorded on this device since the notes list was loaded,
   /// keyed by note id. Same shape as `read` on /api/notes.
   final Map<int, Map<String, dynamic>> noteReads = {};
+
+  /// Bumped on every change to [noteReads], so screens that select on AppState rebuild
+  /// when an existing note's progress changes (its map length stays the same).
+  int noteReadsVersion = 0;
   Timer? _noteReadTimer;
   Timer? _packDraftSyncTimer;
 
@@ -318,6 +322,7 @@ class AppState extends ChangeNotifier {
   void _clearNoteState() {
     lastNote = {};
     noteReads.clear();
+    noteReadsVersion++;
     _noteReadTimer?.cancel();
     _noteReadTimer = null;
     _lastNoteSyncTimer?.cancel();
@@ -353,6 +358,7 @@ class AppState extends ChangeNotifier {
         'page_count': pages,
         'opened_at': DateTime.now().toUtc().toIso8601String(),
       };
+      noteReadsVersion++;
       if (auth == AuthStatus.signedIn) {
         _noteReadTimer?.cancel();
         _noteReadTimer = Timer(const Duration(milliseconds: 1500), () {

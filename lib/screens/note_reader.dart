@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
@@ -16,6 +17,7 @@ import '../core/models.dart';
 import '../core/note_videos.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/data_booklet_edge.dart';
@@ -23,6 +25,8 @@ import '../widgets/html_view.dart';
 import '../widgets/icons.dart';
 import '../widgets/ink.dart';
 import 'practice_session.dart';
+
+String _sha256HexBytes(Uint8List bytes) => sha256.convert(bytes).toString();
 
 /// Flushes one dirty note-canvas page during [NoteReader] dispose.
 /// Queues to the offline outbox on offline or transient errors (5xx/401/408/429/409);
@@ -159,8 +163,8 @@ class _NoteReaderState extends State<NoteReader> {
     }
     _scroll.animateTo(
       y.clamp(0.0, _scroll.position.maxScrollExtent).toDouble(),
-      duration: const Duration(milliseconds: 260),
-      curve: Curves.easeOutCubic,
+      duration: PPMotion.of(context, PPMotion.medium),
+      curve: PPMotion.easeOut,
     );
   }
 
@@ -339,7 +343,7 @@ class _NoteReaderState extends State<NoteReader> {
         if (await f.exists()) {
           final existing = await f.readAsBytes();
           if (Api.isValidPdfBytes(existing)) {
-            final matchesSha = expectedSha.isEmpty || sha256.convert(existing).toString() == expectedSha;
+            final matchesSha = expectedSha.isEmpty || (await compute(_sha256HexBytes, existing)) == expectedSha;
             if (matchesSha) {
               savedOffline = true;
               doc = await PdfDocument.openFile(f.path);
@@ -769,6 +773,7 @@ class _NoteReaderState extends State<NoteReader> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         return SafeArea(
@@ -935,6 +940,7 @@ class _NoteReaderState extends State<NoteReader> {
       ok = await showModalBottomSheet<bool>(
         context: context,
         isScrollControlled: true,
+        sheetAnimationStyle: PPMotion.sheetStyle(context),
         showDragHandle: true,
         builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
           final c = PPColors.of(ctx);
@@ -1068,6 +1074,7 @@ class _NoteReaderState extends State<NoteReader> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.55,
@@ -1109,6 +1116,7 @@ class _NoteReaderState extends State<NoteReader> {
       context: context,
       showDragHandle: true,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       builder: (ctx) => DraggableScrollableSheet(
         expand: false,
         initialChildSize: 0.6,
@@ -1212,6 +1220,7 @@ class _NoteReaderState extends State<NoteReader> {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         void both(VoidCallback fn) {
           setState(fn);

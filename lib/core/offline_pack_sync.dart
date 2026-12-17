@@ -11,6 +11,8 @@ import 'models.dart';
 import 'notification_service.dart';
 import 'offline_store.dart';
 
+String _sha256HexBytes(Uint8List bytes) => sha256.convert(bytes).toString();
+
 /// Result of [OfflineVaultSync.paginateBank].
 class BankPages {
   final List<Map<String, dynamic>> items;
@@ -465,7 +467,7 @@ class OfflineVaultSync extends ChangeNotifier {
               if (!isPdf) {
                 await pdfFile.delete();
               } else {
-                alreadyValid = expectedSha.isEmpty || sha256.convert(existingBytes).toString() == expectedSha;
+                alreadyValid = expectedSha.isEmpty || (await compute(_sha256HexBytes, existingBytes)) == expectedSha;
                 if (alreadyValid) {
                   _addBytes(existingBytes.length);
                 }
@@ -781,7 +783,7 @@ class OfflineVaultSync extends ChangeNotifier {
                 if (!isPdf) {
                   await pdfFile.delete();
                 } else {
-                  alreadyValid = expectedSha.isEmpty || sha256.convert(existingBytes).toString() == expectedSha;
+                  alreadyValid = expectedSha.isEmpty || (await compute(_sha256HexBytes, existingBytes)) == expectedSha;
                   if (alreadyValid) {
                     _addBytes(existingBytes.length);
                   }

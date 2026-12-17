@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'icons.dart';
 
@@ -195,7 +196,8 @@ class Segmented<T> extends StatelessWidget {
               child: GestureDetector(
                 onTap: () => onChanged(o.$1),
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
+                  duration: PPMotion.of(context, PPMotion.short),
+                  curve: PPMotion.easeOut,
                   height: dense ? 36 : 40,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   alignment: Alignment.center,
@@ -528,12 +530,13 @@ class PPCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(radius), side: BorderSide(color: c.line));
-    return Material(
+    final card = Material(
       color: color ?? c.paper,
       shape: shape,
       clipBehavior: Clip.antiAlias,
       child: onTap == null ? Padding(padding: padding, child: child) : InkWell(onTap: onTap, child: Padding(padding: padding, child: child)),
     );
+    return onTap == null ? card : PPPressable(child: card);
   }
 }
 
@@ -661,7 +664,8 @@ class WideSegmented<T> extends StatelessWidget {
               child: GestureDetector(
                 onTap: () => onChanged(o.$1),
                 child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 150),
+                  duration: PPMotion.of(context, PPMotion.short),
+                  curve: PPMotion.easeOut,
                   height: 38,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
@@ -1006,6 +1010,7 @@ Future<Set<String>?> showSearchablePickerSheet({
     final confirmed = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         final qLow = query.trim().toLowerCase();

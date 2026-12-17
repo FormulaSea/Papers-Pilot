@@ -8,6 +8,7 @@ import '../core/api.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
@@ -489,8 +490,8 @@ class _QuestionCardState extends State<QuestionCard> {
       if (!mounted || !_listScroll.hasClients) return;
       _listScroll.animateTo(
         _listScroll.position.maxScrollExtent,
-        duration: const Duration(milliseconds: 280),
-        curve: Curves.easeOutCubic,
+        duration: PPMotion.of(context, PPMotion.medium),
+        curve: PPMotion.easeOut,
       );
     });
   }
@@ -634,6 +635,7 @@ class _QuestionCardState extends State<QuestionCard> {
         context: context,
         showDragHandle: true,
         isScrollControlled: true,
+        sheetAnimationStyle: PPMotion.sheetStyle(context),
         builder: (ctx) {
           final c = PPColors.of(ctx);
           return SafeArea(
@@ -700,6 +702,7 @@ class _QuestionCardState extends State<QuestionCard> {
   void _openMore(AppState app) {
     showModalBottomSheet(
       context: context,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       builder: (ctx) {
         final c = PPColors.of(ctx);
         final inPack = app.inPack(q.id);
@@ -745,7 +748,7 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final app = context.watch<AppState>();
+    final app = context.read<AppState>();
     final content = _content(context, c, app);
     final anyDrawing = spOpen || drawOnQuestion;
 
@@ -788,9 +791,9 @@ class _QuestionCardState extends State<QuestionCard> {
         ),
       ),
       AnimatedSwitcher(
-        duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? Duration.zero : const Duration(milliseconds: 180),
-        switchInCurve: Curves.easeOutCubic,
-        switchOutCurve: Curves.easeInCubic,
+        duration: PPMotion.of(context, PPMotion.short),
+        switchInCurve: PPMotion.easeOut,
+        switchOutCurve: PPMotion.easeOut,
         transitionBuilder: (child, anim) => SizeTransition(sizeFactor: anim, alignment: Alignment.topCenter, child: FadeTransition(opacity: anim, child: child)),
         child: anyDrawing
             ? Container(
@@ -1053,7 +1056,8 @@ class _QuestionCardState extends State<QuestionCard> {
             if (!onQ) _scrollToScratchpad();
           },
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
+            duration: PPMotion.of(context, PPMotion.short),
+            curve: PPMotion.easeOut,
             padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 8),
             decoration: BoxDecoration(
               color: active ? c.ink : Colors.transparent,
@@ -1389,12 +1393,12 @@ class _InteractiveMcqOptionState extends State<_InteractiveMcqOption> {
         onEnter: (_) => setState(() => _hovered = true),
         onExit: (_) => setState(() => _hovered = false),
         child: AnimatedScale(
-          scale: _pressed ? 0.98 : (_hovered && !settled ? 1.012 : 1.0),
-          duration: const Duration(milliseconds: 140),
-          curve: Curves.easeOutCubic,
+          scale: _pressed ? PPMotion.pressScale : (_hovered && !settled ? 1.012 : 1.0),
+          duration: PPMotion.of(context, PPMotion.instant),
+          curve: PPMotion.easeOut,
           child: AnimatedContainer(
-            duration: const Duration(milliseconds: 180),
-            curve: Curves.easeOutCubic,
+            duration: PPMotion.of(context, PPMotion.short),
+            curve: PPMotion.easeOut,
             decoration: BoxDecoration(
               color: bg,
               borderRadius: BorderRadius.circular(16),
@@ -1425,10 +1429,11 @@ class _InteractiveMcqOptionState extends State<_InteractiveMcqOption> {
                   child: Row(children: [
                     AnimatedScale(
                       scale: activePreview ? 1.08 : 1.0,
-                      duration: const Duration(milliseconds: 150),
-                      curve: Curves.easeOutCubic,
+                      duration: PPMotion.of(context, PPMotion.short),
+                      curve: PPMotion.spring,
                       child: AnimatedContainer(
-                        duration: const Duration(milliseconds: 160),
+                        duration: PPMotion.of(context, PPMotion.short),
+                        curve: PPMotion.easeOut,
                         width: 30,
                         height: 30,
                         decoration: BoxDecoration(color: dotBg, shape: BoxShape.circle),

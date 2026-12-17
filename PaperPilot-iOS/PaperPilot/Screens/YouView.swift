@@ -74,6 +74,7 @@ struct YouView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @Environment(\.ppLayout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var home: J?
     @State private var stats: [TopicStat] = []
@@ -647,7 +648,7 @@ struct YouView: View {
                                 Spacer()
                                 if subjectGroups.count > 1 {
                                     Button(allOpen ? "Collapse all" : "Expand all") {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                        PPMotion.with(PPMotion.easeInOut, reduced: reduceMotion) {
                                             if allOpen {
                                                 for k in allKeys { expandedUnits.remove(k) }
                                             } else {
@@ -667,7 +668,7 @@ struct YouView: View {
                                 let avgPct: Int? = tried.isEmpty ? nil : Int((tried.compactMap { $0.mastery }.reduce(0, +) / Double(max(1, tried.count))).rounded())
                                 VStack(alignment: .leading, spacing: 8) {
                                     Button {
-                                        withAnimation(.easeInOut(duration: 0.2)) {
+                                        PPMotion.with(PPMotion.easeInOut, reduced: reduceMotion) {
                                             if expandedUnits.contains(unitKey) {
                                                 expandedUnits.remove(unitKey)
                                             } else {

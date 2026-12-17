@@ -12,6 +12,7 @@ import '../core/pack_pdf_engine.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
@@ -423,7 +424,9 @@ class _PacksScreenState extends State<PacksScreen> {
                   const SizedBox(height: 18),
                   // Steps slide in from the direction of travel.
                   AnimatedSwitcher(
-                    duration: (MediaQuery.maybeDisableAnimationsOf(context) ?? false) ? Duration.zero : const Duration(milliseconds: 260),
+                    duration: PPMotion.of(context, PPMotion.medium),
+                    switchInCurve: PPMotion.easeOut,
+                    switchOutCurve: PPMotion.easeOut,
                     transitionBuilder: (child, anim) {
                       final forward = step >= _prevStep;
                       final isIn = child.key == ValueKey(step);
@@ -483,7 +486,6 @@ class _PacksScreenState extends State<PacksScreen> {
   Widget _steps(BuildContext context, PPColors c, AppState s) {
     final labels = ['Pick', 'Review ${s.packItems.length}', 'Print'];
     final codes = ['PCK', 'REV', 'PRT'];
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.2);
     final railH = 34.0 + 30.0 * scale;
     return Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -541,12 +543,16 @@ class _PacksScreenState extends State<PacksScreen> {
                 ),
               TweenAnimationBuilder<double>(
                 tween: Tween(end: xOf(step - 1)),
-                duration: reduce ? Duration.zero : const Duration(milliseconds: 520),
-                curve: Curves.easeInOutCubic,
+                duration: PPMotion.of(context, PPMotion.hero),
+                curve: PPMotion.easeInOut,
                 builder: (_, x, __) => Positioned(
                   left: x - 9,
                   top: -6,
-                  child: IgnorePointer(child: CustomPaint(size: const Size(18, 14), painter: _PlanePainter(c.ink, c.accent))),
+                  child: IgnorePointer(
+                    child: RepaintBoundary(
+                      child: CustomPaint(size: const Size(18, 14), painter: _PlanePainter(c.ink, c.accent)),
+                    ),
+                  ),
                 ),
               ),
             ]),

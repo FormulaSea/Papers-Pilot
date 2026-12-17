@@ -9,6 +9,7 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/app_tour.dart';
@@ -366,7 +367,17 @@ class _NotesScreenState extends State<NotesScreen> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final s = context.watch<AppState>();
+    context.select<AppState, (int, int, int, int, int, int)>(
+      (s) => (
+        s.subjectsVersion,
+        s.user?.subjects.length ?? 0,
+        s.noteReads.length,
+        s.noteReadsVersion,
+        asInt(s.lastNote['id']),
+        asInt(s.lastNote['page']),
+      ),
+    );
+    final s = context.read<AppState>();
     final nav = context.watch<NavController>();
     if (nav.index == 2 && nav.pendingNoteId == null && nav.pendingNoteTopic == null && nav.pendingNoteSubject != null) {
       // "Notes for Physics" from Today: open that subject's shelf.
@@ -835,16 +846,17 @@ class _Notebook extends StatelessWidget {
           .where((e) => e.isNotEmpty)
           .join(', '),
       excludeSemantics: true,
-      child: SizedBox(
-        width: width,
-        child: GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTap: () {
-            final box = context.findRenderObject() as RenderBox?;
-            final rect = box == null || !box.attached || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
-            onOpen(rect, c.dark ? c.surface2 : const Color(0xFFFFFDF8));
-          },
-          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+      child: PPPressable(
+        child: SizedBox(
+          width: width,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: () {
+              final box = context.findRenderObject() as RenderBox?;
+              final rect = box == null || !box.attached || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
+              onOpen(rect, c.dark ? c.surface2 : const Color(0xFFFFFDF8));
+            },
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
               height: coverHeight,
               child: Stack(clipBehavior: Clip.none, children: [
@@ -953,6 +965,7 @@ class _Notebook extends StatelessWidget {
             ),
           ]),
         ),
+      ),
       ),
     );
   }

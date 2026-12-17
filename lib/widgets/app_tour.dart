@@ -9,6 +9,7 @@ import '../core/api.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
@@ -300,10 +301,10 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
   bool _pendingMeasure = false;
   late final AnimationController _anim = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 320),
+    duration: PPMotion.long,
   )..addListener(() {
       if (!mounted) return;
-      final t = Curves.easeOutCubic.transform(_anim.value);
+      final t = PPMotion.easeOut.transform(_anim.value);
       setState(() {
         _holeRect = Rect.lerp(_fromRect, _targetRect, t);
       });
@@ -351,8 +352,8 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
         try {
           await Scrollable.ensureVisible(
             st.targetKey!.currentContext!,
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
+            duration: PPMotion.of(context, PPMotion.medium),
+            curve: PPMotion.easeOut,
             alignment: 0.22,
           );
         } catch (_) {}
@@ -400,7 +401,7 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
       next = _rectOf(widget.tabKeys[st.navTab], screen);
     }
     if (next == _targetRect) return;
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
+    final reduce = PPMotion.reduced(context);
     _fromRect = _holeRect ?? next;
     _targetRect = next;
     if (reduce || _fromRect == null || _targetRect == null) {
@@ -523,7 +524,6 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
     final hole = _holeRect;
     final isWide = sz.width >= 700;
     final isShort = sz.height < 520;
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
     Alignment cardAlign = Alignment.bottomCenter;
     EdgeInsets cardMargin = EdgeInsets.fromLTRB(14, safe.top + 12, 14, safe.bottom + 14);
@@ -551,18 +551,20 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
             child: GestureDetector(
               behavior: HitTestBehavior.opaque,
               onTap: () {}, // Block accidental background taps while guiding
-              child: CustomPaint(
-                painter: _SpotlightPainter(
-                  hole: hole,
-                  scrimColor: Colors.black.withValues(alpha: 0.68),
-                  ringColor: c.accent,
+              child: RepaintBoundary(
+                child: CustomPaint(
+                  painter: _SpotlightPainter(
+                    hole: hole,
+                    scrimColor: Colors.black.withValues(alpha: 0.68),
+                    ringColor: c.accent,
+                  ),
                 ),
               ),
             ),
           ),
           AnimatedAlign(
-            duration: reduce ? Duration.zero : const Duration(milliseconds: 280),
-            curve: Curves.easeOutCubic,
+            duration: PPMotion.of(context, PPMotion.medium),
+            curve: PPMotion.easeOut,
             alignment: cardAlign,
             child: Padding(
               padding: cardMargin,
@@ -731,8 +733,8 @@ class _TourRouteBar extends StatelessWidget {
                 ),
               ),
               AnimatedPositioned(
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
+                duration: PPMotion.of(context, PPMotion.medium),
+                curve: PPMotion.easeOut,
                 left: 0,
                 width: math.max(0, w * frac),
                 child: Container(height: 2, color: accent),
@@ -751,8 +753,8 @@ class _TourRouteBar extends StatelessWidget {
                   ),
                 ),
               AnimatedPositioned(
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
+                duration: PPMotion.of(context, PPMotion.medium),
+                curve: PPMotion.easeOut,
                 left: planeX,
                 child: Container(
                   width: 16,

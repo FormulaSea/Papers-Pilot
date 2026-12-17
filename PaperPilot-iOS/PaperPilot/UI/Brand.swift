@@ -177,11 +177,7 @@ struct RouteArc: View {
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("From \(from), \(fromSub), to \(to), \(toSub)")
         .onAppear {
-            if reduceMotion {
-                progress = 1
-            } else {
-                withAnimation(.easeInOut(duration: 1.6)) { progress = 1 }
-            }
+            PPMotion.with(PPMotion.hero, reduced: reduceMotion) { progress = 1 }
         }
     }
 }
@@ -253,7 +249,7 @@ struct SplitFlap: View {
                         .font(.system(size: size, weight: .bold, design: .monospaced))
                         .foregroundStyle(ink)
                         .rotation3DEffect(.degrees(shown ? 0 : 90), axis: (x: 1, y: 0, z: 0))
-                        .animation(reduceMotion ? nil : Animation.easeOut(duration: 0.28).delay(Double(index) * 0.07), value: shown)
+                        .animation(PPMotion.anim(PPMotion.medium.delay(Double(index) * 0.07), reduced: reduceMotion), value: shown)
                     Rectangle().fill(c.bg.opacity(0.7)).frame(height: 1)
                 }
                 .frame(width: size * 1.0, height: size * 1.5)
@@ -323,14 +319,10 @@ struct RunwayProgress: View {
         RunwayCanvas(t: progress, stops: total, c: c)
             .frame(height: 30)
             .onAppear {
-                if reduceMotion {
-                    progress = target
-                } else {
-                    withAnimation(.easeOut(duration: 0.9)) { progress = target }
-                }
+                PPMotion.with(PPMotion.hero, reduced: reduceMotion) { progress = target }
             }
             .onChange(of: done) { _ in
-                withAnimation(reduceMotion ? nil : Animation.easeOut(duration: 0.6)) { progress = target }
+                PPMotion.with(PPMotion.hero, reduced: reduceMotion) { progress = target }
             }
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("\(done) of \(total) done")
@@ -345,10 +337,14 @@ struct FlightClock: View {
     let length: TimeInterval
     let elapsed: TimeInterval
 
-    private func hm(_ d: Date) -> String {
+    private static let hmFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
-        return f.string(from: d)
+        return f
+    }()
+
+    private func hm(_ d: Date) -> String {
+        Self.hmFormatter.string(from: d)
     }
 
     var body: some View {

@@ -105,6 +105,7 @@ final class NoteInk: ObservableObject {
 struct NoteReaderView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let note: Note
     let startPage: Int
 
@@ -216,7 +217,7 @@ struct NoteReaderView: View {
                 }
                 if document != nil {
                     Button {
-                        withAnimation(.easeOut(duration: 0.2)) { writing.toggle() }
+                        PPMotion.with(PPMotion.medium, reduced: reduceMotion) { writing.toggle() }
                         if !writing { Task { await ink.flush() } }
                     } label: {
                         Image(systemName: writing ? "pencil.tip.crop.circle.fill" : "pencil.tip.crop.circle")

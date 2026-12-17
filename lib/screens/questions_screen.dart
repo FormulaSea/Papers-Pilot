@@ -10,6 +10,7 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
@@ -382,6 +383,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final scope = f.subject.isNotEmpty ? shortSubject(f.subject) : (f.myOnly ? 'My subjects' : 'All IB');
     showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       backgroundColor: c.paper,
       shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(22))),
       builder: (ctx) {
@@ -925,8 +927,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           const SizedBox.shrink()
       else
         AnimatedSize(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
+          duration: PPMotion.of(context, PPMotion.medium),
+          curve: PPMotion.easeOut,
           alignment: Alignment.bottomCenter,
           child: barVisible
               ? ActionBar(children: [
@@ -1147,6 +1149,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
     showModalBottomSheet<void>(
       context: context,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       backgroundColor: Colors.transparent,
       elevation: 0,
       builder: (ctx) {
@@ -1344,6 +1347,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
+      sheetAnimationStyle: PPMotion.sheetStyle(context),
       builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
         final c = PPColors.of(ctx);
         final view = ctx.watch<AppState>().bankView;

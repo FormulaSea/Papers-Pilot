@@ -89,6 +89,7 @@ struct DirSubject: Identifiable {
 struct SubjectDirectoryCard: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let subject: DirSubject
     let level: String
     let onTopic: (String) -> Void
@@ -158,7 +159,7 @@ struct SubjectDirectoryCard: View {
                         }
                     }
                     Button {
-                        withAnimation(.easeOut(duration: 0.2)) { showAll.toggle() }
+                        PPMotion.with(PPMotion.medium, reduced: reduceMotion) { showAll.toggle() }
                     } label: {
                         Text(showAll ? "Show fewer topics" : "Show all \(flat.count) topics")
                             .font(PPFont.body(13.5, .medium))
@@ -257,7 +258,7 @@ struct StaggerIn: ViewModifier {
         }
         lastKey = key
         shown = false
-        withAnimation(.easeOut(duration: 0.28).delay(Double(index) * 0.04)) { shown = true }
+        PPMotion.with(PPMotion.medium.delay(Double(index) * 0.04), reduced: reduceMotion) { shown = true }
     }
 }
 

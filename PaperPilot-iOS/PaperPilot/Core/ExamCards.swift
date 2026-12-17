@@ -122,10 +122,14 @@ enum ExamCards {
         return rules.first(where: { $0.1.contains(where: { m.contains($0) }) })?.0
     }
 
-    static func iso(_ date: Date = Date()) -> String {
+    private static let isoFormatter: ISO8601DateFormatter = {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withInternetDateTime]
-        return f.string(from: date)
+        return f
+    }()
+
+    static func iso(_ date: Date = Date()) -> String {
+        isoFormatter.string(from: date)
     }
 
     enum State { case new, due, learning, known }
@@ -140,7 +144,7 @@ enum ExamCards {
     static func pile(_ r: ExamCardReview?, now: Date = Date()) -> String {
         let st = state(r, now: iso(now))
         if st == .new || st == .due { return "today" }
-        if let r = r, let due = ISO8601DateFormatter().date(from: r.dueAt), due.timeIntervalSince(now) >= 21 * 86400 { return "known" }
+        if let r = r, let due = isoFormatter.date(from: r.dueAt), due.timeIntervalSince(now) >= 21 * 86400 { return "known" }
         return "learning"
     }
 }

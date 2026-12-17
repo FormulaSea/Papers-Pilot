@@ -126,7 +126,23 @@ class _YouScreenState extends State<YouScreen> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final s = context.watch<AppState>();
+    context.select<AppState, (int, int?, String?, String?, String?, SyncState, int, int, int, int, int, int)>(
+      (s) => (
+        s.subjectsVersion,
+        s.user?.id,
+        s.user?.name,
+        s.user?.username,
+        s.avatar,
+        s.sync,
+        s.outboxCount,
+        s.deadLetterCount,
+        s.noteReads.length,
+        s.noteReadsVersion,
+        asInt(s.lastNote['id']),
+        asInt(s.lastNote['page']),
+      ),
+    );
+    final s = context.read<AppState>();
     final nav = context.watch<NavController>();
     if (nav.index == 3 && nav.visit != _seenVisit) {
       _seenVisit = nav.visit;

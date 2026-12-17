@@ -157,11 +157,16 @@ struct TodayView: View {
         return name.isEmpty ? part : "\(part), \(name)"
     }
 
-    private var header: some View {
+    private static let headerDateFormatter: DateFormatter = {
         let f = DateFormatter()
         f.dateFormat = "EEEE d MMMM"
+        return f
+    }()
+
+    private var header: some View {
+        let dateStr = Self.headerDateFormatter.string(from: Date())
         let name = app.user?.firstName ?? ""
-        return LargeTitle("Today", subtitle: name.isEmpty ? f.string(from: Date()) : "\(f.string(from: Date())) · Hi, \(name)") {
+        return LargeTitle("Today", subtitle: name.isEmpty ? dateStr : "\(dateStr) · Hi, \(name)") {
             V5IconButton(icon: "magnifyingglass", label: "Search questions and notes") { showSearch = true }
             Button { app.tab = 3 } label: { V5Avatar() }
                 .buttonStyle(PressStyle())

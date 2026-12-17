@@ -237,6 +237,7 @@ struct QuestionsView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
     @Environment(\.ppLayout) private var layout
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject var bank: BankModel
     let open: (PagerRoute) -> Void
     @State private var demoOpened = false
@@ -272,7 +273,7 @@ struct QuestionsView: View {
                     SubjectPage(
                         subject: s,
                         level: myLevels[Syllabus.canonicalSubjectKey(s.name)] ?? "",
-                        onBack: { withAnimation(.easeOut(duration: 0.18)) { subjectPage = nil } },
+                        onBack: { PPMotion.with(PPMotion.short, reduced: reduceMotion) { subjectPage = nil } },
                         onTopic: { topic, sort in
                             bank.clearFilters()
                             bank.subject = s.name
@@ -991,7 +992,7 @@ struct QuestionsView: View {
                 V5List {
                     ForEach(Array(list.enumerated()), id: \.element.id) { i, s in
                         Button {
-                            withAnimation(.easeOut(duration: 0.18)) { subjectPage = s }
+                            PPMotion.with(PPMotion.short, reduced: reduceMotion) { subjectPage = s }
                         } label: {
                             subjectRow(s, last: i == list.count - 1)
                         }
@@ -1325,14 +1326,14 @@ struct QuestionsView: View {
             .transition(.opacity)
             HStack(spacing: 10) {
                 PPButton("Previous", icon: "chevron.left") {
-                    withAnimation(.easeOut(duration: 0.18)) { focus = max(0, i - 1) }
+                    PPMotion.with(PPMotion.short, reduced: reduceMotion) { focus = max(0, i - 1) }
                 }
                 .disabled(i == 0)
                 .opacity(i == 0 ? 0.4 : 1)
                 Spacer(minLength: 0)
                 PPButton(i == n - 1 ? (bank.hasMore ? "Load more" : "Last question") : "Next question", kind: .primary, trailingIcon: "chevron.right") {
                     if i < n - 1 {
-                        withAnimation(.easeOut(duration: 0.18)) { focus = i + 1 }
+                        PPMotion.with(PPMotion.short, reduced: reduceMotion) { focus = i + 1 }
                     } else if bank.hasMore {
                         Task {
                             await bank.loadMore()

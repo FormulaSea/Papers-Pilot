@@ -5,6 +5,7 @@ import UIKit
 struct SettingsView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     @State private var showSubjects = false
     @State private var showStudyPlan = false
@@ -135,7 +136,7 @@ struct SettingsView: View {
         let p = Palette.build(theme, accent: Accents.option(for: theme, id: app.accentIDs[theme.rawValue]).color)
         let on = app.theme == theme
         return Button {
-            withAnimation(.easeOut(duration: 0.2)) { app.setTheme(theme) }
+            PPMotion.with(PPMotion.medium, reduced: reduceMotion) { app.setTheme(theme) }
         } label: {
             VStack(spacing: 6) {
                 ZStack(alignment: .bottomTrailing) {

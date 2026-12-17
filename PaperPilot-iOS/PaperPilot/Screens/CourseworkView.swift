@@ -463,7 +463,7 @@ struct CourseworkReaderView: View {
             }
             .onChange(of: scrollTarget) { target in
                 guard let id = target else { return }
-                withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.3)) { proxy.scrollTo(id, anchor: .center) }
+                PPMotion.with(PPMotion.easeInOut, reduced: reduceMotion) { proxy.scrollTo(id, anchor: .center) }
                 scrollTarget = nil
             }
         }
@@ -574,11 +574,7 @@ struct CourseworkReaderView: View {
                     showNotes = true
                 }
             }
-            if reduceMotion {
-                stamped = true
-            } else {
-                withAnimation(.interpolatingSpring(stiffness: 260, damping: 16).delay(0.16)) { stamped = true }
-            }
+            PPMotion.with(PPMotion.spring.delay(0.16), reduced: reduceMotion) { stamped = true }
         }
         .onChange(of: crit) { _ in keepActiveVisible() }
         .onChange(of: impact) { _ in keepActiveVisible() }
@@ -676,7 +672,7 @@ struct CourseworkReaderView: View {
     private func critButton(key: String, name: String, score: String, suffix: String, colour: Color, fraction: Double?, count: Int?) -> some View {
         let on = crit == key
         return Button {
-            withAnimation(.easeOut(duration: 0.2)) { crit = (crit == key && !key.isEmpty) ? "" : key }
+            PPMotion.with(PPMotion.medium, reduced: reduceMotion) { crit = (crit == key && !key.isEmpty) ? "" : key }
         } label: {
             VStack(alignment: .leading, spacing: 6) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -849,6 +845,7 @@ struct CWNotesSheet: View {
 /// The list of examiner notes, or the checklist, that the sheet and the iPad column share.
 struct CWRailList: View {
     @Environment(\.pp) private var c
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @ObservedObject private var store = CourseworkStore.shared
     let sample: CWSample
     let data: CWData
@@ -873,7 +870,7 @@ struct CWRailList: View {
                 if !checklist { proxy.scrollTo("n-\(active)", anchor: .top) }
             }
             .onChange(of: active) { n in
-                withAnimation(.easeInOut(duration: 0.25)) { proxy.scrollTo("n-\(n)", anchor: .top) }
+                PPMotion.with(PPMotion.easeInOut, reduced: reduceMotion) { proxy.scrollTo("n-\(n)", anchor: .top) }
             }
         }
     }

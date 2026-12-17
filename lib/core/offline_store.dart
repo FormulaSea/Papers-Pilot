@@ -4,9 +4,13 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show compute;
 import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
+
+const int _kLargeJsonChars = 32768;
+dynamic _decodeJsonString(String raw) => jsonDecode(raw);
 
 /// Metadata for a Practice Pack PDF generated on-device.
 class LocalPackPdf {
@@ -333,7 +337,8 @@ class OfflineStore {
     try {
       final f = await _jsonFile(key);
       if (!await f.exists()) return null;
-      final decoded = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final decoded = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       _memJson[key] = decoded;
       return decoded;
     } catch (_) {
@@ -744,7 +749,8 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/questions.json');
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final raw = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       if (raw is List) {
         _memVaultQuestions = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         return _memVaultQuestions!;
@@ -783,7 +789,8 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/concepts.json');
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final raw = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       if (raw is List) {
         _memVaultConcepts = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         return _memVaultConcepts!;
@@ -839,7 +846,8 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/notes_index.json');
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final raw = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       if (raw is List) {
         _memVaultNotes = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         return _memVaultNotes!;
@@ -864,7 +872,8 @@ class OfflineStore {
     try {
       final f = File('${(await _vaultDir()).path}/attempts_log.json');
       if (!await f.exists()) return const [];
-      final raw = jsonDecode(await f.readAsString());
+      final rawStr = await f.readAsString();
+      final raw = rawStr.length >= _kLargeJsonChars ? await compute(_decodeJsonString, rawStr) : jsonDecode(rawStr);
       if (raw is List) {
         _memLocalAttempts = raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         return _memLocalAttempts!;

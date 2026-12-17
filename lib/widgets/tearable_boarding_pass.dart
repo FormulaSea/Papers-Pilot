@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 
 /// Authentic airplane boarding-pass ticket card with mathematically glitch-free
@@ -53,19 +54,21 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
 
   // Subtle ambient mica glow behind the boarding pass
   late final AnimationController _micaCtl;
+  bool _reducedMotion = false;
 
   // Full tear detach-and-drop animation
   bool _detaching = false;
   bool _detached = false;
   late final AnimationController _detachCtl;
+  late final Animation<double> _detachOpacity;
   double _detachStartAngle = 0.0;
 
   @override
   void initState() {
     super.initState();
     _pendulumTicker = createTicker(_onPhysicsTick);
-    _micaCtl = AnimationController(vsync: this, duration: const Duration(seconds: 26))..repeat();
-    _detachCtl = AnimationController(vsync: this, duration: const Duration(milliseconds: 280))
+    _micaCtl = AnimationController(vsync: this, duration: const Duration(seconds: 26));
+    _detachCtl = AnimationController(vsync: this, duration: PPMotion.medium)
       ..addListener(() {
         if (mounted) setState(() {});
       })
@@ -78,6 +81,20 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
           widget.onTearComplete();
         }
       });
+    _detachOpacity = Tween<double>(begin: 1.0, end: 0.0).animate(
+      CurvedAnimation(parent: _detachCtl, curve: PPMotion.easeOut),
+    );
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _reducedMotion = PPMotion.reduced(context);
+    if (_reducedMotion) {
+      if (_micaCtl.isAnimating) _micaCtl.stop();
+    } else if (!_micaCtl.isAnimating) {
+      _micaCtl.repeat();
+    }
   }
 
   @override
@@ -259,20 +276,14 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
 
         const notchR = 11.0;
         final isTorn = _tearProgress > 0.005;
-        final detachT = _detaching ? Curves.easeInCubic.transform(_detachCtl.value) : 0.0;
+        final detachT = _detaching ? PPMotion.easeOut.transform(_detachCtl.value) : 0.0;
         final dir = _tearFromLeft ? -1.0 : 1.0;
 
         // STRICT OUTER-CORNER PIVOT:
         // Left-to-right tear pivots at far right seam edge (w, 0) -> dx <= 0 everywhere -> y' >= 0 ALWAYS!
         // Right-to-left tear pivots at far left seam edge (0, 0) -> dx >= 0 everywhere -> y' >= 0 ALWAYS!
         final hingeX = _tearFromLeft ? w : 0.0;
-
-        final reducedMotion = MediaQuery.disableAnimationsOf(context);
-        if (reducedMotion && _micaCtl.isAnimating) {
-          _micaCtl.stop();
-        } else if (!reducedMotion && !_micaCtl.isAnimating) {
-          _micaCtl.repeat();
-        }
+        final reducedMotion = _reducedMotion;
 
         // Top boarding pass body (airline header strip + route + flight info)
         final topPiece = CustomPaint(
@@ -298,14 +309,16 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
                 children: [
                   Positioned.fill(
                     child: IgnorePointer(
-                      child: AnimatedBuilder(
-                        animation: _micaCtl,
-                        builder: (context, _) => CustomPaint(
-                          painter: _TicketMicaPainter(
-                            phase: reducedMotion ? 0.0 : _micaCtl.value * math.pi * 2,
-                            accent: c.accent,
-                            paper: c.paper,
-                            dark: c.dark,
+                      child: RepaintBoundary(
+                        child: AnimatedBuilder(
+                          animation: _micaCtl,
+                          builder: (context, _) => CustomPaint(
+                            painter: _TicketMicaPainter(
+                              phase: reducedMotion ? 0.0 : _micaCtl.value * math.pi * 2,
+                              accent: c.accent,
+                              paper: c.paper,
+                              dark: c.dark,
+                            ),
                           ),
                         ),
                       ),
@@ -398,15 +411,14 @@ class _TearableBoardingPassState extends State<TearableBoardingPass> with Ticker
           final activeAngle = _detaching ? (_detachStartAngle + dir * 0.16 * detachT) : _angle;
           final fallDx = _detaching ? (-dir * 12.0 * detachT) : 0.0;
           final fallDy = _detaching ? (76.0 * detachT * detachT) : (isTorn ? 3.2 * _tearProgress : 0.0);
-          final stubOpacity = _detaching ? (1.0 - detachT).clamp(0.0, 1.0) : 1.0;
 
           final m = Matrix4.identity()
             ..translateByDouble(hingeX + fallDx, fallDy, 0.0, 1.0)
             ..rotateZ(activeAngle)
             ..translateByDouble(-hingeX, 0.0, 0.0, 1.0);
 
-          stubPiece = Opacity(
-            opacity: stubOpacity,
+          stubPiece = FadeTransition(
+            opacity: _detaching ? _detachOpacity : kAlwaysCompleteAnimation,
             child: Transform(
               transform: m,
               alignment: Alignment.topLeft,
