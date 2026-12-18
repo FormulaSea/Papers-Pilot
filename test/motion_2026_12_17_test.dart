@@ -457,7 +457,15 @@ void main() {
 
       final errors = <String>[];
       final prevErr = FlutterError.onError;
-      FlutterError.onError = (d) => errors.add(d.exceptionAsString());
+      FlutterError.onError = (d) {
+        // A failing expect() must still be reported as a normal test failure; swallowing it here made the
+        // binding assert and the test hang for its full 10-minute timeout instead of printing the mismatch.
+        if (d.exception is TestFailure) {
+          prevErr?.call(d);
+          return;
+        }
+        errors.add(d.exceptionAsString());
+      };
       addTearDown(() => FlutterError.onError = prevErr);
 
       final s = AppState()
@@ -480,7 +488,14 @@ void main() {
       }
 
       // Today + bottom nav bar (recorded on base 73faf71 at 412x915 text scale 1.0)
-      _expectRectClose(tester.getRect(find.text('Welcome, Kerem').first), const Rect.fromLTRB(16.0, 65.0, 334.8, 99.0), reason: 'Today welcome');
+      // The date line and the Online pill above the welcome share one Wrap: on long dates ("Thursday 17 December") the
+      // pill moves to a second line at this width, so the welcome's y depends on today's date. The baseline (top 65.0)
+      // was recorded with a two-line header ending at y=59; compare against the header as rendered today.
+      final headerWrap = tester.getRect(find.ancestor(of: find.text('Online'), matching: find.byType(Wrap)).first);
+      _expectRectClose(tester.getRect(find.text('Welcome, Kerem').first),
+          const Rect.fromLTRB(16.0, 65.0, 334.8, 99.0).translate(0, headerWrap.bottom - 59.0),
+          reason: 'Today welcome');
+      expect(headerWrap.top, closeTo(14.0, 0.5), reason: 'Today header top (14 + 45 two-line header + 6 = 65 on base)');
       _expectRectClose(tester.getRect(find.text('Today').first), const Rect.fromLTRB(38.4, 874.5, 94.6, 886.5), reason: 'Nav Today');
       _expectRectClose(tester.getRect(find.text('Practice').first), const Rect.fromLTRB(117.0, 874.8, 202.0, 886.2), reason: 'Nav Practice');
       _expectRectClose(tester.getRect(find.text('You').first), const Rect.fromLTRB(328.6, 874.5, 362.4, 886.5), reason: 'Nav You');
