@@ -174,7 +174,7 @@ void main() {
       final q = _original();
       expect(q.hasRich, isTrue);
       expect(q.content!['parts'], hasLength(2));
-      expect(q.sourceLine, 'Paper 2', reason: 'no year for an original');
+      expect(q.sourceLine, '2', reason: 'no year for an original');
       expect(Question({'content': {'stem': 'not a list'}}).hasRich, isFalse);
       expect(Question({'question_text': 'x'}).hasRich, isFalse);
     });

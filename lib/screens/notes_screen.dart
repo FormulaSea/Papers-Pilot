@@ -1253,12 +1253,11 @@ class _SubjectBook extends StatelessWidget {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Expanded(flex: 11, child: SubjectBanner(subject: subject, fadeTo: c.dark ? c.surface2 : const Color(0xFFFFFDF8))),
-                  Expanded(
-                    flex: 9,
-                    child: Padding(
+                  Expanded(child: SubjectBanner(subject: subject, fadeTo: c.dark ? c.surface2 : const Color(0xFFFFFDF8))),
+                  // The text takes what it needs (big text too); the drawing gets the rest.
+                  Padding(
                       padding: const EdgeInsets.fromLTRB(18, 2, 12, 12),
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Row(children: [
                           SubjectIcon(subject, size: 16, color: tone),
                           const SizedBox(width: 6),
@@ -1271,7 +1270,7 @@ class _SubjectBook extends StatelessWidget {
                             style: PPType.display(context, size: 17, weight: FontWeight.w700).copyWith(height: 1.15)),
                         const SizedBox(height: 2),
                         Text('${shelf.length} note${shelf.length == 1 ? '' : 's'}', style: PPType.body(context, size: 12, color: c.muted)),
-                        const Spacer(),
+                        const SizedBox(height: 10),
                         ClipRRect(
                           borderRadius: BorderRadius.circular(3),
                           child: LinearProgressIndicator(value: shelf.isEmpty ? 0 : read / shelf.length, minHeight: 4, color: tone, backgroundColor: c.line),
@@ -1279,7 +1278,6 @@ class _SubjectBook extends StatelessWidget {
                         const SizedBox(height: 6),
                         Text(caption, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, weight: FontWeight.w600, color: c.ink2)),
                       ]),
-                    ),
                   ),
                 ]),
               ),

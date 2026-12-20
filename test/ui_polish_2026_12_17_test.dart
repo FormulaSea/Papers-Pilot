@@ -294,6 +294,12 @@ void main() {
         ));
         await tester.pump(const Duration(milliseconds: 100));
         await tester.pump(const Duration(milliseconds: 100));
+        // Notes opens on the library (1.9.0): open the Chemistry book to see its shelf.
+        if (find.text('Theme A: Space, time and motion').evaluate().isEmpty && find.text('Chemistry').evaluate().isNotEmpty) {
+          await tester.tap(find.text('Chemistry').first);
+          await tester.pump(const Duration(milliseconds: 100));
+          await tester.pump(const Duration(milliseconds: 100));
+        }
       });
       expect(errors, isEmpty, reason: 'Unexpected FlutterError at scale $scale: $errors');
 

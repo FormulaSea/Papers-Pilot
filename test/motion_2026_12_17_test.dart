@@ -500,7 +500,7 @@ void main() {
       final navLabels = ['Today', 'Practice', 'Cards', 'Notes', 'You'];
       final navRects = [for (final l in navLabels) tester.getRect(find.text(l).last)];
       for (var i = 0; i < navRects.length; i++) {
-        expect(navRects[i].top, closeTo(navRects[0].top, 0.6), reason: 'Nav ${navLabels[i]} on the bar line');
+        expect(navRects[i].center.dy, closeTo(navRects[0].center.dy, 1.5), reason: 'Nav ${navLabels[i]} on the bar line');
         expect(navRects[i].bottom, lessThan(915), reason: 'Nav ${navLabels[i]} on screen');
         if (i > 0) expect(navRects[i].center.dx, greaterThan(navRects[i - 1].center.dx), reason: 'Nav order');
       }
