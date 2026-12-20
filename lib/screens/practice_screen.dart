@@ -19,9 +19,10 @@ class PracticeScreen extends StatelessWidget {
     final (navIndex, practiceTab) = context.select<NavController, (int, int)>((n) => (n.index, n.practiceTab));
     final packs = practiceTab == 2;
     return PopScope(
-      canPop: !packs,
+      // only while Practice is the visible tab: every tab stays mounted
+      canPop: !(packs && navIndex == 1),
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop && packs) context.read<NavController>().goPractice(0);
+        if (!didPop) context.read<NavController>().goPractice(0);
       },
       child: IndexedStack(index: packs ? 1 : 0, children: [
         TickerMode(enabled: navIndex == 1 && !packs, child: const QuestionsScreen()),

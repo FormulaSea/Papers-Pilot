@@ -685,7 +685,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
         await tester.tap(find.text('Practice'));
         await tester.pump(const Duration(milliseconds: 100));
-        await tester.tap(find.text('Packs'));
+        await tester.tap(find.byTooltip('Pack builder'));
         await tester.pump(const Duration(milliseconds: 100));
       });
       expect(errors, isEmpty, reason: 'Unexpected FlutterError at scale $scale: $errors');

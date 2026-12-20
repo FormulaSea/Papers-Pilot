@@ -37,6 +37,10 @@ class _NotesScreenState extends State<NotesScreen> {
   bool loading = false;
   bool _started = false;
   Set<int> offline = {};
+
+  /// Notes opens on the library (one book per subject); a book shows that subject's shelf.
+  bool _library = true;
+  int _seenLibraryRequest = 0;
   List<Map<String, dynamic>> topics = [];
 
   /// Per-subject topic rows (from /api/analytics) so the same syllabus code in two
@@ -387,6 +391,7 @@ class _NotesScreenState extends State<NotesScreen> {
       // "Notes for Physics" from Today: open that subject's shelf.
       _wantSubject = nav.pendingNoteSubject;
       nav.pendingNoteSubject = null;
+      _library = false;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
         final subs = _subjects();
@@ -394,6 +399,7 @@ class _NotesScreenState extends State<NotesScreen> {
         setState(() {
           subject = _pickSubject(subs, const {});
           search = '';
+          _library = false;
         });
       });
     }
@@ -408,8 +414,23 @@ class _NotesScreenState extends State<NotesScreen> {
         WidgetsBinding.instance.addPostFrameCallback((_) => _handlePending(nav));
       }
     }
+    if (nav.notesLibraryRequest != _seenLibraryRequest) {
+      _seenLibraryRequest = nav.notesLibraryRequest;
+      if (!_library || search.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            setState(() {
+              _library = true;
+              search = '';
+              _searchCtl.clear();
+            });
+          }
+        });
+      }
+    }
     final subs = _subjects();
     final mineNorm = (s.user?.subjects ?? []).map((e) => canonicalNoteSubjectName(e.subject)).where((e) => e.isNotEmpty).toSet();
+    if (_library) return _buildLibrary(context, c, s, nav, subs, mineNorm);
     final activeSubs = (myOnly && mineNorm.isNotEmpty) ? subs.where((x) => mineNorm.contains(x)).toList() : subs;
     final effectiveSubj = (subject.isNotEmpty && activeSubs.contains(subject))
         ? subject
@@ -429,12 +450,27 @@ class _NotesScreenState extends State<NotesScreen> {
     final w = MediaQuery.sizeOf(context).width;
     final wide = w >= 700;
 
-    return PageBody(
+    // System back in a book goes to the library (only while Notes is the visible tab: all tabs stay mounted).
+    return PopScope(
+      canPop: nav.index != 2,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _backToLibrary();
+      },
+      child: PageBody(
       maxWidth: 900,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 12, wide ? 36 : 16, 28),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 14 : 4, wide ? 36 : 16, 28),
       children: [
-        Column(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: _backToLibrary,
+            style: TextButton.styleFrom(minimumSize: const Size(48, 44), padding: const EdgeInsets.symmetric(horizontal: 6)),
+            icon: PPIcon('arrow-left', size: 18, color: c.ink),
+            label: Text('Library', style: PPType.body(context, size: 14.5, weight: FontWeight.w600, color: c.ink)),
+          ),
+        ),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(
             alignment: WrapAlignment.spaceBetween,
             crossAxisAlignment: WrapCrossAlignment.center,
@@ -458,6 +494,7 @@ class _NotesScreenState extends State<NotesScreen> {
         ]),
         const SizedBox(height: 10),
         TextField(
+          controller: _searchCtl,
           decoration: ppInput(context, hint: 'Search notes', prefix: Padding(padding: const EdgeInsets.all(10), child: PPIcon('search', size: 17, color: c.muted))).copyWith(
             isDense: true,
             contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
@@ -535,6 +572,196 @@ class _NotesScreenState extends State<NotesScreen> {
           _legend(context, c),
           const SizedBox(height: 12),
           ..._shelves(context, c, shelf, wide),
+        ],
+      ],
+    ),
+    );
+  }
+
+  final TextEditingController _searchCtl = TextEditingController();
+
+  @override
+  void dispose() {
+    _searchCtl.dispose();
+    super.dispose();
+  }
+
+  void _backToLibrary() {
+    setState(() {
+      _library = true;
+      search = '';
+      _searchCtl.clear();
+    });
+  }
+
+  void _openBook(String subj, bool mine) {
+    setState(() {
+      subject = subj;
+      level = '';
+      myOnly = mine;
+      search = '';
+      _searchCtl.clear();
+      _library = false;
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Library: one book per subject, Continue reading, Up next, More in the library
+  // (the website's Notes library, Dec 2026)
+  // ---------------------------------------------------------------------------
+
+  Widget _buildLibrary(BuildContext context, PPColors c, AppState s, NavController nav, List<String> subs, Set<String> mineNorm) {
+    final w = MediaQuery.sizeOf(context).width;
+    final wide = w >= 700;
+    // A student whose subjects have notes sees their own books; anyone else sees every subject.
+    final mineWithNotes = subs.where(mineNorm.contains).toList();
+    final books = mineWithNotes.isNotEmpty ? mineWithNotes : subs;
+    final others = mineWithNotes.isNotEmpty ? subs.where((x) => !mineNorm.contains(x)).toList() : const <String>[];
+    final bySubject = <String, List<_ShelfNote>>{};
+    final savedMyOnly = myOnly;
+    final savedLevel = level;
+    myOnly = mineWithNotes.isNotEmpty;
+    level = '';
+    for (final sj in books) {
+      bySubject[sj] = _shelfNotes(notes.where((n) => canonicalNoteSubjectName(n.subject) == sj).toList(), s);
+    }
+    myOnly = savedMyOnly;
+    level = savedLevel;
+    final all = [for (final l in bySubject.values) ...l];
+
+    // Continue reading: the latest partly read note.
+    final started = all.where((i) => i.partial).toList()
+      ..sort((a, b) => asStr(b.read!['opened_at']).compareTo(asStr(a.read!['opened_at'])));
+    final hero = started.isEmpty ? null : started.first;
+
+    // Up next: per book its weakest topic, or the next note not opened.
+    final upNext = <(String, _ShelfNote)>[];
+    for (final sj in books) {
+      final list = bySubject[sj]!;
+      final weak = list.where((i) => i.mastery != null && i.mastery! < 75 && i.n.id != hero?.n.id).toList()
+        ..sort((a, b) => a.mastery!.compareTo(b.mastery!));
+      if (weak.isNotEmpty) {
+        upNext.add(('${shortSubject(sj)} · weakest ${weak.first.mastery!.round()}%', weak.first));
+        continue;
+      }
+      final fresh = list.where((i) => i.read == null).toList()
+        ..sort((a, b) => a.code.compareTo(b.code));
+      if (fresh.isNotEmpty) upNext.add(('${shortSubject(sj)} · not opened yet', fresh.first));
+    }
+    final upNextShown = upNext.take(wide ? 6 : 4).toList();
+
+    final q = search.toLowerCase();
+    final results = q.isEmpty
+        ? const <_ShelfNote>[]
+        : _shelfNotes(notes, s)
+            .where((i) => i.title.toLowerCase().contains(q) || i.code.toLowerCase().contains(q) || i.n.topic.toLowerCase().contains(q) || i.n.subject.toLowerCase().contains(q))
+            .take(60)
+            .toList();
+    final cols = w >= 1100 ? 5 : (wide ? 4 : 2);
+
+    return PageBody(
+      maxWidth: 1000,
+      onRefresh: _load,
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 12, wide ? 36 : 16, 28),
+      children: [
+        Column(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 10,
+            runSpacing: 8,
+            children: [
+              Text(
+                (mineWithNotes.isNotEmpty ? 'Your library · ${books.length} book${books.length == 1 ? '' : 's'}' : 'IB library').toUpperCase(),
+                style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8),
+              ),
+              if (!wide) const NotesShelfSwitch(),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text('Revision notes', style: PPType.display(context, size: wide ? 34 : 30, weight: FontWeight.w700)),
+        ]),
+        const SizedBox(height: 10),
+        TextField(
+          controller: _searchCtl,
+          decoration: ppInput(context, hint: 'Search every note', prefix: Padding(padding: const EdgeInsets.all(10), child: PPIcon('search', size: 17, color: c.muted))).copyWith(
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
+            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
+            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.ink, width: 1.4)),
+          ),
+          onChanged: (v) => setState(() => search = v.trim()),
+        ),
+        const SizedBox(height: 14),
+        if (loading && notes.isEmpty) const LoadingView(),
+        if (error != null && notes.isEmpty) MessageView(title: 'Couldn\'t load notes', body: error, actionLabel: 'Try again', onAction: _load),
+        if (!loading && error == null && notes.isEmpty)
+          const PPEmptyState(title: 'No notes yet', body: 'Revision notes appear here as soon as your school adds them.'),
+        if (q.isNotEmpty) ...[
+          if (results.isEmpty) PPEmptyState(title: 'Nothing matches "$search"', body: 'Search by topic name or syllabus code, like A.2.'),
+          for (final i in results) _resultRow(context, c, nav, i),
+        ] else if (books.isNotEmpty) ...[
+          GridView.count(
+            crossAxisCount: cols,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 14,
+            crossAxisSpacing: 12,
+            childAspectRatio: 0.62 / MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3),
+            children: [
+              for (final sj in books)
+                _SubjectBook(
+                  subject: sj,
+                  level: level0(sj),
+                  shelf: bySubject[sj]!,
+                  onOpen: () => _openBook(sj, mineWithNotes.isNotEmpty),
+                ),
+            ],
+          ),
+          Container(height: 4, margin: const EdgeInsets.only(top: 8), decoration: BoxDecoration(color: c.line2, borderRadius: BorderRadius.circular(2))),
+          const SizedBox(height: 18),
+          if (hero != null) ...[
+            const SectionHead('Continue reading'),
+            const SizedBox(height: 6),
+            _PickupCard(info: hero, onOpen: () => _openAt(hero.n, asInt(hero.read!['last_page'], 1))),
+            const SizedBox(height: 18),
+          ],
+          if (upNextShown.isNotEmpty) ...[
+            const SectionHead('Up next'),
+            const SizedBox(height: 6),
+            GridView.count(
+              crossAxisCount: wide ? 3 : 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: (wide ? 2.6 : 1.9) / MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4),
+              children: [
+                for (final p in upNextShown) _ReadNextCard(kicker: p.$1, info: p.$2, onOpen: () => _openAt(p.$2.n, 1)),
+              ],
+            ),
+            const SizedBox(height: 18),
+          ],
+          if (others.isNotEmpty) ...[
+            const SectionHead('More in the library'),
+            const SizedBox(height: 8),
+            SizedBox(
+              height: 168,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                clipBehavior: Clip.none,
+                itemCount: others.length,
+                separatorBuilder: (_, __) => const SizedBox(width: 8),
+                itemBuilder: (_, k) => _SubjectSpine(
+                  subject: others[k],
+                  count: notes.where((n) => canonicalNoteSubjectName(n.subject) == others[k]).length,
+                  onOpen: () => _openBook(others[k], false),
+                ),
+              ),
+            ),
+            Container(height: 4, margin: const EdgeInsets.only(top: 2), decoration: BoxDecoration(color: c.line2, borderRadius: BorderRadius.circular(2))),
+          ],
         ],
       ],
     );
@@ -980,6 +1207,150 @@ class _Notebook extends StatelessWidget {
           ]),
         ),
       ),
+      ),
+    );
+  }
+}
+
+/// One subject as a book in the library: the subject's drawing on the cover, its level, how much is read,
+/// and a ribbon when a note is partly read.
+class _SubjectBook extends StatelessWidget {
+  final String subject;
+  final String level;
+  final List<_ShelfNote> shelf;
+  final VoidCallback onOpen;
+  const _SubjectBook({required this.subject, required this.level, required this.shelf, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final tone = subjectTone(subject, dark: c.dark);
+    final read = shelf.where((i) => i.read != null).length;
+    final partial = shelf.where((i) => i.partial).toList()
+      ..sort((a, b) => asStr(b.read!['opened_at']).compareTo(asStr(a.read!['opened_at'])));
+    final caption = partial.isNotEmpty && partial.first.code.isNotEmpty ? 'Continue ${partial.first.code}' : '$read of ${shelf.length} read';
+    return Semantics(
+      button: true,
+      label: '${shortSubject(subject)}${level.isNotEmpty ? ' $level' : ''}, ${shelf.length} notes, $read read${partial.isNotEmpty ? ', one partly read' : ''}',
+      excludeSemantics: true,
+      child: PPPressable(
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: onOpen,
+          child: Stack(clipBehavior: Clip.none, children: [
+            Positioned.fill(
+              child: Container(
+                decoration: BoxDecoration(
+                  color: c.dark ? c.surface2 : const Color(0xFFFFFDF8),
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(5),
+                    bottomLeft: Radius.circular(5),
+                    topRight: Radius.circular(14),
+                    bottomRight: Radius.circular(14),
+                  ),
+                  border: Border.all(color: c.line),
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.35 : 0.10), blurRadius: 12, offset: const Offset(0, 6))],
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  Expanded(flex: 11, child: SubjectBanner(subject: subject, fadeTo: c.dark ? c.surface2 : const Color(0xFFFFFDF8))),
+                  Expanded(
+                    flex: 9,
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(18, 2, 12, 12),
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Row(children: [
+                          SubjectIcon(subject, size: 16, color: tone),
+                          const SizedBox(width: 6),
+                          if (level.isNotEmpty) LevelBadge(level),
+                        ]),
+                        const SizedBox(height: 6),
+                        Text(shortSubject(subject),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: PPType.display(context, size: 17, weight: FontWeight.w700, height: 1.15)),
+                        const SizedBox(height: 2),
+                        Text('${shelf.length} note${shelf.length == 1 ? '' : 's'}', style: PPType.body(context, size: 12, color: c.muted)),
+                        const Spacer(),
+                        ClipRRect(
+                          borderRadius: BorderRadius.circular(3),
+                          child: LinearProgressIndicator(value: shelf.isEmpty ? 0 : read / shelf.length, minHeight: 4, color: tone, backgroundColor: c.line),
+                        ),
+                        const SizedBox(height: 6),
+                        Text(caption, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, weight: FontWeight.w600, color: c.ink2)),
+                      ]),
+                    ),
+                  ),
+                ]),
+              ),
+            ),
+            // the book's spine in the subject's colour
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              child: Container(
+                width: 9,
+                decoration: BoxDecoration(
+                  color: tone,
+                  borderRadius: const BorderRadius.only(topLeft: Radius.circular(5), bottomLeft: Radius.circular(5)),
+                ),
+              ),
+            ),
+            if (partial.isNotEmpty)
+              Positioned(
+                right: 16,
+                top: -3,
+                child: CustomPaint(size: const Size(11, 34), painter: _RibbonPainter(c.dark ? c.ink : const Color(0xFF141414))),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+/// Another IB subject on the library's lower shelf: a spine with its name.
+class _SubjectSpine extends StatelessWidget {
+  final String subject;
+  final int count;
+  final VoidCallback onOpen;
+  const _SubjectSpine({required this.subject, required this.count, required this.onOpen});
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final tone = subjectTone(subject, dark: c.dark);
+    return Semantics(
+      button: true,
+      label: '${shortSubject(subject)}, $count notes',
+      excludeSemantics: true,
+      child: PPPressable(
+        child: GestureDetector(
+          onTap: onOpen,
+          child: Container(
+            width: 48,
+            decoration: BoxDecoration(
+              color: Color.alphaBlend(tone.withValues(alpha: c.dark ? .35 : .16), c.paper),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: tone.withValues(alpha: .45)),
+            ),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            child: Column(children: [
+              SubjectIcon(subject, size: 16, color: tone),
+              const SizedBox(height: 8),
+              Expanded(
+                child: RotatedBox(
+                  quarterTurns: 1,
+                  child: Text(shortSubject(subject),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: PPType.body(context, size: 13, weight: FontWeight.w600, color: c.ink)),
+                ),
+              ),
+            ]),
+          ),
+        ),
       ),
     );
   }

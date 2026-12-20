@@ -394,6 +394,8 @@ void main() {
       await _shot(tester, '${t}_05_flashcards');
       await _tapText(tester, 'Notes');
       await _shot(tester, '${t}_07_notes');
+      await _tapText(tester, 'Chemistry');
+      await _shot(tester, '${t}_07b_notes_book');
       await _tapText(tester, 'You');
       await _shot(tester, '${t}_08_you');
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -700), warnIfMissed: false);

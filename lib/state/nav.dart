@@ -76,6 +76,15 @@ class NavController extends ChangeNotifier {
   /// Bumps when the search button in the tab bar is tapped; Questions focuses its search box.
   int searchRequest = 0;
 
+  /// Bumps when Notes is tapped again while open: Notes goes back to its library (the shelf of books).
+  int notesLibraryRequest = 0;
+
+  void goNotesLibrary() {
+    notesShelf = 0;
+    notesLibraryRequest++;
+    go(2);
+  }
+
   void openSearch() {
     searchRequest++;
     goPractice(0);

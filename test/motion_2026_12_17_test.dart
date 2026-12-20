@@ -450,7 +450,7 @@ void main() {
   });
 
   group('No layout change at text scale 1.0 (412x915)', () {
-    testWidgets('main screen bounding boxes match base 73faf71 within 0.5px', (tester) async {
+    testWidgets('main screen bounding boxes match base 73faf71 within 0.5px (bar and Notes: 1.9.0 layout)', (tester) async {
       tester.view.physicalSize = const Size(412 * 2, 915 * 2);
       tester.view.devicePixelRatio = 2.0;
       addTearDown(tester.view.reset);
@@ -496,27 +496,34 @@ void main() {
           const Rect.fromLTRB(16.0, 65.0, 334.8, 99.0).translate(0, headerWrap.bottom - 59.0),
           reason: 'Today welcome');
       expect(headerWrap.top, closeTo(14.0, 0.5), reason: 'Today header top (14 + 45 two-line header + 6 = 65 on base)');
-      _expectRectClose(tester.getRect(find.text('Today').first), const Rect.fromLTRB(38.4, 874.5, 94.6, 886.5), reason: 'Nav Today');
-      _expectRectClose(tester.getRect(find.text('Practice').first), const Rect.fromLTRB(117.0, 874.8, 202.0, 886.2), reason: 'Nav Practice');
-      _expectRectClose(tester.getRect(find.text('You').first), const Rect.fromLTRB(328.6, 874.5, 362.4, 886.5), reason: 'Nav You');
+      // Bottom bar (1.9.0: five tabs). All labels sit on one line, in order, equally spaced, inside the screen.
+      final navLabels = ['Today', 'Practice', 'Cards', 'Notes', 'You'];
+      final navRects = [for (final l in navLabels) tester.getRect(find.text(l).last)];
+      for (var i = 0; i < navRects.length; i++) {
+        expect(navRects[i].top, closeTo(navRects[0].top, 0.6), reason: 'Nav ${navLabels[i]} on the bar line');
+        expect(navRects[i].bottom, lessThan(915), reason: 'Nav ${navLabels[i]} on screen');
+        if (i > 0) expect(navRects[i].center.dx, greaterThan(navRects[i - 1].center.dx), reason: 'Nav order');
+      }
+      final gaps = [for (var i = 1; i < navRects.length; i++) navRects[i].center.dx - navRects[i - 1].center.dx];
+      for (final g in gaps) {
+        expect(g, closeTo(gaps.first, 1.0), reason: 'Nav items equally spaced');
+      }
 
-      // Practice segmented bar
+      // Practice: Questions with its toolbar (no Questions/Cards/Packs bar any more).
       await tester.tap(find.text('Practice').last);
       for (var i = 0; i < 4; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump(const Duration(milliseconds: 250));
       }
-      _expectRectClose(tester.getRect(find.text('Questions').first), const Rect.fromLTRB(20.0, 24.0, 144.0, 44.0), reason: 'Practice Questions');
-      _expectRectClose(tester.getRect(find.text('Cards').first), const Rect.fromLTRB(170.4, 24.0, 241.6, 44.0), reason: 'Practice Cards');
-      _expectRectClose(tester.getRect(find.text('Packs').first), const Rect.fromLTRB(294.4, 24.0, 365.6, 44.0), reason: 'Practice Packs');
+      expect(find.byTooltip('Pack builder'), findsOneWidget);
 
-      // Notes tab
+      // Notes tab opens on the library
       await tester.tap(find.text('Notes').last);
       for (var i = 0; i < 4; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump(const Duration(milliseconds: 250));
       }
-      _expectRectClose(tester.getRect(find.text('Notes').last), const Rect.fromLTRB(224.4, 874.5, 280.6, 886.5), reason: 'Notes nav');
+      expect(find.text('Revision notes'), findsOneWidget);
 
       // You tab
       await tester.tap(find.text('You').last);

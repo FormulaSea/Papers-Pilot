@@ -289,6 +289,8 @@ class _ShellBottomBar extends StatelessWidget {
             // Practice again while the pack builder is open goes back to the questions.
             if (i == 1 && n.index == 1 && n.practiceTab != 0) {
               n.goPractice(0);
+            } else if (i == 2 && n.index == 2) {
+              n.goNotesLibrary();
             } else {
               n.go(i);
             }
@@ -379,6 +381,8 @@ class _ShellRail extends StatelessWidget {
           onTap: () {
             if (practice != null) {
               n.goPractice(practice);
+            } else if (shelf == 0 && navIndex == 2 && notesShelf == 0) {
+              n.goNotesLibrary();
             } else if (shelf != null) {
               n.setNotesShelf(shelf);
             } else if (tab == 1) {
