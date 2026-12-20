@@ -15,6 +15,7 @@ import '../widgets/icons.dart';
 import '../widgets/ink.dart';
 import '../widgets/math_text.dart';
 import '../widgets/net_image.dart';
+import '../widgets/rich_question.dart';
 import '../widgets/subject_art.dart';
 
 /// One question: paper sheet (with optional direct drawing overlay), answer options,
@@ -866,7 +867,9 @@ class _QuestionCardState extends State<QuestionCard> {
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (q.text.isNotEmpty) MathText(q.text, style: serif),
+        if (q.hasRich) RichQuestionBody(q),
+        if (!q.hasRich && q.text.isNotEmpty) MathText(q.text, style: serif),
+        if (!q.hasRich)
         for (final u in q.questionImages) ...[
           if (q.text.isNotEmpty) const SizedBox(height: 8),
           NetImage(u, allowZoom: !drawOnQuestion, bleed: true, smartTrim: true),
@@ -889,6 +892,7 @@ class _QuestionCardState extends State<QuestionCard> {
                 style: PPType.body(context, size: 12, weight: FontWeight.w700, color: c.dark ? c.bg : Colors.white, height: 1.1)),
           ),
           if (paperLabel.isNotEmpty) Text(paperLabel, style: PPType.body(context, size: 13, weight: FontWeight.w600, height: 1.2)),
+          if (q.origin.isNotEmpty) OriginChip(q),
           if (q.level.isNotEmpty) LevelBadge(q.level),
           if (dots > 0)
             Semantics(
@@ -984,10 +988,11 @@ class _QuestionCardState extends State<QuestionCard> {
                   ),
                 ]),
                 const SizedBox(height: 2),
-                if (q.isMcq && q.mcqAnswer.isNotEmpty)
+                if (q.hasRich) RichMarkscheme(q),
+                if (!q.hasRich && q.isMcq && q.mcqAnswer.isNotEmpty)
                   Text('Official answer: ${q.mcqAnswer}', style: PPType.serif(context, size: 16).copyWith(fontWeight: FontWeight.w600, height: 1.75)),
-                if (q.answer.isNotEmpty) MathText(q.answer, style: PPType.serif(context, size: 16).copyWith(color: c.ink, height: 1.75)),
-                if (q.answer.isEmpty && q.markschemeImages.isEmpty && !(q.isMcq && q.mcqAnswer.isNotEmpty)) ...[
+                if (!q.hasRich && q.answer.isNotEmpty) MathText(q.answer, style: PPType.serif(context, size: 16).copyWith(color: c.ink, height: 1.75)),
+                if (!q.hasRich && q.answer.isEmpty && q.markschemeImages.isEmpty && !(q.isMcq && q.mcqAnswer.isNotEmpty)) ...[
                   Text('Official markscheme not synced for this question yet.', style: PPType.body(context, size: 14, color: c.muted, height: 1.6)),
                   const SizedBox(height: 8),
                   Align(
@@ -995,7 +1000,8 @@ class _QuestionCardState extends State<QuestionCard> {
                     child: PPButton('Fetch official markscheme', icon: 'refresh', height: 40, busy: recoveringMs, onPressed: _recoverMarkscheme),
                   ),
                 ],
-                for (final u in q.markschemeImages) ...[const SizedBox(height: 8), NetImage(u, bleed: true, smartTrim: true)],
+                if (!q.hasRich)
+                  for (final u in q.markschemeImages) ...[const SizedBox(height: 8), NetImage(u, bleed: true, smartTrim: true)],
               ]),
             ),
           ),
