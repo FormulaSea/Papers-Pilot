@@ -750,7 +750,7 @@ class _TodayScreenState extends State<TodayScreen> {
     }
 
     final artStack = Stack(fit: StackFit.expand, children: [
-      SubjectBanner(subject: subject.isEmpty ? 'default' : subject, artOpacity: .55, fade: !wide),
+      SubjectBanner(subject: subject.isEmpty ? 'default' : subject, artOpacity: .9, fade: !wide),
       Center(child: _PaperStack(subject: subject, label: name.isEmpty ? 'Your subjects' : name)),
     ]);
     final art = wide ? artStack : SizedBox(height: 150, child: artStack);

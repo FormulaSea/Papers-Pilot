@@ -1228,7 +1228,8 @@ class _SubjectBook extends StatelessWidget {
     final read = shelf.where((i) => i.read != null).length;
     final partial = shelf.where((i) => i.partial).toList()
       ..sort((a, b) => asStr(b.read!['opened_at']).compareTo(asStr(a.read!['opened_at'])));
-    final caption = partial.isNotEmpty && partial.first.code.isNotEmpty ? 'Continue ${partial.first.code}' : '$read of ${shelf.length} read';
+    final code = partial.isEmpty ? '' : partial.first.code;
+    final caption = RegExp(r'\d').hasMatch(code) ? 'Continue $code' : '$read of ${shelf.length} read';
     return Semantics(
       button: true,
       label: '${shortSubject(subject)}${level.isNotEmpty ? ' $level' : ''}, ${shelf.length} notes, $read read${partial.isNotEmpty ? ', one partly read' : ''}',
