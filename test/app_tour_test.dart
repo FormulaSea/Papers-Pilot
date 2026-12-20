@@ -67,7 +67,7 @@ void main() {
         final nav = NavController();
         final app = AppState();
         AppTourController.instance.attach(app, nav);
-        final keys = List.generate(4, (_) => GlobalKey());
+        final keys = List.generate(5, (_) => GlobalKey());
 
         await tester.pumpWidget(MaterialApp(
           theme: buildTheme(PPTheme.plum, accentFor(PPTheme.plum, null)),
@@ -82,7 +82,7 @@ void main() {
               ),
               bottomNavigationBar: Row(
                 children: [
-                  for (var i = 0; i < 4; i++)
+                  for (var i = 0; i < 5; i++)
                     Expanded(
                       child: InkWell(
                         key: keys[i],

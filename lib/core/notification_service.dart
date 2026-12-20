@@ -352,19 +352,19 @@ class NotificationService extends ChangeNotifier {
           try {
             await androidImpl.createNotificationChannel(const AndroidNotificationChannel(
               _kChannelCoach,
-              'PaperPilot Study Coach',
+              'Studylantern Study Coach',
               description: 'Personalized study coach reminders',
               importance: Importance.high,
             ));
             await androidImpl.createNotificationChannel(const AndroidNotificationChannel(
               _kChannelReminder,
-              'PaperPilot Daily Reminder',
+              'Studylantern Daily Reminder',
               description: 'Daily streak and practice reminders',
               importance: Importance.high,
             ));
             await androidImpl.createNotificationChannel(const AndroidNotificationChannel(
               _kChannelBriefing,
-              'PaperPilot Morning Briefing',
+              'Studylantern Morning Briefing',
               description: 'Morning study plan briefing',
               importance: Importance.defaultImportance,
             ));
@@ -753,7 +753,7 @@ class NotificationService extends ChangeNotifier {
       await _showImmediate(
         id: _idCloudCoachBase + 1,
         channelId: _kChannelCoach,
-        channelName: 'PaperPilot Study Coach',
+        channelName: 'Studylantern Study Coach',
         title: title,
         body: body,
       );
@@ -961,7 +961,7 @@ class NotificationService extends ChangeNotifier {
         final lastDay = d == horizonDays - 1;
         if (main.isAfter(now)) {
           final copy = lastDay
-              ? ('Reminders are pausing', 'We have not seen you for a week. Open PaperPilot to pick your streak back up.')
+              ? ('Reminders are pausing', 'We have not seen you for a week. Open Studylantern to pick your streak back up.')
               : aiIdx < aiDaily.length
                   ? aiDaily[aiIdx]
                   : offlineCopy(false, d, main);

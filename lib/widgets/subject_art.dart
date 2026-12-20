@@ -1,12 +1,13 @@
 import 'package:flutter/widgets.dart';
-import 'package:flutter_svg/flutter_svg.dart';
 
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'subject_art_assets.dart';
 import 'subject_art_data.dart';
 
 /// Subject art from the website: a coloured banner per subject, small
-/// thumbnails, and a cover drawing per syllabus topic.
+/// thumbnails, and a cover drawing per syllabus topic. The drawings are the
+/// website's own, rendered to images by tool/web_art/render.py.
 
 final List<(RegExp, String)> _keyRules = [
   (RegExp(r'math', caseSensitive: false), 'math'),
@@ -45,26 +46,19 @@ Color subjectTone(String name, {bool dark = false}) {
   return dark ? Color.lerp(t, const Color(0xFFFFFFFF), 0.35)! : t;
 }
 
-const Map<String, int> _darkInk = {
-  'b1': 0xFF7B9BFF, 'b2': 0xFFFF7AA6, 'b3': 0xFFFFC25C, 'b4': 0xFFA98BFF, 'b5': 0xFF3DD6A6, 'b6': 0xFFFF8A52,
-};
-
-String _hex(int argb) => '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
-
-final Map<String, String> _svgCache = {};
-
-String _bannerSvg(String key, bool dark) {
-  final id = '$key|$dark';
-  return _svgCache.putIfAbsent(id, () {
-    final p = _pal(key);
-    var s = kBannerArt[key] ?? kBannerArt['default']!;
-    for (var i = 1; i <= 6; i++) {
-      final b = 'b$i';
-      s = s.replaceAll('__${b}__', _hex(dark ? _darkInk[b]! : p[b]!));
-    }
-    return s.replaceAll('__ink__', dark ? '#FAF9F7' : '#141414').replaceAll('__paper__', dark ? '#1E1E22' : '#FFFFFF');
-  });
+/// The banner drawing for a subject: maths courses each have their own.
+String _bannerArtKey(String name) {
+  final key = subjectArtKey(name);
+  if (key == 'math') {
+    if (RegExp(r'analysis|\baa\b', caseSensitive: false).hasMatch(name)) return 'math-aa';
+    if (RegExp(r'applications|interpretation|\bai\b', caseSensitive: false).hasMatch(name)) return 'math-ai';
+    if (RegExp(r'studies', caseSensitive: false).hasMatch(name)) return 'math-studies';
+  }
+  return kBannerKeys.contains(key) ? key : 'default';
 }
+
+/// Asset path of a subject's banner drawing (400 x 110) for the light or dark themes.
+String bannerAsset(String subject, {required bool dark}) => 'assets/art/bn_${_bannerArtKey(subject)}_${dark ? 'd' : 'l'}.webp';
 
 List<Color> _wash(String key, PPColors c) {
   final p = _pal(key);
@@ -126,7 +120,14 @@ class SubjectBanner extends StatelessWidget {
                 widthFactor: 1,
                 child: Opacity(
                   opacity: artOpacity,
-                  child: SvgPicture.string(_bannerSvg(key, c.dark), fit: BoxFit.contain, alignment: Alignment.center),
+                  child: Image.asset(
+                    bannerAsset(subject, dark: c.dark),
+                    fit: BoxFit.contain,
+                    alignment: Alignment.center,
+                    filterQuality: FilterQuality.medium,
+                    gaplessPlayback: true,
+                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+                  ),
                 ),
               ),
             ),
@@ -262,47 +263,53 @@ int _s32(int u) => u >= 0x80000000 ? u - 0x100000000 : u;
 
 String _norm(String s) => s.toLowerCase().replaceAll('&', ' ').replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
 
-final List<(List<String>, RegExp, String)> _coverRules = [
-  for (final r in kCoverRules) (r[0].isEmpty ? <String>[] : r[0].split(' '), RegExp(r[1]), r[2]),
+final List<(List<String>, RegExp, String, bool)> _coverRules = [
+  for (final r in kCoverRules) (r.$1.isEmpty ? <String>[] : r.$1.split(' '), RegExp(r.$2), r.$3, r.$4),
 ];
 
-final Map<String, String> _coverCache = {};
+/// How a topic's cover is drawn: which picture, and its small per-topic tilt, offset and mirror, plus
+/// three dots of its own when no picture matched (so no two covers on a shelf look the same).
+class CoverPick {
+  final String asset; // without the _<l|d>.webp ending
+  final double tilt; // degrees
+  final double dx; // drawing units (of 120)
+  final bool flip;
+  final List<Offset> dots; // drawing units, for topics that matched no drawing
+  const CoverPick(this.asset, this.tilt, this.dx, this.flip, this.dots);
+}
 
-/// SVG for a topic's cover drawing, drawn in [tone].
-String topicCoverSvg(String subject, String title, String code, Color tone) {
+final Map<String, CoverPick> _coverCache = {};
+
+/// The website's cover for a topic (same matching, tilt, offset, mirror and dots as ppTopicCoverSvg).
+CoverPick topicCover(String subject, String title, String code) {
   final key = subjectArtKey(subject);
-  final id = '$key|$title|$code|${tone.toARGB32()}';
-  return _coverCache.putIfAbsent(id, () {
+  return _coverCache.putIfAbsent('$key|$title|$code', () {
     final t = _norm(title);
-    String? svg;
+    String? prefix;
+    var hasText = false;
     for (final r in _coverRules) {
       if (r.$1.isNotEmpty && !r.$1.contains(key)) continue;
       if (r.$2.hasMatch(t)) {
-        svg = r.$3;
+        prefix = r.$3;
+        hasText = r.$4;
         break;
       }
     }
-    final matched = svg != null;
-    svg ??= kCoverFallback[key] ?? kCoverFallback['default']!;
+    final matched = prefix != null;
+    if (!matched) hasText = kFallbackWithText.contains(key);
     final h = _fnv('$code|$title');
     final tilt = ((h % 9) - 4) * 1.2;
+    // JS shifts are signed 32-bit and % keeps the sign: match them exactly.
     final dx = (_s32(h) >> 4).remainder(7) - 3;
-    final flip = !matched && (_s32(h) >> 8).remainder(2) == 1;
-    final col = _hex(tone.toARGB32());
-    var extra = '';
+    final flip = !matched && !hasText && (_s32(h) >> 8).remainder(2) == 1;
+    final dots = <Offset>[];
     if (!matched) {
       for (var i = 0; i < 3; i++) {
-        final v = (_s32(h) >> (10 + i * 6)) & 63;
-        extra += '<circle class="d" cx="${8 + (v % 13) * 8}" cy="${6 + ((v >> 3) % 4) * 26}" r="2.2"/>';
+        final v = (h >> (10 + i * 6)) & 63;
+        dots.add(Offset(8 + (v % 13) * 8.0, 6 + ((v >> 3) % 4) * 26.0));
       }
     }
-    final body = (svg + extra)
-        .replaceAll('class="f"', 'fill="$col" fill-opacity="0.16"')
-        .replaceAll('class="d"', 'fill="$col" stroke="none"')
-        .replaceAll('class=""', '');
-    final tf = 'translate(${60 + dx} 46) rotate(${tilt.toStringAsFixed(1)}) scale(${flip ? -1 : 1} 1) translate(-60 -46)';
-    return '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 92"><g fill="none" stroke="$col" stroke-width="2.4" '
-        'stroke-linecap="round" stroke-linejoin="round" transform="$tf">$body</g></svg>';
+    return CoverPick('assets/art/${prefix ?? 'fb'}_$key', tilt, dx.toDouble(), flip, dots);
   });
 }
 
@@ -316,9 +323,63 @@ class TopicCover extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
+    final pick = topicCover(subject, title, code);
     final tone = color ?? subjectTone(subject, dark: c.dark);
-    return ExcludeSemantics(child: SvgPicture.string(topicCoverSvg(subject, title, code, tone), fit: BoxFit.contain));
+    return ExcludeSemantics(
+      child: AspectRatio(
+        aspectRatio: 120 / 92,
+        child: LayoutBuilder(builder: (context, box) {
+          final u = box.maxWidth / 120; // pixels per drawing unit
+          return Transform(
+            alignment: Alignment.center,
+            transform: Matrix4.identity()
+              ..translateByDouble(pick.dx * u, 0, 0, 1)
+              ..rotateZ(pick.tilt * 3.141592653589793 / 180)
+              ..scaleByDouble(pick.flip ? -1 : 1, 1, 1, 1),
+            child: Stack(fit: StackFit.expand, children: [
+              Image.asset(
+                '${pick.asset}_${c.dark ? 'd' : 'l'}.webp',
+                fit: BoxFit.fill,
+                filterQuality: FilterQuality.medium,
+                gaplessPlayback: true,
+                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+              ),
+              if (pick.dots.isNotEmpty) CustomPaint(painter: _CoverDots(pick.dots, tone)),
+            ]),
+          );
+        }),
+      ),
+    );
   }
+}
+
+class _CoverDots extends CustomPainter {
+  final List<Offset> dots;
+  final Color tone;
+  _CoverDots(this.dots, this.tone);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final u = size.width / 120;
+    for (final d in dots) {
+      final o = d * u;
+      final r = 2.2 * u;
+      final rect = Rect.fromCircle(center: o, radius: r);
+      canvas.drawCircle(
+        o,
+        r,
+        Paint()
+          ..shader = RadialGradient(
+            center: const Alignment(-.3, -.4),
+            radius: .9,
+            colors: [const Color(0xFFFFFFFF), tone, tone.withValues(alpha: .85)],
+            stops: const [0, .5, 1],
+          ).createShader(rect),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_CoverDots old) => old.tone != tone || old.dots != dots;
 }
 
 /// Ten small ticks filled to [pct] (0–100) in [color]; empty when null.

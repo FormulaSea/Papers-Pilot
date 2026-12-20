@@ -221,6 +221,11 @@ Object? _route(String path, Map<String, String> q) {
       return {'matched_count': 24, 'total_matching': 24, 'topic_counts': {}};
     case '/api/notifications/coach':
       return {'notifications': []};
+    case '/static/exam_cards.json':
+      // A slice of the website's exam cards (Physics and Chemistry).
+      return jsonDecode(File('test/fixtures/exam_cards.json').readAsStringSync());
+    case '/api/exam-cards/reviews':
+      return {'reviews': {}};
   }
   return <String, dynamic>{};
 }
@@ -330,6 +335,13 @@ Future<void> _scrollAudit(WidgetTester tester, String name) async {
   await tester.pump();
 }
 
+Future<void> _tapTooltip(WidgetTester tester, String text) async {
+  final f = find.byTooltip(text);
+  if (f.evaluate().isEmpty) return;
+  await tester.tap(f.first, warnIfMissed: false);
+  await _settle(tester);
+}
+
 Future<void> _tapText(WidgetTester tester, String text) async {
   final f = find.text(text);
   if (f.evaluate().isEmpty) return;
@@ -376,10 +388,10 @@ void main() {
 
       await _tapText(tester, 'Practice');
       await _shot(tester, '${t}_04_questions');
+      await _tapTooltip(tester, 'Pack builder');
+      await _shot(tester, '${t}_06_packs');
       await _tapText(tester, 'Cards');
       await _shot(tester, '${t}_05_flashcards');
-      await _tapText(tester, 'Packs');
-      await _shot(tester, '${t}_06_packs');
       await _tapText(tester, 'Notes');
       await _shot(tester, '${t}_07_notes');
       await _tapText(tester, 'You');

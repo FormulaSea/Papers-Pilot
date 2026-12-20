@@ -10,8 +10,10 @@ class BankRequest {
   const BankRequest({this.subject = '', this.topic = '', this.status = '', this.paper = '', this.sort = ''});
 }
 
-/// Tabs: 0 Today, 1 Practice, 2 Notes (shelf 0 = Notes, shelf 1 = IA & EE), 3 You.
-/// Practice has its own tabs: 0 Questions, 1 Flashcards, 2 Packs.
+/// Tabs: 0 Today, 1 Practice, 2 Notes (shelf 0 = Notes, shelf 1 = IA & EE), 3 You, 4 Cards.
+/// The bar shows them as Today, Practice, Cards, Notes, You (Cards was a Practice sub-tab before 1.9.0,
+/// so it got the next free number and every older number keeps its meaning).
+/// Practice shows Questions (0) or the pack builder (2); 1 (the old Cards sub-tab) opens the Cards tab.
 class NavController extends ChangeNotifier {
   int index = 0;
   int practiceTab = 0;
@@ -31,7 +33,14 @@ class NavController extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The Cards tab.
+  static const int cardsTab = 4;
+
   void goPractice(int tab) {
+    if (tab == 1) {
+      go(cardsTab);
+      return;
+    }
     practiceTab = tab;
     go(1);
   }
@@ -54,7 +63,7 @@ class NavController extends ChangeNotifier {
     return r;
   }
 
-  void openFlashcards() => goPractice(1);
+  void openFlashcards() => go(cardsTab);
 
   void openNote({int? id, String? subject, String? topic}) {
     pendingNoteId = id;

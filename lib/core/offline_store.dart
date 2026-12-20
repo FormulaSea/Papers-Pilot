@@ -667,7 +667,7 @@ class OfflineStore {
     final dir = await _packsDir();
     final id = 'pack_${DateTime.now().millisecondsSinceEpoch}';
     final safeName = title.replaceAll(RegExp(r'[^A-Za-z0-9._-]+'), '_').replaceAll(RegExp(r'_+'), '_');
-    final trimmed = safeName.isEmpty ? 'PaperPilot_Pack' : (safeName.length > 48 ? safeName.substring(0, 48) : safeName);
+    final trimmed = safeName.isEmpty ? 'Studylantern_Pack' : (safeName.length > 48 ? safeName.substring(0, 48) : safeName);
     final file = File('${dir.path}/${trimmed}_$id.pdf');
     await _atomicWriteBytes(file, bytes);
 

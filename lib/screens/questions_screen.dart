@@ -672,6 +672,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   size: 44,
                   onPressed: _openFilters,
                   badge: f.count > 0 ? CountBadge('${f.count}') : null),
+              const SizedBox(width: 6),
+              // The pack builder lives behind this button (it is no longer a tab), as on the website.
+              PPIconButton('pack',
+                  tooltip: s.packItems.isEmpty ? 'Pack builder' : 'Your pack, ${s.packItems.length} questions',
+                  size: 44,
+                  onPressed: () => context.read<NavController>().openPacks(step: s.packItems.isEmpty ? 1 : 2),
+                  badge: s.packItems.isNotEmpty ? CountBadge('${s.packItems.length}') : (s.readyPdfs > 0 ? CountBadge('PDF') : null)),
             ]),
           ),
         ),

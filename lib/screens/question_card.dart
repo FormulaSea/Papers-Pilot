@@ -1010,7 +1010,7 @@ class _QuestionCardState extends State<QuestionCard> {
           const SizedBox(width: 8),
           Expanded(child: _markBtn(context, c, 'Partly', 'Some marks', 'partial', 'approx', c.warn, c.warnSoft)),
           const SizedBox(width: 8),
-          Expanded(child: _markBtn(context, c, 'Review it', 'Missed it', 'wrong', 'close', c.bad, c.badSoft)),
+          Expanded(child: _markBtn(context, c, 'Missed it', 'No marks', 'wrong', 'close', c.bad, c.badSoft)),
         ]),
       ],
       if (!q.isMcq && _markedHere && (_sessionGrade == 'partial' || _sessionGrade == 'wrong')) ...[
@@ -1207,7 +1207,7 @@ class _QuestionCardState extends State<QuestionCard> {
       case 'partial':
         return 'Partly';
       case 'wrong':
-        return 'Review it';
+        return 'Missed it';
       default:
         return st;
     }
