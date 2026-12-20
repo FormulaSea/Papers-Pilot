@@ -1268,7 +1268,7 @@ class _SubjectBook extends StatelessWidget {
                         Text(shortSubject(subject),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
-                            style: PPType.display(context, size: 17, weight: FontWeight.w700, height: 1.15)),
+                            style: PPType.display(context, size: 17, weight: FontWeight.w700).copyWith(height: 1.15)),
                         const SizedBox(height: 2),
                         Text('${shelf.length} note${shelf.length == 1 ? '' : 's'}', style: PPType.body(context, size: 12, color: c.muted)),
                         const Spacer(),
