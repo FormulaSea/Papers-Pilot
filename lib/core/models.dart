@@ -126,6 +126,19 @@ class Question {
       .replaceAllMapped(RegExp(r'(\s*\[(?:SL|HL|AHL)\])(?:\s*\[(?:SL|HL|AHL)\])+', caseSensitive: false), (m) => m[1]!)
       .trim();
   bool get isMcq => asBool(raw['is_mcq']);
+
+  /// Structured content of a Studylantern original (stem, figure, parts, options, markscheme), or null for a
+  /// scanned past-paper question. Same test as the website's ppHasRich.
+  Map<String, dynamic>? get content {
+    final c = raw['content'];
+    if (c is Map && c['stem'] is List) return asMap(c);
+    return null;
+  }
+
+  bool get hasRich => content != null;
+
+  /// "Studylantern original" for questions written for the site; '' for past-paper questions.
+  String get origin => asStr(raw['origin']);
   String get mcqAnswer => asStr(raw['mcq_answer']).trim().toUpperCase();
   String get text {
     final q = asStr(raw['question_text']);

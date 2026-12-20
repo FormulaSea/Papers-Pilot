@@ -367,8 +367,8 @@ class PackPdfEngine {
 
     final doc = pw.Document(
       title: title,
-      author: studentName.isNotEmpty ? studentName : 'PaperPilot',
-      creator: 'PaperPilot Mobile',
+      author: studentName.isNotEmpty ? studentName : 'Studylantern',
+      creator: 'Studylantern Mobile',
     );
 
     final baseTheme = pw.ThemeData.withFont(
@@ -753,7 +753,7 @@ class PackPdfEngine {
           pw.Row(
             mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
             children: [
-              pw.Text('PaperPilot Mobile', style: pw.TextStyle(font: _fontMono, fontSize: 9, color: mutedText)),
+              pw.Text('Studylantern Mobile', style: pw.TextStyle(font: _fontMono, fontSize: 9, color: mutedText)),
               pw.Text(
                 DateTime.now().toIso8601String().substring(0, 10),
                 style: pw.TextStyle(font: _fontMono, fontSize: 9, color: mutedText),

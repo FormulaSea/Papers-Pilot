@@ -508,7 +508,7 @@ class AppState extends ChangeNotifier {
         final host = Uri.tryParse(api.baseUrl)?.host ?? api.baseUrl;
         throw ApiException(
           404,
-          'Couldn\'t find PaperPilot\'s sign-in at $host (404). Update the app to the newest version, or tell your teacher this message.',
+          'Couldn\'t find Studylantern\'s sign-in at $host (404). Update the app to the newest version, or tell your teacher this message.',
         );
       }
       rethrow;

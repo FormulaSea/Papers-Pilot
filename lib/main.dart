@@ -108,7 +108,7 @@ class PaperPilotApp extends StatelessWidget {
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    BrandMark(size: 52, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                    const BrandMark(size: 52),
                     const SizedBox(height: 16),
                     SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)),
                   ],

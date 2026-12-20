@@ -373,7 +373,7 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
             ),
           ],
           gap(18),
-          PPButton(reg ? 'Join PaperPilot' : 'Sign in', kind: BtnKind.primary, expand: true, height: 52, busy: busy, onPressed: _submit),
+          PPButton(reg ? 'Join Studylantern' : 'Sign in', kind: BtnKind.primary, expand: true, height: 52, busy: busy, onPressed: _submit),
           if (!reg) ...[
             gap(4),
             PPButton('Forgot password?', kind: BtnKind.ghost, expand: true, height: 44, onPressed: _openRecoverySheet),
@@ -477,19 +477,16 @@ class _Window extends StatelessWidget {
             padding: EdgeInsets.fromLTRB(22, 16, 22, wide ? 28 : 44),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                BrandMark(size: 34, tile: ink, plane: sky, fold: c.accent),
+                const BrandMark(size: 34),
                 const SizedBox(width: 10),
                 Flexible(
                     child: FittedBox(
                         fit: BoxFit.scaleDown,
                         alignment: Alignment.centerLeft,
-                        child: Text.rich(TextSpan(children: [
-                          TextSpan(text: 'Paper', style: PPType.display(context, size: 21, weight: FontWeight.w600, color: ink)),
-                          TextSpan(text: 'Pilot', style: PPType.display(context, size: 21, weight: FontWeight.w600, color: c.accent)),
-                        ])))),
+                        child: Wordmark(size: 21, ink: ink, accent: c.accent))),
               ]),
               const Spacer(),
-              Text('NOW BOARDING', style: PPType.mono(context, size: 10.5, color: ink.withValues(alpha: 0.6))),
+              Text('PAST PAPERS · NOTES · CARDS', style: PPType.mono(context, size: 10.5, color: ink.withValues(alpha: 0.6))),
               const SizedBox(height: 6),
               SplitFlap(register ? 'JOIN UP' : 'SIGN IN', size: wide ? 22 : 17, line: sky),
               if (!bigText) const SizedBox(height: 12),

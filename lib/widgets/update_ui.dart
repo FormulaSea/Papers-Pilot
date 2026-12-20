@@ -135,9 +135,9 @@ class RequiredUpdateGate extends StatelessWidget {
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
               child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                BrandMark(size: 56, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                const BrandMark(size: 56),
                 const SizedBox(height: 22),
-                Text('Please update PaperPilot', textAlign: TextAlign.center, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
+                Text('Please update Studylantern', textAlign: TextAlign.center, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
                 const SizedBox(height: 8),
                 Text('Version ${l.version} is needed to keep using the app. You have $kAppVersion.',
                     textAlign: TextAlign.center, style: PPType.body(context, size: 15, color: c.muted)),

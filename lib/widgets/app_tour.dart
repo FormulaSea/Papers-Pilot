@@ -33,8 +33,8 @@ class MobileTourStep {
   final String tabLabel;
   final String title;
   final String body;
-  final int navTab; // 0 Today, 1 Practice, 2 Notes, 3 You
-  final int? practiceSubtab; // 0 Questions, 1 Flashcards, 2 Packs
+  final int navTab; // 0 Today, 1 Practice, 2 Notes, 3 You, 4 Cards
+  final int? practiceSubtab; // 0 Questions, 2 Packs
   final GlobalKey? targetKey;
   final bool isLast;
 
@@ -100,10 +100,9 @@ class AppTourController extends ChangeNotifier {
       id: 'flashcards',
       code: 'CRD',
       tabLabel: 'Cards',
-      title: 'Quick active recall',
-      body: 'Short cards built from your revision notes. Flip and rate yourself so harder ideas come back sooner.',
-      navTab: 1,
-      practiceSubtab: 1,
+      title: 'Markscheme wording',
+      body: 'Cards in the wording that earns the mark. Flip one, or write it out and check it, then rate yourself so harder cards come back sooner.',
+      navTab: 4,
       targetKey: AppTourTargets.flashcardsDeck,
     ),
     MobileTourStep(
@@ -426,7 +425,7 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
     final c = PPColors.of(context);
     final user = ctl._app?.user;
     final firstName = (user?.name ?? '').trim().split(RegExp(r'\s+')).first;
-    final greet = firstName.isNotEmpty ? 'Welcome, $firstName.' : 'Welcome to PaperPilot.';
+    final greet = firstName.isNotEmpty ? 'Welcome, $firstName.' : 'Welcome to Studylantern.';
 
     return Positioned.fill(
       child: Material(
@@ -458,7 +457,7 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
                           border: Border(bottom: BorderSide(color: c.line)),
                         ),
                         child: Row(children: [
-                          BrandMark(size: 36, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+                          const BrandMark(size: 36),
                           const SizedBox(width: 12),
                           Expanded(
                             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

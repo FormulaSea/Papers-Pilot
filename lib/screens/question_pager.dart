@@ -343,9 +343,9 @@ class _Progress extends StatelessWidget {
       const SizedBox(height: 6),
       ExcludeSemantics(
         child: Wrap(spacing: 12, runSpacing: 4, children: [
-          key(c.ok, 'Full'),
+          key(c.ok, 'Full marks'),
           key(c.warn, 'Partly'),
-          key(c.bad, 'Review'),
+          key(c.bad, 'Missed it'),
           key(c.line, 'Not yet', border: true),
         ]),
       ),

@@ -10,13 +10,14 @@ import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/icons.dart';
+import 'flashcards_screen.dart';
 import 'notes_screen.dart';
 import 'practice_screen.dart';
 import 'today_screen.dart';
 import 'you_screen.dart';
 
-/// Four tabs — Today, Practice, Notes, You — as a bottom bar on phones
-/// and a left rail on tablets.
+/// Five tabs — Today, Practice, Cards, Notes, You — as a bottom bar on phones
+/// and a left rail on tablets. Tab numbers: see [NavController] (Cards is 4).
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
   @override
@@ -25,7 +26,7 @@ class AppShell extends StatefulWidget {
 
 class _AppShellState extends State<AppShell> {
   final nav = NavController();
-  final List<GlobalKey> _tabKeys = List.generate(4, (_) => GlobalKey());
+  final List<GlobalKey> _tabKeys = List.generate(5, (_) => GlobalKey());
 
   @override
   void initState() {
@@ -78,7 +79,7 @@ class _AppShellState extends State<AppShell> {
         ]),
       );
     } else {
-      // Phones: content runs under a clean four-tab floating glass bar (search lives inside Questions & Notes).
+      // Phones: content runs under a five-tab floating glass bar (search lives inside Questions & Notes).
       shellScaffold = Scaffold(
         extendBody: true,
         body: const SafeArea(bottom: false, child: body),
@@ -216,6 +217,7 @@ class _ShellStack extends StatelessWidget {
       TickerMode(enabled: index == 1, child: const PracticeScreen()),
       TickerMode(enabled: index == 2, child: const NotesScreen()),
       TickerMode(enabled: index == 3, child: const YouScreen()),
+      TickerMode(enabled: index == NavController.cardsTab, child: const FlashcardsScreen()),
     ]);
   }
 }
@@ -238,9 +240,9 @@ Widget _shellTabIcon(
       dot: syncColor(c, _shellSyncIndex(sync)),
     );
   }
-  const names = ['home', 'bank', 'notes'];
+  final name = switch (i) { 0 => 'home', 1 => 'bank', 2 => 'notes', _ => 'cards' };
   return Stack(clipBehavior: Clip.none, children: [
-    PPIcon(names[i], size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
+    PPIcon(name, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
     if (i == 1 && (pdfReady || pdfBuilding))
       Positioned(
         top: -3,
@@ -267,12 +269,14 @@ class _ShellBottomBar extends StatelessWidget {
       (s) => (s.readyPdfs > 0, s.pdfBuilding, s.avatar, s.user?.initial ?? 'U', s.sync),
     );
     final n = context.read<NavController>();
-    const labels = ['Today', 'Practice', 'Notes', 'You'];
+    // Bar order; the numbers are the tabs' NavController numbers.
+    const order = [0, 1, NavController.cardsTab, 2, 3];
+    const labels = {0: 'Today', 1: 'Practice', NavController.cardsTab: 'Cards', 2: 'Notes', 3: 'You'};
     final animDur = PPMotion.of(context, PPMotion.short);
 
     Widget item(int i) {
       final on = navIndex == i;
-      final semantic = i == 1 && pdfReady ? 'Practice, PDF ready' : labels[i];
+      final semantic = i == 1 && pdfReady ? 'Practice, PDF ready' : labels[i]!;
       return Semantics(
         key: tabKeys[i],
         button: true,
@@ -282,21 +286,28 @@ class _ShellBottomBar extends StatelessWidget {
         child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: () {
-            n.go(i);
+            // Practice again while the pack builder is open goes back to the questions.
+            if (i == 1 && n.index == 1 && n.practiceTab != 0) {
+              n.goPractice(0);
+            } else if (i == 2 && n.index == 2) {
+              n.goNotesLibrary();
+            } else {
+              n.go(i);
+            }
             AppTourController.instance.notifyTabTapped(i);
           },
           child: AnimatedContainer(
             duration: animDur,
             curve: PPMotion.easeOut,
             constraints: const BoxConstraints(minHeight: 54),
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
             decoration: ShapeDecoration(shape: const StadiumBorder(), color: on ? c.ink.withValues(alpha: c.dark ? .14 : .07) : Colors.transparent),
             child: Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
               _shellTabIcon(c, i, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding, avatar: avatar, initial: initial, sync: sync),
               const SizedBox(height: 3),
               FittedBox(
                 fit: BoxFit.scaleDown,
-                child: Text(labels[i],
+                child: Text(labels[i]!,
                     maxLines: 1,
                     softWrap: false,
                     style: PPType.body(context, size: 10.5, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.accent : c.ink, height: 1.1)),
@@ -309,7 +320,7 @@ class _ShellBottomBar extends StatelessWidget {
 
     return PPGlass(
       padding: const EdgeInsets.all(4),
-      child: Row(children: [for (var i = 0; i < 4; i++) Expanded(child: item(i))]),
+      child: Row(children: [for (final i in order) Expanded(child: item(i))]),
     );
   }
 }
@@ -370,8 +381,12 @@ class _ShellRail extends StatelessWidget {
           onTap: () {
             if (practice != null) {
               n.goPractice(practice);
+            } else if (shelf == 0 && navIndex == 2 && notesShelf == 0) {
+              n.goNotesLibrary();
             } else if (shelf != null) {
               n.setNotesShelf(shelf);
+            } else if (tab == 1) {
+              n.goPractice(0);
             } else {
               n.go(tab);
             }
@@ -404,15 +419,13 @@ class _ShellRail extends StatelessWidget {
       child: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(vertical: 14),
         child: Column(children: [
-          BrandMark(size: 40, tile: c.primary, plane: c.onPrimary, fold: c.brandFold),
+          const BrandMark(size: 40),
           const SizedBox(height: 14),
           railItem(tab: 0, label: 'Today', key: tabKeys[0]),
           const SizedBox(height: 4),
-          railItem(tab: 1, practice: 0, label: 'Questions', key: tabKeys[1]),
+          railItem(tab: 1, label: 'Questions', key: tabKeys[1]),
           const SizedBox(height: 4),
-          railItem(tab: 1, practice: 1, label: 'Cards', iconName: 'cards'),
-          const SizedBox(height: 4),
-          railItem(tab: 1, practice: 2, label: 'Packs', iconName: 'pack'),
+          railItem(tab: NavController.cardsTab, label: 'Cards', iconName: 'cards', key: tabKeys[NavController.cardsTab]),
           const SizedBox(height: 4),
           railItem(tab: 2, shelf: 0, label: 'Notes', key: tabKeys[2]),
           const SizedBox(height: 4),

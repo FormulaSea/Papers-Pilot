@@ -528,7 +528,7 @@ class Updater extends ChangeNotifier {
       final res = await _openInstaller(file.path);
       if (res.type != ResultType.done) {
         throw HttpException(res.type == ResultType.permissionDenied
-            ? 'Allow PaperPilot to install apps (Android will ask), then tap Install again.'
+            ? 'Allow Studylantern to install apps (Android will ask), then tap Install again.'
             : 'Couldn\'t open the installer: ${res.message}');
       }
       // Android's installer is now on screen; it replaces the app when the student confirms.

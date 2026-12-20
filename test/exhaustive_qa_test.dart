@@ -133,7 +133,7 @@ void main() {
   });
 
   group('Interactive Feature Crawl (Every Major Screen & Control)', () {
-    testWidgets('PracticeScreen switches Questions -> Flashcards -> Packs cleanly on narrow 360px phone', (tester) async {
+    testWidgets('PracticeScreen goes Questions -> Packs (Pack button) -> back cleanly on narrow 360px phone', (tester) async {
       await tester.binding.setSurfaceSize(const Size(360, 780));
       addTearDown(() => tester.binding.setSurfaceSize(null));
 
@@ -142,17 +142,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 60));
       expect(tester.takeException(), isNull);
 
-      // Tap Flashcards sub-tab
-      await tester.tap(find.text('Cards'));
+      // Packs is no longer a sub-tab: the Pack button in the Questions toolbar opens it (1.9.0).
+      expect(find.text('Cards'), findsNothing);
+      await tester.tap(find.byTooltip('Pack builder'));
       await tester.pump(const Duration(milliseconds: 80));
       expect(tester.takeException(), isNull);
-
-      // Tap Packs sub-tab (scroll into view if narrow screen)
-      await tester.ensureVisible(find.text('Packs'));
-      await tester.pump();
-      await tester.tap(find.text('Packs'));
-      await tester.pump(const Duration(milliseconds: 80));
-      expect(tester.takeException(), isNull);
+      expect(find.text('Questions'), findsWidgets, reason: 'the pack builder has a way back to Questions');
 
       // Inside PacksScreen: step tabs should be interactive
       for (final step in const ['2. Make PDF', '3. Library', '1. Pick']) {
@@ -163,6 +158,11 @@ void main() {
           expect(tester.takeException(), isNull, reason: 'Packs step $step failed');
         }
       }
+
+      await tester.tap(find.text('Questions').first);
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(tester.takeException(), isNull);
+      expect(find.byTooltip('Pack builder'), findsOneWidget);
     });
 
     testWidgets('QuestionCard MCQ + Markscheme + GoodNotes InkToolbar full tool cycle', (tester) async {

@@ -588,7 +588,7 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
         backgroundColor: PPColors.of(ctx).bg,
         title: const Text('Exact reminder times?'),
         content: const Text(
-          'Android only lets reminders ring at the exact minute if you allow "Alarms & reminders" for PaperPilot. '
+          'Android only lets reminders ring at the exact minute if you allow "Alarms & reminders" for Studylantern. '
           'Without it, reminders can arrive a few minutes late. You can change this later in Notifications.',
         ),
         actions: [

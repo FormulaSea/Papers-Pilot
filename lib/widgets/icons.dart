@@ -2,6 +2,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/widgets.dart';
 
+import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -138,23 +139,34 @@ class PPIcon extends StatelessWidget {
 }
 
 /// The PaperPilot paper-plane mark on an ink square.
+/// The Studylantern logo: the lamp seal (灯 on vermilion), the same in every theme, as on the website.
 class BrandMark extends StatelessWidget {
   final double size;
-  final Color tile;
-  final Color plane;
-  final Color fold;
-  const BrandMark({super.key, this.size = 40, required this.tile, required this.plane, required this.fold});
+  const BrandMark({super.key, this.size = 40});
+
+  static const String svg = '''<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect x="1" y="1" width="62" height="62" rx="12" fill="#C4593A"/><rect x="6.5" y="6.5" width="51" height="51" rx="8" fill="none" stroke="#F8F2E8" stroke-opacity="0.78" stroke-width="1.6"/><path fill="#F8F2E8" d="M28.5 22.58Q28.75 22.58 28.99 22.72Q32.38 24.75 32.38 25.2Q32.38 25.31 32.07 25.38L31.9 25.41Q31.37 25.48 31.02 25.76Q29.03 27.41 26.12 29.23Q25.63 29.51 25.6 30.07Q25.35 33.6 24.97 35.81Q24.93 35.88 24.93 36.02Q24.93 36.51 25.53 36.68Q28.54 37.7 29.97 39.31Q31.41 40.92 31.41 42.49Q31.41 43.51 30.86 44.17Q30.32 44.84 29.48 44.84Q28.96 44.84 28.36 44.52Q27.91 44.28 27.8 43.72Q27.21 41.2 25.25 38.54Q24.97 38.22 24.76 38.22Q24.41 38.22 24.23 38.75Q23.32 41.58 21.57 43.8Q19.82 46.03 16.99 47.78Q16.36 48.16 16.18 47.88Q16.15 47.85 16.15 47.74Q16.15 47.53 16.46 47.15Q18.77 44.77 19.96 41.74Q21.15 38.71 21.55 35.09Q21.96 31.47 21.99 26.15Q21.99 25.59 21.96 25.24Q21.82 19.39 21.61 16.7V16.56Q21.61 16 22.17 16Q22.34 16 22.45 16.03Q24.83 16.56 25.74 16.89Q26.65 17.22 26.65 17.47Q26.65 17.61 26.37 17.78L26.23 17.85Q25.74 18.17 25.74 18.73L25.67 26.29Q25.67 26.53 25.77 26.69Q25.88 26.85 26.02 26.85Q26.37 26.85 26.65 26.25Q27.63 23.94 27.98 23.03Q28.12 22.58 28.5 22.58ZM47.82 19.11Q47.99 19.29 47.99 19.5Q47.99 19.71 47.78 19.88Q47.54 20.06 47.12 20.06H42.78Q42.43 20.06 42.24 20.25Q42.04 20.44 42.04 20.79V42.95Q42.04 44.38 41.73 45.36Q41.41 46.34 40.45 47.02Q39.49 47.71 37.67 47.99H37.53Q36.93 47.99 36.83 47.29Q36.65 45.75 36.13 45.08Q35.74 44.66 35.15 44.35Q34.55 44.03 33.57 43.82Q32.91 43.65 32.91 43.44Q32.91 43.26 33.68 43.26Q37.04 43.47 37.46 43.47Q37.88 43.47 38.05 43.3Q38.23 43.12 38.23 42.77V20.79Q38.23 20.44 38.04 20.25Q37.84 20.06 37.49 20.06H33.96Q31.83 20.09 29.34 20.44H29.13Q28.64 20.44 28.43 19.99L28.29 19.74Q28.19 19.53 28.19 19.36Q28.19 18.83 28.89 18.9Q30.08 19.01 32.49 19.08H41.9Q42.46 19.08 42.78 18.59L43.37 17.68Q43.55 17.43 43.81 17.05Q44.07 16.66 44.23 16.47Q44.39 16.28 44.53 16.28Q44.81 16.28 46.05 17.36Q47.29 18.45 47.82 19.11ZM16.01 31.36Q16.01 30.28 17.13 29.3Q17.79 28.74 18.33 27.41Q18.88 26.08 18.95 24.4Q18.95 23.66 19.16 23.66Q19.37 23.66 19.58 24.26Q20.56 26.88 20.56 28.88Q20.56 31.43 19.05 32.59Q18.39 33.11 17.69 33.11Q16.99 33.11 16.5 32.61Q16.01 32.1 16.01 31.36Z"/></svg>''';
 
   @override
   Widget build(BuildContext context) {
-    final svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">'
-        '<path d="M5 29L59 7L33 38Z" fill="${_hex(plane)}"/><path d="M33 38L59 7L39 58Z" fill="${_hex(fold)}"/></svg>';
-    return Container(
-      width: size,
-      height: size,
-      decoration: BoxDecoration(color: tile, borderRadius: BorderRadius.circular(size * 0.25)),
-      alignment: Alignment.center,
-      child: SvgPicture.string(svg, width: size * 0.55, height: size * 0.55),
+    return ExcludeSemantics(child: SvgPicture.string(svg, width: size, height: size));
+  }
+}
+
+/// "Studylantern" with "lantern" in the accent colour, like the website's wordmark.
+class Wordmark extends StatelessWidget {
+  final double size;
+  final Color ink;
+  final Color accent;
+  const Wordmark({super.key, this.size = 21, required this.ink, required this.accent});
+
+  @override
+  Widget build(BuildContext context) {
+    return Text.rich(
+      TextSpan(children: [
+        TextSpan(text: 'Study', style: PPType.display(context, size: size, weight: FontWeight.w600, color: ink)),
+        TextSpan(text: 'lantern', style: PPType.display(context, size: size, weight: FontWeight.w600, color: accent)),
+      ]),
+      semanticsLabel: 'Studylantern',
     );
   }
 }
