@@ -13,6 +13,7 @@ import '../widgets/brand_details.dart';
 import '../widgets/common.dart';
 import '../widgets/data_booklet_edge.dart';
 import '../widgets/icons.dart';
+import '../widgets/lanterns.dart';
 import '../widgets/subject_art.dart';
 import 'question_card.dart';
 
@@ -268,8 +269,8 @@ class QuestionPagerState extends State<QuestionPager> {
               if (widget.timedMinutes != null)
                 Padding(
                   padding: const EdgeInsets.fromLTRB(20, 2, 20, 4),
-                  child: FlightClock(
-                    departed: _startedAt,
+                  child: IncenseClock(
+                    started: _startedAt,
                     length: Duration(seconds: _budgetSec),
                     elapsed: Duration(seconds: _elapsedSec),
                   ),

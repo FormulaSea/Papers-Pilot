@@ -16,6 +16,7 @@ import '../widgets/app_tour.dart';
 import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/lanterns.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/subject_art.dart';
 import '../widgets/update_ui.dart';
@@ -577,7 +578,7 @@ class _TodayScreenState extends State<TodayScreen> {
       return PPCard(
         onTap: () => openStudyPlan(context).then((_) => _load()),
         child: Row(children: [
-          SizedBox(width: 44, height: 44, child: CustomPaint(painter: _PlaneMark(c.ink, c.accent))),
+          const SizedBox(width: 44, height: 44, child: Center(child: RouteLantern(lit: true, width: 26))),
           const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -633,15 +634,13 @@ class _TodayScreenState extends State<TodayScreen> {
             height: 64,
             child: TickerMode(
               enabled: nav.index == 0,
-              child: _AnimatedFlightPath(
+              // a string of lanterns, lit up to the next topic, with an ember running to it
+              child: LanternString(
                 stops: blocks.length,
-                done: [for (final b in blocks) blockDone(b)],
-                todayQuestions: asInt(asMap(home?['streak'])['today_distinct_questions']),
-                accent: c.accent,
-                ink: c.ink,
-                line: c.line2,
-                paper: c.paper,
-                onAccent: c.onAccent,
+                lit: [for (var i = 0; i < blocks.length; i++) blockDone(blocks[i]) || i == nextIndex],
+                current: nextIndex,
+                ember: _emberAt(blocks.length, nextIndex, asInt(asMap(home?['streak'])['today_distinct_questions'])),
+                lanternWidth: 20,
               ),
             ),
           ),
@@ -1172,359 +1171,13 @@ class _MiniPainter extends CustomPainter {
 }
 
 /// Today's plan as a dotted flight path: done stops filled, the plane heading to the next one.
-class _AnimatedFlightPath extends StatefulWidget {
-  final int stops;
-  final List<bool> done;
-  final int todayQuestions;
-  final Color accent, ink, line, paper, onAccent;
-  const _AnimatedFlightPath({
-    required this.stops,
-    required this.done,
-    required this.todayQuestions,
-    required this.accent,
-    required this.ink,
-    required this.line,
-    required this.paper,
-    required this.onAccent,
-  });
-
-  @override
-  State<_AnimatedFlightPath> createState() => _AnimatedFlightPathState();
-}
-
-class _AnimatedFlightPathState extends State<_AnimatedFlightPath> with TickerProviderStateMixin {
-  late final AnimationController _ambient = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 3600),
-  );
-
-  late final AnimationController _flight = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1050),
-  );
-  late Animation<double> _progressAnim;
-  double _currentFrac = 0.0;
-  bool _reduceMotion = false;
-  bool _flightStarted = false;
-
-  double _targetFraction(int stops, List<bool> done, int todayQ) {
-    final n = math.max(stops, 1);
-    final doneCount = done.where((x) => x).length;
-    if (doneCount >= n) return 1.0;
-    if (n == 1) {
-      return (0.28 + (todayQ.clamp(0, 5) / 5.0) * 0.52).clamp(0.28, 0.86);
-    }
-    final seg = 1.0 / (n - 1);
-    // Count contiguous leading completed stops so the plane NEVER jumps over an undone stop!
-    final firstUndone = done.indexWhere((x) => !x);
-    final completedPrefix = firstUndone < 0 ? n : firstUndone;
-    final legBoost = (todayQ.clamp(0, 5) / 5.0) * 0.24;
-    if (completedPrefix <= 0) {
-      // 0 leading stops done: stay right near takeoff approaching stop 0 (never past stop 1)
-      return (seg * (0.14 + legBoost * 0.6)).clamp(0.04, seg * 0.48);
-    }
-    // k leading stops done (0..k-1): glide cleanly between stop k-1 and next stop k!
-    final legStart = ((completedPrefix - 1) * seg).clamp(0.0, 0.96);
-    final legEnd = math.max(legStart, math.min(0.96, completedPrefix * seg - 0.03));
-    return (legStart + seg * (0.36 + legBoost)).clamp(legStart, legEnd);
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    final target = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
-    _progressAnim = Tween<double>(begin: 0.0, end: target).animate(
-      CurvedAnimation(parent: _flight, curve: PPMotion.easeOut),
-    )..addListener(() => _currentFrac = _progressAnim.value);
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    final reduce = PPMotion.reduced(context);
-    _reduceMotion = reduce;
-    if (reduce) {
-      if (_ambient.isAnimating) _ambient.stop();
-      _ambient.value = 0.0;
-      if (_flight.isAnimating) _flight.stop();
-      _flight.value = 1.0;
-      _currentFrac = _progressAnim.value;
-    } else {
-      if (!_ambient.isAnimating) _ambient.repeat();
-      if (!_flightStarted) {
-        _flightStarted = true;
-        _flight.forward(from: 0.0);
-      }
-    }
-  }
-
-  @override
-  void didUpdateWidget(covariant _AnimatedFlightPath oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    final next = _targetFraction(widget.stops, widget.done, widget.todayQuestions);
-    if ((next - _progressAnim.value).abs() > 0.005 || oldWidget.stops != widget.stops) {
-      _progressAnim = Tween<double>(begin: _currentFrac, end: next).animate(
-        CurvedAnimation(parent: _flight, curve: PPMotion.easeOut),
-      )..addListener(() => _currentFrac = _progressAnim.value);
-      if (_reduceMotion) {
-        _flight.value = 1.0;
-        _currentFrac = _progressAnim.value;
-      } else {
-        _flight.forward(from: 0.0);
-      }
-    }
-  }
-
-  @override
-  void dispose() {
-    _ambient.dispose();
-    _flight.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return RepaintBoundary(
-      child: AnimatedBuilder(
-        animation: Listenable.merge([_ambient, _flight]),
-        builder: (_, __) => CustomPaint(
-          painter: FlightPathPainter(
-            stops: widget.stops,
-            done: widget.done,
-            accent: widget.accent,
-            ink: widget.ink,
-            line: widget.line,
-            paper: widget.paper,
-            onAccent: widget.onAccent,
-            progressFraction: _progressAnim.value,
-            phase: _ambient.value,
-          ),
-          size: Size.infinite,
-        ),
-      ),
-    );
-  }
-}
-
-class FlightPathPainter extends CustomPainter {
-  final int stops;
-  final List<bool> done;
-  final Color accent, ink, line, paper, onAccent;
-  final double? progressFraction;
-  final double phase;
-  FlightPathPainter({
-    required this.stops,
-    required this.done,
-    required this.accent,
-    required this.ink,
-    required this.line,
-    required this.paper,
-    required this.onAccent,
-    this.progressFraction,
-    this.phase = 0.0,
-  });
-
-  List<Offset> _points(Size size) {
-    const pad = 14.0;
-    final n = math.max(stops, 1);
-    if (n == 1) {
-      return [
-        Offset(pad, size.height * 0.72),
-        Offset(size.width - pad, size.height * 0.30),
-      ];
-    }
-    final pts = <Offset>[];
-    for (var i = 0; i < n; i++) {
-      final t = i / (n - 1);
-      final x = pad + t * (size.width - 2 * pad);
-      // Climbs from bottom-left to top-right with a gentle wave.
-      final y = size.height * 0.74 - t * size.height * 0.48 + math.sin(t * math.pi * 2) * size.height * 0.1;
-      pts.add(Offset(x, y));
-    }
-    return pts;
-  }
-
-  Path _smooth(List<Offset> p) {
-    final path = Path()..moveTo(p.first.dx, p.first.dy);
-    for (var i = 0; i < p.length - 1; i++) {
-      final p0 = i == 0 ? p[i] : p[i - 1];
-      final p1 = p[i];
-      final p2 = p[i + 1];
-      final p3 = i + 2 < p.length ? p[i + 2] : p2;
-      final c1 = p1 + (p2 - p0) / 6;
-      final c2 = p2 - (p3 - p1) / 6;
-      path.cubicTo(c1.dx, c1.dy, c2.dx, c2.dy, p2.dx, p2.dy);
-    }
-    return path;
-  }
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.width <= 28 || size.height <= 0) return;
-    final pts = _points(size);
-    if (pts.length < 2) return;
-    final path = _smooth(pts);
-    final metrics = path.computeMetrics().toList();
-    if (metrics.isEmpty || metrics.first.length <= 0) return;
-    final metric = metrics.first;
-    final total = metric.length;
-
-    // Animated flowing dotted route (glides gently forward along the flight path).
-    const dashPeriod = 9.0;
-    final dashShift = (phase * dashPeriod * 2) % dashPeriod;
-    final dotPaint = Paint()
-      ..color = line
-      ..strokeWidth = 2
-      ..strokeCap = StrokeCap.round
-      ..style = PaintingStyle.stroke;
-    for (double d = dashShift; d < total; d += dashPeriod) {
-      canvas.drawPath(metric.extractPath(d, math.min(d + 2.4, total)), dotPaint);
-    }
-
-    // Smooth animated plane position along the path.
-    final doneCount = done.where((x) => x).length;
-    double planeAt;
-    if (progressFraction != null) {
-      planeAt = total * progressFraction!.clamp(0.0, 1.0);
-    } else if (doneCount >= math.max(stops, 1)) {
-      planeAt = total;
-    } else {
-      final segLen = total / (pts.length - 1);
-      final firstUndone = done.indexWhere((x) => !x);
-      final completedPrefix = firstUndone < 0 ? stops : firstUndone;
-      planeAt = completedPrefix <= 0
-          ? segLen * 0.20
-          : (segLen * (completedPrefix - 1) + segLen * 0.50).clamp(0.0, math.max(0.0, segLen * completedPrefix - 4.0));
-    }
-    // Gentle forward-glide breathing when actively en-route.
-    if (doneCount < math.max(stops, 1) && total > 0) {
-      planeAt = (planeAt + math.sin(phase * math.pi * 2) * 3.0).clamp(0.0, total);
-    }
-
-    // Soft glowing contrail under completed route.
-    final activePath = metric.extractPath(0, planeAt);
-    canvas.drawPath(
-      activePath,
-      Paint()
-        ..color = accent.withValues(alpha: 0.22)
-        ..strokeWidth = 6.5
-        ..strokeCap = StrokeCap.round
-        ..style = PaintingStyle.stroke,
-    );
-    canvas.drawPath(
-      activePath,
-      Paint()
-        ..color = accent
-        ..strokeWidth = 2.6
-        ..strokeCap = StrokeCap.round
-        ..style = PaintingStyle.stroke,
-    );
-
-    // Stops (with expanding radar pulse on active "next up" beacon).
-    final stopPts = stops == 1 ? [pts.last] : pts;
-    final nextIdx = done.indexWhere((x) => !x);
-    for (var i = 0; i < stopPts.length; i++) {
-      final isDone = i < done.length && done[i];
-      if (isDone) {
-        canvas.drawCircle(stopPts[i], 9, Paint()..color = accent);
-        final tick = Path()
-          ..moveTo(stopPts[i].dx - 4, stopPts[i].dy + 0.5)
-          ..lineTo(stopPts[i].dx - 1, stopPts[i].dy + 3.5)
-          ..lineTo(stopPts[i].dx + 4, stopPts[i].dy - 2.5);
-        canvas.drawPath(
-            tick,
-            Paint()
-              ..color = onAccent
-              ..strokeWidth = 2
-              ..style = PaintingStyle.stroke
-              ..strokeCap = StrokeCap.round
-              ..strokeJoin = StrokeJoin.round);
-      } else {
-        if (i == nextIdx) {
-          final pulse = (phase * 1.4) % 1.0;
-          final pulseR = 8.0 + pulse * 10.0;
-          final pulseAlpha = (1.0 - pulse) * 0.38;
-          canvas.drawCircle(
-            stopPts[i],
-            pulseR,
-            Paint()
-              ..color = accent.withValues(alpha: pulseAlpha)
-              ..style = PaintingStyle.stroke
-              ..strokeWidth = 1.8,
-          );
-        }
-        canvas.drawCircle(stopPts[i], 8, Paint()..color = paper);
-        canvas.drawCircle(
-            stopPts[i],
-            8,
-            Paint()
-              ..color = i == nextIdx ? accent : line
-              ..strokeWidth = i == nextIdx ? 2.5 : 2
-              ..style = PaintingStyle.stroke);
-      }
-    }
-
-    // The paper plane, gliding smoothly with nose aligned to tangent + soft halo.
-    if (doneCount < math.max(stops, 1)) {
-      final tan = metric.getTangentForOffset(planeAt);
-      if (tan != null) {
-        final bob = math.sin(phase * math.pi * 4) * 1.4;
-        canvas.save();
-        canvas.translate(tan.position.dx, tan.position.dy + bob);
-        // Subtle luminous halo under plane
-        canvas.drawCircle(Offset.zero, 11, Paint()..color = accent.withValues(alpha: 0.14));
-        // The mark's nose points up-right (about -43°); turn it to follow the path.
-        canvas.rotate(-tan.angle + 0.75);
-        canvas.scale(0.42);
-        canvas.translate(-32, -32);
-        canvas.drawPath(Path()
-          ..moveTo(5, 29)
-          ..lineTo(59, 7)
-          ..lineTo(33, 38)
-          ..close(), Paint()..color = ink);
-        canvas.drawPath(Path()
-          ..moveTo(33, 38)
-          ..lineTo(59, 7)
-          ..lineTo(39, 58)
-          ..close(), Paint()..color = accent);
-        canvas.restore();
-      }
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant FlightPathPainter old) =>
-      old.stops != stops ||
-      old.done.toString() != done.toString() ||
-      old.progressFraction != progressFraction ||
-      old.phase != phase ||
-      old.accent != accent ||
-      old.line != line ||
-      old.onAccent != onAccent ||
-      old.ink != ink ||
-      old.paper != paper;
-}
-
-class _PlaneMark extends CustomPainter {
-  final Color ink, accent;
-  _PlaneMark(this.ink, this.accent);
-  @override
-  void paint(Canvas canvas, Size size) {
-    canvas.scale(size.width / 64);
-    canvas.drawPath(Path()
-      ..moveTo(5, 29)
-      ..lineTo(59, 7)
-      ..lineTo(33, 38)
-      ..close(), Paint()..color = ink);
-    canvas.drawPath(Path()
-      ..moveTo(33, 38)
-      ..lineTo(59, 7)
-      ..lineTo(39, 58)
-      ..close(), Paint()..color = accent);
-  }
-
-  @override
-  bool shouldRepaint(covariant _PlaneMark old) => old.ink != ink || old.accent != accent;
+/// Where the ember sits on Today's string (0..1 from the first lantern to the last): between the last lit lantern
+/// and the next one, a little further along for each question done today; none once every topic is done.
+double _emberAt(int stops, int nextIndex, int todayQuestions) {
+  if (nextIndex < 0) return -1;
+  if (stops <= 1 || nextIndex == 0) return 0;
+  final boost = (todayQuestions.clamp(0, 5) / 5.0) * 0.35;
+  return ((nextIndex - 1) + 0.45 + boost) / (stops - 1);
 }
 
 bool _openingSubjectsSheet = false;

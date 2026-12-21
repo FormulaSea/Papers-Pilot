@@ -5,6 +5,8 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'icons.dart';
+import 'lantern_art.dart';
+import 'lanterns.dart';
 
 enum BtnKind { primary, outline, soft, ghost, danger }
 
@@ -341,38 +343,23 @@ class LevelBadge extends StatelessWidget {
   }
 }
 
-/// Profile icons (same set as the website).
+/// Profile icons (same set as the website): small colour pictures on tinted discs (Dec 2026). The four lanterns
+/// replaced the paper plane; a saved "plane" shows as the lantern.
 class AvatarOption {
   final String id;
   final String label;
   final Color bg;
-  final String svg;
-  const AvatarOption(this.id, this.label, this.bg, this.svg);
+  final String art; // the whole picture, a 64 x 64 SVG clipped to a circle
+  const AvatarOption(this.id, this.label, this.bg, this.art);
 }
 
-const List<AvatarOption> kAvatars = [
-  AvatarOption('plane', 'Paper plane', Color(0xFF141414), '<path d="M3 11l18-7-6 17-3-7z"/><path d="M12 14l9-10"/>'),
-  AvatarOption('atom', 'Atom', Color(0xFF2B5BA8),
-      '<circle cx="12" cy="12" r="1.4"/><ellipse cx="12" cy="12" rx="9" ry="3.6"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(60 12 12)"/><ellipse cx="12" cy="12" rx="9" ry="3.6" transform="rotate(120 12 12)"/>'),
-  AvatarOption('flask', 'Flask', Color(0xFF1F6F78),
-      '<path d="M9 3h6"/><path d="M10 3v6.5L4.6 18.2A1.9 1.9 0 0 0 6.2 21h11.6a1.9 1.9 0 0 0 1.6-2.8L14 9.5V3"/><path d="M7.2 15h9.6"/>'),
-  AvatarOption('leaf', 'Leaf', Color(0xFF2E7A4B), '<path d="M5 19c0-8.5 6-14 15-14 0 9-5.5 14.5-14 14.5z"/><path d="M5 19l8.5-8.5"/>'),
-  AvatarOption('planet', 'Planet', Color(0xFF6B3FA0),
-      '<circle cx="12" cy="12" r="5"/><ellipse cx="12" cy="12" rx="10" ry="3.2" transform="rotate(-20 12 12)"/>'),
-  AvatarOption('mountain', 'Mountain', Color(0xFF57534C), '<path d="M3 20l6-10 4 6 3-4 5 8z"/><circle cx="17" cy="6" r="2"/>'),
-  AvatarOption('wave', 'Wave', Color(0xFF2563EB), '<path d="M3 10c2-3 4-3 6 0s4 3 6 0 4-3 6 0"/><path d="M3 16c2-3 4-3 6 0s4 3 6 0 4-3 6 0"/>'),
-  AvatarOption('star', 'Star', Color(0xFFC4410C), '<path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.3L12 17.5 6.5 20.4l1-6.3L3 9.7l6.2-.9z"/>'),
-  AvatarOption('moon', 'Moon', Color(0xFF1E2A44), '<path d="M20 14.5A8 8 0 1 1 9.5 4a6.5 6.5 0 0 0 10.5 10.5z"/>'),
-  AvatarOption('compass', 'Compass', Color(0xFF9A5B0A), '<circle cx="12" cy="12" r="9"/><path d="M15.5 8.5l-2 5-5 2 2-5z"/>'),
-  AvatarOption('pencil', 'Pencil', Color(0xFFA8325E), '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>'),
-  AvatarOption('bulb', 'Light bulb', Color(0xFF7A6A12),
-      '<path d="M9 18h6M10 21h4"/><path d="M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2.1h5c0-.9.4-1.6 1-2.1A6 6 0 0 0 12 3z"/>'),
-];
+final List<AvatarOption> kAvatars = [for (final a in kAvatarArt) AvatarOption(a.$1, a.$2, Color(a.$3), a.$4)];
 
 AvatarOption? avatarById(String? id) {
   if (id == null) return null;
+  final want = id == 'plane' ? 'lantern' : id;
   for (final a in kAvatars) {
-    if (a.id == id) return a;
+    if (a.id == want) return a;
   }
   return null;
 }
@@ -393,11 +380,9 @@ class AvatarCircle extends StatelessWidget {
       height: size,
       decoration: BoxDecoration(color: a?.bg ?? c.ink, shape: BoxShape.circle),
       alignment: Alignment.center,
+      clipBehavior: Clip.antiAlias,
       child: a != null
-          ? SvgPicture.string(
-              '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#FFFFFF" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">${a.svg}</svg>',
-              width: size * 0.52,
-              height: size * 0.52)
+          ? SvgPicture.string(a.art, width: size, height: size, excludeFromSemantics: true)
           : Text(initial, style: PPType.display(context, size: size * 0.4, weight: FontWeight.w600, color: c.bg)),
     );
     if (dot == null) return circle;
@@ -426,7 +411,8 @@ class LoadingView extends StatelessWidget {
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2, color: c.accent)),
+          // the website's loading mark: a lantern (chōchin or sōmatō) instead of a ring
+          const LanternLoader(size: 44),
           if (label != null) ...[
             const SizedBox(height: 12),
             Text(label!, style: PPType.body(context, size: 13.5, color: c.muted)),

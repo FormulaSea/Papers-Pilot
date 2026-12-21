@@ -323,10 +323,12 @@ class AppState extends ChangeNotifier {
   String get _avatarKey => 'pp_avatar_${user?.id ?? user?.username ?? 'anon'}';
 
   /// The chosen profile icon id, or null for the initial.
+  /// A saved "plane" (the paper plane, before the lanterns) is the lantern now, as on the website.
   String? get avatar {
     final server = user?.avatar;
-    if (server != null && server.isNotEmpty) return server;
+    if (server != null && server.isNotEmpty) return server == 'plane' ? 'lantern' : server;
     final l = _localAvatar ?? _prefs?.getString(_avatarKey);
+    if (l == 'plane') return 'lantern';
     return (l == null || l.isEmpty) ? null : l;
   }
 

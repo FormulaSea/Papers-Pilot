@@ -17,6 +17,7 @@ import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/lanterns.dart';
 import 'practice_session.dart';
 
 /// Practice pack in three steps: choose questions -> review -> build 100% on-device PDF.
@@ -550,14 +551,11 @@ class _PacksScreenState extends State<PacksScreen> {
                 tween: Tween(end: xOf(step - 1)),
                 duration: PPMotion.of(context, PPMotion.hero),
                 curve: PPMotion.easeInOut,
+                // an ember marks the current step (the paper plane before the lanterns)
                 builder: (_, x, __) => Positioned(
-                  left: x - 9,
+                  left: x - 8,
                   top: -6,
-                  child: IgnorePointer(
-                    child: RepaintBoundary(
-                      child: CustomPaint(size: const Size(18, 14), painter: _PlanePainter(c.ink, c.accent)),
-                    ),
-                  ),
+                  child: const IgnorePointer(child: RepaintBoundary(child: EmberDot(size: 16))),
                 ),
               ),
             ]),
@@ -1225,29 +1223,3 @@ class _RailPainter extends CustomPainter {
   bool shouldRepaint(_RailPainter old) => old.t != t || old.line != line || old.done != done;
 }
 
-class _PlanePainter extends CustomPainter {
-  final Color body;
-  final Color wing;
-  _PlanePainter(this.body, this.wing);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cy = size.height / 2;
-    canvas.drawPath(
-        Path()
-          ..moveTo(size.width, cy)
-          ..lineTo(0, 0)
-          ..lineTo(size.width * 0.3, cy)
-          ..close(),
-        Paint()..color = body);
-    canvas.drawPath(
-        Path()
-          ..moveTo(size.width, cy)
-          ..lineTo(size.width * 0.3, cy)
-          ..lineTo(0, size.height)
-          ..close(),
-        Paint()..color = wing);
-  }
-
-  @override
-  bool shouldRepaint(_PlanePainter old) => old.body != body || old.wing != wing;
-}

@@ -25,6 +25,7 @@ import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/motion.dart';
 import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/brand_details.dart';
+import 'package:paperpilot/widgets/lanterns.dart';
 import 'package:paperpilot/widgets/icons.dart';
 
 User _motionTestUser() => User.fromJson({
@@ -289,8 +290,8 @@ void main() {
           body: Column(children: [
             const StreakFlame(state: 'active', accent: Colors.orange, off: Colors.grey),
             const RunwayProgress(done: 2, total: 4),
-            FlightClock(
-              departed: DateTime(2026, 12, 17, 9, 0),
+            IncenseClock(
+              started: DateTime(2026, 12, 17, 9, 0),
               length: const Duration(minutes: 30),
               elapsed: const Duration(minutes: 10),
             ),
@@ -300,7 +301,7 @@ void main() {
       ));
       await tester.pump(const Duration(milliseconds: 50));
 
-      for (final widgetType in [StreakFlame, RunwayProgress, FlightClock, HoldingPattern]) {
+      for (final widgetType in [StreakFlame, RunwayProgress, IncenseClock, HoldingPattern]) {
         expect(
           find.descendant(of: find.byType(widgetType), matching: find.byType(RepaintBoundary)),
           findsWidgets,

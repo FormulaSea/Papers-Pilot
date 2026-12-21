@@ -5,6 +5,7 @@ import 'package:paperpilot/core/models.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/brand_details.dart';
+import 'package:paperpilot/widgets/lanterns.dart';
 import 'package:paperpilot/widgets/topic_map.dart';
 
 void main() {
@@ -41,7 +42,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('FlightClock, HoldingPattern, and RunwayProgress never throw on narrow/zero sizes or out-of-range ratios', (tester) async {
+  testWidgets('IncenseClock, HoldingPattern, and RunwayProgress never throw on narrow/zero sizes or out-of-range ratios', (tester) async {
     await tester.pumpWidget(
       MediaQuery(
         data: const MediaQueryData(size: Size(320, 640), disableAnimations: true),
@@ -49,7 +50,7 @@ void main() {
           theme: buildTheme(PPTheme.light, accentFor(PPTheme.light, 'clay')),
           home: Scaffold(
             body: Column(children: [
-              SizedBox(width: 224, height: 24, child: FlightClock(departed: DateTime(2026, 12, 8, 10, 0), elapsed: const Duration(seconds: 50), length: const Duration(seconds: 60))),
+              SizedBox(width: 224, height: 24, child: IncenseClock(started: DateTime(2026, 12, 8, 10, 0), elapsed: const Duration(seconds: 50), length: const Duration(seconds: 60))),
               const SizedBox(width: 0, height: 0, child: HoldingPattern(height: 0)),
               const SizedBox(width: 16, height: 30, child: RunwayProgress(done: 8, total: 4)),
             ]),

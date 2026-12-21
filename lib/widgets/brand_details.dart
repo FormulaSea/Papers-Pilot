@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
+import 'lanterns.dart';
 
 /// Small aviation details shared with the website: each one uses a different
 /// mechanic (split-flap board, runway, flight clock, holding pattern, boarding pass).
@@ -489,8 +490,7 @@ class _RunwayPainter extends CustomPainter {
     final endX = size.width - 18.0;
     final clampedT = t.clamp(0.0, 1.0);
     final px = startX + (endX - startX) * clampedT;
-    // Remaining centreline dashes ONLY ahead of the plane nose (matching web .lp-top-track:
-    // no grey track behind or underneath the orange line or plane).
+    // Remaining centreline dashes only ahead of the ember (no grey track behind or under the lit line).
     final cl = Paint()
       ..color = c.line2
       ..strokeWidth = 2;
@@ -513,7 +513,7 @@ class _RunwayPainter extends CustomPainter {
       canvas.drawCircle(Offset(x, 6), 2.6, Paint()..color = lit ? c.ok : c.line2);
       canvas.drawCircle(Offset(x, size.height - 6), 2.6, Paint()..color = lit ? c.ok : c.line2);
     }
-    // Rolled distance stops cleanly at the plane's tail notch so it never pokes through the plane.
+    // The lit line stops just behind the ember.
     final trailEnd = px - 5.0;
     if (trailEnd > startX) {
       canvas.drawLine(
@@ -525,116 +525,15 @@ class _RunwayPainter extends CustomPainter {
           ..strokeCap = StrokeCap.round,
       );
     }
-    canvas.save();
-    canvas.translate(px, y);
-    final body = Path()
-      ..moveTo(10, 0)
-      ..lineTo(-8, -7)
-      ..lineTo(-3, 0)
-      ..close();
-    final wing = Path()
-      ..moveTo(10, 0)
-      ..lineTo(-3, 0)
-      ..lineTo(-8, 7)
-      ..close();
-    canvas.drawPath(body, Paint()..color = c.ink);
-    canvas.drawPath(wing, Paint()..color = c.accent);
-    canvas.restore();
+    // the ember at the front of the lit line (the website's landing bar, Dec 2026), where the plane was
+    paintEmber(canvas, Offset(px, y), 9);
   }
 
   @override
   bool shouldRepaint(_RunwayPainter old) => old.t != t || old.stops != stops || old.c != c;
 }
 
-// ---------------------------------------------------------------------------
-// DEP → ARR flight clock (timed papers)
-// ---------------------------------------------------------------------------
-
-class FlightClock extends StatelessWidget {
-  final DateTime departed;
-  final Duration length;
-  final Duration elapsed;
-  const FlightClock({super.key, required this.departed, required this.length, required this.elapsed});
-
-  static String _hm(DateTime t) => '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
-
-  @override
-  Widget build(BuildContext context) {
-    final c = PPColors.of(context);
-    final arr = departed.add(length);
-    final t = length.inSeconds == 0 ? 0.0 : (elapsed.inSeconds / length.inSeconds).clamp(0.0, 1.0);
-    final left = length - elapsed;
-    final late = left.isNegative;
-    final mins = left.abs().inMinutes;
-    final secs = left.abs().inSeconds % 60;
-    return Semantics(
-      label: late ? 'Over time by $mins minutes' : '$mins minutes $secs seconds left, hand in at ${_hm(arr)}',
-      excludeSemantics: true,
-      child: Row(children: [
-        Text('DEP ${_hm(departed)}', style: PPType.mono(context, size: 11, color: c.muted)),
-        const SizedBox(width: 8),
-        Expanded(
-          child: RepaintBoundary(
-            child: SizedBox(height: 18, child: CustomPaint(painter: _ClockLinePainter(t, c.line2, late ? c.bad : c.accent, c.ink))),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Text('ARR ${_hm(arr)}', style: PPType.mono(context, size: 11, color: late ? c.bad : c.muted)),
-      ]),
-    );
-  }
-}
-
-class _ClockLinePainter extends CustomPainter {
-  final double t;
-  final Color line;
-  final Color fill;
-  final Color plane;
-  _ClockLinePainter(this.t, this.line, this.fill, this.plane);
-  @override
-  void paint(Canvas canvas, Size size) {
-    if (size.width < 12 || size.height <= 0) return;
-    final y = size.height / 2;
-    final px = size.width * t.clamp(0.0, 1.0);
-    final planeX = px.clamp(8.0, math.max(8.0, size.width - 8.0)).toDouble();
-    // Draw remaining grey dashes ONLY ahead of the plane nose (never behind/under the orange track).
-    final p = Paint()
-      ..color = line
-      ..strokeWidth = 1.4;
-    for (var x = planeX + 10.0; x < size.width; x += 8) {
-      final segEnd = math.min(size.width, x + 4);
-      if (segEnd > x) canvas.drawLine(Offset(x, y), Offset(segEnd, y), p);
-    }
-    final trailEnd = planeX - 3.0;
-    if (trailEnd > 0) {
-      canvas.drawLine(
-        Offset(0, y),
-        Offset(trailEnd, y),
-        Paint()
-          ..color = fill
-          ..strokeWidth = 2.4,
-      );
-    }
-    canvas.save();
-    canvas.translate(planeX, y);
-    final body = Path()
-      ..moveTo(8, 0)
-      ..lineTo(-6, -5)
-      ..lineTo(-2, 0)
-      ..close();
-    final wing = Path()
-      ..moveTo(8, 0)
-      ..lineTo(-2, 0)
-      ..lineTo(-6, 5)
-      ..close();
-    canvas.drawPath(body, Paint()..color = plane);
-    canvas.drawPath(wing, Paint()..color = fill);
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_ClockLinePainter old) => old.t != t || old.fill != fill || old.line != line || old.plane != plane;
-}
+// The timed-paper clock is an incense stick now: IncenseClock in lanterns.dart.
 
 // ---------------------------------------------------------------------------
 // Holding pattern (nothing due)

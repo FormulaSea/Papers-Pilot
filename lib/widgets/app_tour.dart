@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
@@ -12,6 +13,7 @@ import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
+import 'lanterns.dart';
 
 /// Shared GlobalKey anchors registered by live screens so the Mobile Tour
 /// spotlights real widgets (mirroring the website's guided tour).
@@ -132,6 +134,15 @@ class AppTourController extends ChangeNotifier {
       body: 'Track your topic map, mistake patterns, and streak here. Offline downloads and tour replay live in Settings.',
       navTab: 3,
       targetKey: AppTourTargets.youTopicMap,
+    ),
+    MobileTourStep(
+      id: 'lit',
+      code: 'TDY',
+      tabLabel: 'Today',
+      title: 'Your lamp is lit.',
+      body: 'Three starter questions next. Your first steps stay on Today.',
+      navTab: 0,
+      targetKey: AppTourTargets.todayNextUp,
       isLast: true,
     ),
   ];
@@ -696,7 +707,8 @@ class _SpotlightPainter extends CustomPainter {
       oldDelegate.hole != hole || oldDelegate.scrimColor != scrimColor || oldDelegate.ringColor != ringColor;
 }
 
-/// Progress route bar with a smooth gliding paper-plane indicator matching the website.
+/// Tour progress: a string of chōchin or a path of stone tōrō (picked once per student from the username, like
+/// the website), lit up to this step; a spark runs to the new stop.
 class _TourRouteBar extends StatelessWidget {
   final int stepIndex;
   final int total;
@@ -714,61 +726,95 @@ class _TourRouteBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final frac = total <= 1 ? 1.0 : (stepIndex / (total - 1)).clamp(0.0, 1.0);
+    String username = '';
+    try {
+      username = Provider.of<AppState>(context, listen: false).user?.username ?? '';
+    } catch (_) {}
+    final stone = tourRouteIsStonePath(username);
+    final n = math.max(total, 1);
+    final frac = n <= 1 ? 1.0 : (stepIndex / (n - 1)).clamp(0.0, 1.0);
+    final lw = stone ? 22.0 : 18.0;
     return SizedBox(
-      height: 18,
+      height: stone ? 46 : 36,
       child: LayoutBuilder(
         builder: (_, constraints) {
           final w = constraints.maxWidth;
-          final planeX = (w - 16) * frac;
-          return Stack(
-            alignment: Alignment.centerLeft,
-            children: [
-              Positioned.fill(
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Container(height: 2, color: line),
-                ),
-              ),
-              AnimatedPositioned(
-                duration: PPMotion.of(context, PPMotion.medium),
-                curve: PPMotion.easeOut,
-                left: 0,
-                width: math.max(0, w * frac),
-                child: Container(height: 2, color: accent),
-              ),
-              for (var i = 0; i < total; i++)
-                Positioned(
-                  left: total <= 1 ? 0 : (w - 8) * (i / (total - 1)),
-                  child: Container(
-                    width: i == stepIndex ? 8 : 6,
-                    height: i == stepIndex ? 8 : 6,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: i <= stepIndex ? accent : paper,
-                      border: Border.all(color: i <= stepIndex ? accent : line, width: 1.5),
+          final pad = lw / 2 + 4;
+          double xAt(int i) => n <= 1 ? w / 2 : pad + (w - 2 * pad) * i / (n - 1);
+          return Stack(clipBehavior: Clip.none, children: [
+            if (!stone)
+              Positioned.fill(child: CustomPaint(painter: _TourRopePainter([for (var i = 0; i < n; i++) xAt(i)])))
+            else ...[
+              Positioned(left: 0, right: 0, bottom: 3, child: Container(height: 1, color: const Color(0xFF3A3330))),
+              for (var i = 0; i < n - 1; i++)
+                for (var k = 1; k <= 3; k++)
+                  Positioned(
+                    left: xAt(i) + (xAt(i + 1) - xAt(i)) * k / 4 - 4,
+                    bottom: 1,
+                    child: Container(
+                      width: 8,
+                      height: 3,
+                      decoration: BoxDecoration(
+                        color: i < stepIndex ? const Color(0xFFE9B26A) : const Color(0xFF4A433E),
+                        borderRadius: BorderRadius.circular(4),
+                        boxShadow: i < stepIndex ? const [BoxShadow(color: Color(0x73FFB45A), blurRadius: 6)] : null,
+                      ),
                     ),
                   ),
-                ),
-              AnimatedPositioned(
-                duration: PPMotion.of(context, PPMotion.medium),
-                curve: PPMotion.easeOut,
-                left: planeX,
-                child: Container(
-                  width: 16,
-                  height: 16,
-                  decoration: BoxDecoration(color: paper, shape: BoxShape.circle),
-                  alignment: Alignment.center,
-                  child: Transform.rotate(
-                    angle: -0.35,
-                    child: Icon(Icons.send_rounded, size: 13, color: accent),
+            ],
+            for (var i = 0; i < n; i++)
+              Positioned(
+                left: xAt(i) - lw / 2,
+                top: stone ? null : 2,
+                bottom: stone ? 2 : null,
+                child: AnimatedScale(
+                  duration: PPMotion.of(context, PPMotion.medium),
+                  curve: PPMotion.easeOut,
+                  scale: i == stepIndex ? 1.3 : 1,
+                  alignment: stone ? Alignment.bottomCenter : Alignment.topCenter,
+                  child: Opacity(
+                    opacity: i < stepIndex ? .85 : 1,
+                    child: RouteLantern(lit: i <= stepIndex, stone: stone, width: lw),
                   ),
                 ),
               ),
-            ],
-          );
+            // the spark: it runs along to the stop that just lit
+            AnimatedPositioned(
+              duration: PPMotion.of(context, PPMotion.hero),
+              curve: PPMotion.easeInOut,
+              left: xAt((frac * (n - 1)).round()) - 6,
+              top: stone ? null : 4,
+              bottom: stone ? -4 : null,
+              child: const IgnorePointer(child: EmberDot()),
+            ),
+          ]);
         },
       ),
     );
   }
 }
+
+class _TourRopePainter extends CustomPainter {
+  final List<double> xs;
+  _TourRopePainter(this.xs);
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (xs.isEmpty) return;
+    final p = Path()..moveTo(0, 4);
+    final pts = [0.0, ...xs, size.width];
+    for (var i = 1; i < pts.length; i++) {
+      p.quadraticBezierTo((pts[i - 1] + pts[i]) / 2, 12, pts[i], 4);
+    }
+    canvas.drawPath(
+      p,
+      Paint()
+        ..color = LanternLight.rope
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 1,
+    );
+  }
+
+  @override
+  bool shouldRepaint(_TourRopePainter old) => old.xs.toString() != xs.toString();
+}
+
