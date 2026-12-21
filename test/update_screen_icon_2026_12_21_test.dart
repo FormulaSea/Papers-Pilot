@@ -59,10 +59,10 @@ void main() {
     expect(find.text('A fresh app icon.'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Not now'));
-      await Future<void>.delayed(const Duration(milliseconds: 50));
-    });
+    await tester.ensureVisible(find.text('Not now'));
+    await tester.pump();
+    await tester.tap(find.text('Not now'));
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
     await tester.pump();
     expect(find.text('HOME'), findsOneWidget);
     expect(find.byType(UpdateScreen), findsNothing);
