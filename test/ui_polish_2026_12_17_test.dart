@@ -199,7 +199,7 @@ void main() {
     const wideFormula =
         r'Use $v^2 = u^2 + 2as \Rightarrow s = \frac{144}{19.62} = 7.34\text{ m}$ and $x + 1$.';
 
-    for (final scale in [1.0, 1.3]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
       final errors = await _captureFlutterErrors(tester, () async {
         await tester.pumpWidget(_wrapApp(
           Scaffold(
@@ -241,7 +241,7 @@ void main() {
       pinnedSubjects: const ['Physics', 'Chemistry'],
     );
 
-    for (final scale in [1.0, 1.3]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
       final errors = await _captureFlutterErrors(tester, () async {
         await tester.pumpWidget(_wrapApp(
           const OfflineVaultPage(),
@@ -285,7 +285,7 @@ void main() {
       s.dispose();
     });
 
-    for (final scale in [1.0, 1.3]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
       final errors = await _captureFlutterErrors(tester, () async {
         await tester.pumpWidget(_wrapApp(
           const Scaffold(body: NotesScreen()),
@@ -327,7 +327,7 @@ void main() {
       s.dispose();
     });
 
-    for (final scale in [1.0, 1.3]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
       final errors = await _captureFlutterErrors(tester, () async {
         await tester.pumpWidget(_wrapApp(
           const Scaffold(body: PacksScreen()),
@@ -388,7 +388,7 @@ void main() {
       }),
     ];
 
-    for (final scale in [1.0, 1.3]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
       final errors = await _captureFlutterErrors(tester, () async {
         await tester.pumpWidget(_wrapApp(
           Scaffold(body: QuestionPager(questions: qs, onClose: () {})),
@@ -682,7 +682,7 @@ void main() {
       ..user = _testUser();
     addTearDown(s.dispose);
 
-    for (final scale in [1.0, 1.3]) {
+    for (final scale in [1.0, 1.3, 2.0]) {
       final errors = await _captureFlutterErrors(tester, () async {
         await tester.pumpWidget(_wrapApp(
           const AppShell(),

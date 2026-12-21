@@ -81,11 +81,14 @@ class Api {
   static const _kServer = 'pp_server';
   static const _kCookies = 'pp_cookies';
 
-  /// Equivalent PaperPilot origins served by the exact same Render backend & session cookie jar.
+  /// Equivalent Studylantern origins served by the exact same Render backend & session cookie jar.
   static Set<String> get _sameServiceOrigins => {
         _origin(kDefaultServer),
         _origin(kFallbackServer),
         'https://paperpilot.page',
+        'https://www.paperpilot.page',
+        'https://studylantern.net',
+        'https://www.studylantern.net',
       };
 
   /// True only for failures that happen before any request byte is sent: a TLS handshake/certificate failure or a

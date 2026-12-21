@@ -231,6 +231,7 @@ class QuestionPagerState extends State<QuestionPager> {
                         _timerMode == 0
                             ? 'Timer'
                             : (_timerMode == 1 ? _fmtSec(_elapsedSec) : _fmtSec(_budgetSec - _elapsedSec)),
+                        textScaler: TextScaler.linear(MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.35)),
                         style: PPType.mono(
                           context,
                           size: 11,
@@ -253,7 +254,11 @@ class QuestionPagerState extends State<QuestionPager> {
                         onPressed: index > 0 ? () => go(-1) : null,
                         icon: PPIcon('chev-left', size: 20, color: index > 0 ? c.ink : c.muted.withValues(alpha: 0.45)),
                       ),
-                      Text('${index + 1} / $_total', style: PPType.mono(context, size: 12, color: c.ink)),
+                      Text(
+                        '${index + 1} / $_total',
+                        textScaler: TextScaler.linear(MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.35)),
+                        style: PPType.mono(context, size: 12, color: c.ink),
+                      ),
                       IconButton(
                         tooltip: 'Next question',
                         visualDensity: VisualDensity.compact,

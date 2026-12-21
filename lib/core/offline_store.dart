@@ -1220,7 +1220,13 @@ class OfflineStore {
     final host = parsed.host.toLowerCase();
     final primaryHost = Uri.tryParse(kDefaultServer)?.host.toLowerCase() ?? '';
     final fallbackHost = Uri.tryParse(kFallbackServer)?.host.toLowerCase() ?? '';
-    const knownHosts = {'www.paperpilot.page', 'paperpilot.page', 'ibpaperpilot.onrender.com'};
+    const knownHosts = {
+      'www.paperpilot.page',
+      'paperpilot.page',
+      'www.studylantern.net',
+      'studylantern.net',
+      'ibpaperpilot.onrender.com',
+    };
     if (host == primaryHost || host == fallbackHost || knownHosts.contains(host)) {
       for (final alt in {primaryHost, fallbackHost, ...knownHosts}) {
         if (alt.isEmpty || alt == host) continue;
