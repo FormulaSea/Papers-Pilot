@@ -631,7 +631,7 @@ class _TodayScreenState extends State<TodayScreen> {
         Semantics(
           label: 'Today\'s plan: $done of ${blocks.length} done',
           child: SizedBox(
-            height: 64,
+            height: 46,
             child: TickerMode(
               enabled: nav.index == 0,
               // a string of lanterns, lit up to the next topic, with an ember running to it
