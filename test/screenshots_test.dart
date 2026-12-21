@@ -18,6 +18,7 @@ import 'package:paperpilot/core/api.dart';
 import 'package:paperpilot/core/local_analytics.dart';
 import 'package:paperpilot/core/models.dart';
 import 'package:paperpilot/core/updater.dart';
+import 'package:paperpilot/widgets/update_ui.dart';
 import 'package:paperpilot/screens/cloud_offline_settings.dart';
 import 'package:paperpilot/screens/login_screen.dart';
 import 'package:paperpilot/screens/practice_session.dart';
@@ -433,6 +434,28 @@ void main() {
 
       await tester.pumpWidget(_wrap(PracticeSession(title: '30-minute paper', questions: qs, timedMinutes: 30), s, theme));
       await _shot(tester, '${t}_16_timed');
+
+      // the full-screen update page (Dec 2026)
+      final up = Updater(currentBuildOverride: 10901)
+        ..supportedAbis = const ['arm64-v8a']
+        ..latest = UpdateInfo.fromJson({
+          'version': '1.9.2',
+          'build': 10902,
+          'min_build': 0,
+          'apk_url': 'https://example.test/PaperPilot-1.9.2.apk',
+          'sha256': '',
+          'size': 33000000,
+          'notes': 'The lamp seal shows on every home screen now.\nUpdates open full screen.',
+        });
+      await tester.pumpWidget(MultiProvider(
+        providers: [ChangeNotifierProvider.value(value: s), ChangeNotifierProvider<Updater>.value(value: up)],
+        child: MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: buildTheme(theme, accentFor(theme, 'clay')),
+          home: UpdateScreen(onClose: () {}),
+        ),
+      ));
+      await _shot(tester, '${t}_17_update');
 
       await tester.pumpWidget(const SizedBox());
       await _settle(tester);
