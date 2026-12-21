@@ -138,7 +138,7 @@ class PaperPilotApp extends StatelessWidget {
                 child: child!,
               );
             },
-            home: RequiredUpdateGate(
+            home: UpdateGate(
               child: AnimatedSwitcher(
                 duration: PPMotion.of(context, PPMotion.medium),
                 switchInCurve: PPMotion.easeOut,

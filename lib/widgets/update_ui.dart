@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -7,6 +9,7 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
+import 'lanterns.dart';
 
 /// "Update available" card for the top of Today.
 class UpdateCard extends StatelessWidget {
@@ -116,42 +119,141 @@ class UpdateButton extends StatelessWidget {
   }
 }
 
-/// Covers the app when this version is older than the minimum the newest release allows.
-class RequiredUpdateGate extends StatelessWidget {
+/// Shows the update full screen when the app opens and a newer version is out (Dec 2026).
+/// A required update can't be closed. An optional one can, with "Not now", once per version.
+/// Settings opens the same screen again.
+class UpdateGate extends StatelessWidget {
   final Widget child;
-  const RequiredUpdateGate({super.key, required this.child});
+  const UpdateGate({super.key, required this.child});
 
   @override
   Widget build(BuildContext context) {
     final u = context.watch<Updater>();
-    if (!u.required) return child;
+    if (!u.showCard) return child;
+    return UpdateScreen(onClose: u.required ? null : u.dismiss);
+  }
+}
+
+/// The full-screen update page: a sky lantern, what's new, and the update button.
+/// [onClose] is null for a required update (no way out but updating).
+class UpdateScreen extends StatelessWidget {
+  final VoidCallback? onClose;
+  const UpdateScreen({super.key, this.onClose});
+
+  /// Opens the update page over the current screen (from Settings).
+  static Future<void> open(BuildContext context) => Navigator.of(context).push(MaterialPageRoute<void>(
+        fullscreenDialog: true,
+        builder: (ctx) => UpdateScreen(onClose: () => Navigator.of(ctx).maybePop()),
+      ));
+
+  @override
+  Widget build(BuildContext context) {
+    final u = context.watch<Updater>();
     final c = PPColors.of(context);
-    final l = u.latest!;
-    return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(28),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const BrandMark(size: 56),
-                const SizedBox(height: 22),
-                Text('Please update Studylantern', textAlign: TextAlign.center, style: PPType.display(context, size: 24, weight: FontWeight.w600)),
-                const SizedBox(height: 8),
-                Text('Version ${l.version} is needed to keep using the app. You have $kAppVersion.',
-                    textAlign: TextAlign.center, style: PPType.body(context, size: 15, color: c.muted)),
-                if (l.notesSince(kAppBuild).isNotEmpty) ...[
-                  const SizedBox(height: 14),
-                  Text(l.notesSince(kAppBuild), textAlign: TextAlign.center, style: PPType.body(context, size: 14, color: c.ink2)),
-                ],
-                const SizedBox(height: 24),
-                UpdateButton(info: l),
-              ]),
-            ),
-          ),
+    final l = u.latest;
+    if (l == null) return Scaffold(backgroundColor: c.bg, body: const SizedBox.shrink());
+    final required = onClose == null;
+    final lines = l
+        .notesSince(kAppBuild)
+        .split('\n')
+        .map((e) => e.trim().replaceFirst(RegExp(r'^[-•·]\s*'), ''))
+        .where((e) => e.isNotEmpty)
+        .toList();
+    return PopScope(
+      canPop: !required,
+      child: Scaffold(
+        backgroundColor: c.bg,
+        body: SafeArea(
+          child: LayoutBuilder(builder: (context, box) {
+            // at most 460 wide, centred; at least the screen's height so the button sits at the bottom
+            final side = math.max(24.0, (box.maxWidth - 460) / 2);
+            return SingleChildScrollView(
+              padding: EdgeInsets.fromLTRB(side, 12, side, 20),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: math.max(0, box.maxHeight - 32)),
+                child: IntrinsicHeight(
+                      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Row(children: [
+                          Text(required ? 'UPDATE NEEDED' : 'NEW VERSION',
+                              style: PPType.mono(context, size: 11.5, weight: FontWeight.w700, color: c.accent)),
+                          const Spacer(),
+                          if (!required)
+                            IconButton(tooltip: 'Not now', onPressed: onClose, icon: PPIcon('close', size: 18, color: c.muted)),
+                        ]),
+                        const Spacer(),
+                        const SizedBox(height: 12),
+                        const Center(child: _LanternHalo()),
+                        const SizedBox(height: 22),
+                        Text(
+                          required ? 'Please update Studylantern' : 'Studylantern ${l.version} is here',
+                          textAlign: TextAlign.center,
+                          style: PPType.display(context, size: 28, weight: FontWeight.w600).copyWith(height: 1.15),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          required
+                              ? 'Version ${l.version} is needed to keep using the app. You have $kAppVersion.'
+                              : 'You have $kAppVersion. Updating keeps your progress, cards and downloads.',
+                          textAlign: TextAlign.center,
+                          style: PPType.body(context, size: 15, color: c.muted, height: 1.4),
+                        ),
+                        if (lines.isNotEmpty) ...[
+                          const SizedBox(height: 22),
+                          PPCard(
+                            radius: 18,
+                            padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+                            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                              Text("WHAT'S NEW", style: PPType.mono(context, size: 11, weight: FontWeight.w700, color: c.muted)),
+                              const SizedBox(height: 10),
+                              for (final line in lines)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 10),
+                                  child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                    const Padding(padding: EdgeInsets.only(top: 4, right: 10), child: EmberDot(size: 10)),
+                                    Expanded(child: Text(line, style: PPType.body(context, size: 14.5, color: c.ink2, height: 1.4))),
+                                  ]),
+                                ),
+                            ]),
+                          ),
+                        ],
+                        const Spacer(),
+                        const SizedBox(height: 24),
+                        UpdateButton(info: l),
+                        if (!required) ...[
+                          const SizedBox(height: 4),
+                          PPButton('Not now', kind: BtnKind.ghost, onPressed: onClose),
+                        ],
+                      ]),
+                    ),
+              ),
+            );
+          }),
         ),
       ),
     );
   }
+}
+
+/// A sky lantern in a soft warm glow, for the top of the update page.
+class _LanternHalo extends StatelessWidget {
+  const _LanternHalo();
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 176,
+        height: 176,
+        child: Stack(alignment: Alignment.center, children: [
+          DecoratedBox(
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              gradient: RadialGradient(colors: [
+                LanternLight.glow.withValues(alpha: .34),
+                LanternLight.glow.withValues(alpha: .10),
+                LanternLight.glow.withValues(alpha: 0),
+              ], stops: const [0, .55, 1]),
+            ),
+            child: const SizedBox.expand(),
+          ),
+          const SizedBox(width: 104, height: 132, child: SkyLantern()),
+        ]),
+      );
 }
