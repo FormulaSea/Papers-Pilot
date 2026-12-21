@@ -24,6 +24,7 @@ import 'package:paperpilot/state/nav.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/brand_details.dart';
+import 'package:paperpilot/widgets/lanterns.dart';
 import 'package:paperpilot/widgets/ink.dart';
 import 'package:flutter/foundation.dart' show debugDefaultTargetPlatformOverride;
 import 'package:flutter/services.dart';
@@ -163,9 +164,8 @@ void main() {
       expect(maxCircleX, lessThanOrEqualTo(300 - 18), reason: 'Last runway light must stay clear of right threshold bars');
     });
 
-    testWidgets('FlightClock draws grey dashes only ahead of the plane', (tester) async {
+    testWidgets('IncenseClock: ash behind the ember, the stick ahead of it (was DEP → ARR)', (tester) async {
       final accent = accentFor(PPTheme.midnight, null);
-      final c = PPColors.build(PPTheme.midnight, accent);
 
       await tester.pumpWidget(
         MaterialApp(
@@ -173,8 +173,8 @@ void main() {
           home: Scaffold(
             body: SizedBox(
               width: 360,
-              child: FlightClock(
-                departed: DateTime(2026, 5, 1, 9, 0),
+              child: IncenseClock(
+                started: DateTime(2026, 5, 1, 9, 0),
                 length: const Duration(minutes: 60),
                 elapsed: const Duration(minutes: 30),
               ),
@@ -183,26 +183,21 @@ void main() {
         ),
       );
       await tester.pump();
+      expect(find.text('09:00'), findsOneWidget);
+      expect(find.text('10:00'), findsOneWidget);
 
       final cp = tester.widget<CustomPaint>(
-        find.descendant(of: find.byType(FlightClock), matching: find.byType(CustomPaint)),
+        find.descendant(of: find.byType(IncenseClock), matching: find.byType(CustomPaint)),
       );
       final spy = _SpyCanvas();
-      cp.painter!.paint(spy, const Size(240, 18));
-
-      final greyLines = spy.lines.where((l) => l.color.toARGB32() == c.line2.toARGB32()).toList();
-      final accentLines = spy.lines.where((l) => l.color.toARGB32() == c.accent.toARGB32()).toList();
-
-      expect(accentLines, isNotEmpty);
-      expect(greyLines, isNotEmpty);
-
-      final maxAccentX = accentLines.map((l) => l.p2.dx).reduce((a, b) => a > b ? a : b);
-      final minGreyX = greyLines.map((l) => l.p1.dx).reduce((a, b) => a < b ? a : b);
-      expect(
-        minGreyX,
-        greaterThan(maxAccentX + 8),
-        reason: 'FlightClock grey dashed line must only be drawn ahead of the plane',
-      );
+      cp.painter!.paint(spy, const Size(240, 26));
+      // half burnt on a 232px stick: the ember sits at ~116; ash dots only behind it
+      final ash = spy.circles.where((ci) => ci.radius <= 1.01).toList();
+      expect(ash, isNotEmpty);
+      expect(ash.map((ci) => ci.center.dx).reduce((a, b) => a > b ? a : b), lessThan(116));
+      final ember = spy.circles.where((ci) => ci.radius > 5).toList();
+      expect(ember, hasLength(1));
+      expect(ember.single.center.dx, closeTo(116, 0.5));
     });
   });
 

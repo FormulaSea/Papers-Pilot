@@ -13,6 +13,7 @@ import '../theme/tokens.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/lanterns.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -471,6 +472,23 @@ class _Window extends StatelessWidget {
       color: sky,
       child: Stack(fit: StackFit.expand, children: [
         RepaintBoundary(child: CustomPaint(painter: _RoutePainter(fly, c.accent))),
+        // a sky lantern rises along the route (the paper plane before the lanterns)
+        RepaintBoundary(
+          child: LayoutBuilder(builder: (context, box) {
+            final size = Size(box.maxWidth, box.maxHeight);
+            final metric = _RoutePainter.route(size).computeMetrics().first;
+            return AnimatedBuilder(
+              animation: fly,
+              child: const SizedBox(width: 30, height: 38, child: SkyLantern()),
+              builder: (_, child) {
+                final p = _RoutePainter.progress(fly.value);
+                final at = metric.getTangentForOffset(metric.length * math.max(p, 0.001))?.position ?? Offset.zero;
+                final bob = math.sin(fly.value * math.pi * 2) * 3;
+                return Stack(children: [Positioned(left: at.dx - 15, top: at.dy - 30 + bob, child: child!)]);
+              },
+            );
+          }),
+        ),
         SafeArea(
           bottom: false,
           child: Padding(
@@ -507,16 +525,15 @@ class _RoutePainter extends CustomPainter {
   _RoutePainter(this.t, this.accent) : super(repaint: t);
 
   // Up the right-hand side, clear of the wordmark (top left) and the board and tagline (bottom left).
-  Path _route(Size s) => Path()
+  static Path route(Size s) => Path()
     ..moveTo(s.width * 0.50, s.height + 16)
     ..cubicTo(s.width * 0.66, s.height * 0.78, s.width * 1.02, s.height * 0.74, s.width * 0.86, s.height * 0.46)
     ..cubicTo(s.width * 0.72, s.height * 0.22, s.width * 0.80, s.height * 0.10, s.width + 30, s.height * 0.02);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final path = _route(size);
-    // the plane parks a little before the end of the route, so it stays in the window at rest
-    final p = 0.82 * PPMotion.easeInOut.transform(t.value.clamp(0.0, 1.0));
+    final path = route(size);
+    final p = progress(t.value);
     final metric = path.computeMetrics().first;
     // the whole route, faint and dotted; the flown part, solid
     final dots = Paint()..color = accent.withValues(alpha: 0.35);
@@ -532,25 +549,10 @@ class _RoutePainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.8
           ..strokeCap = StrokeCap.round);
-    final tan = metric.getTangentForOffset(metric.length * math.max(p, 0.001));
-    if (tan == null) return;
-    canvas.save();
-    canvas.translate(tan.position.dx, tan.position.dy);
-    canvas.rotate(-tan.angle);
-    final plane = Path()
-      ..moveTo(11, 0)
-      ..lineTo(-9, -8)
-      ..lineTo(-4, 0)
-      ..close();
-    final fold = Path()
-      ..moveTo(11, 0)
-      ..lineTo(-4, 0)
-      ..lineTo(-9, 8)
-      ..close();
-    canvas.drawPath(plane, Paint()..color = const Color(0xFFF3EDE1));
-    canvas.drawPath(fold, Paint()..color = const Color(0xFFF3EDE1).withValues(alpha: 0.7));
-    canvas.restore();
   }
+
+  /// How far along the route the lantern is: it stops a little before the end, so it stays in the window.
+  static double progress(double t) => 0.82 * PPMotion.easeInOut.transform(t.clamp(0.0, 1.0));
 
   @override
   bool shouldRepaint(_RoutePainter old) => old.accent != accent || old.t != t;

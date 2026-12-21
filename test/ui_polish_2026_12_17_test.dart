@@ -27,6 +27,7 @@ import 'package:paperpilot/state/nav.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/brand_details.dart';
+import 'package:paperpilot/widgets/lanterns.dart';
 import 'package:paperpilot/widgets/common.dart';
 import 'package:paperpilot/widgets/math_text.dart';
 import 'package:paperpilot/widgets/subject_art.dart';
@@ -627,7 +628,7 @@ void main() {
     expect(borderedLight, isEmpty);
   });
 
-  testWidgets('A-017: _AnimatedFlightPath does not tick with disableAnimations or in inactive tab', (tester) async {
+  testWidgets('A-017: Today\'s lantern string does not tick with disableAnimations or in inactive tab', (tester) async {
     _setPhoneViewport(tester);
     final s = AppState()
       ..auth = AuthStatus.signedIn
@@ -649,7 +650,7 @@ void main() {
     await tester.drag(find.byType(ListView).first, const Offset(0, -400));
     await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 2));
     expect(
-      find.byWidgetPredicate((w) => w is CustomPaint && w.painter is FlightPathPainter),
+      find.byWidgetPredicate((w) => w is CustomPaint && w.painter is LanternRopePainter),
       findsOneWidget,
     );
     expect(tester.binding.hasScheduledFrame, isFalse);
