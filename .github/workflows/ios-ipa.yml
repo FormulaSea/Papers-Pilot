@@ -94,16 +94,16 @@ jobs:
           size = os.path.getsize(f"out/{ipa}")
           build = open("out/build-number.txt").read().strip()
           base = f"https://github.com/{repo}/releases/download/{tag}"
-          icon = f"https://raw.githubusercontent.com/{repo}/main/PaperPilot-iOS/PaperPilot/Assets.xcassets/AppIcon.appiconset/icon-1024.png"
+          icon = f"https://raw.githubusercontent.com/{repo}/main/PaperPilot-iOS/PaperPilot/Assets.xcassets/AppIcon.appiconset/icon-1024.png?v=lamp-seal"
           now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
           app = {
-              "name": "PaperPilot",
+              "name": "Studylantern",
               "bundleIdentifier": "org.paperpilot.paperpilot",
-              "developerName": "PaperPilot",
+              "developerName": "Studylantern",
               "subtitle": "IB past papers, notes and progress",
-              "localizedDescription": "PaperPilot for iPhone and iPad: the IB question bank, revision notes, cards, packs and progress.",
+              "localizedDescription": "Studylantern for iPhone and iPad: the IB question bank, revision notes, cards, packs and progress.",
               "iconURL": icon,
-              "tintColor": "#C4410C",
+              "tintColor": "#C4593A",
               "category": "education",
               "versions": [{
                   "version": ver,
@@ -117,9 +117,9 @@ jobs:
               "appPermissions": {"entitlements": [], "privacy": {}},
           }
           src = {
-              "name": "PaperPilot",
+              "name": "Studylantern",
               "identifier": "org.paperpilot.source",
-              "subtitle": "Builds of the PaperPilot iOS app",
+              "subtitle": "Builds of the Studylantern iOS app",
               "iconURL": icon,
               "website": f"https://github.com/{repo}",
               "apps": [app],

@@ -542,7 +542,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return SettingsGroup(
       title: 'App',
       rows: [
-        SettingsRow('Version $kAppVersion', value: status, onTap: u.canCheck ? () => u.check(force: true) : null),
+        SettingsRow('Version $kAppVersion', value: status, onTap: u.canCheck ? () => _openUpdate(context, u) : null),
         SettingsRow(
           'Tour',
           value: 'Replay',
@@ -553,15 +553,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
       ],
       above: u.available
-          ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (u.latest!.notesSince(kAppBuild).isNotEmpty) ...[
-                Text(u.latest!.notesSince(kAppBuild), style: PPType.body(context, size: 14, color: c.ink2)),
-                const SizedBox(height: 10),
-              ],
-              UpdateButton(info: u.latest!),
-            ])
+          ? PPButton('See what\'s new in ${u.latest!.version}', kind: BtnKind.primary, icon: 'download', expand: true, onPressed: () => UpdateScreen.open(context))
           : (u.error != null ? Text(u.error!, style: PPType.body(context, size: 13, color: c.bad)) : null),
     );
+  }
+
+  /// Version row: checks for an update and opens the full-screen update page when there is one.
+  Future<void> _openUpdate(BuildContext context, Updater u) async {
+    if (!u.available) await u.check(force: true);
+    if (u.available && context.mounted) await UpdateScreen.open(context);
   }
 
   Widget _avatarGrid(BuildContext context, PPColors c, AppState s) {

@@ -20,7 +20,8 @@
         android:fullBackupContent="false"
         android:label="Studylantern"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher"
+        android:icon="@mipmap/ic_lamp"
+        android:roundIcon="@mipmap/ic_lamp_round"
         android:networkSecurityConfig="@xml/network_security_config">
         <activity
             android:name=".MainActivity"
@@ -35,11 +36,22 @@
               android:name="io.flutter.embedding.android.NormalTheme"
               android:resource="@style/NormalTheme"
               />
+        </activity>
+        <!-- The home-screen entry. It has its own name and icon resource (ic_lamp) so launchers that kept
+             the old paper-plane icon in their cache, even across a reinstall, have to draw the lamp seal
+             again. Keep MainActivity itself without a LAUNCHER filter. -->
+        <activity-alias
+            android:name=".StudylanternLauncher"
+            android:targetActivity=".MainActivity"
+            android:exported="true"
+            android:label="Studylantern"
+            android:icon="@mipmap/ic_lamp"
+            android:roundIcon="@mipmap/ic_lamp_round">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
-        </activity>
+        </activity-alias>
         <service
             android:name=".OfflineDownloadService"
             android:exported="false"
