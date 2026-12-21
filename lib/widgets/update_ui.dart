@@ -239,8 +239,8 @@ class _LanternHalo extends StatelessWidget {
   const _LanternHalo();
   @override
   Widget build(BuildContext context) => SizedBox(
-        width: 150,
-        height: 150,
+        width: 176,
+        height: 176,
         child: Stack(alignment: Alignment.center, children: [
           DecoratedBox(
             decoration: BoxDecoration(
@@ -253,7 +253,7 @@ class _LanternHalo extends StatelessWidget {
             ),
             child: const SizedBox.expand(),
           ),
-          const SizedBox(width: 74, height: 94, child: SkyLantern()),
+          const SizedBox(width: 104, height: 132, child: SkyLantern()),
         ]),
       );
 }
