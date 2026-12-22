@@ -293,10 +293,7 @@ struct YouView: View {
     private func streakCard(_ h: J) -> some View {
         let st = h["streak"]
         let current = st["current"].int
-        let goal = max(1, st["daily_goal_questions"].int(5))
-        let today = st["today_distinct_questions"].int(st["today_attempts"].int)
         let done = st["today_done"].bool
-        let left = max(0, goal - today)
         let days = Array(h["calendar"].list.suffix(7))
         return VStack {
             VStack(alignment: .leading, spacing: 10) {
@@ -311,7 +308,7 @@ struct YouView: View {
                         .background(c.accentSoft, in: RoundedRectangle(cornerRadius: 6, style: .continuous))
                     Spacer(minLength: 0)
                 }
-                Text(done ? "Today counts · best \(st["best"].int)" : "\(today) of \(goal) today\(left > 0 ? " · \(left) more to keep it alive" : "")")
+                Text(done ? "Today counts · best \(st["best"].int)" : StreakRule(st).need)
                     .font(PPFont.body(13.5))
                     .foregroundStyle(c.muted)
                 if !days.isEmpty { WeekDots(days: days, size: 28) }

@@ -177,9 +177,11 @@ struct LoginView: View {
             }
         }
         .padding(EdgeInsets(top: 24, leading: 22, bottom: register ? 22 : 10, trailing: 22))
-        .background(c.paper, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .background {
+            RoundedRectangle(cornerRadius: 22, style: .continuous).fill(c.paper)
+                .shadow(color: Color.black.opacity(c.dark ? 0.4 : 0.07), radius: 20, y: 8)
+        }
         .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(c.line, lineWidth: 1))
-        .shadow(color: Color.black.opacity(c.dark ? 0.4 : 0.07), radius: 20, y: 8)
     }
 
     private func submit() {

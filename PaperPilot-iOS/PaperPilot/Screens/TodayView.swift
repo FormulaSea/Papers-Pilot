@@ -450,25 +450,14 @@ struct TodayView: View {
         let st = h["streak"]
         let current = st["current"].int
         let done = st["today_done"].bool
-        // The website's rule: 3 different questions worth 5 points; a Paper 1 question is 1 point, Paper 2/3 is 3.
-        let minQ = max(1, st["streak_min_distinct"].int(3))
-        let minP = max(1, st["streak_min_weighted"].int(5))
-        let q = st["today_distinct_questions"].int(st["today_attempts"].int)
-        let pts = st["today_weighted_points"].int(q)
-        let needQ = max(0, minQ - q)
-        let needP = max(0, minP - pts)
-        let p2 = max(needQ, Int((Double(needP) / 3).rounded(.up)))
-        let p1 = max(needQ, needP)
-        let value = done ? 1 : max(0, min(1, min(Double(q) / Double(minQ), Double(pts) / Double(minP))))
-        let need = done ? "Today counts. Nice work."
-            : (p2 == p1 ? "\(p2) more question\(p2 == 1 ? "" : "s") today" : "\(p2) more Paper 2 question\(p2 == 1 ? "" : "s") or \(p1) Paper 1 MCQs")
+        let rule = StreakRule(st)
         let days = Array(h["calendar"].list.suffix(7))
         return VStack(alignment: .leading, spacing: 14) {
             HStack {
                 cardTitle("Streak")
                 Spacer()
                 let tint = done ? c.ok : c.warn
-                Text(done ? "Done today ✓" : (st["flame_state"].string == "warning" ? "Keep it alive" : (q > 0 ? "In progress" : "Not started")))
+                Text(done ? "Done today ✓" : (st["flame_state"].string == "warning" ? "Keep it alive" : (rule.questions > 0 ? "In progress" : "Not started")))
                     .font(PPFont.body(12.5, .bold))
                     .foregroundStyle(tint)
                     .padding(.horizontal, 11)
@@ -476,9 +465,9 @@ struct TodayView: View {
                     .overlay(Capsule().strokeBorder(tint, lineWidth: 1.2))
             }
             HStack(spacing: 16) {
-                StreakFlame(value: value)
+                StreakFlame(value: rule.value)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(need).font(PPFont.body(16, .semibold)).foregroundStyle(c.ink).fixedSize(horizontal: false, vertical: true)
+                    Text(rule.need).font(PPFont.body(16, .semibold)).foregroundStyle(c.ink).fixedSize(horizontal: false, vertical: true)
                     if current > 0 {
                         Text("\(current) day\(current == 1 ? "" : "s") · best \(st["best"].int) days").font(PPFont.body(13.5)).foregroundStyle(c.muted)
                     }
@@ -643,8 +632,10 @@ struct PaperStack: View {
             }
             .padding(18)
             .frame(width: 230, height: 152, alignment: .topLeading)
-            .background(c.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-            .shadow(color: .black.opacity(0.14), radius: 14, y: 8)
+            .background {
+                RoundedRectangle(cornerRadius: 12, style: .continuous).fill(c.paper)
+                    .shadow(color: .black.opacity(0.14), radius: 14, y: 8)
+            }
             .rotationEffect(.degrees(-3))
         }
         .accessibilityHidden(true)

@@ -1055,7 +1055,7 @@ struct QuestionsView: View {
             }
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 134, alignment: .topLeading)
         .v5Card(c)
         .contentShape(Rectangle())
     }

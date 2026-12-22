@@ -655,3 +655,31 @@ enum Syllabus {
         return s.trimmingCharacters(in: .whitespaces)
     }
 }
+
+/// What today still needs for the streak, by the website's rule: 3 different questions worth 5 points,
+/// where a Paper 1 question is 1 point and a Paper 2 or 3 question is 3.
+struct StreakRule {
+    let questions: Int
+    /// 0…1 of today's goal.
+    let value: Double
+    let need: String
+
+    init(_ st: J) {
+        let minQ = max(1, st["streak_min_distinct"].int(3))
+        let minP = max(1, st["streak_min_weighted"].int(5))
+        let q = st["today_distinct_questions"].int(st["today_attempts"].int)
+        let points = st["today_weighted_points"].int(q)
+        questions = q
+        if st["today_done"].bool {
+            value = 1
+            need = "Today counts. Nice work."
+            return
+        }
+        value = max(0, min(1, min(Double(q) / Double(minQ), Double(points) / Double(minP))))
+        let needQ = max(0, minQ - q)
+        let needP = max(0, minP - points)
+        let p2 = max(needQ, (needP + 2) / 3)
+        let p1 = max(needQ, needP)
+        need = p2 == p1 ? "\(p2) more question\(p2 == 1 ? "" : "s") today" : "\(p2) more Paper 2 question\(p2 == 1 ? "" : "s") or \(p1) Paper 1 MCQs"
+    }
+}

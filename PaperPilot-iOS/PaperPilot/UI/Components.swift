@@ -308,7 +308,7 @@ struct FlowLayout: Layout {
         var widest: CGFloat = 0
         for sub in subviews {
             let size = sub.sizeThatFits(.unspecified)
-            if x > 0 && x + size.width > maxWidth {
+            if x > 0 && x + size.width > maxWidth + 0.5 {
                 x = 0
                 y += rowHeight + lineSpacing
                 rowHeight = 0
@@ -327,7 +327,8 @@ struct FlowLayout: Layout {
         var rowHeight: CGFloat = 0
         for sub in subviews {
             let size = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX {
+            // half a point of slack: the width measured above can come back rounded down
+            if x > bounds.minX && x + size.width > bounds.maxX + 0.5 {
                 x = bounds.minX
                 y += rowHeight + lineSpacing
                 rowHeight = 0

@@ -206,7 +206,7 @@ struct NotesView: View {
     }
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             LazyVStack(alignment: .leading, spacing: 18) {
                 header
                 if loading && notes.isEmpty {
@@ -409,6 +409,7 @@ struct NotesView: View {
         if let n = resume { continueCard(n) }
         let next = upNext
         if !next.isEmpty {
+            Color.clear.frame(height: 0).id("next")
             VStack(alignment: .leading, spacing: 13) {
                 shelfHead("Up next", "From your books")
                 notebookGrid(next, showSubject: true)
@@ -422,6 +423,7 @@ struct NotesView: View {
         }
         let more = otherSubjects
         if !more.isEmpty {
+            Color.clear.frame(height: 0).id("more")
             VStack(alignment: .leading, spacing: 13) {
                 shelfHead("More in the library", "\(more.count) more subject\(more.count == 1 ? "" : "s")")
                 VStack(spacing: 0) {
@@ -584,7 +586,7 @@ struct NotesView: View {
                 }
                 Spacer(minLength: 0)
             }
-            PPButton("Continue", kind: .primary, trailingIcon: "arrow.right", expand: true, height: 46) { open(note) }
+            PPButton("Continue", kind: .primary, trailingIcon: "arrow.right", expand: !layout.wide, height: 46) { open(note) }
         }
         .padding(16)
         .v5Card(c, radius: 16)
@@ -619,7 +621,7 @@ struct NotesView: View {
         let list = notesOf(subject)
         searchField
         if query.isEmpty { bookTop(list) }
-        legend
+        legend.id("units")
         Rectangle().fill(c.line).frame(height: 1)
         if shelves.isEmpty {
             Text(query.isEmpty ? "No notes in this book yet." : "No topics match \"\(query)\".").font(PPFont.body(15)).foregroundStyle(c.muted)
@@ -761,7 +763,7 @@ struct NotesView: View {
         }
     }
 
-    /// A notebook's cover gets greener as you get better at its topic.
+    /// The small square on a notebook gets greener as you get better at its topic.
     private func coverFill(_ band: String) -> Color {
         switch band {
         case "weak": return Self.green.blended(over: c.paper, opacity: 0.16)
@@ -877,7 +879,6 @@ struct NotesView: View {
         let m = masteryOf(note)
         let title = Syllabus.title(note.title).isEmpty ? note.title : Syllabus.title(note.title)
         let tone = BannerArt.tone(note.subject, dark: c.dark)
-        let cover = coverFill(band(m))
         let shape = BookShape(spine: 3, corner: 9)
         var status = "not opened yet"
         if !note.hasPDF {
@@ -890,7 +891,7 @@ struct NotesView: View {
             status = "read \(Dates.agoText(d).lowercased())"
         }
         return Button { open(note) } label: {
-            cover
+            c.paper
                 .aspectRatio(3.0 / 4.0, contentMode: .fit)
                 .overlay {
                     Canvas { ctx, size in
@@ -954,6 +955,9 @@ struct NotesView: View {
                         if saved.contains(note.id) {
                             Image(systemName: "arrow.down.circle.fill").font(.footnote).foregroundStyle(c.muted)
                         }
+                        if m != nil {
+                            RoundedRectangle(cornerRadius: 3).fill(coverFill(band(m))).frame(width: 13, height: 13)
+                        }
                         if finished {
                             Image(systemName: "checkmark.circle.fill").font(.body).foregroundStyle(c.ok)
                         }
@@ -962,7 +966,7 @@ struct NotesView: View {
                 }
                 .overlay(alignment: .topTrailing) {
                     if !finished && last > 0 {
-                        BookRibbon().fill(c.dark ? c.ink : Color(hex: 0x141414)).frame(width: 11, height: 30).padding(.trailing, saved.contains(note.id) ? 34 : 14)
+                        BookRibbon().fill(c.dark ? c.ink : Color(hex: 0x141414)).frame(width: 11, height: 30).padding(.trailing, 9 + (saved.contains(note.id) ? 20 : 0) + (m != nil ? 19 : 0))
                     }
                 }
                 .contentShape(Rectangle())
