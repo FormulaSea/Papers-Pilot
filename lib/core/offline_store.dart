@@ -256,6 +256,7 @@ class OfflineStore {
 
   /// Optional test hook so unit tests can run without platform channels.
   void configureTestDirectories(Directory base) {
+    _outboxLock = Future.value(); // the last test's lock belongs to its own (stopped) clock
     _supportDir = Directory('${base.path}/support')..createSync(recursive: true);
     _docDir = Directory('${base.path}/docs')..createSync(recursive: true);
     _tempDir = Directory('${base.path}/temp')..createSync(recursive: true);
@@ -1220,7 +1221,13 @@ class OfflineStore {
     final host = parsed.host.toLowerCase();
     final primaryHost = Uri.tryParse(kDefaultServer)?.host.toLowerCase() ?? '';
     final fallbackHost = Uri.tryParse(kFallbackServer)?.host.toLowerCase() ?? '';
-    const knownHosts = {'www.paperpilot.page', 'paperpilot.page', 'ibpaperpilot.onrender.com'};
+    const knownHosts = {
+      'www.paperpilot.page',
+      'paperpilot.page',
+      'www.studylantern.net',
+      'studylantern.net',
+      'ibpaperpilot.onrender.com',
+    };
     if (host == primaryHost || host == fallbackHost || knownHosts.contains(host)) {
       for (final alt in {primaryHost, fallbackHost, ...knownHosts}) {
         if (alt.isEmpty || alt == host) continue;

@@ -338,7 +338,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
     pwCtl.dispose();
   }
 
+  bool _loggingOut = false;
+
   Future<void> _logOut(AppState s) async {
+    if (_loggingOut) return; // sending the last changes takes a few seconds
+    _loggingOut = true;
+    try {
+      await _confirmAndLogOut(s);
+    } finally {
+      _loggingOut = false;
+    }
+  }
+
+  Future<void> _confirmAndLogOut(AppState s) async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -352,8 +364,34 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ],
       ),
     );
-    if (ok != true) return;
-    if (mounted) Navigator.of(context).popUntil((r) => r.isFirst);
+    if (ok != true || !mounted) return;
+    final waiting = s.outboxCount + s.deadLetterCount;
+    if (waiting > 0) toast(context, 'Sending your last changes…');
+    final left = await s.sendBeforeSignOut();
+    if (!mounted) return;
+    if (s.auth != AuthStatus.signedIn && left > 0) {
+      // the session had already ended: the changes stay on this device until the same student signs in again
+      Navigator.of(context).popUntil((r) => r.isFirst);
+      return;
+    }
+    if (left > 0) {
+      final many = left == 1 ? '1 change has' : '$left changes have';
+      final anyway = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: PPColors.of(ctx).bg,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Not everything is saved'),
+          content: Text('$many not reached your account yet. If you log out now, ${left == 1 ? 'it is' : 'they are'} deleted from this device.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Stay logged in')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out anyway')),
+          ],
+        ),
+      );
+      if (anyway != true || !mounted) return;
+    }
+    Navigator.of(context).popUntil((r) => r.isFirst);
     await s.signOut();
   }
 
