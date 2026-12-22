@@ -179,8 +179,10 @@ struct YouView: View {
         loading = true
         defer { loading = false }
         let tz = TimeZone.current.secondsFromGMT() / 60
+        // Shown together with the topics, so the page never opens on empty numbers.
+        var fresh: J?
         do {
-            home = try await app.api.get("/api/home", query: ["tz_offset": "\(tz)"])
+            fresh = try await app.api.get("/api/home", query: ["tz_offset": "\(tz)"])
             error = nil
         } catch {
             if home == nil { self.error = error.localizedDescription }
@@ -195,6 +197,7 @@ struct YouView: View {
                 focus = recs
             }
         }
+        if let h = fresh { home = h }
     }
 
     private func reloadAnalytics() async {
@@ -303,7 +306,7 @@ struct YouView: View {
                 .padding(.bottom, 6)
                 .accessibilityElement(children: .combine)
                 figure("This week", "\(week.reduce(0, +))", unit: "Qs", sub: "Today: \(week.last ?? 0) so far") { bars(week) }
-                figure("Syllabus covered", "\(coveredPct)%", sub: unseen == 0 ? "Every topic tried" : "\(unseen) topic\(unseen == 1 ? "" : "s") still unseen") { coverage(coveredPct) }
+                figure("Syllabus covered", "\(coveredPct)%", sub: list.isEmpty ? "No topics yet" : unseen == 0 ? "Every topic tried" : "\(unseen) topic\(unseen == 1 ? "" : "s") still unseen") { coverage(coveredPct) }
                 Button {
                     app.openBank(BankRequest(subject: subject, status: "mistakes", sort: "weakest"))
                 } label: {
@@ -335,7 +338,7 @@ struct YouView: View {
                 BandPill(value: t.mastery)
                 Text("\(t.total) question\(t.total == 1 ? "" : "s") in bank").font(PPFont.body(13.5)).foregroundStyle(c.muted)
             }
-            HStack(spacing: 18) {
+            FlowLayout(spacing: 18, lineSpacing: 4) {
                 PPButton(t.attempted > 0 ? "Practise\(code.isEmpty ? "" : " \(code)")" : "Start\(code.isEmpty ? "" : " \(code)")", kind: .primary, trailingIcon: "arrow.right") {
                     app.openBank(BankRequest(subject: t.subject, topic: t.topic, sort: "weakest"))
                 }
@@ -679,7 +682,7 @@ struct YouView: View {
             }
             .foregroundStyle(ink)
             .padding(10)
-            .frame(maxWidth: .infinity, minHeight: 78, alignment: .topLeading)
+            .frame(maxWidth: .infinity, minHeight: 78, maxHeight: .infinity, alignment: .topLeading)
             .background(MapScale.fill(band, c), in: shape)
             .overlay {
                 if band == "none" { shape.strokeBorder(c.line2, style: StrokeStyle(lineWidth: 1, dash: [3, 3])) }

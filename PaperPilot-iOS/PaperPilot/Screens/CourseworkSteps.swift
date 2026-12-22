@@ -125,7 +125,7 @@ struct CourseworkStepCard: View {
 
     private var dueRow: some View {
         HStack(spacing: 10) {
-            Text("Draft due").font(PPFont.body(14.5)).foregroundStyle(c.ink)
+            Text("Draft due").font(PPFont.body(14.5)).foregroundStyle(c.ink).fixedSize()
             if let d = due {
                 DatePicker("", selection: Binding(get: { d }, set: { app.saveCoursework(doc.key, due: Self.iso.string(from: $0)) }), displayedComponents: .date)
                     .labelsHidden()

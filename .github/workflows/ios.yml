@@ -145,7 +145,7 @@ jobs:
           shot 04-today-subjects today light subjects
           shot 05-questions questions light
           shot 05b-search search light
-          shot 06-question question light
+          WAIT=10 shot 06-question question light
           shot 07-timed timed light
           shot 08-flashcards flashcards light
           shot 09-packs packs light
@@ -158,8 +158,9 @@ jobs:
           shot 13-you you light
           shot 14-you-map you light map
           shot 15-topic topic light
-          shot 16-settings settings light
-          shot 05c-questions-cards questions light missed
+          WAIT=9 shot 16-settings settings light
+          shot 05c-questions-missed questions light missed
+          shot 05d-questions-cards questions light subject-Physics
           shot 13b-progress-focus you light focus
           shot 14b-progress-table youtable light map
           shot 17-settings-appearance setappearance light

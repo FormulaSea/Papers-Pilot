@@ -69,6 +69,10 @@ struct LanguagesView: View {
 
     private func demoJump() {
         guard app.api.demo, !demoOpened, let course = course else { return }
+        if Launch.screen == "langread" && LangData.reading(course).isEmpty, let other = courses.first(where: { !LangData.reading($0).isEmpty }) {
+            chosen = other.id // the task runs again for that course
+            return
+        }
         demoOpened = true
         if Launch.screen == "langread", let t = LangData.reading(course).first { go(.reading(t)) }
         if Launch.screen == "langterms" { go(.words(nil)) }

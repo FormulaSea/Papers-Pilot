@@ -130,10 +130,9 @@ struct SubjectDirectoryCard: View {
                 ForEach(Array(units.enumerated()), id: \.offset) { _, unit in
                     unitRow(unit.label.isEmpty ? name : unit.label, unit.topics)
                 }
-                HStack(spacing: 18) {
+                FlowLayout(spacing: 18, lineSpacing: 2) {
                     PPButton("Start \(name)", kind: .primary, trailingIcon: "arrow.right", action: onStart)
                     Button("Browse all \(subject.count)", action: onBrowse).buttonStyle(LinkStyle())
-                    Spacer(minLength: 0)
                 }
                 .padding(.top, 14)
                 .padding(.bottom, 18)
@@ -341,6 +340,8 @@ struct SubjectPage: View {
         let tone = BannerArt.tone(subject.name, dark: c.dark)
         VStack(alignment: .leading, spacing: 16) {
             V5BackBar("Questions", onBack: onBack)
+            SubjectBanner(subject: subject.name, height: 104)
+                .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
             HStack(spacing: 12) {
                 V5SubjectIcon(subject: subject.name, size: 52)
                 VStack(alignment: .leading, spacing: 2) {
@@ -354,13 +355,6 @@ struct SubjectPage: View {
                 }
             }
             .padding(.vertical, 4)
-            .background(alignment: .topTrailing) {
-                SubjectBanner(subject: subject.name, height: 110)
-                    .frame(width: 180)
-                    .opacity(0.18)
-                    .mask(LinearGradient(colors: [.clear, .black], startPoint: .leading, endPoint: .trailing))
-                    .allowsHitTesting(false)
-            }
             HStack(spacing: 10) {
                 V5Stat(value: m == nil ? "—" : "\(Int(((m ?? 0) * 100).rounded()))%", label: "mastery", tint: m == nil ? nil : V5.masteryTint(m, c))
                 V5Stat(value: "\(subject.triedCount)", label: "tried")

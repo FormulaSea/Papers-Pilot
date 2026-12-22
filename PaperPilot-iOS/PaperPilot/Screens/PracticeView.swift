@@ -275,7 +275,7 @@ struct QuestionsView: View {
     }
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             LazyVStack(alignment: .leading, spacing: 14) {
                 if app.api.demo && Launch.screen == "banners" {
                     bannerGallery
@@ -331,18 +331,14 @@ struct QuestionsView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {
             if !bank.showsDirectory && !bank.questions.isEmpty && viewMode != BankViewMode.one.rawValue {
                 startBar
-            } else if bank.showsDirectory && !app.packItems.isEmpty {
+            } else if bank.showsDirectory && subjectPage != nil && !app.packItems.isEmpty {
                 packPill
             }
         }
         .onChange(of: bank.contentKey) { _ in focus = 0 }
         .task {
-            if recent.isEmpty {
-                if let d = try? await app.api.get("/api/bank", query: ["status": "mistakes", "page_size": "4", "my_subjects_only": "true"]) {
-                    recent = Array(d["questions"].list.map { Question($0) }.prefix(4))
-                    mistakeCount = d["total_matching"].int(d["total"].int(recent.count))
-                }
-            }
+            // On the side: the page doesn't wait for it.
+            if recent.isEmpty { Task { await loadMissed() } }
             if app.api.demo && !bank.loaded {
                 switch Launch.screen {
                 case "questionlist": bank.browseAll = true; viewMode = BankViewMode.one.rawValue
@@ -358,6 +354,12 @@ struct QuestionsView: View {
         .onChange(of: app.bankRequest) { _ in
             if takeRequest() { Task { await bank.reload() } }
         }
+    }
+
+    private func loadMissed() async {
+        guard let d = try? await app.api.get("/api/bank", query: ["status": "mistakes", "page_size": "4", "my_subjects_only": "true"]) else { return }
+        recent = Array(d["questions"].list.map { Question($0) }.prefix(4))
+        mistakeCount = d["total_matching"].int(d["total"].int(recent.count))
     }
 
     /// Filters handed over from another tab ("practise this topic").
@@ -949,9 +951,26 @@ struct QuestionsView: View {
 
     /// Filters, Pack and the order, in one row.
     private var homeTools: some View {
-        HStack(spacing: 8) {
-            PPButton("Filters", icon: "line.3.horizontal.decrease") { showFilters = true }
-            PPButton(app.packItems.isEmpty ? "Pack" : "Pack · \(app.packItems.count)", kind: .primary, icon: "square.on.square") { app.practiceTab = 2 }
+        // One row where it fits; with large text the order goes under the buttons.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 8) {
+                filterAndPack
+                orderMenu
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 8) { filterAndPack }
+                orderMenu
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var filterAndPack: some View {
+        PPButton("Filters", icon: "line.3.horizontal.decrease") { showFilters = true }
+        PPButton(app.packItems.isEmpty ? "Pack" : "Pack · \(app.packItems.count)", kind: .primary, icon: "square.on.square") { app.practiceTab = 2 }
+    }
+
+    private var orderMenu: some View {
             Menu {
                 ForEach(sorts, id: \.0) { item in
                     Button(item.1) {
@@ -963,7 +982,7 @@ struct QuestionsView: View {
                 }
             } label: {
                 HStack(spacing: 4) {
-                    Text(sorts.first(where: { $0.0 == bank.sort })?.1 ?? "Newest paper").font(PPFont.body(14, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    Text((sorts.first(where: { $0.0 == bank.sort })?.1 ?? "Newest").replacingOccurrences(of: " paper", with: "")).font(PPFont.body(14, .medium)).lineLimit(1)
                     Spacer(minLength: 2)
                     Image(systemName: "chevron.down").font(.caption.weight(.semibold))
                 }
@@ -974,16 +993,15 @@ struct QuestionsView: View {
                 .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
             }
             .accessibilityLabel("Order")
-        }
     }
 
     // MARK: Start a set
 
     private func startSet(unseen: Int) -> some View {
-        let kinds = [("unseen", "Unseen"), ("mistakes", mistakeCount > 0 ? "Mistakes · \(mistakeCount)" : "Mistakes"), ("timed", "Timed")]
+        let kinds = [("unseen", "Unseen"), ("mistakes", "Mistakes"), ("timed", "Timed")]
         let hint: String = {
             if setKind == "timed" { return "Questions that fit \(setMinutes) minutes" }
-            if setKind == "mistakes" { return mistakeCount > 0 ? "Up to 10 you missed or got partly" : "Nothing to redo. Questions you miss come back here" }
+            if setKind == "mistakes" { return mistakeCount > 0 ? "Up to 10 you missed or got partly, \(mistakeCount) in all" : "Nothing to redo. Questions you miss come back here" }
             return unseen > 0 ? "Up to 10 you haven't tried, \(unseen.formatted()) left" : "Up to 10 you haven't tried"
         }()
         return VStack(alignment: .leading, spacing: 12) {

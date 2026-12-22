@@ -567,7 +567,7 @@ extension View {
     func ppPage(_ c: Palette) -> some View {
         self
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: c.topStrip) }
+            .padding(.top, c.topStrip)
             .background(ThemeBackdrop())
             // Keeps scrolled content from showing through behind the clock and battery.
             .overlay(alignment: .top) { ThemeTopEdge() }
