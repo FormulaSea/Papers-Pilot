@@ -125,8 +125,8 @@ struct ThemeTopEdge: View {
                         GeometryReader { geo in
                             Image(uiImage: img)
                                 .resizable()
-                                .aspectRatio(img.size, contentMode: .fit)
-                                .frame(width: geo.size.width, alignment: .top)
+                                // The whole page's height at this width; only its top edge shows.
+                                .frame(width: geo.size.width, height: geo.size.width * img.size.height / max(1, img.size.width))
                         }
                     }
                     .clipped()

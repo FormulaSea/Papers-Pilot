@@ -143,7 +143,7 @@ jobs:
           shot 02-today today light
           shot 03-today-started today light started
           shot 04-today-subjects today light subjects
-          shot 05-questions questions light
+          WAIT=9 shot 05-questions questions light
           shot 05b-search search light
           WAIT=10 shot 06-question question light
           shot 07-timed timed light
