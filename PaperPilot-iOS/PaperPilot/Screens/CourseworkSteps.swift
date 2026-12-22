@@ -130,7 +130,11 @@ struct CourseworkStepCard: View {
                 DatePicker("", selection: Binding(get: { d }, set: { app.saveCoursework(doc.key, due: Self.iso.string(from: $0)) }), displayedComponents: .date)
                     .labelsHidden()
                     .tint(c.accent)
-                Text(dueText(d)).font(PPFont.body(13)).foregroundStyle(c.muted).lineLimit(1).minimumScaleFactor(0.8)
+                // Left out rather than cut off when the text is large.
+                ViewThatFits(in: .horizontal) {
+                    Text(dueText(d)).font(PPFont.body(13)).foregroundStyle(c.muted).lineLimit(1)
+                    Color.clear.frame(width: 1, height: 1)
+                }
                 Spacer(minLength: 0)
                 Button { app.saveCoursework(doc.key, due: "") } label: {
                     Image(systemName: "xmark").font(.footnote.weight(.semibold)).foregroundStyle(c.muted).frame(width: 40, height: 40)

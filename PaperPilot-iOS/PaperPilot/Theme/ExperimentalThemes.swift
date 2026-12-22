@@ -116,17 +116,24 @@ struct ThemeTopEdge: View {
     @Environment(\.pp) private var c
 
     var body: some View {
-        VStack(spacing: 0) {
-            c.bg.ignoresSafeArea(edges: .top).frame(height: 0)
+        Group {
             if c.topStrip > 0, let img = WebArt.image(c.backdrop) {
-                GeometryReader { geo in
-                    Image(uiImage: img)
-                        .resizable()
-                        .aspectRatio(img.size, contentMode: .fit)
-                        .frame(width: geo.size.width, alignment: .top)
-                }
-                .frame(height: c.topStrip)
-                .clipped()
+                Color.clear
+                    .frame(maxWidth: .infinity)
+                    .frame(height: c.topStrip)
+                    .overlay(alignment: .top) {
+                        GeometryReader { geo in
+                            Image(uiImage: img)
+                                .resizable()
+                                .aspectRatio(img.size, contentMode: .fit)
+                                .frame(width: geo.size.width, alignment: .top)
+                        }
+                    }
+                    .clipped()
+                    // Behind the ornament, so the page colour can only fill the clock area above it.
+                    .background(c.bg.ignoresSafeArea(edges: .top))
+            } else {
+                c.bg.ignoresSafeArea(edges: .top).frame(height: 0)
             }
         }
         .allowsHitTesting(false)
