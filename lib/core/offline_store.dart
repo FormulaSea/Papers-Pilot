@@ -256,6 +256,7 @@ class OfflineStore {
 
   /// Optional test hook so unit tests can run without platform channels.
   void configureTestDirectories(Directory base) {
+    _outboxLock = Future.value(); // the last test's lock belongs to its own (stopped) clock
     _supportDir = Directory('${base.path}/support')..createSync(recursive: true);
     _docDir = Directory('${base.path}/docs')..createSync(recursive: true);
     _tempDir = Directory('${base.path}/temp')..createSync(recursive: true);

@@ -355,6 +355,7 @@ class AppState extends ChangeNotifier {
     noteReadsVersion++;
     _noteReadTimer?.cancel();
     _noteReadTimer = null;
+    _noteReadSend = null;
     _lastNoteSyncTimer?.cancel();
     _lastNoteSyncTimer = null;
     NetImage.clearCache();
@@ -375,6 +376,38 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  ({int nid, int page, int? uid})? _noteReadSend;
+
+  Future<void> _flushNoteRead() async {
+    _noteReadTimer?.cancel();
+    _noteReadTimer = null;
+    final r = _noteReadSend;
+    _noteReadSend = null;
+    if (r != null) await _sendNoteRead(r.nid, r.page, r.uid);
+  }
+
+  /// Saves the reading position. Without a connection it waits in the outbox like any other change; the server
+  /// goes by the time of reading, so an old position sent late never replaces a newer one.
+  Future<void> _sendNoteRead(int nid, int page, int? uid) async {
+    try {
+      await api.post('/api/notes/$nid/read', {'page': page});
+      if (user?.id == uid) setOnboarding({'note': true});
+    } on ApiException catch (e) {
+      if (e.shouldQueue) await _queueNoteRead(nid, page, uid);
+    } catch (_) {}
+  }
+
+  Future<void> _queueNoteRead(int nid, int page, int? uid) async {
+    if (_disposed || uid == null || user?.id != uid) return;
+    final furthest = asInt(noteReads[nid]?['max_page']);
+    await queueOfflineWrite(
+      method: 'POST',
+      path: '/api/notes/$nid/read',
+      body: {'page': page, if (furthest > page) 'max_page': furthest},
+      dedupeKey: 'note_read:$nid',
+    );
+  }
+
   void rememberNote(Map<String, dynamic> note) {
     lastNote = note;
     final nid = asInt(note['id']);
@@ -391,11 +424,9 @@ class AppState extends ChangeNotifier {
       noteReadsVersion++;
       if (auth == AuthStatus.signedIn) {
         _noteReadTimer?.cancel();
-        _noteReadTimer = Timer(const Duration(milliseconds: 1500), () {
-          unawaited(api.post('/api/notes/$nid/read', {'page': page}).then((_) {
-            setOnboarding({'note': true});
-          }).catchError((_) => null));
-        });
+        final uid = user?.id;
+        _noteReadSend = (nid: nid, page: page, uid: uid);
+        _noteReadTimer = Timer(const Duration(milliseconds: 1500), () => unawaited(_flushNoteRead()));
       }
     }
     _prefs?.setString('pp_last_note', jsonEncode(note));
@@ -531,6 +562,7 @@ class AppState extends ChangeNotifier {
       ZkVaultSession.instance.lock();
     }
     await p.setInt(_kLastUserId, nextUser.id);
+    api.sessionStarted();
     user = nextUser;
     store.setUserScope(user!.id);
     NotificationService.instance.setUserScope(user!.id);
@@ -556,6 +588,27 @@ class AppState extends ChangeNotifier {
     }
     if (packItems.isEmpty) unawaited(_pullServerPackDraft());
     notifyListeners();
+  }
+
+  /// Before a sign-out: send what is still waiting on this phone, for a few seconds at most. Returns how many changes
+  /// are left; signing out deletes those.
+  Future<int> sendBeforeSignOut({Duration limit = const Duration(seconds: 8)}) async {
+    final scope = store.userScope;
+    // the page being read goes into the outbox first, so it is counted if it cannot be sent in time
+    _noteReadTimer?.cancel();
+    final r = _noteReadSend;
+    _noteReadSend = null;
+    if (r != null) await _queueNoteRead(r.nid, r.page, r.uid);
+    // a reading position the server refuses (the note was removed) is nothing to warn about
+    Future<int> refused() async =>
+        (await store.readDeadLetters()).where((e) => !e.dedupeKey.startsWith('note_read:')).length;
+    final before = await refused();
+    try {
+      await drainOutbox(force: true).timeout(limit);
+    } catch (_) {}
+    // an ended session (401) leaves this student's folder: count there, not in the signed-out one
+    return (await store.readOutbox(scope: scope)).length +
+        (store.userScope == scope ? await refused() : before);
   }
 
   /// Strict cross-user privacy wipe on logout (matching PaperPilot web).
