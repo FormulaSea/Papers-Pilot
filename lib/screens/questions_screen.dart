@@ -1504,12 +1504,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   for (final p in (papers.isEmpty ? const ['Paper 1', 'Paper 2', 'Paper 3'] : papers))
                     PPChip(p, selected: f.paper == p, onTap: () => setSt(() => f.paper = p)),
                 ]),
-                label('Difficulty'),
-                WideSegmented<String>(
-                  options: const [('', 'Any'), ('easy', 'Easy'), ('medium', 'Medium'), ('hard', 'Hard')],
-                  value: f.difficulty,
-                  onChanged: (v) => setSt(() => f.difficulty = v),
-                ),
+                // Offered once something here is rated, or to undo a choice already made.
+                if (asInt(facets['rated_questions']) > 0 || f.difficulty.isNotEmpty) ...[
+                  label('Difficulty'),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final d in difficultyChoices) PPChip(d.$2, selected: f.difficulty == d.$1, onTap: () => setSt(() => f.difficulty = d.$1)),
+                  ]),
+                ],
                 label('Year'),
                 WideSegmented<int?>(
                   options: const [(null, 'Any'), (2020, '2020+'), (2022, '2022+'), (2024, '2024+')],

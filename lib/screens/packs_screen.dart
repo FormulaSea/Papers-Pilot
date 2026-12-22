@@ -40,6 +40,7 @@ class _PacksScreenState extends State<PacksScreen> {
   String level = '';
   String paper = '';
   String difficulty = '';
+  bool anyRated = false;
   String status = 'unseen';
   int? yearMin;
   int? marksMin;
@@ -86,6 +87,7 @@ class _PacksScreenState extends State<PacksScreen> {
       final b = asMap(await s.api.get('/api/bootstrap'));
       if (!mounted) return;
       setState(() {
+        anyRated = asInt(asMap(b['facets'])['rated_questions']) > 0;
         subjects = asList(asMap(b['facets'])['subjects']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
         if (subjects.isEmpty) subjects = asList(b['subject_choices']).map((e) => '$e').toList();
         saved = asList(b['packs']).map((e) => Pack(asMap(e))).toList();
@@ -725,15 +727,16 @@ class _PacksScreenState extends State<PacksScreen> {
                 _schedulePreview();
               },
             ),
-            _label(context, 'Difficulty'),
-            WideSegmented<String>(
-              options: const [('', 'Any'), ('easy', 'Easy'), ('medium', 'Med'), ('hard', 'Hard')],
-              value: difficulty,
-              onChanged: (v) {
-                setState(() => difficulty = v);
-                _schedulePreview();
-              },
-            ),
+            if (anyRated || difficulty.isNotEmpty) ...[
+              _label(context, 'Difficulty'),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final d in difficultyChoices)
+                  PPChip(d.$2, selected: difficulty == d.$1, onTap: () {
+                    setState(() => difficulty = d.$1);
+                    _schedulePreview();
+                  }),
+              ]),
+            ],
             _label(context, 'Year'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final y in const [(null, 'Any'), (2020, '2020+'), (2022, '2022+'), (2024, '2024+')])
