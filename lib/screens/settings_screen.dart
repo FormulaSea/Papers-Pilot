@@ -231,7 +231,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     );
     if (ok != true) return;
     try {
-      await s.write(() => s.api.post('/api/account/reset-stats', {'confirm': true}));
+      await s.write(() => s.api.post('/api/account/reset-stats', {'confirm': true, 'scopes': ['progress']}));
       if (mounted) toast(context, 'Study stats reset');
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
@@ -761,7 +761,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     final s = context.read<AppState>();
     setState(() => saving = true);
     try {
-      final p = asMap(await s.write(() => s.api.put('/api/study-plan/config', {...body, 'refresh_ai': true})));
+      final p = asMap(await s.write(() => s.api.put('/api/study-plan/config', {...body, 'refresh_ai': true, 'tz_offset': DateTime.now().timeZoneOffset.inMinutes})));
       if (mounted) setState(() => plan = p.isEmpty ? plan : p);
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);

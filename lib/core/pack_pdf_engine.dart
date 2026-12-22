@@ -260,6 +260,15 @@ class PackPdfEngine {
     _fontMono = pw.Font.ttf(mono);
   }
 
+  /// In place of a picture that could not be loaded, so nobody takes the question for complete.
+  static pw.Widget _missingImage(PdfPaperPalette p) => pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 8),
+        child: pw.Text(
+          'A picture is missing here. Build the pack again with a good connection.',
+          style: pw.TextStyle(fontSize: 10.5, color: p.muted),
+        ),
+      );
+
   static Future<LocalPackPdf> buildAndSave({
     required Api api,
     required OfflineStore store,
@@ -474,6 +483,8 @@ class PackPdfEngine {
                 widgets.add(_diagramWidget(normalizedPalette, pi));
                 widgets.add(pw.SizedBox(height: 8));
                 renderedImgs++;
+              } else {
+                widgets.add(_missingImage(normalizedPalette));
               }
             }
             if (renderedImgs == 0 && qText.isNotEmpty) {
@@ -621,6 +632,8 @@ class PackPdfEngine {
                 widgets.add(_diagramWidget(normalizedPalette, pi));
                 widgets.add(pw.SizedBox(height: 8));
                 renderedMs++;
+              } else {
+                widgets.add(_missingImage(normalizedPalette));
               }
             }
 
@@ -631,7 +644,7 @@ class PackPdfEngine {
                   style: pw.TextStyle(fontSize: 11, color: normalizedPalette.ink, lineSpacing: 3),
                 ),
               );
-            } else if (renderedMs == 0 && mcqAns.isEmpty) {
+            } else if (renderedMs == 0 && mcqAns.isEmpty && mUrls.isEmpty) {
               widgets.add(
                 pw.Text(
                   'Markscheme not available for this question yet.',

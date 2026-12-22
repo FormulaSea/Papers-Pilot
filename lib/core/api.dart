@@ -18,6 +18,9 @@ class ApiException implements Exception {
   final int status;
   final String message;
   final bool offline;
+
+  /// No answer in time. The connection may be fine and only this request slow.
+  final bool timedOut;
   final int retryAfter;
   final Map<String, dynamic>? body;
 
@@ -50,6 +53,7 @@ class ApiException implements Exception {
     this.status,
     this.message, {
     this.offline = false,
+    this.timedOut = false,
     this.retryAfter = 0,
     this.body,
   });
@@ -409,6 +413,7 @@ class Api {
               0,
               e is TimeoutException ? 'The server took too long — please retry' : 'No connection — check your internet',
               offline: true,
+              timedOut: e is TimeoutException,
             );
           }
           await Future.delayed(Duration(milliseconds: i == 1 ? 350 : 900));
@@ -431,7 +436,13 @@ class Api {
             : jsonDecode(utf8.decode(resp.bodyBytes));
       } catch (_) {}
     }
-    if (resp.statusCode >= 200 && resp.statusCode < 300) return data ?? <String, dynamic>{};
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      // A page from a proxy or a cut-off answer is not a "saved": treated like a server error, so it is tried again.
+      if (data == null && resp.bodyBytes.isNotEmpty && utf8.decode(resp.bodyBytes, allowMalformed: true).trim() != 'null') {
+        throw ApiException(502, 'The server sent an answer the app could not read. Please try again.');
+      }
+      return data ?? <String, dynamic>{};
+    }
     final bodyMap = data is Map ? Map<String, dynamic>.from(data) : null;
     final detail = (bodyMap != null && bodyMap['detail'] != null) ? '${bodyMap['detail']}' : 'HTTP ${resp.statusCode}';
     if (resp.statusCode == 401) _sessionEnded(reqEpoch);
@@ -635,6 +646,7 @@ class Api {
               0,
               e is TimeoutException ? 'Download timed out. Try again.' : 'No connection. Check your internet.',
               offline: true,
+              timedOut: e is TimeoutException,
             );
           }
           await Future.delayed(Duration(milliseconds: 500 * attempt * attempt));

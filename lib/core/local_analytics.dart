@@ -195,6 +195,17 @@ class LocalAnalytics {
     };
   }
 
+  /// A cached home fetched on an earlier day, without that day's "today" numbers.
+  static Map<String, dynamic> homeForToday(Map<String, dynamic> home, DateTime now) {
+    final cal = asList(home['calendar']).map(asMap).toList();
+    if (!cal.any((e) => asBool(e['is_today']) && asStr(e['date']) != _dayKey(now))) return home;
+    return {
+      ...home,
+      'calendar': [for (final e in cal) {...e, 'is_today': false}],
+      'streak': {...asMap(home['streak']), 'today_done': false, 'today_distinct_questions': 0, 'today_attempts': 0},
+    };
+  }
+
   /// Builds a deterministic `/api/home`-compatible dashboard (streak, calendar, subject mastery cards).
   static Map<String, dynamic> buildOfflineHome(
     List<Map<String, dynamic>> vaultQuestions,
@@ -224,22 +235,24 @@ class LocalAnalytics {
 
     final distinctByDay = <String, Set<int>>{};
     final weightedByDay = <String, int>{};
+    final setDays = <String>{};
     for (final a in localAttempts) {
       final dt = DateTime.tryParse('${a['at'] ?? ''}');
       if (dt == null) continue;
       final dk = _dayKey(dt);
+      if (asInt(a['set']) >= 3) setDays.add(dk);
       final qid = asInt(a['qid']);
       if (qid <= 0) continue;
       final qset = distinctByDay.putIfAbsent(dk, () => <int>{});
       if (qset.add(qid)) {
         final pap = paperByQid[qid] ?? '';
-        final isP1 = pap.contains('paper 1') && !pap.contains('1b');
+        final isP1 = pap.contains('paper 1') || const {'1', 'p1', '1a', '1b', 'paper1', 'mcq'}.contains(pap.trim());
         weightedByDay[dk] = (weightedByDay[dk] ?? 0) + (isP1 ? 1 : 3);
       }
     }
     for (final e in distinctByDay.entries) {
       countsByDay[e.key] = math.max(countsByDay[e.key] ?? 0, e.value.length);
-      if (e.value.length >= 3 && (weightedByDay[e.key] ?? 0) >= 5) {
+      if (e.value.length >= 3 && ((weightedByDay[e.key] ?? 0) >= 5 || setDays.contains(e.key))) {
         packDays.add(e.key);
       }
     }
@@ -251,7 +264,7 @@ class LocalAnalytics {
     for (var i = 27; i >= 0; i--) {
       final d = now.subtract(Duration(days: i));
       final dk = _dayKey(d);
-      cal.add({'date': dk, 'count': countsByDay[dk] ?? 0, 'pack_completed': packDays.contains(dk)});
+      cal.add({'date': dk, 'count': countsByDay[dk] ?? 0, 'pack_completed': packDays.contains(dk), 'is_today': i == 0});
     }
 
     final cachedStreak = asMap(cachedHome?['streak']);
@@ -266,7 +279,7 @@ class LocalAnalytics {
     // Count consecutive qualifying days ending today or yesterday (mirrors backend >=3 distinct & >=5 weighted).
     var computedStreak = 0;
     var cursor = todayDone ? now : now.subtract(const Duration(days: 1));
-    for (var i = 0; i < 60; i++) {
+    for (var i = 0; i < 400; i++) {
       final dk = _dayKey(cursor);
       if (packDays.contains(dk)) {
         computedStreak++;
@@ -275,7 +288,10 @@ class LocalAnalytics {
         break;
       }
     }
-    var currentStreak = math.max(asInt(cachedStreak['current']), computedStreak);
+    // A gap inside the days we know ends the streak. Only one that runs past them needs the server's number.
+    final knownDays = cachedCal.map((e) => asStr(e['date'])).where((d) => d.isNotEmpty).toList()..sort();
+    final gapKnown = knownDays.isNotEmpty && _dayKey(cursor).compareTo(knownDays.first) >= 0;
+    var currentStreak = gapKnown ? computedStreak : math.max(asInt(cachedStreak['current']), computedStreak);
     if (todayDone && currentStreak == 0) currentStreak = 1;
     final bestStreak = math.max(asInt(cachedStreak['best']), currentStreak);
 

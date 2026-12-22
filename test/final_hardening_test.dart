@@ -265,7 +265,10 @@ void main() {
       expect(p.getString('pp_pack_items'), isNull);
       expect(p.getString('pp_last_note'), isNull);
       expect(await OfflineStore.instance.readOutbox(), isEmpty);
-      expect(await OfflineStore.instance.diskOwnerIds(), isEmpty);
+      // Only what the other student never got to send stays, under that student's own account.
+      final left = [for (final f in tmp.listSync(recursive: true)) if (f.path.contains('u_11')) f.path];
+      expect(left, [endsWith('pp_outbox/u_11.json')]);
+      expect(await OfflineStore.instance.readOutbox(scope: 'u_11'), hasLength(1));
     });
 
     test('upgrade gap: same owner on disk is kept; unknown owner still clears UI prefs', () async {

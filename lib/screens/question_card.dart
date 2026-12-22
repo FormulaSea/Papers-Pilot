@@ -84,6 +84,10 @@ class _QuestionCardState extends State<QuestionCard> {
   late final TextEditingController _notes = TextEditingController(text: widget.q.userNotes);
   Timer? _notesTimer;
   bool _notesDirty = false;
+  int _stateSaves = 0; // saves on their way: a list read meanwhile can still hold the old note
+  int _stateSaveId = 0; // the question those saves belong to
+  String _serverNote = ''; // the note the server had last, as far as this card knows
+  final Set<String> _replacedNotes = {}; // notes saved over here: a list asked for before the save can still bring them
 
   Question get q => widget.q;
   late AppState _app;
@@ -116,12 +120,32 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   void initState() {
     super.initState();
+    _serverNote = widget.q.userNotes;
     _spTools.addListener(_onToolsChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_disposed) unawaited(_showQueuedState());
+    });
     if (asBool(q.raw['has_scratchpad'])) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && !_disposed) unawaited(_ensureScratchpadLoaded());
       });
     }
+  }
+
+  /// A note or star saved offline is newer than the copy this list was drawn from.
+  Future<void> _showQueuedState() async {
+    final target = widget.q;
+    bool saving() => _stateSaves > 0 && _stateSaveId == target.id; // newer text than the waiting one is on its way
+    if (saving()) return;
+    final body = await _app.queuedBody('qstate:${target.id}');
+    if (saving()) return;
+    if (body == null || !mounted || _notesDirty || !identical(target, widget.q)) return;
+    final note = asStr(body['user_notes']);
+    setState(() {
+      target.userNotes = note;
+      target.bookmarked = asBool(body['is_bookmarked']);
+      if (_notes.text != note) _notes.text = note;
+    });
   }
 
   void _onToolsChanged() {
@@ -142,6 +166,26 @@ class _QuestionCardState extends State<QuestionCard> {
       _passId = _mintPassId(widget.q.id);
       _notes.text = widget.q.userNotes;
       _notesDirty = false;
+      _serverNote = widget.q.userNotes;
+      _replacedNotes.clear();
+      _starredAt = null;
+      unawaited(_showQueuedState());
+    } else if (!identical(oldWidget.q, widget.q)) {
+      // A list asked for before the star was saved still has the old one
+      if (_starredAt != null && DateTime.now().difference(_starredAt!) < const Duration(seconds: 30)) {
+        widget.q.bookmarked = oldWidget.q.bookmarked;
+      }
+      // The list was read again. Text still being typed goes with the new copy; otherwise the field shows its note.
+      if (_notesDirty || _stateSaves > 0) {
+        widget.q.userNotes = _notes.text;
+      } else if (_replacedNotes.contains(widget.q.userNotes)) {
+        widget.q.userNotes = _notes.text; // this list was read before the last save
+      } else {
+        if (widget.q.userNotes == _serverNote) _replacedNotes.clear(); // the list has caught up
+        _serverNote = widget.q.userNotes;
+        if (_notes.text != widget.q.userNotes) _notes.text = widget.q.userNotes;
+      }
+      unawaited(_showQueuedState());
     }
   }
 
@@ -188,7 +232,7 @@ class _QuestionCardState extends State<QuestionCard> {
       _notesTimer?.cancel();
       final notePayload = {'is_bookmarked': q.bookmarked, 'user_notes': q.userNotes};
       unawaited(
-        s.api.post('/api/bank/question/${q.id}/user-state', notePayload).catchError((_) async {
+        s.api.post('/api/bank/question/${q.id}/user-state', notePayload).then<dynamic>((_) => s.removeOutboxKey('qstate:${q.id}')).catchError((_) async {
           await s.queueOfflineWrite(
             method: 'POST',
             path: '/api/bank/question/${q.id}/user-state',
@@ -369,9 +413,11 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 
   Future<void> _setTag(String tag) async {
+    final target = q;
+    final before = List<String>.from(q.errorTags);
     final next = q.errorTags.contains(tag) ? <String>[] : [tag];
     setState(() => q.errorTags = next);
-    await _attempt({
+    final saved = await _attempt({
       'status': q.status,
       'error_tag': next.isEmpty ? '' : tag,
       'marks_earned': q.status == 'partial' ? (q.marks / 2).ceil() : 0,
@@ -379,25 +425,43 @@ class _QuestionCardState extends State<QuestionCard> {
       'pass_id': _passId,
       'update_latest': true,
     });
+    if (saved) return;
+    target.errorTags = before;
+    unawaited(s.store.updateOfflineQuestion(target.id, {'error_tags': before}));
+    if (mounted) setState(() {});
   }
+
+  DateTime? _starredAt;
 
   Future<void> _saveState() async {
     _notesDirty = false;
     final payload = {'is_bookmarked': q.bookmarked, 'user_notes': q.userNotes};
     unawaited(s.store.updateOfflineQuestion(q.id, payload));
+    _stateSaves++;
+    final id = _stateSaveId = q.id;
+    final note = q.userNotes;
     try {
-      await s.write(() => s.api.post('/api/bank/question/${q.id}/user-state', payload));
+      await s.write(() => s.api.post('/api/bank/question/$id/user-state', payload));
+      if (id == q.id && note != _serverNote) {
+        _replacedNotes
+          ..add(_serverNote)
+          ..remove(note);
+        _serverNote = note;
+      }
+      if (_stateSaves == 1) unawaited(s.removeOutboxKey('qstate:$id')); // an older one that waited is out of date now
     } on ApiException catch (e) {
       if (e.shouldQueue) {
         await s.queueOfflineWrite(
           method: 'POST',
-          path: '/api/bank/question/${q.id}/user-state',
+          path: '/api/bank/question/$id/user-state',
           body: payload,
-          dedupeKey: 'qstate:${q.id}',
+          dedupeKey: 'qstate:$id',
         );
       } else if (mounted) {
         toast(context, e.message);
       }
+    } finally {
+      _stateSaves--;
     }
   }
 
@@ -427,7 +491,19 @@ class _QuestionCardState extends State<QuestionCard> {
     _sp = doc;
     doc.addListener(_onSpChange);
     final cacheKey = 'sp2:${q.stableKey}';
+    var loadedVersion = 0;
     // 1. Pre-hydrate local cache immediately so baseUpdatedAt is available even if user draws before GET finishes!
+    // Strokes still waiting to be sent are newer than that cache and come first.
+    try {
+      final queued = await s.queuedBody(cacheKey);
+      if (queued != null && !_disposed && !doc.dirty && doc.version == 0) {
+        doc.restoreQueued(queued);
+        loadedVersion = doc.version;
+        if (mounted) setState(() {});
+        await s.drainOutbox();
+        if (_disposed || await s.queuedBody(cacheKey) != null) return; // still offline: keep what this device has
+      }
+    } catch (_) {}
     try {
       final cached = await s.store.readJson(cacheKey);
       if (cached is Map && !_disposed && !doc.dirty && doc.version == 0) {
@@ -436,6 +512,7 @@ class _QuestionCardState extends State<QuestionCard> {
           asList(cm['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList(),
           asStr(cm['updated_at']),
         );
+        loadedVersion = doc.version;
         if (mounted) setState(() {});
       }
     } catch (_) {}
@@ -445,19 +522,10 @@ class _QuestionCardState extends State<QuestionCard> {
       if (_disposed) return;
       final cloudObjs = asList(r['objects']).map((e) => Map<String, dynamic>.from(asMap(e))).toList();
       final cloudUpd = asStr(r['updated_at']);
-      if (doc.dirty || doc.version > 0) {
+      if (doc.dirty || doc.version != loadedVersion) {
         // User already started drawing while GET was in flight: preserve local edits & union cloud-only IDs!
-        final localIds = doc.objects.map((o) => asStr(o['id'])).toSet();
-        var added = false;
-        for (final co in cloudObjs) {
-          final id = asStr(co['id']);
-          if (id.isNotEmpty && !localIds.contains(id) && !doc.deletedIds.contains(id)) {
-            doc.objects.add(co);
-            added = true;
-          }
-        }
+        doc.adoptServerExtras(cloudObjs);
         if (doc.baseUpdatedAt.isEmpty) doc.baseUpdatedAt = cloudUpd;
-        if (added) doc.version++;
       } else {
         doc.replaceFromCloud(cloudObjs, cloudUpd);
       }
@@ -727,6 +795,7 @@ class _QuestionCardState extends State<QuestionCard> {
             row('star', q.bookmarked ? 'Unsave question' : 'Save question', '', () {
               if (!mounted) return;
               setState(() => q.bookmarked = !q.bookmarked);
+              _starredAt = DateTime.now();
               _saveState();
             }),
             row('pen', drawOnQuestion ? 'Stop drawing on question' : 'Draw directly on question', '', () async {

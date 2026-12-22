@@ -38,15 +38,21 @@ Future<void> flushDisposeCanvasPage(
   int page,
   Map<String, dynamic> payload,
 ) async {
+  final key = 'note_canvas:$noteId:$page';
+  // A drawing of this page that still waits is part of the payload. Sent later, it would bring erased strokes back.
+  final waiting = [for (final e in await app.store.readOutbox()) if (e.dedupeKey == key) e.id];
   try {
     await app.api.put('/api/notes/$noteId/canvas/$page', payload);
+    for (final id in waiting) {
+      app.outboxCount = await app.store.removeOutboxById(id);
+    }
   } catch (err) {
     if (err is ApiException && err.status != 409 && (err.isDefinitiveRejection || err.isPageFull)) return;
     await app.queueOfflineWrite(
       method: 'PUT',
       path: '/api/notes/$noteId/canvas/$page',
       body: payload,
-      dedupeKey: 'note_canvas:$noteId:$page',
+      dedupeKey: key,
     );
   }
 }
@@ -420,6 +426,24 @@ class _NoteReaderState extends State<NoteReader> {
   Future<void> _loadCanvas() async {
     final cacheKey = 'note_canvas:${note.id}';
     Map<String, dynamic>? r;
+    // Pages drawn offline go out first; what still cannot be sent is shown instead of the older server copy.
+    final waiting = <int, Map<String, dynamic>>{};
+    Future<void> readWaiting() async {
+      waiting.clear();
+      final pages = {for (final p in _pages) '$cacheKey:${p.number}': p.number};
+      for (final e in await _app.store.readOutbox()) {
+        final page = pages[e.dedupeKey];
+        if (page != null && e.body != null) waiting[page] = e.body!;
+      }
+    }
+
+    if (_app.outboxCount > 0) {
+      await readWaiting();
+      if (waiting.isNotEmpty) {
+        await _app.drainOutbox().timeout(const Duration(seconds: 5), onTimeout: () => 0); // do not hold the note back
+        await readWaiting();
+      }
+    }
     try {
       r = asMap(await _app.api.get('/api/notes/${note.id}/canvas'));
       unawaited(_app.store.writeJson(cacheKey, r));
@@ -427,7 +451,12 @@ class _NoteReaderState extends State<NoteReader> {
       final cached = await _app.store.readJson(cacheKey);
       if (cached is Map) r = asMap(cached);
     }
-    if (r == null || _disposed) return;
+    if (_disposed) return;
+    waiting.forEach((page, body) {
+      final d = _docs[page];
+      if (d == null || (!d.dirty && d.version == 0)) _docFor(page).restoreQueued(body);
+    });
+    if (r == null) return;
     final pages = asMap(r['pages']);
     final stamps = asMap(r['page_updated_at']);
     for (final p in _pages) {
@@ -444,7 +473,7 @@ class _NoteReaderState extends State<NoteReader> {
       final existing = _docs[p.number];
       if (existing != null && (existing.dirty || existing.version > 0)) {
         // Never clobber local edits made while canvas was still loading.
-        if (existing.baseUpdatedAt.isEmpty && stamp.isNotEmpty) existing.baseUpdatedAt = stamp;
+        existing.adoptServerBase(objs, stamp);
         continue;
       }
       _docFor(p.number, objs, stamp);
