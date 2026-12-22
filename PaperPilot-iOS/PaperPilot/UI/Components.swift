@@ -273,6 +273,32 @@ private struct SegmentTrack: ViewModifier {
 
 // MARK: Containers
 
+/// A rectangle with its own radius per corner (folder tabs and the sheets under them); iOS 16 has no built-in one.
+struct UnevenRoundedRectangleShape: Shape {
+    var top: CGFloat = 0
+    var bottom: CGFloat = 0
+    /// The top right corner, when it differs from `top`.
+    var trailingTop: CGFloat? = nil
+
+    func path(in r: CGRect) -> Path {
+        let tr = min(trailingTop ?? top, min(r.width, r.height) / 2)
+        let tl = min(top, min(r.width, r.height) / 2)
+        let b = min(bottom, min(r.width, r.height) / 2)
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX + tl, y: r.minY))
+        p.addLine(to: CGPoint(x: r.maxX - tr, y: r.minY))
+        p.addArc(center: CGPoint(x: r.maxX - tr, y: r.minY + tr), radius: tr, startAngle: .degrees(-90), endAngle: .degrees(0), clockwise: false)
+        p.addLine(to: CGPoint(x: r.maxX, y: r.maxY - b))
+        p.addArc(center: CGPoint(x: r.maxX - b, y: r.maxY - b), radius: b, startAngle: .degrees(0), endAngle: .degrees(90), clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX + b, y: r.maxY))
+        p.addArc(center: CGPoint(x: r.minX + b, y: r.maxY - b), radius: b, startAngle: .degrees(90), endAngle: .degrees(180), clockwise: false)
+        p.addLine(to: CGPoint(x: r.minX, y: r.minY + tl))
+        p.addArc(center: CGPoint(x: r.minX + tl, y: r.minY + tl), radius: tl, startAngle: .degrees(180), endAngle: .degrees(270), clockwise: false)
+        p.closeSubpath()
+        return p
+    }
+}
+
 /// White (or dark paper) card with a hairline border.
 struct PPCard<Content: View>: View {
     @Environment(\.pp) private var c
@@ -541,11 +567,10 @@ extension View {
     func ppPage(_ c: Palette) -> some View {
         self
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-            .background(c.bg.ignoresSafeArea())
+            .safeAreaInset(edge: .top, spacing: 0) { Color.clear.frame(height: c.topStrip) }
+            .background(ThemeBackdrop())
             // Keeps scrolled content from showing through behind the clock and battery.
-            .overlay(alignment: .top) {
-                c.bg.ignoresSafeArea(edges: .top).frame(height: 0)
-            }
+            .overlay(alignment: .top) { ThemeTopEdge() }
     }
 }
 

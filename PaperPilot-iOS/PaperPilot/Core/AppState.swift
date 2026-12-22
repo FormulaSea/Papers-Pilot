@@ -20,7 +20,10 @@ struct BankRequest: Equatable {
 final class AppState: ObservableObject {
     @Published var auth: AuthStatus = .unknown
     @Published var user: User?
-    @Published var theme: PPTheme
+    @Published var settingsRequest: SettingsRequest?
+    @Published var theme: PPTheme {
+        didSet { PPFont.titles = theme.titles }
+    }
     @Published var accentIDs: [String: String]
     @Published var packItems: [Question] = []
     @Published var noteReads: [Int: [String: Any]] = [:]
@@ -45,9 +48,11 @@ final class AppState: ObservableObject {
     init() {
         theme = PPTheme.named(UserDefaults.standard.string(forKey: "pp_theme"))
         accentIDs = (UserDefaults.standard.dictionary(forKey: "pp_accents") as? [String: String]) ?? [:]
+        if let extra = UserDefaults.standard.string(forKey: "pp_xtheme"), !extra.isEmpty { theme = PPTheme.named(extra) }
         if API.shared.demo, let forced = Launch.theme {
             theme = PPTheme.named(forced)
         }
+        PPFont.titles = theme.titles
         api.onUnauthorized = { [weak self] in
             Task { @MainActor in self?.sessionExpired() }
         }
@@ -265,7 +270,8 @@ final class AppState: ObservableObject {
         }
         user = u
         let serverTheme = u.uiPrefs["theme"].string
-        if !serverTheme.isEmpty {
+        // An experimental theme belongs to this device; the account keeps the ordinary one under it.
+        if !serverTheme.isEmpty && !theme.isExperimental {
             theme = PPTheme.named(serverTheme)
             defaults.set(theme.rawValue, forKey: "pp_theme")
         }
@@ -285,11 +291,17 @@ final class AppState: ObservableObject {
     func setTheme(_ t: PPTheme) {
         if theme == t { return }
         theme = t
+        if t.isExperimental {
+            defaults.set(t.rawValue, forKey: "pp_xtheme")
+            return
+        }
+        defaults.removeObject(forKey: "pp_xtheme")
         defaults.set(t.rawValue, forKey: "pp_theme")
         syncAppearance()
     }
 
     func setAccent(_ id: String) {
+        if theme.isExperimental { return }
         accentIDs[theme.rawValue] = id
         defaults.set(accentIDs, forKey: "pp_accents")
         syncAppearance()
@@ -298,7 +310,7 @@ final class AppState: ObservableObject {
     private func syncAppearance() {
         guard auth == .signedIn else { return }
         var map: [String: String] = [:]
-        for t in PPTheme.allCases {
+        for t in PPTheme.standard {
             map[t.rawValue] = Accents.option(for: t, id: accentIDs[t.rawValue]).id
         }
         let payload: [String: Any] = ["theme": theme.rawValue, "accent": map]
@@ -331,6 +343,36 @@ final class AppState: ObservableObject {
         if !changed { return }
         mergeUIPrefs(["onboarding": cur])
         Task { _ = try? await api.patch("/api/auth/profile", ["ui_prefs": ["onboarding": patch]]) }
+    }
+
+    // MARK: Coursework checklist
+
+    /// One tick or the draft date ("" takes it off). The server merges ticks one by one; without a connection the
+    /// change waits in the outbox.
+    func saveCoursework(_ key: String, tick: String? = nil, on: Bool = false, due: String? = nil) {
+        guard let u = user else { return }
+        var all = u.uiPrefs["coursework"].dict
+        var entry = J(all[key]).dict
+        var patch: [String: Any] = [:]
+        if let t = tick {
+            var done = Set(J(entry["done"]).strings)
+            if on { done.insert(t) } else { done.remove(t) }
+            entry["done"] = done.sorted()
+            patch["set"] = [t: on]
+        }
+        if let d = due {
+            entry["due"] = d
+            patch["due"] = d.isEmpty ? (NSNull() as Any) : (d as Any)
+        }
+        all[key] = entry
+        mergeUIPrefs(["coursework": all])
+        Task {
+            do {
+                try await api.patch("/api/auth/profile", ["ui_prefs": ["coursework": [key: patch]]])
+            } catch {
+                show(error.localizedDescription)
+            }
+        }
     }
 
     // MARK: Reading progress
@@ -418,6 +460,12 @@ final class AppState: ObservableObject {
         tab = 2
     }
 
+    /// The profile picture on every page opens Settings, as on the website.
+    func openSettings(_ section: SettingsSection? = nil) {
+        settingsRequest = SettingsRequest(section: section)
+        tab = 3
+    }
+
     /// IA & EE lives inside Notes as its second shelf.
     func openCoursework() {
         notesShelf = 1
@@ -441,4 +489,10 @@ final class AppState: ObservableObject {
             if !Task.isCancelled { self?.toast = nil }
         }
     }
+}
+
+/// One tap on a profile picture (or a "Plan settings" link): which part of Settings to open.
+struct SettingsRequest: Equatable {
+    let id = UUID()
+    let section: SettingsSection?
 }

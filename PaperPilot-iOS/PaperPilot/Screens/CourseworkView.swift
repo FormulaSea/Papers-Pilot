@@ -2,7 +2,7 @@ import SwiftUI
 
 // MARK: Library
 
-/// IA & EE: browse examiner-marked samples by type, subject and grade.
+/// Coursework, as on the website: a checklist for each piece of work, then examiner-marked samples and how it is marked.
 struct CourseworkView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
@@ -12,6 +12,7 @@ struct CourseworkView: View {
     @State private var kind = "IA"
     @State private var subject = ""
     @State private var grade = ""
+    @State private var piece = ""
     @State private var query = ""
     @State private var openSample: CWSample?
     @State private var showReader = false
@@ -28,22 +29,20 @@ struct CourseworkView: View {
     }
 
     var body: some View {
-        ScrollView {
+        PageScroll {
             VStack(alignment: .leading, spacing: 14) {
-                VStack(alignment: .leading, spacing: 4) {
-                    HStack(alignment: .center, spacing: 10) {
-                        MonoLabel("Coursework · examiner-marked")
-                        Spacer(minLength: 4)
-                        ShelfSwitch()
-                    }
-                    Text("IA, EE & TOK samples")
-                        .font(PPFont.display(25, .semibold))
-                        .foregroundStyle(c.ink)
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityAddTraits(.isHeader)
+                LargeTitle("Coursework") {
+                    Button { app.openSettings() } label: { V5Avatar() }.buttonStyle(PressStyle()).accessibilityLabel("Settings")
                 }
+                ShelfSwitch()
                 Segmented(options: [("IA", "IA"), ("EE", "EE"), ("TOK", "TOK")], value: $kind)
                     .frame(maxWidth: layout.wide ? 460 : .infinity, alignment: .leading)
+                checklist
+                Text("Marked samples")
+                    .font(PPFont.display(20, .semibold)).foregroundStyle(c.ink)
+                    .padding(.top, 10)
+                    .accessibilityAddTraits(.isHeader)
+                    .id("samples")
                 if let d = store.data {
                     library(d)
                 } else {
@@ -83,6 +82,36 @@ struct CourseworkView: View {
         demoOpened = true
         openSample = first
         showReader = true
+    }
+
+    /// The checklist for one piece of work, picked from your subjects.
+    @ViewBuilder
+    private var checklist: some View {
+        let docs = CWSteps.docs(kind: kind, mine: app.user?.subjects.map { $0.subject } ?? [])
+        if docs.count > 1 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(docs) { d in
+                        SubjectChip(title: d.short, subject: d.subject, selected: d.key == (docs.first(where: { $0.key == piece }) ?? docs[0]).key) { piece = d.key }
+                    }
+                }
+                .padding(.horizontal, layout.gutter)
+                .padding(.vertical, 2)
+            }
+            .padding(.horizontal, -layout.gutter)
+        }
+        if let d = docs.first(where: { $0.key == piece }) ?? docs.first {
+            CourseworkStepCard(doc: d)
+        } else {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("No checklist for your subjects yet").font(PPFont.body(16, .semibold)).foregroundStyle(c.ink)
+                Text("There are checklists for the sciences, maths, economics, business management and history.")
+                    .font(PPFont.body(14)).foregroundStyle(c.muted)
+            }
+            .padding(18)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .v5Card(c)
+        }
     }
 
     @ViewBuilder

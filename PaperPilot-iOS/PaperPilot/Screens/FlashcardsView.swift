@@ -21,6 +21,7 @@ struct FlashcardsView: View {
     /// The chosen deck's key (physics, chemistry...).
     @AppStorage("pp_ex_subj") private var subj = ""
     @AppStorage("pp_ex_group") private var group = "kind"
+    @AppStorage("pp_ex_all") private var allIB = false
     @AppStorage("pp_ex_mode") private var studyMode = "flip"
     @State private var tab = ""
     @State private var query = ""
@@ -216,39 +217,41 @@ struct FlashcardsView: View {
         PPMotion.with(PPMotion.short, reduced: reduceMotion) { screen = .list }
     }
 
-    // MARK: Home
+    // MARK: Home (the website's Cards page)
+
+    private var tone: Color { BannerArt.tone(current?.name ?? "", dark: c.dark) }
+
+    /// The decks on the shelf: yours, or every one.
+    private var shelf: [ExamCardSubject] {
+        let mine = (app.user?.subjects.map { $0.subject } ?? []).compactMap { ExamCards.key(for: $0) }
+        let own = orderedSubjects.filter { mine.contains($0.key) }
+        return allIB || own.isEmpty ? orderedSubjects : own
+    }
 
     private var home: some View {
         ScrollView {
-            LazyVStack(alignment: .leading, spacing: 18) {
-                LargeTitle("Cards", subtitle: "Markscheme wording, spaced out") {
-                    V5IconButton(icon: group == "topic" ? "square.grid.2x2" : "list.bullet", label: group == "topic" ? "Browse by kind" : "Browse by topic") {
-                        group = group == "topic" ? "kind" : "topic"
-                        tab = ""
-                    }
+            VStack(alignment: .leading, spacing: 14) {
+                LargeTitle("Cards") {
+                    Button { app.openSettings() } label: { V5Avatar() }.buttonStyle(PressStyle()).accessibilityLabel("Settings")
+                }
+                search
+                if app.hasSubjects {
+                    Segmented(options: [(false, "My subjects"), (true, "All IB")], value: $allIB).frame(width: 200)
                 }
                 subjectDecks
-                search
                 if !query.trimmingCharacters(in: .whitespaces).isEmpty {
                     let q = ExamCards.norm(query)
                     let hits = cards.filter { ExamCards.norm($0.question + " " + $0.answer.replacingOccurrences(of: "**", with: "") + " " + $0.code).contains(q) }
                     Text("\(hits.count) card\(hits.count == 1 ? "" : "s") match").font(PPFont.body(13)).foregroundStyle(c.muted)
                     rows(hits)
                 } else {
-                    if layout.wide {
-                        HStack(alignment: .top, spacing: 20) {
-                            piles.frame(maxWidth: .infinity)
-                            VStack(alignment: .leading, spacing: 18) { kinds; myDecks }.frame(maxWidth: .infinity)
-                        }
-                    } else {
-                        piles
-                        kinds
-                        myDecks
-                    }
+                    panel
                     Text("Wording follows IB markschemes. Highlighted words are the ones that earn the mark.")
-                        .font(PPFont.body(12.5))
+                        .font(PPFont.body(13.5))
                         .foregroundStyle(c.muted)
-                        .padding(.horizontal, 4)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.top, 10)
+                        .overlay(alignment: .top) { Rectangle().fill(c.line).frame(height: 1) }
                 }
             }
             .padding(.horizontal, layout.gutter)
@@ -260,27 +263,31 @@ struct FlashcardsView: View {
         .scrollDismissesKeyboard(.immediately)
     }
 
-    /// Your subjects as chips: colour dot, name, and how many are due.
+    /// The shelf: one card per deck, with its drawing. The chosen one stands a little higher.
     private var subjectDecks: some View {
         ScrollViewReader { proxy in
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(orderedSubjects, id: \.key) { s in
-                        subjectChip(s).id(s.key)
+                HStack(alignment: .bottom, spacing: 10) {
+                    ForEach(shelf, id: \.key) { s in
+                        deckCard(s).id(s.key)
                     }
                 }
-                .padding(.horizontal, 2)
-                .padding(.vertical, 2)
+                .padding(.horizontal, layout.gutter)
+                .padding(.top, 14)
+                .padding(.bottom, 12)
             }
+            .padding(.horizontal, -layout.gutter)
             .onAppear { proxy.scrollTo(current?.key, anchor: .center) }
         }
     }
 
-    private func subjectChip(_ s: ExamCardSubject) -> some View {
+    private func deckCard(_ s: ExamCardSubject) -> some View {
         let on = s.key == current?.key
         let name = s.name.replacingOccurrences(of: "Business Management", with: "Business")
         let tone = BannerArt.tone(name, dark: c.dark)
         let pc = counts(s.cards)
+        let known = s.cards.isEmpty ? 0 : Double(pc.known) / Double(s.cards.count)
+        let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
         return Button {
             PPMotion.with(PPMotion.short, reduced: reduceMotion) {
                 subj = s.key
@@ -288,24 +295,35 @@ struct FlashcardsView: View {
                 heroFlipped = false
             }
         } label: {
-            HStack(spacing: 7) {
-                Circle().fill(on ? c.onPrimary : tone).frame(width: 8, height: 8)
-                Text(name).font(PPFont.body(14, .semibold)).lineLimit(1)
-                if pc.due > 0 {
-                    Text("\(pc.due)")
-                        .font(PPFont.body(11.5, .bold))
-                        .foregroundStyle(on ? c.primary : c.onAccent)
-                        .padding(.horizontal, 6)
-                        .frame(minWidth: 20, minHeight: 20)
-                        .background(on ? c.onPrimary : c.accent, in: Capsule())
+            VStack(alignment: .leading, spacing: 0) {
+                ZStack {
+                    tone.blended(over: c.paper, opacity: c.dark ? 0.2 : 0.12)
+                    WebPicture("deck_\(s.key)_\(c.dark ? "d" : "l")").padding(.vertical, 6)
                 }
+                .frame(height: 100)
+                Rectangle().fill(tone).frame(height: 4)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(name).font(PPFont.body(16, .semibold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
+                    Text("\(s.cards.count) cards").font(PPFont.body(13.5)).foregroundStyle(c.muted).lineLimit(1)
+                    Spacer(minLength: 0)
+                    HStack(spacing: 8) {
+                        V5Bar(value: known, tint: tone, height: 4)
+                        Text(pc.due > 0 ? "\(pc.due) due" : "\(Int((known * 100).rounded()))% known")
+                            .font(PPFont.mono(10.5, .medium))
+                            .foregroundStyle(pc.due > 0 ? c.accent : c.muted)
+                            .fixedSize()
+                    }
+                }
+                .padding(12)
+                .frame(height: 96, alignment: .topLeading)
             }
-            .foregroundStyle(on ? c.onPrimary : c.ink)
-            .padding(.horizontal, 14)
-            .frame(height: 40)
-            .background(on ? c.primary : c.paper, in: Capsule())
-            .overlay(Capsule().strokeBorder(on ? Color.clear : c.line2, lineWidth: 1))
-            .contentShape(Capsule())
+            .frame(width: 142)
+            .background(c.paper)
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(on ? tone : c.line, lineWidth: on ? 2 : 1))
+            .background(shape.fill(c.paper).shadow(color: .black.opacity(c.dark ? 0.35 : 0.1), radius: on ? 10 : 4, y: on ? 6 : 2))
+            .offset(y: on ? -8 : 0)
+            .contentShape(shape)
         }
         .buttonStyle(PressStyle())
         .accessibilityLabel("\(name): \(s.cards.count) cards\(pc.due > 0 ? ", \(pc.due) due" : "")")
@@ -315,248 +333,251 @@ struct FlashcardsView: View {
     private var search: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(c.muted)
-            TextField("Search \(current?.name ?? "") cards", text: $query)
-                .font(PPFont.body(15))
-                .foregroundStyle(c.ink)
+            TextField("Search \(current?.name ?? "") cards…", text: $query)
                 .submitLabel(.search)
+                .autocorrectionDisabled()
             if !query.isEmpty {
                 Button { query = "" } label: { Image(systemName: "xmark.circle.fill").foregroundStyle(c.muted) }
                     .buttonStyle(.plain)
                     .accessibilityLabel("Clear search")
             }
         }
-        .padding(.horizontal, 14)
-        .frame(minHeight: 46)
-        .background(c.paper, in: Capsule())
-        .overlay(Capsule().strokeBorder(c.line2, lineWidth: 1))
+        .ppField(c)
+    }
+
+    /// The deck's own sheet, in its colour, with the subject's name on the tab.
+    private var panel: some View {
+        let tint = tone.blended(over: c.bg, opacity: c.dark ? 0.16 : 0.1)
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                Circle().fill(tone).frame(width: 9, height: 9)
+                Text((current?.name ?? "").replacingOccurrences(of: "Business Management", with: "Business"))
+                    .font(PPFont.body(16, .semibold)).foregroundStyle(c.ink)
+            }
+            .padding(.horizontal, 18)
+            .frame(height: 40)
+            .background(tint, in: UnevenRoundedRectangleShape(top: 14))
+            .accessibilityAddTraits(.isHeader)
+            Group {
+                if layout.wide {
+                    HStack(alignment: .top, spacing: 24) {
+                        piles.frame(maxWidth: .infinity)
+                        VStack(alignment: .leading, spacing: 20) { kinds; myDecks }.frame(maxWidth: .infinity)
+                    }
+                } else {
+                    VStack(alignment: .leading, spacing: 22) {
+                        piles
+                        kinds
+                        myDecks
+                    }
+                }
+            }
+            .padding(16)
+            .padding(.top, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(tint, in: UnevenRoundedRectangleShape(top: 0, bottom: 20, trailingTop: 20))
+        }
     }
 
     private var piles: some View {
         let pc = counts(cards)
-        return VStack(alignment: .leading, spacing: 12) {
-            todayHero(pc)
-            HStack(spacing: 12) {
-                pileTile("learning", "Learning", pc.learning, "Back within three weeks", c.warn) {
-                    openList(Selection(pile: "learning"))
-                }
-                pileTile("known", "Known", pc.known, "Checked about monthly", c.ok) {
-                    openList(Selection(pile: "known"))
-                }
+        let today = listCards(Selection(today: true))
+        return VStack(alignment: .leading, spacing: 16) {
+            topCard(today, count: pc.today)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Today").font(PPFont.body(16, .semibold)).foregroundStyle(c.ink)
+                Text(pc.today > 0 ? "\(pc.due) due · \(min(pc.fresh, ExamCards.newPerDay)) new" : "All caught up")
+                    .font(PPFont.body(13.5)).foregroundStyle(c.muted)
             }
+            HStack(alignment: .top, spacing: 10) {
+                pileBox("learning", "Learning", pc.learning, "Back within three weeks")
+                pileBox("known", "Known", pc.known, "Checked about monthly")
+            }
+            PPButton(pc.today > 0 ? "Study today's \(pc.today) card\(pc.today == 1 ? "" : "s")" : "Nothing to study today", kind: .primary, expand: true) {
+                heroFlipped = false
+                startSession(today, from: nil)
+            }
+            .disabled(pc.today == 0)
+            .opacity(pc.today == 0 ? 0.5 : 1)
             if reviewsFailed {
                 Text("You're offline: piles update when you reconnect.").font(PPFont.body(12.5)).foregroundStyle(c.muted)
             }
         }
     }
 
-    /// Today's review: a stack of cards. The top one is the next card; tap it to turn it over.
-    private func todayHero(_ pc: Counts) -> some View {
-        let today = listCards(Selection(today: true))
-        let next = today.first
-        let layers = min(2, max(0, today.count - 1))
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .firstTextBaseline) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Today's review").font(PPFont.display(20, .bold)).foregroundStyle(c.ink)
-                    Text(pc.today > 0 ? "\(pc.due) due · \(min(pc.fresh, ExamCards.newPerDay)) new" : "All caught up")
-                        .font(PPFont.body(13.5, .medium))
-                        .foregroundStyle(c.muted)
-                }
-                Spacer()
-                Text("\(pc.today)")
-                    .font(PPFont.display(34, .bold))
-                    .foregroundStyle(pc.today > 0 ? c.accent : c.ok)
-                    .accessibilityLabel("\(pc.today) cards today")
-            }
-            if let card = next {
-                ZStack(alignment: .top) {
-                    ForEach((0..<layers).reversed(), id: \.self) { k in
-                        RoundedRectangle(cornerRadius: 20, style: .continuous)
-                            .fill(c.paper)
-                            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
-                            .padding(.horizontal, CGFloat(k + 1) * 10)
-                            .offset(y: CGFloat(k + 1) * 8)
-                            .rotationEffect(.degrees(k == 0 ? 1.2 : -1.4))
-                    }
-                    FlipCard(flipped: heroFlipped) {
-                        heroFace {
-                            Text("NEXT UP · \(card.code.isEmpty ? (current?.catName(card.cat) ?? "") : card.code)".uppercased())
-                                .font(PPFont.mono(10, .semibold)).tracking(0.8).foregroundStyle(c.muted)
-                            Text(card.question)
-                                .font(PPFont.serif(18, .semibold))
-                                .foregroundStyle(c.ink)
-                                .lineLimit(4)
-                                .fixedSize(horizontal: false, vertical: true)
-                            Spacer(minLength: 6)
-                            HStack(spacing: 5) {
-                                Image(systemName: "hand.tap").font(.caption2.weight(.semibold))
-                                Text("Tap to flip").font(PPFont.body(12, .medium))
+    /// The top card of today's pile, slightly turned, with how many are under it. Tap it to turn it over.
+    @ViewBuilder
+    private func topCard(_ today: [ExamCard], count: Int) -> some View {
+        if let card = today.first {
+            ZStack {
+                if today.count > 2 { paperCard(c.line).rotationEffect(.degrees(1.8)).offset(y: 5) }
+                if today.count > 1 { paperCard(c.line2).rotationEffect(.degrees(0.6)).offset(y: 2) }
+                FlipCard(flipped: heroFlipped) {
+                    face {
+                        HStack(alignment: .bottom, spacing: 14) {
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(card.code.isEmpty ? (current?.catName(card.cat) ?? "") : card.code)
+                                    .font(PPFont.mono(12, .medium)).foregroundStyle(c.muted)
+                                Text(card.question)
+                                    .font(PPFont.body(16)).foregroundStyle(c.ink)
+                                    .lineLimit(4)
+                                    .fixedSize(horizontal: false, vertical: true)
                             }
-                            .foregroundStyle(c.muted)
+                            Spacer(minLength: 0)
+                            Text("\(count)")
+                                .font(PPFont.display(36, .bold)).foregroundStyle(c.ink)
+                                .accessibilityLabel("\(count) cards today")
                         }
-                    } back: {
-                        heroFace {
-                            Text("MARKSCHEME WORDING").font(PPFont.mono(10, .semibold)).tracking(0.8).foregroundStyle(c.accent)
+                    }
+                } back: {
+                    face {
+                        VStack(alignment: .leading, spacing: 6) {
+                            Text("Markscheme wording").font(PPFont.mono(12, .medium)).foregroundStyle(tone)
                             Text(marked(card.answer, size: 15))
-                                .font(PPFont.body(15))
-                                .foregroundStyle(c.ink)
+                                .font(PPFont.body(15)).foregroundStyle(c.ink)
                                 .lineLimit(6)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     }
-                    .contentShape(Rectangle())
-                    .onTapGesture {
-                        UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-                        PPMotion.with(Flip.turn, reduced: reduceMotion) { heroFlipped.toggle() }
-                    }
-                    .accessibilityAddTraits(.isButton)
-                    .accessibilityHint(heroFlipped ? "Shows the question" : "Shows the answer")
                 }
-                .padding(.bottom, CGFloat(layers) * 8)
+                .rotationEffect(.degrees(-1))
+                .contentShape(Rectangle())
+                .onTapGesture {
+                    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
+                    PPMotion.with(Flip.turn, reduced: reduceMotion) { heroFlipped.toggle() }
+                }
+                .accessibilityAddTraits(.isButton)
+                .accessibilityHint(heroFlipped ? "Shows the question" : "Shows the answer")
             }
-            PPButton(pc.today > 0 ? "Study \(pc.today) card\(pc.today == 1 ? "" : "s")" : "Nothing to study today",
-                     kind: .primary, trailingIcon: pc.today > 0 ? "arrow.right" : nil, expand: true, height: 52) {
-                heroFlipped = false
-                startSession(today, from: nil)
-            }
-            .disabled(pc.today == 0)
-            .opacity(pc.today == 0 ? 0.5 : 1)
+            .padding(.vertical, 8)
         }
-        .padding(18)
-        .v5Card(c, radius: 24)
     }
 
-    private func heroFace<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 8) { content() }
+    private func paperCard(_ edge: Color) -> some View {
+        RoundedRectangle(cornerRadius: 14, style: .continuous).fill(c.paper)
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(edge, lineWidth: 1))
+    }
+
+    private func face<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        content()
             .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 150, maxHeight: .infinity, alignment: .topLeading)
-            .background(c.paper, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
-            .shadow(color: .black.opacity(c.dark ? 0.3 : 0.08), radius: 10, y: 5)
+            .frame(maxWidth: .infinity, minHeight: 128, maxHeight: .infinity, alignment: .bottomLeading)
+            .background(c.paper, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(tone, lineWidth: 2))
     }
 
-    private func pileTile(_ k: String, _ title: String, _ n: Int, _ sub: String, _ tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
+    /// Learning and Known: a dashed place on the table until there is a pile on it.
+    private func pileBox(_ k: String, _ title: String, _ n: Int, _ sub: String) -> some View {
+        Button { openList(Selection(pile: k)) } label: {
             VStack(alignment: .leading, spacing: 8) {
-                HStack {
-                    V5LeadIcon(icon: k == "known" ? "checkmark.seal" : "arrow.triangle.2.circlepath", tint: tint, size: 32)
-                    Spacer()
-                    Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
+                ZStack(alignment: .bottomTrailing) {
+                    if n > 0 {
+                        if n > 1 { paperCard(c.line2).rotationEffect(.degrees(2)) }
+                        paperCard(c.line2)
+                        Text("\(n)").font(PPFont.display(28, .bold)).foregroundStyle(c.ink).padding(12)
+                    } else {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(c.muted.opacity(0.6), style: StrokeStyle(lineWidth: 1, dash: [3, 3]))
+                    }
                 }
-                Text("\(n)").font(PPFont.display(26, .bold)).foregroundStyle(c.ink)
+                .frame(height: 88)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(title).font(PPFont.body(14.5, .semibold)).foregroundStyle(c.ink)
-                    Text(sub).font(PPFont.body(12)).foregroundStyle(c.muted).lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                    Text(title).font(PPFont.body(15.5, .semibold)).foregroundStyle(n > 0 ? c.ink : c.muted)
+                    Text(sub).font(PPFont.body(13.5)).foregroundStyle(c.muted).lineLimit(2).multilineTextAlignment(.leading)
                 }
             }
-            .padding(14)
-            .frame(maxWidth: .infinity, minHeight: 140, alignment: .topLeading)
-            .v5Card(c, radius: 20)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
         .disabled(n == 0)
-        .opacity(n == 0 ? 0.6 : 1)
         .accessibilityLabel("Browse \(title): \(n) cards")
     }
 
-    /// Kinds (or topics) as tabs over a short list of the most examined cards.
+    /// Kinds (or topics) as folder tabs over a short list of the most examined cards.
     private var kinds: some View {
         let all = cards
         let groups: [(k: String, name: String, n: Int)] = group == "topic"
             ? (current?.themes ?? []).map { t in (t.key, t.key, all.filter { $0.theme == t.key }.count) }
             : (current?.cats ?? []).map { k in (k.key, k.name, all.filter { $0.cat == k.key }.count) }
         let tabs = [(k: "", name: "All", n: all.count)] + groups.filter { $0.n > 0 }
-        let sel = tabSel(tabs.contains(where: { $0.k == tab }) ? tab : "")
+        let picked = tabs.contains(where: { $0.k == tab }) ? tab : ""
+        let sel = tabSel(picked)
         let selCards = listCards(sel).sorted { $0.weight > $1.weight }
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                Text("Browse").font(PPFont.display(20, .bold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
-                Spacer()
-                HStack(spacing: 2) {
-                    ForEach([("kind", "By kind"), ("topic", "By topic")], id: \.0) { item in
-                        let on = group == item.0
-                        Button {
-                            group = item.0
-                            tab = ""
-                        } label: {
-                            Text(item.1)
-                                .font(PPFont.body(12.5, on ? .semibold : .medium))
-                                .foregroundStyle(c.ink)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 32)
-                                .background(on ? c.paper : Color.clear, in: Capsule())
+        return VStack(alignment: .leading, spacing: 0) {
+            Segmented(options: [("kind", "By kind"), ("topic", "By topic")], value: $group)
+                .frame(width: 190)
+                .onChange(of: group) { _ in tab = "" }
+                .padding(.bottom, 12)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(alignment: .bottom, spacing: 5) {
+                    ForEach(tabs, id: \.k) { t in
+                        let on = t.k == picked
+                        Button { tab = t.k } label: {
+                            HStack(spacing: 6) {
+                                Text(t.name).font(PPFont.body(14, on ? .semibold : .medium)).foregroundStyle(c.ink)
+                                Text("\(t.n)").font(PPFont.body(12.5)).foregroundStyle(c.muted)
+                            }
+                            .padding(.horizontal, 13)
+                            .frame(height: on ? 44 : 40)
+                            .background(on ? c.paper : c.paper.opacity(0.55), in: UnevenRoundedRectangleShape(top: 10))
+                            .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(on ? .isSelected : [])
                     }
                 }
-                .padding(3)
-                .background(c.surface2, in: Capsule())
-            }
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(tabs, id: \.k) { t in
-                        Chip("\(t.name) \(t.n)", selected: (tab.isEmpty && t.k.isEmpty) || tab == t.k) { tab = t.k }
-                    }
-                }
-                .padding(.vertical, 2)
             }
             VStack(spacing: 0) {
                 ForEach(Array(selCards.prefix(6).enumerated()), id: \.element.id) { i, card in
                     HStack(spacing: 10) {
-                        Text(card.code.isEmpty ? "—" : card.code)
-                            .font(PPFont.mono(11, .semibold))
-                            .foregroundStyle(c.muted)
-                            .frame(width: 46, alignment: .leading)
-                        Text(card.question).font(PPFont.body(14)).foregroundStyle(c.ink).lineLimit(2)
+                        Text(card.question).font(PPFont.body(15)).foregroundStyle(c.ink).lineLimit(3).fixedSize(horizontal: false, vertical: true)
                         if card.hl { LevelTag(level: "HL") }
                         Spacer(minLength: 4)
                         pileChip(card)
                     }
-                    .padding(.horizontal, 14)
                     .padding(.vertical, 12)
-                    if i < min(6, selCards.count) - 1 { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 12) }
+                    .frame(minHeight: 50)
+                    .overlay(alignment: .bottom) { Rectangle().fill(c.line).frame(height: 1) }
+                    .accessibilityElement(children: .combine)
                 }
+                FlowLayout(spacing: 8, lineSpacing: 8) {
+                    Text(selCards.count > 6 ? "Most examined 6 of \(selCards.count)" : "\(selCards.count) card\(selCards.count == 1 ? "" : "s")")
+                        .font(PPFont.body(13.5))
+                        .foregroundStyle(c.muted)
+                        .frame(minHeight: 42)
+                    PPButton("Browse all", height: 42) { openList(sel) }
+                    PPButton("Study these", kind: .primary, height: 42) { startSession(Array(ExamCards.order(selCards, reviews: reviews).prefix(20)), from: sel) }
+                }
+                .padding(.vertical, 12)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .v5Card(c)
-            HStack(spacing: 10) {
-                Text(selCards.count > 6 ? "Most examined 6 of \(selCards.count)" : "\(selCards.count) card\(selCards.count == 1 ? "" : "s")")
-                    .font(PPFont.body(12.5))
-                    .foregroundStyle(c.muted)
-                Spacer()
-                PPButton("Browse all") { openList(sel) }
-                PPButton("Study these", kind: .primary) { startSession(Array(ExamCards.order(selCards, reviews: reviews).prefix(20)), from: sel) }
-            }
+            .padding(.horizontal, 14)
+            .background(c.paper, in: UnevenRoundedRectangleShape(top: 0, bottom: 12, trailingTop: 12))
         }
     }
 
     private func pileChip(_ card: ExamCard) -> some View {
         let pl = state(card) == .new || state(card) == .due ? "today" : ExamCards.pile(reviews[card.id])
-        let tint = pl == "today" ? c.accent : (pl == "known" ? c.ok : c.warn)
+        let tint = pl == "today" ? tone : (pl == "known" ? c.ok : c.warn)
         return Text(pileName[pl] ?? "")
-            .font(PPFont.body(11, .semibold))
-            .foregroundStyle(tint)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 2)
-            .background(tint.opacity(0.12), in: Capsule())
+            .font(PPFont.body(12.5, .semibold))
+            .foregroundStyle(pl == "today" ? c.ink : tint)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 5)
+            .background(tint.opacity(0.16), in: Capsule())
     }
 
     private var myDecks: some View {
         let mine = decks.filter { $0.subj == current?.key || $0.subj.isEmpty }
         return VStack(alignment: .leading, spacing: 10) {
-            V5Section(title: "My decks")
+            Text("My decks").font(PPFont.body(16, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
             if mine.isEmpty {
-                HStack(spacing: 12) {
-                    V5LeadIcon(icon: "plus.rectangle.on.rectangle", tint: c.accent, size: 36)
-                    Text("While browsing, tap + on any card to collect it into a deck, for example before a mock.")
-                        .font(PPFont.body(13.5))
-                        .foregroundStyle(c.muted)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .padding(14)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .v5Card(c)
+                Text("While browsing, tap + on any card to collect it into a deck, for example before a mock.")
+                    .font(PPFont.body(14.5))
+                    .foregroundStyle(c.muted)
+                    .fixedSize(horizontal: false, vertical: true)
             } else {
                 V5List {
                     ForEach(Array(mine.enumerated()), id: \.element.id) { i, d in

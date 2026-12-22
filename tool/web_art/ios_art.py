@@ -7,7 +7,8 @@ once; simple line icons go into the asset catalog as template vectors.
 Usage (run render.py and lanterns.js first; needs node, Playwright with Chromium, and Pillow):
   python3 tool/web_art/ios_art.py <web repo checkout>
 
-Writes PaperPilot-iOS/PaperPilot/Resources/Art/*.webp, Assets.xcassets/Web/ and UI/WebArtData.swift.
+Writes PaperPilot-iOS/PaperPilot/Resources/Art/*.webp, Resources/coursework_steps.json and languages.json,
+Assets.xcassets/Web/ and UI/WebArtData.swift.
 """
 import glob
 import io
@@ -101,6 +102,65 @@ def save(png: bytes, name: str, w: int) -> None:
     im.save(ART / f"{name}.webp", quality=90, method=6)
 
 
+def js_eval(code: str):
+    return json.loads(subprocess.run(["node", "-e", code], capture_output=True, text=True, check=True).stdout)
+
+
+def more_svgs(defs: str) -> list:
+    """Drawings that follow the light or dark theme: name, svg, css width, extra css."""
+    out = []
+    # Questions: Unseen, Mistakes, Timed
+    i = js.index("const PP_SET_ART = {")
+    kinds = js_eval(js[i:js.index("function ppSetHint", i)] + "console.log(JSON.stringify(PP_SET_ART))")
+    for k, svg in kinds.items():
+        out.append((f"set_{k}", svg, 56))
+    # Cards: one drawing per deck
+    i = js.index("const EX_ART = {")
+    decks = js_eval(js[i:js.index("function exArt(", i)] + "console.log(JSON.stringify(EX_ART))")
+    for k, inner in decks.items():
+        out.append((f"deck_{k}", f'<svg viewBox="0 0 160 120" fill="none">{inner}</svg>', 160))
+    # Languages: a scene per language, with a book (A) or a reply bubble (B)
+    lang = (WEB / "languages.js").read_text(encoding="utf-8")
+    i = lang.index("const LANGS = {")
+    course = lang[lang.index("const COURSE = {"):]
+    course = course[:course.index("};") + 2]
+    langs = js_eval("const window = {}, H = (x) => x;" + course + lang[i:lang.index("  // State", i)] + """
+      const o = {}; for (const l of Object.keys(LANGS)) for (const [k, c] of [["a", "lit"], ["b", "b"], ["n", ""]])
+        o[`lang_${LANGS[l].code}_${k}`] = banner(l, c).replace(/^<div[^>]*>/, "").replace(/<\\/div>$/, "");
+      console.log(JSON.stringify(o));""")
+    for k, svg in langs.items():
+        out.append((k, svg, 400))
+    return out
+
+
+def backdrops(br) -> None:
+    """The page background of each experimental theme, as the website paints it."""
+    ids = js_eval("const window = {};" + js[js.index("window.PP_XTHEMES = ["):js.index("function ppXThemeBase")] + "console.log(JSON.stringify(window.PP_XTHEMES))")
+    pg = br.new_page(viewport={"width": 430, "height": 932}, device_scale_factor=2)
+    for t in ids:
+        pg.set_content(f'<html data-theme="{t[3]}" data-xtheme="{t[0]}"><head><style>{css}</style><style>*{{animation:none!important}}</style></head><body></body></html>')
+        pg.wait_for_timeout(120)
+        im = Image.open(io.BytesIO(pg.screenshot())).convert("RGB")
+        im.save(ART / f"theme_{t[0]}.webp", quality=82, method=6)
+
+
+def site_texts() -> None:
+    """Coursework checklists and language course material, as the website has them."""
+    cw = (WEB / "src/studio/13-coursework-steps.js").read_text(encoding="utf-8")
+    data = js_eval(cw[cw.index("var CW_STEP_DATA = {"):cw.index("function cwStepDocs()")] + "console.log(JSON.stringify(CW_STEP_DATA))")
+    (APP / "Resources/coursework_steps.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    lang = (WEB / "languages.js").read_text(encoding="utf-8")
+    facts = lang[lang.index("  const CRIT = {"):lang.index("  const HL_COLORS")]
+    langs = lang[lang.index("  const LANGS = {"):lang.index("  // Each language gets its own drawing")]
+    data = js_eval(facts + langs + """
+      const types = Object.entries(TEXT_TYPES).map(([key, v]) => ({ key, name: v[0], list: v[1] }));
+      const lang = Object.entries(LANGS).map(([name, v]) => ({ name, code: v.code, g: v.g }));
+      console.log(JSON.stringify({ crit: CRIT, themes: THEMES, types, texts: P1_TEXTS, questions: P2_QUESTIONS, terms: TERMS, phrases: PHRASES,
+        reading: READING, oralPlan: ORAL_PLAN, oralQuestions: ORAL_QUESTIONS, oralCrit: ORAL_CRIT, weight: WEIGHT, prompts: B_PROMPTS, langs: lang }));""")
+    (APP / "Resources/languages.json").write_text(json.dumps(data, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    print({k: len(v) for k, v in data.items()})
+
+
 def pictures() -> None:
     shutil.rmtree(ART, ignore_errors=True)
     ART.mkdir(parents=True)
@@ -141,6 +201,12 @@ def pictures() -> None:
                                  f'<body>{data["defs"]}<div id=s><span class="pp-q-art">{svg}</span></div></body></html>')
                 page.wait_for_timeout(60)
                 save(page.locator("#s").screenshot(omit_background=True), f"{name}_{tag}", 240)
+            for name, svg, w in more_svgs(data["defs"]):
+                page.set_content(f'<html data-theme="{theme}"><head><style>{css}</style><style>{base}#s>svg{{width:{w}px;height:auto}}*{{animation:none!important}}</style></head>'
+                                 f'<body>{data["defs"]}<div id=s>{svg}</div></body></html>')
+                page.wait_for_timeout(40)
+                save(page.locator("#s").screenshot(omit_background=True), f"{name}_{tag}", {56: 168, 160: 400}.get(w, 900))
+        backdrops(br)
         br.close()
     files = list(ART.glob("*.webp"))
     print(len(files), "pictures,", sum(f.stat().st_size for f in files) // 1024, "KB")
@@ -148,4 +214,5 @@ def pictures() -> None:
 
 icons()
 swift_data()
+site_texts()
 pictures()

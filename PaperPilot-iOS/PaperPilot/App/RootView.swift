@@ -67,7 +67,7 @@ struct SplashView: View {
     }
 }
 
-/// iPhone: five tabs, with the website's names and icons (Today, Questions, Cards, Notes, You); search lives inside Practice and Notes.
+/// iPhone: five tabs, with the website's names and icons (Today, Questions, Cards, Notes, Progress); search lives inside Practice and Notes.
 /// IA & EE lives in Notes as a second shelf.
 /// iPad: a rail down the left side with every section, like the website.
 struct MainTabs: View {
@@ -83,7 +83,7 @@ struct MainTabs: View {
         RailItem(id: "practice", tag: 1, title: "Questions", icon: "nav-bank"),
         RailItem(id: "cards", tag: 5, title: "Cards", icon: "nav-cards"),
         RailItem(id: "notes", tag: 2, title: "Notes", icon: "nav-notes"),
-        RailItem(id: "you", tag: 3, title: "You", icon: "nav-progress"),
+        RailItem(id: "you", tag: 3, title: "Progress", icon: "nav-progress"),
     ]
 
     private let railItems: [RailItem] = [
@@ -92,6 +92,7 @@ struct MainTabs: View {
         RailItem(id: "cards", tag: 5, title: "Cards", icon: "nav-cards"),
         RailItem(id: "notes", tag: 2, title: "Notes", icon: "nav-notes", shelf: 0),
         RailItem(id: "iaee", tag: 2, title: "IA & EE", icon: "doc.text.magnifyingglass", shelf: 1),
+        RailItem(id: "languages", tag: 2, title: "Languages", icon: "character.bubble", shelf: 2),
     ]
 
     private var railMode: Bool { sizeClass == .regular && width >= 700 }
@@ -194,7 +195,9 @@ struct MainTabs: View {
                 app.tab = 1
             case "notes", "notesbook", "reader", "ink": app.tab = 2
             case "search": app.tab = 1
-            case "you", "settings", "topic": app.tab = 3
+            case "you", "youtable", "topic", "settings", "setappearance", "setsubjects", "setprofile", "setsecurity", "setoffline", "setplan": app.tab = 3
+            case "languages", "langread", "langterms", "langoral": app.notesShelf = 2; app.tab = 2
+            case "plancal": app.tab = 0
             case "coursework", "cwreader", "cwnotes", "cwcheck": app.openCoursework()
             default: break
             }
@@ -209,19 +212,21 @@ struct NotesRoot: View {
     var body: some View {
         if app.notesShelf == 1 {
             CourseworkView()
+        } else if app.notesShelf == 2 {
+            LanguagesView()
         } else {
             NotesView()
         }
     }
 }
 
-/// "Notes | IA & EE" switch shown at the top of both shelves.
+/// "Notes | IA & EE | Languages" switch shown at the top of each shelf.
 struct ShelfSwitch: View {
     @EnvironmentObject private var app: AppState
 
     var body: some View {
-        Segmented(options: [(0, "Notes"), (1, "IA & EE")], value: $app.notesShelf)
-            .frame(width: 196)
+        Segmented(options: [(0, "Notes"), (1, "IA & EE"), (2, "Languages")], value: $app.notesShelf)
+            .frame(maxWidth: 360)
             .accessibilityLabel("Shelf")
     }
 }

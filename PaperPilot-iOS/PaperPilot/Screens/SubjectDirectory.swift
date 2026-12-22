@@ -85,147 +85,191 @@ struct DirSubject: Identifiable {
     }
 }
 
-/// A subject card: its banner, how well you know it, its topics, and where to start.
+/// The website's subject card: banner, name, one row per unit with a ten-part mastery bar, then Start and Browse all.
 struct SubjectDirectoryCard: View {
-    @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let subject: DirSubject
     let level: String
-    let onTopic: (String) -> Void
+    /// Every topic of the unit that was tapped.
+    let onUnit: ([String]) -> Void
+    let onOpen: () -> Void
+    let onStart: () -> Void
     let onBrowse: () -> Void
-    @State private var showAll = false
-
-    private let previewRows = 5
 
     var body: some View {
-        let mastery = subject.mastery
-        let themes = subject.themes
-        let rowsShown = showAll ? Int.max : previewRows
+        let name = Syllabus.shortSubject(subject.name)
+        let units = subject.themes
         VStack(alignment: .leading, spacing: 0) {
-            SubjectBanner(subject: subject.name, height: 98)
-            VStack(alignment: .leading, spacing: 12) {
-                HStack(alignment: .center, spacing: 12) {
-                    SubjectIcon(subject: subject.name, size: 22)
-                        .foregroundStyle(c.ink)
-                        .frame(width: 42, height: 42)
-                        .background(c.paper, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).strokeBorder(c.line, lineWidth: 1))
-                    VStack(alignment: .leading, spacing: 2) {
-                        // Kept even when empty so every card's header is the same height.
-                        MonoLabel(subject.group.isEmpty ? " " : subject.group)
-                        HStack(spacing: 6) {
-                            Text(Syllabus.shortSubject(subject.name))
-                                .font(PPFont.display(18, .semibold))
-                                .foregroundStyle(c.ink)
+            SubjectBanner(subject: subject.name, height: 98, fadeTo: c.paper)
+            VStack(alignment: .leading, spacing: 0) {
+                Button(action: onOpen) {
+                    HStack(spacing: 14) {
+                        SubjectIcon(subject: subject.name, size: 21)
+                            .foregroundStyle(c.ink)
+                            .frame(width: 44, height: 44)
+                            .background(c.surface2, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 8) {
+                                Text(name).font(PPFont.body(17, .semibold)).foregroundStyle(c.ink).lineLimit(1).minimumScaleFactor(0.8)
+                                if !level.isEmpty { LevelTag(level: level) }
+                            }
+                            Text("\(subject.count.formatted()) question\(subject.count == 1 ? "" : "s")\(subject.triedCount > 0 ? " · \(subject.triedCount) tried" : "")")
+                                .font(PPFont.body(13.5))
+                                .foregroundStyle(c.muted)
                                 .lineLimit(1)
-                                .minimumScaleFactor(0.8)
-                            if !level.isEmpty { LevelTag(level: level) }
                         }
-                        Text("\(subject.count) questions\(subject.triedCount > 0 ? " · \(subject.triedCount) attempted" : "")")
-                            .font(PPFont.body(12.5))
-                            .foregroundStyle(c.muted)
-                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if let m = subject.mastery { V5Ring(value: m / 100, size: 46, line: 4) }
                     }
-                    Spacer(minLength: 4)
-                    MasteryRing(value: mastery.map { $0 / 100 }, size: 46, lineWidth: 4, showLabel: true)
+                    .padding(.vertical, 12)
+                    .contentShape(Rectangle())
                 }
-                .padding(.top, -26)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("\(subject.name)\(level.isEmpty ? "" : " \(level)"), \(subject.count) questions, \(mastery == nil ? "not started" : "\(Int((mastery ?? 0).rounded())) percent mastery")")
-
-                // Every card shows the same number of rows at the same height, so cards
-                // side by side line up; "Show all" opens the rest with their themes.
-                VStack(alignment: .leading, spacing: 4) {
-                    let flat = themes.flatMap { theme in theme.topics.map { (theme.label, $0) } }
-                    if showAll {
-                        ForEach(Array(flat.enumerated()), id: \.offset) { index, pair in
-                            if themes.count > 1 && (index == 0 || flat[index - 1].0 != pair.0) {
-                                MonoLabel(pair.0)
-                                    .padding(.top, index == 0 ? 0 : 8)
-                                    .padding(.bottom, 2)
-                            }
-                            topicRow(pair.1)
-                        }
-                    } else {
-                        ForEach(Array(flat.prefix(previewRows).enumerated()), id: \.offset) { _, pair in
-                            topicRow(pair.1)
-                        }
-                        if flat.count < previewRows {
-                            ForEach(0..<(previewRows - flat.count), id: \.self) { _ in
-                                Color.clear.frame(height: 36)
-                            }
-                        }
-                    }
-                    Button {
-                        PPMotion.with(PPMotion.medium, reduced: reduceMotion) { showAll.toggle() }
-                    } label: {
-                        Text(showAll ? "Show fewer topics" : "Show all \(flat.count) topics")
-                            .font(PPFont.body(13.5, .medium))
-                            .foregroundStyle(c.accent)
-                            .frame(minHeight: 40)
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .opacity(flat.count > previewRows ? 1 : 0)
-                    .disabled(flat.count <= previewRows)
-                    .accessibilityHidden(flat.count <= previewRows)
+                .buttonStyle(PressStyle())
+                .accessibilityElement(children: .combine)
+                .accessibilityHint("Opens its topics")
+                ForEach(Array(units.enumerated()), id: \.offset) { _, unit in
+                    unitRow(unit.label.isEmpty ? name : unit.label, unit.topics)
                 }
-
-                HStack(spacing: 10) {
-                    if let weak = subject.weakest {
-                        let code = Syllabus.code(weak.name)
-                        PPButton("Weakest: \(code.isEmpty ? Syllabus.title(weak.name) : code)", kind: .primary, trailingIcon: "arrow.right", expand: true) {
-                            app.openBank(BankRequest(subject: subject.name, topic: weak.name, sort: "weakest"))
-                        }
-                    } else {
-                        PPButton("Start", kind: .primary, trailingIcon: "arrow.right", expand: true) { onBrowse() }
-                    }
-                    PPButton("All \(subject.count)", expand: true) { onBrowse() }
-                        .accessibilityLabel("Browse all \(subject.count) questions")
+                HStack(spacing: 18) {
+                    PPButton("Start \(name)", kind: .primary, trailingIcon: "arrow.right", action: onStart)
+                    Button("Browse all \(subject.count)", action: onBrowse).buttonStyle(LinkStyle())
+                    Spacer(minLength: 0)
                 }
+                .padding(.top, 14)
+                .padding(.bottom, 18)
             }
-            .padding(.horizontal, 16)
-            .padding(.bottom, 16)
+            .padding(.horizontal, 20)
         }
         .background(c.paper)
-        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 18, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 20, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 20, style: .continuous).strokeBorder(c.line, lineWidth: 1))
     }
 
-    private func topicRow(_ t: DirSubject.Topic) -> some View {
-        let band = Syllabus.band(t.mastery)
-        let code = Syllabus.code(t.name)
-        let title = Syllabus.title(t.name).isEmpty ? t.name : Syllabus.title(t.name)
-        return Button {
-            onTopic(t.name)
-        } label: {
+    private func unitRow(_ label: String, _ topics: [DirSubject.Topic]) -> some View {
+        let count = topics.reduce(0) { $0 + $1.count }
+        let mastery = DirSubject.mastery(of: topics)
+        let (code, title) = UnitName.split(label)
+        return Button { onUnit(topics.map { $0.name }) } label: {
             HStack(spacing: 10) {
-                Text(code.isEmpty ? title : "\(code) \(title)")
-                    .font(PPFont.body(13.5))
+                TopicCover(subject: subject.name, title: title, code: code, tone: BannerArt.tone(subject.name, dark: c.dark))
+                    .frame(width: 38, height: 30)
+                Text(code.isEmpty ? title : "\(code) · \(title)")
+                    .font(PPFont.body(14.5, .medium))
                     .foregroundStyle(c.ink)
                     .lineLimit(1)
-                    .truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                GeometryReader { geo in
-                    ZStack(alignment: .leading) {
-                        Capsule().fill(c.surface2)
-                        Capsule()
-                            .fill(band == "none" ? c.line2.opacity(0.6) : TopicLook.edge(band, c))
-                            .frame(width: geo.size.width * CGFloat(t.mastery == nil ? 1 : max(0.06, (t.mastery ?? 0) / 100)))
-                    }
-                }
-                .frame(width: 56, height: 5)
-                Text("\(t.count)")
-                    .font(PPFont.mono(11))
+                MasteryTicks(value: mastery)
+                    .frame(width: 76)
+                Text("\(count)")
+                    .font(PPFont.body(13, .medium))
                     .foregroundStyle(c.muted)
-                    .frame(minWidth: 26, alignment: .trailing)
+                    .frame(minWidth: 24, alignment: .trailing)
             }
-            .frame(height: 36)
+            .frame(minHeight: 48)
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("\(code) \(title): \(Syllabus.bandLabel(t.mastery)), \(t.count) questions")
+        .overlay(alignment: .top) { Rectangle().fill(c.line).frame(height: 1) }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(code) \(title): \(Syllabus.bandLabel(mastery)), \(count) questions")
+        .accessibilityAddTraits(.isButton)
+    }
+}
+
+extension DirSubject {
+    /// Mastery across some topics, weighted by how many questions were tried in each.
+    static func mastery(of topics: [Topic]) -> Double? {
+        var sum = 0.0
+        var weight = 0
+        for t in topics where t.attempted > 0 {
+            sum += (t.mastery ?? 0) * Double(t.attempted)
+            weight += t.attempted
+        }
+        return weight > 0 ? sum / Double(weight) : nil
+    }
+}
+
+/// "Theme A: Space, time and motion" → ("A", "Space, time and motion"), as the website shows units.
+enum UnitName {
+    static func split(_ label: String) -> (code: String, title: String) {
+        let clean = label.trimmingCharacters(in: .whitespaces)
+        let pattern = "^(?:(Theme|Topic|Unit|Option|Structure|Reactivity)\\s+)?([A-Z]?\\d{0,2})\\s*[:.·–-]\\s*(.+)$"
+        guard let re = try? NSRegularExpression(pattern: pattern, options: [.caseInsensitive]),
+              let m = re.firstMatch(in: clean, range: NSRange(clean.startIndex..., in: clean)),
+              let codeR = Range(m.range(at: 2), in: clean), let titleR = Range(m.range(at: 3), in: clean) else { return ("", clean) }
+        var code = String(clean[codeR])
+        if let wordR = Range(m.range(at: 1), in: clean), !code.isEmpty {
+            let w = clean[wordR].lowercased()
+            if w == "structure" || w == "reactivity" { code = String(w.prefix(1)).uppercased() + code }
+        }
+        return (code, String(clean[titleR]))
+    }
+}
+
+/// The website's one green scale for how well something is known: dashed, pale, middle, full.
+enum MapScale {
+    static func fill(_ band: String, _ c: Palette) -> Color {
+        switch band {
+        case "weak": return c.ok.blended(over: c.paper, opacity: 0.24)
+        case "building": return c.ok.blended(over: c.paper, opacity: 0.6)
+        case "strong": return c.ok
+        default: return .clear
+        }
+    }
+}
+
+/// One mark of the scale: a small rounded square, dashed when nothing has been tried.
+struct MapMark: View {
+    @Environment(\.pp) private var c
+    let band: String
+    var size: CGFloat = 14
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(MapScale.fill(band, c))
+            .overlay {
+                if band == "none" {
+                    RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(c.line2, style: StrokeStyle(lineWidth: 1, dash: [3, 2]))
+                }
+            }
+            .frame(width: size, height: size)
+    }
+}
+
+/// "Not started  Weak  Building  Strong".
+struct MapLegend: View {
+    @Environment(\.pp) private var c
+    var ranges = false
+
+    var body: some View {
+        FlowLayout(spacing: 14, lineSpacing: 6) {
+            ForEach([("none", "Not started", ""), ("weak", "Weak", ", under 50%"), ("building", "Building", ", 50–74%"), ("strong", "Strong", ", 75%+")], id: \.0) { item in
+                HStack(spacing: 7) {
+                    MapMark(band: item.0)
+                    Text(item.1 + (ranges ? item.2 : "")).font(PPFont.body(13)).foregroundStyle(c.muted).lineLimit(1)
+                }
+            }
+        }
+        .accessibilityHidden(true)
+    }
+}
+
+/// Ten small parts, filled by mastery in the green scale.
+struct MasteryTicks: View {
+    @Environment(\.pp) private var c
+    let value: Double?
+
+    var body: some View {
+        let on = Int(((value ?? 0) / 10).rounded())
+        let band = Syllabus.band(value)
+        HStack(spacing: 1.5) {
+            ForEach(0..<10, id: \.self) { i in
+                Rectangle().fill(i < max(value == nil ? 0 : 1, on) ? MapScale.fill(band, c) : c.surface2)
+            }
+        }
+        .frame(height: 6)
+        .clipShape(Capsule())
+        .accessibilityHidden(true)
     }
 }
 

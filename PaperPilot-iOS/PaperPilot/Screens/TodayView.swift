@@ -15,6 +15,7 @@ struct TodayView: View {
     @State private var dismissed: Set<String> = []
     @State private var reading: Announcement?
     @State private var showSearch = false
+    @State private var showCalendar = false
 
     private var dismissedKey: String { "pp_ann_dismissed_\(app.user?.id ?? 0)" }
 
@@ -96,7 +97,16 @@ struct TodayView: View {
         .refreshable { await load() }
         .ppPage(c)
         .toolbar(.hidden, for: .navigationBar)
-        .task { if home == nil { await load() } }
+        .task {
+            if home == nil { await load() }
+            if app.api.demo && Launch.screen == "plancal" { showCalendar = true }
+        }
+        .sheet(isPresented: $showCalendar) {
+            PlanCalendarView(plan: plan ?? J(nil), days: home?["calendar"].list ?? []) { b in launchPlanBlock(b) }
+                .environmentObject(app)
+                .environment(\.pp, c)
+                .environment(\.ppLayout, layout)
+        }
         .onChange(of: app.tab) { tab in
             if tab == 0 { Task { await load() } }
         }
@@ -199,9 +209,9 @@ struct TodayView: View {
             }
             Spacer(minLength: 4)
             V5IconButton(icon: "magnifyingglass", label: "Search questions and notes") { showSearch = true }
-            Button { app.tab = 3 } label: { V5Avatar() }
+            Button { app.openSettings() } label: { V5Avatar() }
                 .buttonStyle(PressStyle())
-                .accessibilityLabel(app.offline ? "You, offline" : "You")
+                .accessibilityLabel(app.offline ? "Settings, offline" : "Settings")
         }
     }
 
@@ -231,12 +241,13 @@ struct TodayView: View {
                 .foregroundStyle(c.muted)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+                Button("See the calendar") { showCalendar = true }.buttonStyle(LinkStyle())
             }
             .padding(.horizontal, 20)
-            .padding(.vertical, 16)
+            .padding(.top, 16)
+            .padding(.bottom, 8)
             .frame(maxWidth: .infinity, alignment: .leading)
             .v5Card(c)
-            .accessibilityElement(children: .combine)
         }
     }
 
@@ -306,6 +317,7 @@ struct TodayView: View {
                 ForEach(Array(list.enumerated()), id: \.offset) { i, b in
                     blockRow(b, last: i == list.count - 1)
                 }
+                Button("Open the calendar") { showCalendar = true }.buttonStyle(LinkStyle(strong: false))
             }
             .padding(EdgeInsets(top: 20, leading: 20, bottom: 10, trailing: 20))
             .v5Card(c)

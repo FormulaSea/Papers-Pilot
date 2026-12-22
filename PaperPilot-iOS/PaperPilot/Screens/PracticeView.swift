@@ -41,6 +41,10 @@ final class BankModel: ObservableObject {
     @Published var directory: [DirSubject] = []
     /// Set when the student chose to see every question instead of the subject cards.
     @Published var browseAll = false
+    /// My subjects or All IB, for the subject cards.
+    @Published var allIB = false
+    @Published var totalMarks = 0
+    @Published var poolCount = 0
     /// When a note's topic had no exact questions, the closest topic or unit the server used.
     @Published var matchedLabel = ""
     @Published var matchMode = ""
@@ -102,7 +106,7 @@ final class BankModel: ObservableObject {
             "sort": sort,
             "include_facets": "1",
         ]
-        if subject.isEmpty && !browseAll {
+        if subject.isEmpty && !browseAll && !allIB {
             q["my_subjects_only"] = "true"
         } else if !subject.isEmpty {
             q["subject"] = subject
@@ -157,6 +161,8 @@ final class BankModel: ObservableObject {
                     && search.trimmingCharacters(in: .whitespaces).isEmpty {
                     let cards = DirSubject.list(from: d["facets"])
                     if !cards.isEmpty { directory = cards }
+                    totalMarks = d["facets"]["total_marks"].int
+                    poolCount = d["facets"]["total_questions"].int(total)
                 }
                 matchMode = d["topic_match_mode"].string
                 matchedLabel = d["resolved_topic_label"].string
@@ -242,6 +248,10 @@ struct QuestionsView: View {
     let open: (PagerRoute) -> Void
     @State private var demoOpened = false
     @State private var recent: [Question] = []
+    @State private var mistakeCount = 0
+    @State private var setKind = "unseen"
+    @State private var setMinutes = 25
+    @State private var startingSet = false
     @State private var showFilters = false
     /// One, Scroll or List, remembered like the website's pp_bank_view.
     @AppStorage("pp_bank_view") private var viewMode = BankViewMode.one.rawValue
@@ -327,9 +337,10 @@ struct QuestionsView: View {
         }
         .onChange(of: bank.contentKey) { _ in focus = 0 }
         .task {
-            if layout.wide && recent.isEmpty {
+            if recent.isEmpty {
                 if let d = try? await app.api.get("/api/bank", query: ["status": "mistakes", "page_size": "4", "my_subjects_only": "true"]) {
-                    recent = d["questions"].list.map { Question($0) }
+                    recent = Array(d["questions"].list.map { Question($0) }.prefix(4))
+                    mistakeCount = d["total_matching"].int(d["total"].int(recent.count))
                 }
             }
             if app.api.demo && !bank.loaded {
@@ -386,7 +397,7 @@ struct QuestionsView: View {
     private var searchField: some View {
         HStack(spacing: 8) {
             Image(systemName: "magnifyingglass").foregroundStyle(c.muted)
-            TextField("Search questions", text: $bank.search)
+            TextField("Search questions, codes, equations…", text: $bank.search)
                 .submitLabel(.search)
                 .autocorrectionDisabled()
                 .onSubmit { reload() }
@@ -823,73 +834,6 @@ struct QuestionsView: View {
         open(PagerRoute(title: "\(minutes)-minute set", questions: picked, start: 0, timed: true))
     }
 
-    private func timedChips(_ pool: [Question]) -> some View {
-        HStack(spacing: 8) {
-            MonoLabel("Timed practice")
-            ForEach([15, 30, 60], id: \.self) { m in
-                Button {
-                    timed(m, from: pool)
-                } label: {
-                    Text("\(m) min")
-                        .font(PPFont.body(13.5, .medium))
-                        .foregroundStyle(c.ink)
-                        .padding(.horizontal, 13)
-                        .frame(height: 36)
-                        .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line2)
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(PressStyle())
-                .accessibilityLabel("Timed practice, \(m) minutes")
-            }
-            Spacer(minLength: 0)
-        }
-        .disabled(pool.isEmpty)
-    }
-
-    /// iPad, under the subject cards: recently missed and timed sets, as on the website.
-    private var wideSections: some View {
-        HStack(alignment: .top, spacing: 28) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Recently missed").font(PPFont.display(19, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
-                if recent.isEmpty {
-                    Text("Nothing to redo. Questions you mark Partly or Review again show up here.")
-                        .font(PPFont.body(13.5)).foregroundStyle(c.muted).fixedSize(horizontal: false, vertical: true)
-                } else {
-                    ForEach(Array(recent.enumerated()), id: \.element.id) { index, q in
-                        Button {
-                            open(PagerRoute(title: "Recently missed", questions: recent, start: index, timed: false))
-                        } label: {
-                            HStack(spacing: 8) {
-                                Circle().fill(c.bad).frame(width: 7, height: 7)
-                                Text([Syllabus.code(q.topic).isEmpty ? Syllabus.title(q.topic) : Syllabus.code(q.topic), q.paper, q.marks > 0 ? "\(q.marks) marks" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
-                                    .font(PPFont.body(14)).foregroundStyle(c.ink).lineLimit(1)
-                                Spacer(minLength: 4)
-                                Image(systemName: "chevron.right").font(.caption2.weight(.semibold)).foregroundStyle(c.line2)
-                            }
-                            .frame(minHeight: 44)
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .overlay(alignment: .bottom) { Rectangle().fill(c.line).frame(height: 1) }
-                    }
-                }
-            }
-            .padding(.top, 12)
-            .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 1) }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            VStack(alignment: .leading, spacing: 8) {
-                Text("Timed practice").font(PPFont.display(19, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
-                Text("A set under exam conditions from your subjects, about 90 seconds a mark.")
-                    .font(PPFont.body(13.5)).foregroundStyle(c.muted).fixedSize(horizontal: false, vertical: true)
-                timedChips(bank.questions)
-            }
-            .padding(.top, 12)
-            .overlay(alignment: .top) { Rectangle().fill(c.ink).frame(height: 1) }
-            .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .padding(.top, 8)
-    }
-
     /// The filters that are on, each with an × to take it off (the website's chip strip).
     private var topicRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
@@ -937,127 +881,221 @@ struct QuestionsView: View {
         for s in bank.directory {
             let key = Syllabus.canonicalSubjectKey(s.name)
             if seen.contains(key) { continue }
-            if !mine.isEmpty && !mine.contains(where: { Syllabus.sameSubject($0, s.name) }) { continue }
+            if !bank.allIB && !mine.isEmpty && !mine.contains(where: { Syllabus.sameSubject($0, s.name) }) { continue }
             seen.insert(key)
             out.append(s)
         }
         return out.isEmpty ? bank.directory : out
     }
 
-    // MARK: Practice home
+    // MARK: Practice home (the website's Questions page)
 
     private var practiceHome: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            LargeTitle("Questions", subtitle: "Past IB papers") {
-                V5IconButton(icon: "line.3.horizontal.decrease", label: "Filters") { showFilters = true }
-                V5IconButton(icon: "tray.full", label: "Your pack", badge: app.packItems.count) { app.practiceTab = 2 }
+        let list = directorySubjects
+        let count = bank.poolCount > 0 ? bank.poolCount : list.reduce(0) { $0 + $1.count }
+        let tried = list.reduce(0) { $0 + $1.triedCount }
+        let facts = ["\(count.formatted()) questions", bank.totalMarks > 0 ? "\(bank.totalMarks.formatted()) marks" : "",
+                     tried > 0 ? "\(tried) tried" : "No attempts yet"].filter { !$0.isEmpty }.joined(separator: " · ")
+        return VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 2) {
+                LargeTitle("Questions") {
+                    Button { app.openSettings() } label: { V5Avatar() }.buttonStyle(PressStyle()).accessibilityLabel("Settings")
+                }
+                Text(facts).font(PPFont.body(13.5)).foregroundStyle(c.muted)
+                Button("Browse all questions →") {
+                    bank.clearFilters()
+                    bank.browseAll = true
+                    reload()
+                }
+                .buttonStyle(LinkStyle())
+                .padding(.top, 4)
+            }
+            if app.hasSubjects {
+                Segmented(options: [(false, "My subjects"), (true, "All IB")], value: $bank.allIB)
+                    .frame(width: 200)
+                    .onChange(of: bank.allIB) { _ in reload() }
             }
             searchField
-            LazyVGrid(columns: [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)] + (layout.wide ? [GridItem(.flexible(), spacing: 12), GridItem(.flexible(), spacing: 12)] : []), spacing: 12) {
-                modeTile("Redo mistakes", sub: "Your wrong and partly right ones", icon: "arrow.counterclockwise", tint: c.bad) {
-                    bank.clearFilters()
-                    bank.status = "mistakes"
-                    bank.sort = "weakest"
-                    reload()
-                }
-                Menu {
-                    Section("Questions that fit the minutes") {
-                        ForEach([15, 25, 45, 60], id: \.self) { m in
-                            Button("\(m) minutes") { timedFromHome(m) }
-                        }
-                    }
-                } label: {
-                    modeTileLabel("Timed paper", sub: "15, 25, 45 or 60 min", icon: "timer", tint: c.accent)
-                }
-                modeTile("Unseen set", sub: "Questions you haven't tried", icon: "sparkles", tint: BannerArt.tone("Physics", dark: c.dark)) {
-                    bank.clearFilters()
-                    bank.status = "unseen"
-                    reload()
-                }
-                modeTile("Paper 1", sub: "Multiple choice", icon: "list.bullet.circle", tint: BannerArt.tone("Chemistry", dark: c.dark)) {
-                    bank.clearFilters()
-                    bank.paper = "Paper 1"
-                    reload()
-                }
-            }
-            V5Section(title: "My subjects", action: "All IB") {
-                bank.clearFilters()
-                bank.browseAll = true
-                reload()
-            }
-            let list = directorySubjects
+            homeTools
+            startSet(unseen: max(0, count - tried))
+            MapLegend().padding(.top, 8)
             if list.isEmpty {
                 if bank.loading { LoadingView().frame(height: 160) }
             } else {
-                V5List {
-                    ForEach(Array(list.enumerated()), id: \.element.id) { i, s in
-                        Button {
-                            PPMotion.with(PPMotion.short, reduced: reduceMotion) { subjectPage = s }
-                        } label: {
-                            subjectRow(s, last: i == list.count - 1)
-                        }
-                        .buttonStyle(.plain)
+                LazyVGrid(columns: ppGridColumns(layout, minimum: 380), alignment: .leading, spacing: 16) {
+                    ForEach(list) { s in
+                        SubjectDirectoryCard(
+                            subject: s,
+                            level: myLevels[Syllabus.canonicalSubjectKey(s.name)] ?? "",
+                            onUnit: { topics in show(subject: s.name, topics: topics) },
+                            onOpen: { PPMotion.with(PPMotion.short, reduced: reduceMotion) { subjectPage = s } },
+                            onStart: { startUnseen(subject: s.name) },
+                            onBrowse: { show(subject: s.name, topics: []) }
+                        )
+                        .id("subject-\(s.name)")
                     }
                 }
             }
-            Text("Mastery comes from how you marked yourself. Tap a subject for its topics.")
-                .font(PPFont.body(13))
-                .foregroundStyle(c.muted)
-                .padding(.horizontal, 4)
-            if layout.wide { wideSections }
+            recentlyMissed.id("missed")
         }
     }
 
-    private func subjectRow(_ s: DirSubject, last: Bool) -> some View {
-        let m = s.mastery.map { $0 / 100 }
-        let level = myLevels[Syllabus.canonicalSubjectKey(s.name)] ?? ""
-        return HStack(spacing: 12) {
-            V5SubjectIcon(subject: s.name, size: 42)
-            VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 6) {
-                    Text(Syllabus.shortSubject(s.name)).font(PPFont.body(16, .bold)).foregroundStyle(c.ink).lineLimit(1)
-                    if !level.isEmpty { LevelTag(level: level) }
-                    Spacer(minLength: 4)
-                    Text(m == nil ? "—" : "\(Int(((m ?? 0) * 100).rounded()))%")
-                        .font(PPFont.body(14, .bold))
-                        .foregroundStyle(V5.masteryTint(m, c))
+    private func show(subject: String, topics: [String]) {
+        bank.clearFilters()
+        bank.subject = subject
+        bank.topics = topics
+        reload()
+    }
+
+    /// Filters, Pack and the order, in one row.
+    private var homeTools: some View {
+        HStack(spacing: 8) {
+            PPButton("Filters", icon: "line.3.horizontal.decrease") { showFilters = true }
+            PPButton(app.packItems.isEmpty ? "Pack" : "Pack · \(app.packItems.count)", kind: .primary, icon: "square.on.square") { app.practiceTab = 2 }
+            Menu {
+                ForEach(sorts, id: \.0) { item in
+                    Button(item.1) {
+                        bank.clearFilters()
+                        bank.browseAll = true
+                        bank.sort = item.0
+                        reload()
+                    }
                 }
-                V5Bar(value: m ?? 0, tint: V5.masteryTint(m, c))
-                Text("\(s.count.formatted()) questions\(s.triedCount > 0 ? " · \(s.triedCount) tried" : "")")
-                    .font(PPFont.body(12.5))
-                    .foregroundStyle(c.muted)
+            } label: {
+                HStack(spacing: 4) {
+                    Text(sorts.first(where: { $0.0 == bank.sort })?.1 ?? "Newest paper").font(PPFont.body(14, .medium)).lineLimit(1).minimumScaleFactor(0.8)
+                    Spacer(minLength: 2)
+                    Image(systemName: "chevron.down").font(.caption.weight(.semibold))
+                }
+                .foregroundStyle(c.ink)
+                .padding(.horizontal, 12)
+                .frame(maxWidth: .infinity, minHeight: 44)
+                .background(c.paper, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(c.line2, lineWidth: 1))
             }
-            Image(systemName: "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(c.muted.opacity(0.7))
+            .accessibilityLabel("Order")
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 14)
-        .contentShape(Rectangle())
-        .overlay(alignment: .bottom) {
-            if !last { Rectangle().fill(c.line).frame(height: 1).padding(.leading, 16) }
-        }
-        .accessibilityElement(children: .combine)
-        .accessibilityHint("Opens its topics")
     }
 
-    private func modeTile(_ title: String, sub: String, icon: String, tint: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            modeTileLabel(title, sub: sub, icon: icon, tint: tint)
-        }
-        .buttonStyle(PressStyle())
-    }
+    // MARK: Start a set
 
-    private func modeTileLabel(_ title: String, sub: String, icon: String, tint: Color) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            V5LeadIcon(icon: icon, tint: tint, size: 36)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(PPFont.body(15, .bold)).foregroundStyle(c.ink)
-                Text(sub).font(PPFont.body(12.5)).foregroundStyle(c.muted).lineLimit(2).multilineTextAlignment(.leading)
+    private func startSet(unseen: Int) -> some View {
+        let kinds = [("unseen", "Unseen"), ("mistakes", mistakeCount > 0 ? "Mistakes · \(mistakeCount)" : "Mistakes"), ("timed", "Timed")]
+        let hint: String = {
+            if setKind == "timed" { return "Questions that fit \(setMinutes) minutes" }
+            if setKind == "mistakes" { return mistakeCount > 0 ? "Up to 10 you missed or got partly" : "Nothing to redo. Questions you miss come back here" }
+            return unseen > 0 ? "Up to 10 you haven't tried, \(unseen.formatted()) left" : "Up to 10 you haven't tried"
+        }()
+        return VStack(alignment: .leading, spacing: 12) {
+            Text("Start a set").font(PPFont.body(16, .semibold)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 3) {
+                ForEach(kinds, id: \.0) { k in
+                    let on = setKind == k.0
+                    Button {
+                        PPMotion.with(PPMotion.short, reduced: reduceMotion) { setKind = k.0 }
+                    } label: {
+                        HStack(spacing: 6) {
+                            WebPicture("set_\(k.0)_\(c.dark ? "d" : "l")").frame(width: 24, height: 22)
+                            Text(k.1).font(PPFont.body(14, on ? .semibold : .medium)).lineLimit(1).minimumScaleFactor(0.7)
+                        }
+                        .foregroundStyle(on ? c.ink : c.muted)
+                        .padding(.horizontal, 4)
+                        .frame(maxWidth: .infinity, minHeight: 44)
+                        .background { if on { RoundedRectangle(cornerRadius: 9, style: .continuous).fill(c.paper) } }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(on ? .isSelected : [])
+                }
+            }
+            .padding(4)
+            .background(c.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            if setKind == "timed" {
+                Segmented(options: [(15, "15"), (25, "25"), (45, "45"), (60, "60 min")], value: $setMinutes)
+            }
+            HStack(spacing: 12) {
+                Text(hint).font(PPFont.body(14)).foregroundStyle(c.muted).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
+                PPButton("Start", kind: .primary, busy: startingSet) {
+                    if setKind == "timed" {
+                        timedFromHome(setMinutes)
+                    } else if setKind == "mistakes" {
+                        startSet(status: "mistakes", subject: "", title: "Redo mistakes")
+                    } else {
+                        startUnseen(subject: "")
+                    }
+                }
+                .disabled(setKind == "mistakes" && mistakeCount == 0)
+                .opacity(setKind == "mistakes" && mistakeCount == 0 ? 0.5 : 1)
             }
         }
-        .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 134, alignment: .topLeading)
+        .padding(16)
         .v5Card(c)
-        .contentShape(Rectangle())
+    }
+
+    private func startUnseen(subject: String) {
+        startSet(status: "unseen", subject: subject, title: subject.isEmpty ? "Unseen set" : Syllabus.shortSubject(subject))
+    }
+
+    /// Up to ten questions, straight into the viewer.
+    private func startSet(status: String, subject: String, title: String) {
+        if startingSet { return }
+        startingSet = true
+        Task {
+            defer { startingSet = false }
+            var q = ["status": status, "page_size": "10", "sort": status == "mistakes" ? "weakest" : "year_desc"]
+            if !subject.isEmpty { q["subject"] = subject } else if !bank.allIB { q["my_subjects_only"] = "true" }
+            do {
+                let d = try await app.api.get("/api/bank", query: q)
+                let set = Array(d["questions"].list.map { Question($0) }.prefix(10))
+                if !set.isEmpty {
+                    open(PagerRoute(title: title, questions: set, start: 0, timed: false))
+                } else if !subject.isEmpty {
+                    show(subject: subject, topics: [])
+                } else {
+                    app.show(status == "unseen" ? "You've tried every question here" : "Nothing to redo")
+                }
+            } catch {
+                app.show(error.localizedDescription)
+            }
+        }
+    }
+
+    private var recentlyMissed: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Recently missed").font(PPFont.display(22, .medium)).foregroundStyle(c.ink).accessibilityAddTraits(.isHeader)
+            if recent.isEmpty {
+                Text("Nothing to redo. Questions you mark Partly or Missed show up here.")
+                    .font(PPFont.body(14)).foregroundStyle(c.muted).fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 6)
+            }
+            ForEach(Array(recent.enumerated()), id: \.element.id) { index, q in
+                Button {
+                    open(PagerRoute(title: "Recently missed", questions: recent, start: index, timed: false))
+                } label: {
+                    HStack(spacing: 12) {
+                        SubjectThumb(subject: q.subject, size: 38, radius: 10)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text([Syllabus.code(q.topic), Syllabus.title(q.topic)].filter { !$0.isEmpty }.joined(separator: " "))
+                                .font(PPFont.body(15, .medium)).foregroundStyle(c.ink).lineLimit(1)
+                            Text([Syllabus.shortSubject(q.subject), q.paper, q.marks > 0 ? "\(q.marks) marks" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
+                                .font(PPFont.body(13)).foregroundStyle(c.muted).lineLimit(1)
+                        }
+                        Spacer(minLength: 4)
+                        Image(systemName: "arrow.right").font(.subheadline).foregroundStyle(c.ink2)
+                    }
+                    .frame(minHeight: 58)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(PressStyle())
+                .overlay(alignment: .bottom) { if index < recent.count - 1 { Rectangle().fill(c.line).frame(height: 1) } }
+                .accessibilityElement(children: .combine)
+            }
+        }
+        .padding(20)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .v5Card(c)
+        .padding(.top, 6)
     }
 
     /// Back to Practice (or the subject), with what this list is.
@@ -1122,49 +1160,6 @@ struct QuestionsView: View {
         .accessibilityLabel("Your pack, \(app.packItems.count) questions. Open")
     }
 
-    private var directory: some View {
-        let list = directorySubjects
-        return VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 10) {
-                MonoLabel("\(list.count) subject\(list.count == 1 ? "" : "s")")
-                Spacer(minLength: 0)
-                directoryLegend
-            }
-            LazyVGrid(columns: ppGridColumns(layout, minimum: 360), alignment: .leading, spacing: 14) {
-            ForEach(Array(list.enumerated()), id: \.element.id) { index, s in
-                SubjectDirectoryCard(
-                    subject: s,
-                    level: myLevels[Syllabus.canonicalSubjectKey(s.name)] ?? "",
-                    onTopic: { topic in
-                        bank.subject = s.name
-                        bank.topic = topic
-                        bank.noteKey = ""
-                        reload()
-                    },
-                    onBrowse: {
-                        bank.subject = s.name
-                        bank.topic = ""
-                        bank.noteKey = ""
-                        reload()
-                    }
-                )
-                .staggerIn(index, key: "dir")
-            }
-            }
-            Button {
-                bank.browseAll = true
-                reload()
-            } label: {
-                Label("Browse every question", systemImage: "list.bullet")
-                    .font(PPFont.body(14, .medium))
-                    .foregroundStyle(c.ink2)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        }
-    }
-
     /// Every banner, for comparing with the website (sample data only).
     private var bannerGallery: some View {
         let names = ["Physics", "Chemistry", "Mathematics", "Biology", "Economics", "Computer Science",
@@ -1180,18 +1175,6 @@ struct QuestionsView: View {
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(c.line, lineWidth: 1))
             }
         }
-    }
-
-    private var directoryLegend: some View {
-        HStack(spacing: 8) {
-            ForEach([("weak", "Weak"), ("building", "Building"), ("strong", "Strong")], id: \.0) { item in
-                HStack(spacing: 4) {
-                    Capsule().fill(TopicLook.edge(item.0, c)).frame(width: 10, height: 5)
-                    Text(item.1).font(PPFont.body(11.5)).foregroundStyle(c.muted)
-                }
-            }
-        }
-        .accessibilityHidden(true)
     }
 
     /// When a note's topic has no questions of its own, say which related ones are shown.

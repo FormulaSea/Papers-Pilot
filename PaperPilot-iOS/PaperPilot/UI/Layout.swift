@@ -209,24 +209,12 @@ struct SideRail: View {
 
     private var youButton: some View {
         let on = app.tab == 3
-        let name = app.user?.firstName ?? ""
-        let initial = name.isEmpty ? "Y" : String(name.prefix(1)).uppercased()
         return Button {
-            go(RailItem(id: "you", tag: 3, title: "You", icon: "person"))
+            go(RailItem(id: "you", tag: 3, title: "Progress", icon: "person"))
         } label: {
             VStack(spacing: 3) {
-                Text(initial)
-                    .font(PPFont.display(14, .semibold))
-                    .foregroundStyle(c.onPrimary)
-                    .frame(width: 34, height: 34)
-                    .background(c.primary, in: Circle())
-                    .overlay(alignment: .bottomTrailing) {
-                        Circle()
-                            .fill(app.offline ? c.line2 : c.ok)
-                            .frame(width: 10, height: 10)
-                            .overlay(Circle().strokeBorder(c.paper, lineWidth: 2))
-                    }
-                Text("You").font(PPFont.body(10.5, on ? .semibold : .medium)).foregroundStyle(on ? c.ink : c.muted)
+                V5Avatar(size: 34)
+                Text("Progress").font(PPFont.body(10.5, on ? .semibold : .medium)).foregroundStyle(on ? c.ink : c.muted)
             }
             .frame(width: 66)
             .padding(.vertical, 7)
@@ -234,7 +222,7 @@ struct SideRail: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(PressStyle())
-        .accessibilityLabel("You")
+        .accessibilityLabel("Progress")
         .accessibilityAddTraits(on ? [.isButton, .isSelected] : .isButton)
     }
 }
