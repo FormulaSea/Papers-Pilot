@@ -18,6 +18,12 @@ struct User {
     var name: String { displayName.isEmpty ? username : displayName }
     var firstName: String { name.split(separator: " ").first.map(String.init) ?? name }
     var initial: String { name.first.map { String($0).uppercased() } ?? "U" }
+    /// Chosen profile picture. A saved "plane" (before the lanterns) is the lantern now, as on the website.
+    var avatar: String? {
+        let a = J(raw)["avatar"].string
+        if a.isEmpty { return nil }
+        return a == "plane" ? "lantern" : a
+    }
     var isAdmin: Bool { role == "admin" || J(raw)["is_root_owner"].bool }
     var uiPrefs: J { J(raw)["ui_prefs"] }
 
@@ -198,8 +204,8 @@ enum Syllabus {
         clean = clean.replacingOccurrences(of: "\\s*\\(First Assessment \\d{4}\\)\\s*$", with: "", options: [.regularExpression, .caseInsensitive])
         clean = clean.replacingOccurrences(of: "\\s+(?:HL|SL|SL/HL)\\s*$", with: "", options: [.regularExpression, .caseInsensitive])
         let low = clean.lowercased()
-        if low.hasPrefix("mathematics: analysis") || low.hasPrefix("math aa") || low == "mathematics aa" { return "Math AA" }
-        if low.hasPrefix("mathematics: applications") || low.hasPrefix("math ai") || low == "mathematics ai" { return "Math AI" }
+        if low.hasPrefix("mathematics: analysis") || low.hasPrefix("math aa") || low.hasPrefix("maths aa") || low == "mathematics aa" { return "Maths AA" }
+        if low.hasPrefix("mathematics: applications") || low.hasPrefix("math ai") || low.hasPrefix("maths ai") || low == "mathematics ai" { return "Maths AI" }
         return clean
     }
 
@@ -209,8 +215,8 @@ enum Syllabus {
             .replacingOccurrences(of: "&", with: "and")
             .replacingOccurrences(of: "[^a-z0-9]+", with: " ", options: .regularExpression)
             .trimmingCharacters(in: .whitespaces)
-        if short == "math aa" || short.hasPrefix("mathematics analysis") { return "math aa" }
-        if short == "math ai" || short.hasPrefix("mathematics applications") { return "math ai" }
+        if short == "math aa" || short == "maths aa" || short.hasPrefix("mathematics analysis") { return "math aa" }
+        if short == "math ai" || short == "maths ai" || short.hasPrefix("mathematics applications") { return "math ai" }
         if short == "ess" || short.contains("environmental systems") { return "environmental systems and societies" }
         if short == "cs" || short.contains("computer science") { return "computer science" }
         return short
@@ -256,8 +262,8 @@ enum Syllabus {
     /// Three-letter code for the boarding pass, e.g. "PHY".
     static func airportCode(_ subject: String) -> String {
         let short = shortSubject(subject)
-        if short == "Math AA" { return "MAA" }
-        if short == "Math AI" { return "MAI" }
+        if short == "Maths AA" { return "MAA" }
+        if short == "Maths AI" { return "MAI" }
         let letters = short.uppercased().filter { $0.isLetter }
         let consonants = letters.dropFirst().filter { !"AEIOU".contains($0) }
         let code = String(letters.prefix(1)) + String(consonants.prefix(2))
@@ -647,5 +653,33 @@ enum Syllabus {
         s = s.replacingOccurrences(of: "\\\\[()\\[\\],;!]", with: " ", options: .regularExpression)
         s = s.replacingOccurrences(of: "\\s+", with: " ", options: .regularExpression)
         return s.trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// What today still needs for the streak, by the website's rule: 3 different questions worth 5 points,
+/// where a Paper 1 question is 1 point and a Paper 2 or 3 question is 3.
+struct StreakRule {
+    let questions: Int
+    /// 0…1 of today's goal.
+    let value: Double
+    let need: String
+
+    init(_ st: J) {
+        let minQ = max(1, st["streak_min_distinct"].int(3))
+        let minP = max(1, st["streak_min_weighted"].int(5))
+        let q = st["today_distinct_questions"].int(st["today_attempts"].int)
+        let points = st["today_weighted_points"].int(q)
+        questions = q
+        if st["today_done"].bool {
+            value = 1
+            need = "Today counts. Nice work."
+            return
+        }
+        value = max(0, min(1, min(Double(q) / Double(minQ), Double(points) / Double(minP))))
+        let needQ = max(0, minQ - q)
+        let needP = max(0, minP - points)
+        let p2 = max(needQ, (needP + 2) / 3)
+        let p1 = max(needQ, needP)
+        need = p2 == p1 ? "\(p2) more question\(p2 == 1 ? "" : "s") today" : "\(p2) more Paper 2 question\(p2 == 1 ? "" : "s") or \(p1) Paper 1 MCQs"
     }
 }

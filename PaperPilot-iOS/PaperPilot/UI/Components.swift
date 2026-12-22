@@ -136,9 +136,6 @@ struct PPButton: View {
         }
     }
 
-    /// Primary and secondary buttons become glass capsules on iOS 26.
-    private var glassy: Bool { PPGlass.isOn && (kind == .primary || kind == .secondary) }
-
     var body: some View {
         Button(action: action) {
             HStack(spacing: 8) {
@@ -158,7 +155,7 @@ struct PPButton: View {
             .foregroundStyle(fg)
             .padding(.horizontal, 16)
             .frame(maxWidth: expand ? .infinity : nil, minHeight: height)
-            .modifier(ButtonSurface(glassy: glassy, prominent: kind == .primary, bg: bg, border: border))
+            .modifier(ButtonSurface(bg: bg, border: border))
             .contentShape(Rectangle())
             .opacity(enabled ? 1 : 0.45)
         }
@@ -176,27 +173,20 @@ private struct ChipSurface: ViewModifier {
         if selected {
             content.background(c.primary, in: Capsule())
         } else {
-            content.ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line2)
+            content.background(c.paper, in: Capsule()).overlay(Capsule().strokeBorder(c.line2, lineWidth: 1))
         }
     }
 }
 
-/// The fill behind a PPButton: glass on iOS 26, the old rounded fill before.
+/// The fill behind a PPButton: the website's rounded rectangle.
 private struct ButtonSurface: ViewModifier {
-    @Environment(\.pp) private var c
-    let glassy: Bool
-    let prominent: Bool
     let bg: Color
     let border: Color
 
     func body(content: Content) -> some View {
-        if glassy {
-            content.ppGlass(in: Capsule(), tint: prominent ? c.primary : nil, interactive: true, fallback: bg)
-        } else {
-            content
-                .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(border, lineWidth: 1))
-        }
+        content
+            .background(bg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(border, lineWidth: 1))
     }
 }
 
@@ -240,6 +230,8 @@ struct Segmented<T: Hashable>: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let options: [(T, String)]
     @Binding var value: T
+    /// The chosen part in solid ink (sign-in) instead of white.
+    var solid = false
 
     var body: some View {
         HStack(spacing: 4) {
@@ -250,17 +242,13 @@ struct Segmented<T: Hashable>: View {
                 } label: {
                     Text(option.1)
                         .font(PPFont.body(14, on ? .semibold : .regular))
-                        .foregroundStyle(on ? c.ink : c.muted)
+                        .foregroundStyle(on ? (solid ? c.onPrimary : c.ink) : c.muted)
                         .lineLimit(1)
                         .minimumScaleFactor(0.8)
                         .frame(maxWidth: .infinity, minHeight: 40)
                         .background {
                             if on {
-                                if PPGlass.isOn {
-                                    Capsule().fill(c.paper)
-                                } else {
-                                    RoundedRectangle(cornerRadius: 9, style: .continuous).fill(c.paper)
-                                }
+                                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(solid ? c.primary : c.paper)
                             }
                         }
                         .contentShape(Rectangle())
@@ -274,16 +262,12 @@ struct Segmented<T: Hashable>: View {
     }
 }
 
-/// Glass capsule track on iOS 26; the old grey rounded track before.
+/// The website's grey rounded track.
 private struct SegmentTrack: ViewModifier {
     @Environment(\.pp) private var c
 
     func body(content: Content) -> some View {
-        if PPGlass.isOn {
-            content.ppGlass(in: Capsule(), fallback: c.surface2)
-        } else {
-            content.background(c.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        }
+        content.background(c.surface2, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
     }
 }
 
@@ -324,7 +308,7 @@ struct FlowLayout: Layout {
         var widest: CGFloat = 0
         for sub in subviews {
             let size = sub.sizeThatFits(.unspecified)
-            if x > 0 && x + size.width > maxWidth {
+            if x > 0 && x + size.width > maxWidth + 0.5 {
                 x = 0
                 y += rowHeight + lineSpacing
                 rowHeight = 0
@@ -343,7 +327,8 @@ struct FlowLayout: Layout {
         var rowHeight: CGFloat = 0
         for sub in subviews {
             let size = sub.sizeThatFits(.unspecified)
-            if x > bounds.minX && x + size.width > bounds.maxX {
+            // half a point of slack: the width measured above can come back rounded down
+            if x > bounds.minX && x + size.width > bounds.maxX + 0.5 {
                 x = bounds.minX
                 y += rowHeight + lineSpacing
                 rowHeight = 0
@@ -405,11 +390,8 @@ struct MasteryRing: View {
 // MARK: States
 
 struct LoadingView: View {
-    @Environment(\.pp) private var c
-
     var body: some View {
-        ProgressView()
-            .tint(c.accent)
+        LanternLoader()
             .frame(maxWidth: .infinity, minHeight: 140)
     }
 }
@@ -456,50 +438,6 @@ struct ToastView: View {
             .ppFloatShadow(0.2, radius: 12, y: 4)
             .padding(.horizontal, 20)
             .accessibilityAddTraits(.updatesFrequently)
-    }
-}
-
-// MARK: Brand
-
-/// The PaperPilot paper plane: two triangles, like the app icon.
-struct PlaneMark: View {
-    var plane: Color
-    var fold: Color
-
-    var body: some View {
-        Canvas { ctx, size in
-            let s = min(size.width, size.height)
-            func p(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * s, y: y * s) }
-            var top = Path()
-            top.move(to: p(0, 0.407))
-            top.addLine(to: p(1, 0))
-            top.addLine(to: p(0.5185, 0.574))
-            top.closeSubpath()
-            var bottom = Path()
-            bottom.move(to: p(0.5185, 0.574))
-            bottom.addLine(to: p(1, 0))
-            bottom.addLine(to: p(0.6296, 0.944))
-            bottom.closeSubpath()
-            ctx.fill(top, with: .color(plane))
-            ctx.fill(bottom, with: .color(fold))
-        }
-        .accessibilityHidden(true)
-    }
-}
-
-struct BrandMark: View {
-    @Environment(\.pp) private var c
-    var size: CGFloat = 40
-
-    var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.26, style: .continuous)
-            .fill(c.primary)
-            .frame(width: size, height: size)
-            .overlay(
-                PlaneMark(plane: c.onPrimary, fold: c.brandFold)
-                    .frame(width: size * 0.5, height: size * 0.5)
-                    .offset(x: -size * 0.01, y: size * 0.02)
-            )
     }
 }
 

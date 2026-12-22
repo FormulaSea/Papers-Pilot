@@ -106,8 +106,7 @@ struct SubjectDirectoryCard: View {
             SubjectBanner(subject: subject.name, height: 98)
             VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 12) {
-                    Image(systemName: Syllabus.symbol(subject.name))
-                        .font(.title3.weight(.medium))
+                    SubjectIcon(subject: subject.name, size: 22)
                         .foregroundStyle(c.ink)
                         .frame(width: 42, height: 42)
                         .background(c.paper, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -297,7 +296,7 @@ struct SubjectPage: View {
         let m = subject.mastery.map { $0 / 100 }
         let tone = BannerArt.tone(subject.name, dark: c.dark)
         VStack(alignment: .leading, spacing: 16) {
-            V5BackBar("Practice", onBack: onBack)
+            V5BackBar("Questions", onBack: onBack)
             HStack(spacing: 12) {
                 V5SubjectIcon(subject: subject.name, size: 52)
                 VStack(alignment: .leading, spacing: 2) {

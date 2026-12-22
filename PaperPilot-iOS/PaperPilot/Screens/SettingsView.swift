@@ -108,7 +108,7 @@ struct SettingsView: View {
                 .environmentObject(app)
                 .environment(\.pp, c)
         }
-        .confirmationDialog("Sign out of PaperPilot?", isPresented: $confirmSignOut, titleVisibility: .visible) {
+        .confirmationDialog("Sign out of Studylantern?", isPresented: $confirmSignOut, titleVisibility: .visible) {
             Button("Sign out", role: .destructive) {
                 signingOut = true
                 Task { await app.signOut() }
@@ -437,7 +437,7 @@ struct SettingsView: View {
             let allowed = await Reminders.turnOn(at: reminderTime)
             if !allowed {
                 remindersOn = false
-                app.show("Notifications are off for PaperPilot. Turn them on in the Settings app.")
+                app.show("Notifications are off for Studylantern. Turn them on in the Settings app.")
             }
         }
     }

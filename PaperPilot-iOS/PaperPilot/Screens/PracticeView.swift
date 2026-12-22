@@ -433,7 +433,7 @@ struct QuestionsView: View {
             }
         } label: {
             HStack(spacing: 4) {
-                Text("Practice").font(PPFont.body(14, .semibold))
+                Text("Questions").font(PPFont.body(14, .semibold))
                 Image(systemName: "chevron.down").font(.caption2.weight(.bold))
             }
             .foregroundStyle(c.ink)
@@ -948,7 +948,7 @@ struct QuestionsView: View {
 
     private var practiceHome: some View {
         VStack(alignment: .leading, spacing: 16) {
-            LargeTitle("Practice", subtitle: "Past IB papers") {
+            LargeTitle("Questions", subtitle: "Past IB papers") {
                 V5IconButton(icon: "line.3.horizontal.decrease", label: "Filters") { showFilters = true }
                 V5IconButton(icon: "tray.full", label: "Your pack", badge: app.packItems.count) { app.practiceTab = 2 }
             }
@@ -1055,7 +1055,7 @@ struct QuestionsView: View {
             }
         }
         .padding(14)
-        .frame(maxWidth: .infinity, minHeight: 112, alignment: .topLeading)
+        .frame(maxWidth: .infinity, minHeight: 134, alignment: .topLeading)
         .v5Card(c)
         .contentShape(Rectangle())
     }
@@ -1076,7 +1076,7 @@ struct QuestionsView: View {
             if bank.paper == "Paper 1" { return "Paper 1" }
             return bank.browseAll ? "All IB questions" : "Questions"
         }()
-        return V5BackBar(backToSubject ? Syllabus.shortSubject(bank.subject) : "Practice", title: title,
+        return V5BackBar(backToSubject ? Syllabus.shortSubject(bank.subject) : "Questions", title: title,
                          subtitle: bank.loaded ? "\(bank.total) question\(bank.total == 1 ? "" : "s")" : "") {
             let target = backToSubject ? s : nil
             bank.clearFilters()

@@ -173,7 +173,7 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
         let date = DateFormatter.localizedString(from: Date(), dateStyle: .long, timeStyle: .none)
         var body = """
         <section class="cover">
-          <div class="brand">PaperPilot</div>
+          <div class="brand">Studylantern</div>
           <h1>\(MathMarkup.escape(options.title))</h1>
           <p class="sub">\(MathMarkup.escape(subjects.joined(separator: " · ")))</p>
           <table class="facts"><tr>
@@ -283,7 +283,7 @@ private final class PackPageRenderer: UIPrintPageRenderer {
             .font: UIFont.systemFont(ofSize: 8.5),
             .foregroundColor: UIColor(white: 0.45, alpha: 1),
         ]
-        let left = "PaperPilot · \(footerText)" as NSString
+        let left = "Studylantern · \(footerText)" as NSString
         let right = "\(pageIndex + 1) / \(numberOfPages)" as NSString
         let y = footerRect.minY + 8
         left.draw(at: CGPoint(x: footerRect.minX, y: y), withAttributes: attrs)

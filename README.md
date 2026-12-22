@@ -45,6 +45,8 @@ It rewrites `assets/art/` and `lib/widgets/subject_art_assets.dart`.
 
 The lanterns that replaced the paper plane (loading mark, tour route, sky lantern, profile pictures) are copied from the website as SVG strings by `node tool/web_art/lanterns.js ../markyield`, which rewrites `lib/widgets/lantern_art.dart`; the widgets that use them are in `lib/widgets/lanterns.dart`.
 
+The iPhone app gets the same drawings from `python3 tool/web_art/ios_art.py ../markyield` (run it after the two tools above): pictures in `PaperPilot-iOS/PaperPilot/Resources/Art`, line icons in `Assets.xcassets/Web`, and the tables in `UI/WebArtData.swift`.
+
 ## Backend notes
 The app works with today's API. A few extras make some parts complete — see "Mobile app additions" in the backend change list doc:
 - `avatar` on the profile (until then the icon is kept on the phone)

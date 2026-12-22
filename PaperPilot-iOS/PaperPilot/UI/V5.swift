@@ -39,7 +39,7 @@ struct LargeTitle<Trailing: View>: View {
                         .lineLimit(1)
                 }
                 Text(title)
-                    .font(PPFont.display(layout.wide ? 34 : 32, .bold))
+                    .font(PPFont.display(layout.wide ? 32 : 28, .semibold))
                     .foregroundStyle(c.ink)
                     .lineLimit(1)
                     .minimumScaleFactor(0.7)
@@ -73,7 +73,8 @@ struct V5IconButton: View {
                 .font(.system(size: size * 0.4, weight: .semibold))
                 .foregroundStyle(c.ink)
                 .frame(width: size, height: size)
-                .ppGlass(in: Circle(), interactive: true, fallback: c.paper, border: c.line)
+                .background(c.paper, in: Circle())
+                .overlay(Circle().strokeBorder(c.line2, lineWidth: 1))
                 .overlay(alignment: .topTrailing) {
                     if badge > 0 {
                         Text("\(badge)")
@@ -91,7 +92,7 @@ struct V5IconButton: View {
     }
 }
 
-/// Your initial, with a dot that says whether you are synced.
+/// Your profile picture or initial, with a dot that says whether you are synced.
 struct V5Avatar: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
@@ -99,11 +100,18 @@ struct V5Avatar: View {
 
     var body: some View {
         let name = app.user?.firstName ?? ""
-        Text(name.isEmpty ? "Y" : String(name.prefix(1)).uppercased())
-            .font(PPFont.display(size * 0.42, .bold))
-            .foregroundStyle(c.onPrimary)
-            .frame(width: size, height: size)
-            .background(c.primary, in: Circle())
+        Group {
+            if let id = app.user?.avatar, let img = WebArt.image("avatar_\(id)") {
+                Image(uiImage: img).resizable().interpolation(.high).clipShape(Circle())
+            } else {
+                Text(name.isEmpty ? "Y" : String(name.prefix(1)).uppercased())
+                    .font(PPFont.display(size * 0.42, .bold))
+                    .foregroundStyle(c.onPrimary)
+                    .frame(width: size, height: size)
+                    .background(c.primary, in: Circle())
+            }
+        }
+        .frame(width: size, height: size)
             .overlay(alignment: .bottomTrailing) {
                 Circle()
                     .fill(app.offline ? c.line2 : c.ok)
@@ -142,7 +150,8 @@ struct V5BackBar<Trailing: View>: View {
                 .padding(.leading, 8)
                 .padding(.trailing, 14)
                 .frame(minHeight: 44)
-                .ppGlass(in: Capsule(), interactive: true, fallback: c.paper, border: c.line)
+                .background(c.paper, in: Capsule())
+                .overlay(Capsule().strokeBorder(c.line2, lineWidth: 1))
                 .contentShape(Capsule())
             }
             .buttonStyle(PressStyle())
@@ -179,15 +188,13 @@ struct V5Section: View {
     var body: some View {
         HStack(alignment: .firstTextBaseline) {
             Text(title)
-                .font(PPFont.display(20, .bold))
+                .font(PPFont.display(22, .medium))
                 .foregroundStyle(c.ink)
                 .accessibilityAddTraits(.isHeader)
             Spacer()
             if let onAction = onAction, !action.isEmpty {
                 Button(action, action: onAction)
-                    .font(PPFont.body(14, .semibold))
-                    .foregroundStyle(c.accent)
-                    .frame(minHeight: 44)
+                    .buttonStyle(LinkStyle())
             }
         }
         .padding(.horizontal, 4)
@@ -295,12 +302,11 @@ struct V5LeadIcon: View {
 
 /// The subject's symbol in its colour on a soft tint.
 struct V5SubjectIcon: View {
-    @Environment(\.pp) private var c
     let subject: String
     var size: CGFloat = 38
 
     var body: some View {
-        V5LeadIcon(icon: Syllabus.symbol(subject), tint: BannerArt.tone(subject, dark: c.dark), size: size)
+        SubjectThumb(subject: subject, size: size, radius: size * 0.28)
     }
 }
 
@@ -377,5 +383,23 @@ enum V5 {
     static func masteryTint(_ value: Double?, _ c: Palette) -> Color {
         guard let v = value else { return c.line2 }
         return v < 0.35 ? c.bad : (v < 0.65 ? c.warn : c.ok)
+    }
+}
+
+/// The website's text link: underlined ink.
+struct LinkStyle: ButtonStyle {
+    @Environment(\.pp) private var c
+    var strong = true
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(PPFont.body(14, strong ? .semibold : .medium))
+            .foregroundStyle(c.ink2)
+            .lineLimit(1)
+            .padding(.bottom, 2)
+            .overlay(alignment: .bottom) { Rectangle().fill(c.line2).frame(height: 1) }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+            .opacity(configuration.isPressed ? 0.6 : 1)
     }
 }
