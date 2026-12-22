@@ -57,12 +57,12 @@ class BankFilters {
     if (level.isNotEmpty) q['level'] = level;
     if (paper.isNotEmpty) q['paper'] = paper;
     if (difficulty.isNotEmpty) q['difficulty'] = difficulty;
-    if (status.isNotEmpty) q['status'] = status;
+    if (status.isNotEmpty && status != 'bookmarked') q['status'] = status;
     if (tz.isNotEmpty) q['tz'] = tz;
     if (yearMin != null) q['year_min'] = '$yearMin';
     if (marksMin != null) q['marks_min'] = '$marksMin';
     if (marksMax != null) q['marks_max'] = '$marksMax';
-    if (bookmarked) q['bookmarked'] = 'true';
+    if (bookmarked || status == 'bookmarked') q['bookmarked'] = 'true';
     if (search.isNotEmpty) q['search'] = search;
     q['sort'] = sort;
     q['page'] = '$page';
@@ -186,8 +186,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       }
     }
 
+    if (!mounted) return;
     setState(() {
       loading = true;
+      loadingMore = false; // a next page of the previous list may still be on its way; its answer is not used
       error = null;
       page = 1;
     });
@@ -255,6 +257,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           sort: f.sort,
           page: 1,
           pageSize: pageSize,
+          mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
         );
         final localQs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
         final hasVault = (await s.store.readVaultMeta()).hasData;
@@ -272,12 +275,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           }
           loading = false;
         });
+        if (localQs.isEmpty && !hasVault && questions.isNotEmpty) toast(context, '${e.message}. The list is from before.');
         return;
       }
       setState(() {
         if (questions.isEmpty) error = e.message;
         loading = false;
       });
+      if (questions.isNotEmpty) toast(context, '${e.message}. The list is from before.');
     }
   }
 
@@ -305,6 +310,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           sort: f.sort,
           page: page + 1,
           pageSize: pageSize,
+          mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
         );
         final more = asList(local['questions']).map((e) => Question(asMap(e))).toList();
         if (mounted && myGen == _loadGen) {

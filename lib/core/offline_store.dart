@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../config.dart';
 import 'api.dart';
+import 'models.dart';
 
 const int _kLargeJsonChars = 32768;
 dynamic _decodeJsonString(String raw) => jsonDecode(raw);
@@ -384,6 +385,8 @@ class OfflineStore {
 
   Future<List<OutboxEntry>> readOutbox({String? scope}) async {
     if ((scope ?? _scope) == 'anon') return const [];
+    final held = _unstoredOutbox[scope ?? _scope];
+    if (held != null) return List.of(held);
     try {
       final f = await _outboxFile(scope);
       if (!await f.exists()) return const [];
@@ -395,12 +398,23 @@ class OfflineStore {
     }
   }
 
-  Future<void> _saveOutbox(List<OutboxEntry> entries, {String? scope}) async {
-    if ((scope ?? _scope) == 'anon') return;
+  /// Changes the phone had no room to store. They are still sent while the app is open.
+  final Map<String, List<OutboxEntry>> _unstoredOutbox = {};
+  bool get outboxUnstored => _unstoredOutbox.containsKey(_scope);
+
+  /// False when the phone could not store the list; it is then kept in memory.
+  Future<bool> _saveOutbox(List<OutboxEntry> entries, {String? scope}) async {
+    final sc = scope ?? _scope;
+    if (sc == 'anon') return true;
     try {
-      final f = await _outboxFile(scope);
+      final f = await _outboxFile(sc);
       await _atomicWriteString(f, jsonEncode(entries.map((e) => e.toJson()).toList()));
-    } catch (_) {}
+      _unstoredOutbox.remove(sc);
+      return true;
+    } catch (_) {
+      _unstoredOutbox[sc] = List.of(entries);
+      return false;
+    }
   }
 
   /// Attempt writes are history, not state: several can be queued for one question and must replay in order.
@@ -541,9 +555,16 @@ class OfflineStore {
             }
           }
           // Write the dead-letter list first so a crash in between duplicates rather than loses the change.
-          await _saveDeadLetters(deadList);
-          await _saveOutbox(list);
-          return true;
+          if (await _saveDeadLetters(deadList)) {
+            await _saveOutbox(list);
+            return true;
+          }
+          // No room for the refused list: the change stays in the outbox and is tried again later.
+          await _saveOutbox(await readOutbox().then((l) => [
+                for (final e in l)
+                  e.id == id ? e.copyWith(attempts: attempts, firstFailedAt: first, retryAt: at.add(outboxBackoff(attempts))) : e,
+              ]));
+          return false;
         }
         list[i] = list[i].copyWith(attempts: attempts, firstFailedAt: first, retryAt: at.add(outboxBackoff(attempts)));
         await _saveOutbox(list);
@@ -598,19 +619,25 @@ class OfflineStore {
         final i = list.indexWhere((e) => e.id == id);
         if (i < 0) return list.length;
         final kept = List<OutboxEntry>.from(await readSuperseded())..add(list[i]);
-        final f = await _supersededFile();
-        await _atomicWriteString(f, jsonEncode(kept.map((e) => e.toJson()).toList()));
+        try {
+          await _atomicWriteString(await _supersededFile(), jsonEncode(kept.map((e) => e.toJson()).toList()));
+        } catch (_) {
+          return list.length; // no room to keep it aside: it stays where it is
+        }
         list.removeAt(i);
         await _saveOutbox(list);
         return list.length;
       });
 
-  Future<void> _saveDeadLetters(List<OutboxEntry> entries) async {
-    if (_scope == 'anon') return;
+  Future<bool> _saveDeadLetters(List<OutboxEntry> entries) async {
+    if (_scope == 'anon') return true;
     try {
       final f = await _deadFile();
       await _atomicWriteString(f, jsonEncode(entries.map((e) => e.toJson()).toList()));
-    } catch (_) {}
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   /// Puts every dead-lettered change back in the outbox with fresh counters. Returns the new outbox size.
@@ -619,8 +646,13 @@ class OfflineStore {
         final dead = await readDeadLetters();
         final list = List<OutboxEntry>.from(await readOutbox());
         if (dead.isEmpty) return list.length;
+        final before = List<OutboxEntry>.of(list);
         list.addAll(dead.map((e) => e.resetCounters()));
-        await _saveOutbox(list);
+        if (!await _saveOutbox(list)) {
+          // No room: leave them in the refused list, which is stored, instead of only in memory
+          await _saveOutbox(before);
+          return before.length;
+        }
         await _saveDeadLetters(const []);
         return list.length;
       });
@@ -925,6 +957,17 @@ class OfflineStore {
     return at;
   }
 
+  /// A finished timed set of three or more questions counts for the day's streak, as on the server.
+  Future<void> recordLocalSet(int questions) async {
+    if (Api.tourSandboxActive || _scope == 'anon' || questions < 3) return;
+    final list = List<Map<String, dynamic>>.from(await readLocalAttempts())
+      ..add({'qid': 0, 'set': questions, 'at': DateTime.now().toIso8601String()});
+    _memLocalAttempts = list;
+    try {
+      await _atomicWriteString(File('${(await _vaultDir()).path}/attempts_log.json'), jsonEncode(list));
+    } catch (_) {}
+  }
+
   /// Removes the attempt recorded by [recordLocalAttempt] (matched by qid + timestamp).
   Future<void> removeLocalAttempt(int qid, String at) async {
     if (_scope == 'anon' || qid <= 0) return;
@@ -974,7 +1017,12 @@ class OfflineStore {
     String sort = 'year_desc',
     int page = 1,
     int pageSize = 25,
+    List<SubjectPref> mySubjects = const [],
   }) async {
+    if (status == 'bookmarked') {
+      status = '';
+      bookmarked = true;
+    }
     final all = await readVaultQuestions();
     if (all.isEmpty) {
       return {
@@ -1038,6 +1086,13 @@ class OfflineStore {
       }
 
       if (subjLow.isNotEmpty && canonSubj(mSubj) != canonSubj(subjLow)) continue;
+      if (subjLow.isEmpty && mySubjects.isNotEmpty) {
+        final cs = canonSubj(mSubj);
+        final ok = mySubjects.any((p) =>
+            canonSubj(p.subject) == cs &&
+            (lvlUp.isNotEmpty || p.level.isEmpty || mLevel.isEmpty || mLevel.contains(p.level.toUpperCase())));
+        if (!ok) continue;
+      }
 
       if (mTopic.isNotEmpty) topicCounts[mTopic] = (topicCounts[mTopic] ?? 0) + 1;
       statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] = (statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] ?? 0) + 1;
@@ -1267,7 +1322,7 @@ class OfflineStore {
     try {
       final dir = await _imgCacheDir();
       final f = File('${dir.path}/${_hashKey(url)}.bin');
-      await f.writeAsBytes(bytes, flush: false);
+      await _atomicWriteBytes(f, bytes); // a cut-off image would be shown, and saved for offline use, for good
       // Lightweight eviction if > 160 cached images.
       final entries = await dir.list().where((e) => e is File).cast<File>().toList();
       if (entries.length > 160) {
@@ -1376,7 +1431,11 @@ class OfflineStore {
   }
 
   // ---------- Privacy-Strict Logout Wipe ----------
-  Future<void> purgeAllUserData() async {
+  /// [keepUnsent]: another student signs in after a session ended. Changes that were never sent stay in this app's
+  /// private storage, under the account that made them, and go out when that student signs in again. After a sign-out
+  /// only the changes of the student who signs out are deleted (they were asked first).
+  Future<void> purgeAllUserData({bool keepUnsent = false}) async {
+    final mine = _scope;
     _memJson.clear();
     _memVaultQuestions = null;
     _memVaultConcepts = null;
@@ -1386,9 +1445,16 @@ class OfflineStore {
     _scope = 'anon';
     try {
       final sup = await _support();
-      for (final sub in ['pp_cache', 'pp_outbox', 'pp_vault']) {
+      for (final sub in ['pp_cache', 'pp_vault']) {
         final d = Directory('${sup.path}/$sub');
         if (await d.exists()) await d.delete(recursive: true);
+      }
+      final box = Directory('${sup.path}/pp_outbox');
+      if (!keepUnsent && mine != 'anon' && await box.exists()) {
+        _unstoredOutbox.remove(mine);
+        await for (final e in box.list()) {
+          if (e.uri.pathSegments.last.startsWith('$mine.')) await e.delete(recursive: true);
+        }
       }
     } catch (_) {}
     try {

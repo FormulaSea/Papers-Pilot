@@ -183,7 +183,10 @@ class _PacksScreenState extends State<PacksScreen> {
         previewTotal = asInt(r['matched_count'], asInt(r['total_matching']));
         previewTopicCounts = tc;
       });
-    } catch (_) {}
+    } catch (_) {
+      // the number shown belongs to the filters before
+      if (mounted && myGen == _previewGen) setState(() => previewTotal = null);
+    }
   }
 
   Future<void> _fill() async {

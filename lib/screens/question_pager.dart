@@ -129,6 +129,7 @@ class QuestionPagerState extends State<QuestionPager> {
     try {
       final app = _app;
       if (app == null) return;
+      if (_timerMode == 2) unawaited(app.store.recordLocalSet(attempted.length));
       final idemKey = Api.newIdempotencyKey();
       unawaited(app.api.post('/api/sessions', payload, const Duration(seconds: 75), idemKey).catchError((_) async {
         await app.queueOfflineWrite(
@@ -168,7 +169,11 @@ class QuestionPagerState extends State<QuestionPager> {
             _qs.addAll(more.where((m) => !_qs.any((q) => q.id == m.id)));
             _loading = false;
           });
-          if (i < _qs.length) setState(() => index = i);
+          if (i < _qs.length) {
+            setState(() => index = i);
+          } else {
+            toast(context, 'Couldn\'t load more questions');
+          }
         } catch (_) {
           if (mounted) {
             setState(() => _loading = false);

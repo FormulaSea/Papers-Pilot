@@ -168,8 +168,13 @@ class _QuestionCardState extends State<QuestionCard> {
       _notesDirty = false;
       _serverNote = widget.q.userNotes;
       _replacedNotes.clear();
+      _starredAt = null;
       unawaited(_showQueuedState());
     } else if (!identical(oldWidget.q, widget.q)) {
+      // A list asked for before the star was saved still has the old one
+      if (_starredAt != null && DateTime.now().difference(_starredAt!) < const Duration(seconds: 30)) {
+        widget.q.bookmarked = oldWidget.q.bookmarked;
+      }
       // The list was read again. Text still being typed goes with the new copy; otherwise the field shows its note.
       if (_notesDirty || _stateSaves > 0) {
         widget.q.userNotes = _notes.text;
@@ -408,9 +413,11 @@ class _QuestionCardState extends State<QuestionCard> {
   }
 
   Future<void> _setTag(String tag) async {
+    final target = q;
+    final before = List<String>.from(q.errorTags);
     final next = q.errorTags.contains(tag) ? <String>[] : [tag];
     setState(() => q.errorTags = next);
-    await _attempt({
+    final saved = await _attempt({
       'status': q.status,
       'error_tag': next.isEmpty ? '' : tag,
       'marks_earned': q.status == 'partial' ? (q.marks / 2).ceil() : 0,
@@ -418,7 +425,13 @@ class _QuestionCardState extends State<QuestionCard> {
       'pass_id': _passId,
       'update_latest': true,
     });
+    if (saved) return;
+    target.errorTags = before;
+    unawaited(s.store.updateOfflineQuestion(target.id, {'error_tags': before}));
+    if (mounted) setState(() {});
   }
+
+  DateTime? _starredAt;
 
   Future<void> _saveState() async {
     _notesDirty = false;
@@ -428,21 +441,21 @@ class _QuestionCardState extends State<QuestionCard> {
     final id = _stateSaveId = q.id;
     final note = q.userNotes;
     try {
-      await s.write(() => s.api.post('/api/bank/question/${q.id}/user-state', payload));
+      await s.write(() => s.api.post('/api/bank/question/$id/user-state', payload));
       if (id == q.id && note != _serverNote) {
         _replacedNotes
           ..add(_serverNote)
           ..remove(note);
         _serverNote = note;
       }
-      if (_stateSaves == 1) unawaited(s.removeOutboxKey('qstate:${q.id}')); // an older one that waited is out of date now
+      if (_stateSaves == 1) unawaited(s.removeOutboxKey('qstate:$id')); // an older one that waited is out of date now
     } on ApiException catch (e) {
       if (e.shouldQueue) {
         await s.queueOfflineWrite(
           method: 'POST',
-          path: '/api/bank/question/${q.id}/user-state',
+          path: '/api/bank/question/$id/user-state',
           body: payload,
-          dedupeKey: 'qstate:${q.id}',
+          dedupeKey: 'qstate:$id',
         );
       } else if (mounted) {
         toast(context, e.message);
@@ -782,6 +795,7 @@ class _QuestionCardState extends State<QuestionCard> {
             row('star', q.bookmarked ? 'Unsave question' : 'Save question', '', () {
               if (!mounted) return;
               setState(() => q.bookmarked = !q.bookmarked);
+              _starredAt = DateTime.now();
               _saveState();
             }),
             row('pen', drawOnQuestion ? 'Stop drawing on question' : 'Draw directly on question', '', () async {
