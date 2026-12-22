@@ -41,7 +41,7 @@ struct QuestionPagerView: View {
             if route.timed {
                 HStack(spacing: 10) {
                     TimelineView(.periodic(from: started, by: 1)) { context in
-                        FlightClock(departed: started, length: allowed, elapsed: context.date.timeIntervalSince(started))
+                        IncenseClock(started: started, length: allowed, elapsed: context.date.timeIntervalSince(started))
                     }
                     if !sessionGrades.isEmpty {
                         Button {

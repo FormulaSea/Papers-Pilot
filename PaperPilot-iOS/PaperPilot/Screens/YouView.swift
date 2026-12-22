@@ -653,7 +653,7 @@ struct YouView: View {
                     PPCard {
                         VStack(alignment: .leading, spacing: 10) {
                             HStack(spacing: 8) {
-                                Image(systemName: Syllabus.symbol(subject)).font(.subheadline.weight(.medium)).foregroundStyle(c.ink)
+                                SubjectIcon(subject: subject, size: 19).foregroundStyle(c.ink)
                                 Text(Syllabus.shortSubject(subject)).font(PPFont.display(17, .semibold)).foregroundStyle(c.ink)
                                 Spacer()
                                 if subjectGroups.count > 1 {

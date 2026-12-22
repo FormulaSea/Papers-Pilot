@@ -59,17 +59,15 @@ struct RootView: View {
 }
 
 struct SplashView: View {
-    @Environment(\.pp) private var c
-
     var body: some View {
-        VStack(spacing: 16) {
-            BrandMark(size: 64)
-            ProgressView().tint(c.accent)
+        VStack(spacing: 18) {
+            BrandMark(size: 68)
+            LanternLoader()
         }
     }
 }
 
-/// iPhone: four tabs (Today, Practice, Notes, You); search lives inside Practice and Notes.
+/// iPhone: five tabs, with the website's names and icons (Today, Questions, Cards, Notes, You); search lives inside Practice and Notes.
 /// IA & EE lives in Notes as a second shelf.
 /// iPad: a rail down the left side with every section, like the website.
 struct MainTabs: View {
@@ -81,18 +79,18 @@ struct MainTabs: View {
 
     /// Five tabs. Cards has tag 5 so older links to Notes (2) and You (3) still work.
     private let phoneTabs: [RailItem] = [
-        RailItem(id: "today", tag: 0, title: "Today", icon: "house"),
-        RailItem(id: "practice", tag: 1, title: "Practice", icon: "square.and.pencil"),
-        RailItem(id: "cards", tag: 5, title: "Cards", icon: "rectangle.on.rectangle.angled"),
-        RailItem(id: "notes", tag: 2, title: "Notes", icon: "book"),
-        RailItem(id: "you", tag: 3, title: "You", icon: "person.crop.circle"),
+        RailItem(id: "today", tag: 0, title: "Today", icon: "nav-home"),
+        RailItem(id: "practice", tag: 1, title: "Questions", icon: "nav-bank"),
+        RailItem(id: "cards", tag: 5, title: "Cards", icon: "nav-cards"),
+        RailItem(id: "notes", tag: 2, title: "Notes", icon: "nav-notes"),
+        RailItem(id: "you", tag: 3, title: "You", icon: "nav-progress"),
     ]
 
     private let railItems: [RailItem] = [
-        RailItem(id: "today", tag: 0, title: "Today", icon: "house"),
-        RailItem(id: "questions", tag: 1, title: "Practice", icon: "square.and.pencil"),
-        RailItem(id: "cards", tag: 5, title: "Cards", icon: "rectangle.on.rectangle.angled"),
-        RailItem(id: "notes", tag: 2, title: "Notes", icon: "book", shelf: 0),
+        RailItem(id: "today", tag: 0, title: "Today", icon: "nav-home"),
+        RailItem(id: "questions", tag: 1, title: "Questions", icon: "nav-bank"),
+        RailItem(id: "cards", tag: 5, title: "Cards", icon: "nav-cards"),
+        RailItem(id: "notes", tag: 2, title: "Notes", icon: "nav-notes", shelf: 0),
         RailItem(id: "iaee", tag: 2, title: "IA & EE", icon: "doc.text.magnifyingglass", shelf: 1),
     ]
 
@@ -114,8 +112,10 @@ struct MainTabs: View {
         if #available(iOS 18.0, *) {
             TabView(selection: $app.tab) {
                 ForEach(phoneTabs) { item in
-                    Tab(item.title, systemImage: item.icon, value: item.tag) {
+                    Tab(value: item.tag) {
                         root(item.tag)
+                    } label: {
+                        Label { Text(item.title) } icon: { Image(item.icon) }
                     }
                 }
             }
@@ -123,7 +123,7 @@ struct MainTabs: View {
             TabView(selection: $app.tab) {
                 ForEach(phoneTabs) { item in
                     root(item.tag)
-                        .tabItem { Label(item.title, systemImage: item.icon) }
+                        .tabItem { Label { Text(item.title) } icon: { Image(item.icon) } }
                         .tag(item.tag)
                 }
             }
@@ -192,7 +192,7 @@ struct MainTabs: View {
             case "packs", "packpdf":
                 app.practiceTab = 2
                 app.tab = 1
-            case "notes", "reader", "ink": app.tab = 2
+            case "notes", "notesbook", "reader", "ink": app.tab = 2
             case "search": app.tab = 1
             case "you", "settings", "topic": app.tab = 3
             case "coursework", "cwreader", "cwnotes", "cwcheck": app.openCoursework()

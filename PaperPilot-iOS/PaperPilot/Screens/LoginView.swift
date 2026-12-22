@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Sign-in as a boarding pass, like the website: the pass on top, the check-in stub
-/// with the form under the tear line.
+/// Sign-in, laid out like the website's front page on a phone: the seal and name, the one-line promise with a
+/// sky lantern beside it, then the sign-in card.
 struct LoginView: View {
     @EnvironmentObject private var app: AppState
     @Environment(\.pp) private var c
@@ -17,27 +17,30 @@ struct LoginView: View {
     @State private var error: String?
     @State private var busy = false
     @State private var showReset = false
+    @State private var showPassword = false
 
     var body: some View {
         ZStack {
-            NavChartBackground()
+            GridBackground()
             GeometryReader { geo in
-            ScrollView {
-                VStack(spacing: 0) {
-                    pass
-                    Perforation(notch: c.bg)
-                    stub
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 0) {
+                        HStack(spacing: 11) {
+                            BrandMark(size: 38)
+                            Wordmark(size: 22)
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.top, 14)
+                        if !register { promise }
+                        form.padding(.top, register ? 22 : 26)
+                    }
+                    .frame(maxWidth: 460)
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 28)
+                    // Centred on tall screens (iPad); starts at the top on phones.
+                    .frame(maxWidth: .infinity, minHeight: geo.size.height, alignment: widthClass == .regular ? .center : .top)
                 }
-                .background(c.paper, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(c.line, lineWidth: 1))
-                .shadow(color: Color.black.opacity(c.dark ? 0.4 : 0.08), radius: 24, y: 10)
-                .frame(maxWidth: 460)
-                .padding(.horizontal, 14)
-                .padding(.vertical, 18)
-                // Centred on tall screens (iPad); scrolls as before on phones.
-                .frame(maxWidth: .infinity, minHeight: geo.size.height)
-            }
-            .scrollDismissesKeyboard(.interactively)
+                .scrollDismissesKeyboard(.interactively)
             }
         }
         .sheet(isPresented: $showReset) {
@@ -50,96 +53,107 @@ struct LoginView: View {
         }
     }
 
-    private var pass: some View {
+    private var promise: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                MonoLabel("Boarding pass · IB Diploma", color: c.accent)
-                Spacer()
-                Text("PP 2027").font(PPFont.mono(11)).foregroundStyle(c.muted)
-            }
-            RouteArc(from: "STUCK", fromSub: "the topic you keep missing", to: "SURE", toSub: "a 7 on exam day")
-                .padding(.top, 16)
+            Text("For IB Diploma students")
+                .font(PPFont.body(14, .semibold))
+                .foregroundStyle(c.accent)
             Text("Every past paper, sorted by the topic you're stuck on.")
-                .font(PPFont.display(21, .semibold))
+                .font(PPFont.display(typeSize < .xxLarge ? 35 : 26, .semibold))
                 .foregroundStyle(c.ink)
                 .fixedSize(horizontal: false, vertical: true)
-                .padding(.top, 18)
-            if !register && widthClass == .regular {
-                Text("Practise real IB questions, read notes that remember your page, and see which topics are slipping before the exam does.")
-                    .font(PPFont.body(14))
-                    .foregroundStyle(c.ink2)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.top, 8)
-            }
-            // On a phone the form has to be reachable without scrolling, so the
-            // extras step aside when joining or when the text is set large.
-            if widthClass == .regular || (!register && typeSize < .xxLarge) {
-                Rectangle().fill(c.line).frame(height: 1).padding(.top, 16)
-                HStack(alignment: .top, spacing: 12) {
-                    field("Gate", "Real papers", "with markschemes")
-                    field("Seat", "Your notes", "pick up your page")
-                    field("Class", "Progress", "by syllabus topic")
-                }
                 .padding(.top, 12)
-                Barcode().padding(.top, 16)
+                .accessibilityAddTraits(.isHeader)
+            if widthClass == .regular {
+                Text("Practise real IB questions, read notes that remember your page, and see which topics are slipping before the exam does.")
+                    .font(PPFont.body(16))
+                    .foregroundStyle(c.ink2)
+                    .lineSpacing(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.top, 14)
             }
         }
-        .padding(EdgeInsets(top: 20, leading: 22, bottom: 14, trailing: 22))
-    }
-
-    private func field(_ key: String, _ value: String, _ sub: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
-            Text(key.uppercased()).font(PPFont.mono(10.5)).foregroundStyle(c.muted)
-            Text(value).font(PPFont.body(14, .semibold)).foregroundStyle(c.ink)
-            Text(sub).font(PPFont.body(12)).foregroundStyle(c.muted).fixedSize(horizontal: false, vertical: true)
-        }
+        .padding(.top, 30)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .accessibilityElement(children: .combine)
+        .overlay(alignment: .topTrailing) {
+            SkyLantern(width: 74).offset(x: 6, y: -34).allowsHitTesting(false)
+        }
     }
 
-    private var stub: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("CHECK-IN").font(PPFont.mono(11)).foregroundStyle(c.muted)
-                Spacer()
-                Text("SEAT 7A").font(PPFont.mono(11)).foregroundStyle(c.muted)
+    private func labelled<F: View>(_ label: String, @ViewBuilder _ field: () -> F) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(label).font(PPFont.body(14, .medium)).foregroundStyle(c.muted).accessibilityHidden(true)
+            field()
+        }
+    }
+
+    private var passwordField: some View {
+        HStack(spacing: 0) {
+            Group {
+                if showPassword {
+                    TextField("Enter your password", text: $password)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                } else {
+                    SecureField("Enter your password", text: $password)
+                }
             }
-            HStack(spacing: 12) {
-                BrandMark(size: 40)
-                VStack(alignment: .leading, spacing: 2) {
-                    (Text("Paper").foregroundColor(c.ink) + Text("Pilot").foregroundColor(c.accent))
-                        .font(PPFont.display(24, .semibold))
+            .textContentType(register ? .newPassword : .password)
+            .submitLabel(register ? .next : .go)
+            .onSubmit { if !register { submit() } }
+            .accessibilityLabel("Password")
+            Button { showPassword.toggle() } label: {
+                Image(systemName: showPassword ? "eye.slash" : "eye").foregroundStyle(c.muted).frame(width: 44, height: 44)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(showPassword ? "Hide password" : "Show password")
+        }
+        .ppField(c)
+    }
+
+    private var form: some View {
+        VStack(alignment: .leading, spacing: 15) {
+            HStack(spacing: 13) {
+                BrandMark(size: 42)
+                VStack(alignment: .leading, spacing: 3) {
+                    Wordmark(size: 23)
                     Text(register ? "Join your class with the invite code from your teacher." : "Welcome back. Sign in to pick up where you left off.")
-                        .font(PPFont.body(13))
+                        .font(PPFont.body(14))
                         .foregroundStyle(c.muted)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Segmented(options: [(false, "Sign in"), (true, "Join with invite")], value: $register)
-                .padding(.top, 4)
+            Segmented(options: [(false, "Sign in"), (true, "Join with invite")], value: $register, solid: true)
             if register {
-                TextField("Invite code", text: $invite)
-                    .textInputAutocapitalization(.characters)
+                labelled("Invite code") {
+                    TextField("Invite code", text: $invite)
+                        .textInputAutocapitalization(.characters)
+                        .autocorrectionDisabled()
+                        .ppField(c)
+                }
+                labelled("Display name") {
+                    TextField("Your name", text: $displayName)
+                        .textContentType(.name)
+                        .ppField(c)
+                        .accessibilityLabel("Display name")
+                }
+            }
+            labelled("Username") {
+                TextField("username", text: $username)
+                    .textContentType(.username)
+                    .textInputAutocapitalization(.never)
                     .autocorrectionDisabled()
                     .ppField(c)
-                TextField("Display name", text: $displayName)
-                    .textContentType(.name)
-                    .ppField(c)
+                    .accessibilityLabel("Username")
             }
-            TextField("Username", text: $username)
-                .textContentType(.username)
-                .textInputAutocapitalization(.never)
-                .autocorrectionDisabled()
-                .ppField(c)
-            SecureField(register ? "Password (at least 8 characters)" : "Password", text: $password)
-                .textContentType(register ? .newPassword : .password)
-                .submitLabel(register ? .next : .go)
-                .onSubmit { if !register { submit() } }
-                .ppField(c)
+            labelled(register ? "Password (at least 8 characters)" : "Password") { passwordField }
             if register {
-                SecureField("Confirm password", text: $password2)
-                    .textContentType(.newPassword)
-                    .ppField(c)
+                labelled("Confirm password") {
+                    SecureField("Enter it again", text: $password2)
+                        .textContentType(.newPassword)
+                        .ppField(c)
+                        .accessibilityLabel("Confirm password")
+                }
             }
             if let error = error {
                 Text(error)
@@ -149,8 +163,7 @@ struct LoginView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .background(c.badSoft, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
             }
-            PPButton(register ? "Join PaperPilot" : "Sign in", kind: .primary, expand: true, busy: busy, height: 50) { submit() }
-                .padding(.top, 4)
+            PPButton(register ? "Join Studylantern" : "Sign in", kind: .primary, expand: true, busy: busy, height: 50) { submit() }
             if busy && app.serverWaking {
                 Text("Waking up the server. This can take up to a minute the first time.")
                     .font(PPFont.body(13))
@@ -158,12 +171,15 @@ struct LoginView: View {
             }
             if !register {
                 Button("Forgot password?") { showReset = true }
-                    .font(PPFont.body(14))
+                    .font(PPFont.body(14.5))
                     .foregroundStyle(c.muted)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
         }
-        .padding(EdgeInsets(top: 8, leading: 22, bottom: 22, trailing: 22))
+        .padding(EdgeInsets(top: 24, leading: 22, bottom: register ? 22 : 10, trailing: 22))
+        .background(c.paper, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 22, style: .continuous).strokeBorder(c.line, lineWidth: 1))
+        .shadow(color: Color.black.opacity(c.dark ? 0.4 : 0.07), radius: 20, y: 8)
     }
 
     private func submit() {

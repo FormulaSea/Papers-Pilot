@@ -203,6 +203,12 @@ enum Demo {
                 id += 1
             }
         }
+        // Books outside my subjects, for "More in the library".
+        for name in ["Biology", "Economics", "History", "English A: Literature", "Computer Science"] {
+            out.append(["id": id, "subject_name": name, "level": "SL", "unit_name": "Unit 1", "unit_display": "Unit 1", "unit_order": 1,
+                        "syllabus_code": "1.1", "title": "1.1 Introduction", "topic": "1.1 Introduction", "has_pdf": true, "page_count": 6])
+            id += 1
+        }
         return out
     }
 
@@ -269,7 +275,7 @@ enum Demo {
             return J(["user": userJSON] as [String: Any])
         case "/api/home":
             let home: [String: Any] = [
-                "streak": ["current": 6, "best": 14, "today_done": false, "daily_goal_questions": 8, "today_distinct_questions": 3] as [String: Any],
+                "streak": ["current": 6, "best": 14, "today_done": false, "daily_goal_questions": 8, "today_distinct_questions": 2, "today_weighted_points": 4] as [String: Any],
                 "calendar": calendar,
                 "subject_cards": subjectCards,
                 "totals": ["attempted": 37, "mistakes": 15, "pool_questions": questions.count, "overall_mastery_pct": 71.0, "cards_due": 6] as [String: Any],

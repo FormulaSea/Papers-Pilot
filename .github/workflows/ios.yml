@@ -151,6 +151,7 @@ jobs:
           shot 09-packs packs light
           shot 10-packs-saved packs light saved
           shot 11-notes notes light
+          shot 11b-notes-book notesbook light
           shot 12-reader reader light
           shot 13-you you light
           shot 14-you-map you light map
@@ -191,6 +192,7 @@ jobs:
           shot 20-today-midnight today midnight
           shot 21-question-midnight question midnight
           shot 22-notes-plum notes plum
+          shot 22b-notes-book-plum notesbook plum
           shot 23-you-map-midnight you midnight map
           shot 24-login-midnight login midnight
           shot 25-packs-ivory packs ivory

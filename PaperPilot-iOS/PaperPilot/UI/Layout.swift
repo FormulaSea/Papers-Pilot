@@ -183,9 +183,14 @@ struct SideRail: View {
             go(item)
         } label: {
             VStack(spacing: 3) {
-                Image(systemName: item.icon)
-                    .font(.title3.weight(on ? .semibold : .regular))
-                    .frame(height: 24)
+                Group {
+                    if item.icon.hasPrefix("nav-") {
+                        Image(item.icon).resizable().renderingMode(.template).scaledToFit().frame(width: 22, height: 22)
+                    } else {
+                        Image(systemName: item.icon).font(.title3.weight(on ? .semibold : .regular))
+                    }
+                }
+                .frame(height: 24)
                 Text(item.title)
                     .font(PPFont.body(10.5, on ? .semibold : .medium))
                     .lineLimit(1)
