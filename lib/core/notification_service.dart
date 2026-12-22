@@ -677,7 +677,11 @@ class NotificationService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Raised by [cancelAll], so a re-plan already running stops instead of adding the previous student's reminders.
+  int _cancelCount = 0;
+
   Future<void> cancelAll() async {
+    _cancelCount++;
     _aiDailyCopy = null;
     _aiMorningCopy = null;
     _aiDailySlots = [];
@@ -1084,6 +1088,7 @@ class NotificationService extends ChangeNotifier {
   }
 
   Future<void> _rescheduleAllLocked() async {
+    final cancelCount = _cancelCount;
     try {
       // Cancel every reserved range before re-planning, incl. the old 4101..4107 daily reminders (the last
       // of which repeated daily and rang next to that day's one-shot).
@@ -1142,6 +1147,7 @@ class NotificationService extends ChangeNotifier {
       );
 
       for (final r in plan) {
+        if (cancelCount != _cancelCount) return;
         await _zonedScheduleReliable(
           id: r.id,
           title: r.title,
@@ -1160,7 +1166,13 @@ class NotificationService extends ChangeNotifier {
             iOS: const DarwinNotificationDetails(),
           ),
         );
+        // This one may have been added just after everything was cancelled.
+        if (cancelCount != _cancelCount) {
+          await _plugin.cancel(r.id);
+          return;
+        }
       }
+      if (cancelCount != _cancelCount) return;
       await _scheduleStreakChecks(plan);
       await refreshPendingCount();
     } catch (_) {}

@@ -358,6 +358,8 @@ class InkDoc extends ChangeNotifier {
   void revertLastCheckpoint() {
     if (_undo.isEmpty) return;
     objects = _undo.removeLast();
+    // Strokes that are back must not be deleted on the server by the next save (same as undo).
+    deletedIds.removeAll(objects.map((o) => '${o['id']}'));
     version++;
     notifyListeners();
   }
@@ -476,9 +478,22 @@ class InkDoc extends ChangeNotifier {
         .toList();
     if (extra.isEmpty) return 0;
     objects = [...extra, ...objects];
+    // The undo steps were taken without these strokes; undoing would otherwise count as erasing them.
+    for (final step in [..._undo, ..._redo]) {
+      final known = step.map((o) => '${o['id']}').toSet();
+      step.insertAll(0, InkDoc(objects: extra)._copy().where((o) => !known.contains('${o['id']}')));
+    }
     version++;
     notifyListeners();
     return extra.length;
+  }
+
+  /// The server copy arrived after local edits began. The server only merges when the base is empty or older,
+  /// so its strokes must be here before its timestamp becomes the base.
+  void adoptServerBase(List<Map<String, dynamic>> serverObjects, String updatedAt) {
+    if (baseUpdatedAt.isNotEmpty || updatedAt.isEmpty) return;
+    adoptServerExtras(serverObjects);
+    baseUpdatedAt = updatedAt;
   }
 
   void replaceFromCloud(List<Map<String, dynamic>> next, String updatedAt) {
@@ -707,6 +722,7 @@ class _InkLayerState extends State<InkLayer> {
 
   Map<String, dynamic>? _active;
   int? _pointer;
+  int? _stylusPointer;
   bool _erased = false;
 
   // Multi-touch scroll protection (zero accidental ink bursts on tablets/phones).
@@ -746,6 +762,10 @@ class _InkLayerState extends State<InkLayer> {
     if (widget.surface == null) return widget.doc.objects;
     return widget.doc.objects.where(_belongsToSurface).toList(growable: false);
   }
+
+  /// A touch while the stylus is writing is the palm, not a second finger.
+  bool _isPalm(PointerEvent e) =>
+      e.kind == PointerDeviceKind.touch && _pointer != null && _pointer == _stylusPointer;
 
   bool _accepts(PointerDownEvent e) {
     if (widget.tools.tool == InkTool.read) return false;
@@ -999,6 +1019,7 @@ class _InkLayerState extends State<InkLayer> {
     if (_pointer == null) return;
     final started = _strokeStartedAt;
     final hadDrag = _dragMode != null && _dragTarget != null;
+    final hadInk = _active != null && (_active!['type'] != '__eraser__' || _erased);
     if (_dragTarget != null) {
       _dragTarget!
         ..remove('_baseFs')
@@ -1019,8 +1040,8 @@ class _InkLayerState extends State<InkLayer> {
     // Retroactively undo any stroke started within the last 280ms so two-finger scroll/zoom leaves 0 stray ink.
     if (started != null && DateTime.now().difference(started).inMilliseconds < 280) {
       widget.doc.revertLastCheckpoint();
-    } else if (hadDrag) {
-      // Preserve intentional resize/move edits that already progressed >280ms before a second finger touched.
+    } else if (hadDrag || hadInk) {
+      // Preserve (and save) intentional strokes, erasing and resize/move edits that already progressed >280ms before a second finger touched.
       widget.doc.changed();
     }
     _strokeStartedAt = null;
@@ -1053,6 +1074,10 @@ class _InkLayerState extends State<InkLayer> {
           return Listener(
             behavior: HitTestBehavior.translucent,
             onPointerDown: (e) {
+              if (_isPalm(e)) return;
+              if (e.kind == PointerDeviceKind.stylus || e.kind == PointerDeviceKind.invertedStylus) {
+                _stylusPointer = e.pointer;
+              }
               _downPointers.add(e.pointer);
               if (_downPointers.length > 1 && e.kind == PointerDeviceKind.touch) {
                 _abortActiveForMultiTouch();
@@ -1210,6 +1235,7 @@ class _InkLayerState extends State<InkLayer> {
               widget.doc.liveTick();
             },
             onPointerMove: (e) {
+              if (_isPalm(e)) return;
               if (_downPointers.length > 1 && e.kind == PointerDeviceKind.touch) {
                 _abortActiveForMultiTouch();
                 if (e.delta.dy != 0) {

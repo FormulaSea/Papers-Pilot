@@ -85,6 +85,9 @@ class _QuestionCardState extends State<QuestionCard> {
   Timer? _notesTimer;
   bool _notesDirty = false;
   int _stateSaves = 0; // saves on their way: a list read meanwhile can still hold the old note
+  int _stateSaveId = 0; // the question those saves belong to
+  String _serverNote = ''; // the note the server had last, as far as this card knows
+  final Set<String> _replacedNotes = {}; // notes saved over here: a list asked for before the save can still bring them
 
   Question get q => widget.q;
   late AppState _app;
@@ -117,6 +120,7 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   void initState() {
     super.initState();
+    _serverNote = widget.q.userNotes;
     _spTools.addListener(_onToolsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && !_disposed) unawaited(_showQueuedState());
@@ -131,7 +135,10 @@ class _QuestionCardState extends State<QuestionCard> {
   /// A note or star saved offline is newer than the copy this list was drawn from.
   Future<void> _showQueuedState() async {
     final target = widget.q;
+    bool saving() => _stateSaves > 0 && _stateSaveId == target.id; // newer text than the waiting one is on its way
+    if (saving()) return;
     final body = await _app.queuedBody('qstate:${target.id}');
+    if (saving()) return;
     if (body == null || !mounted || _notesDirty || !identical(target, widget.q)) return;
     final note = asStr(body['user_notes']);
     setState(() {
@@ -159,13 +166,19 @@ class _QuestionCardState extends State<QuestionCard> {
       _passId = _mintPassId(widget.q.id);
       _notes.text = widget.q.userNotes;
       _notesDirty = false;
+      _serverNote = widget.q.userNotes;
+      _replacedNotes.clear();
       unawaited(_showQueuedState());
     } else if (!identical(oldWidget.q, widget.q)) {
       // The list was read again. Text still being typed goes with the new copy; otherwise the field shows its note.
       if (_notesDirty || _stateSaves > 0) {
         widget.q.userNotes = _notes.text;
-      } else if (_notes.text != widget.q.userNotes) {
-        _notes.text = widget.q.userNotes;
+      } else if (_replacedNotes.contains(widget.q.userNotes)) {
+        widget.q.userNotes = _notes.text; // this list was read before the last save
+      } else {
+        if (widget.q.userNotes == _serverNote) _replacedNotes.clear(); // the list has caught up
+        _serverNote = widget.q.userNotes;
+        if (_notes.text != widget.q.userNotes) _notes.text = widget.q.userNotes;
       }
       unawaited(_showQueuedState());
     }
@@ -412,8 +425,16 @@ class _QuestionCardState extends State<QuestionCard> {
     final payload = {'is_bookmarked': q.bookmarked, 'user_notes': q.userNotes};
     unawaited(s.store.updateOfflineQuestion(q.id, payload));
     _stateSaves++;
+    final id = _stateSaveId = q.id;
+    final note = q.userNotes;
     try {
       await s.write(() => s.api.post('/api/bank/question/${q.id}/user-state', payload));
+      if (id == q.id && note != _serverNote) {
+        _replacedNotes
+          ..add(_serverNote)
+          ..remove(note);
+        _serverNote = note;
+      }
       if (_stateSaves == 1) unawaited(s.removeOutboxKey('qstate:${q.id}')); // an older one that waited is out of date now
     } on ApiException catch (e) {
       if (e.shouldQueue) {
@@ -490,17 +511,8 @@ class _QuestionCardState extends State<QuestionCard> {
       final cloudUpd = asStr(r['updated_at']);
       if (doc.dirty || doc.version != loadedVersion) {
         // User already started drawing while GET was in flight: preserve local edits & union cloud-only IDs!
-        final localIds = doc.objects.map((o) => asStr(o['id'])).toSet();
-        var added = false;
-        for (final co in cloudObjs) {
-          final id = asStr(co['id']);
-          if (id.isNotEmpty && !localIds.contains(id) && !doc.deletedIds.contains(id)) {
-            doc.objects.add(co);
-            added = true;
-          }
-        }
+        doc.adoptServerExtras(cloudObjs);
         if (doc.baseUpdatedAt.isEmpty) doc.baseUpdatedAt = cloudUpd;
-        if (added) doc.version++;
       } else {
         doc.replaceFromCloud(cloudObjs, cloudUpd);
       }

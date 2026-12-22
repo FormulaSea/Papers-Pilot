@@ -195,6 +195,17 @@ class LocalAnalytics {
     };
   }
 
+  /// A cached home fetched on an earlier day, without that day's "today" numbers.
+  static Map<String, dynamic> homeForToday(Map<String, dynamic> home, DateTime now) {
+    final cal = asList(home['calendar']).map(asMap).toList();
+    if (!cal.any((e) => asBool(e['is_today']) && asStr(e['date']) != _dayKey(now))) return home;
+    return {
+      ...home,
+      'calendar': [for (final e in cal) {...e, 'is_today': false}],
+      'streak': {...asMap(home['streak']), 'today_done': false, 'today_distinct_questions': 0, 'today_attempts': 0},
+    };
+  }
+
   /// Builds a deterministic `/api/home`-compatible dashboard (streak, calendar, subject mastery cards).
   static Map<String, dynamic> buildOfflineHome(
     List<Map<String, dynamic>> vaultQuestions,
@@ -251,7 +262,7 @@ class LocalAnalytics {
     for (var i = 27; i >= 0; i--) {
       final d = now.subtract(Duration(days: i));
       final dk = _dayKey(d);
-      cal.add({'date': dk, 'count': countsByDay[dk] ?? 0, 'pack_completed': packDays.contains(dk)});
+      cal.add({'date': dk, 'count': countsByDay[dk] ?? 0, 'pack_completed': packDays.contains(dk), 'is_today': i == 0});
     }
 
     final cachedStreak = asMap(cachedHome?['streak']);

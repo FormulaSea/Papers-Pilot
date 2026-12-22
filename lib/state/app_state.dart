@@ -74,7 +74,7 @@ class AppState extends ChangeNotifier {
     if (prev != null) return prev != next;
     final owners = await store.diskOwnerIds();
     if (owners.isNotEmpty) return owners.any((id) => id != next);
-    for (final k in const ['pp_pack_items', 'pp_last_note', 'pp_dismissed_ann']) {
+    for (final k in const ['pp_pack_items', 'pp_pack_saved_ids', 'pp_last_note', 'pp_dismissed_ann']) {
       await p.remove(k);
     }
     return false;
@@ -86,6 +86,8 @@ class AppState extends ChangeNotifier {
     await store.purgeAllUserData();
     await NotificationService.instance.cancelAll();
     await p.remove('pp_pack_items');
+    await p.remove('pp_pack_saved_ids');
+    _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
     packItems.clear();
@@ -166,6 +168,7 @@ class AppState extends ChangeNotifier {
         packItems.addAll(asList(jsonDecode(pk)).map((e) => Question(asMap(e))));
       } catch (_) {}
     }
+    _savedPackIds = _prefs!.getString('pp_pack_saved_ids') ?? '';
     final ln = _prefs!.getString('pp_last_note');
     if (ln != null) {
       try {
@@ -629,6 +632,8 @@ class AppState extends ChangeNotifier {
     await p.remove(_kCachedUser);
     await p.remove(_kLastUserId);
     await p.remove('pp_pack_items');
+    await p.remove('pp_pack_saved_ids');
+    _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
 
@@ -821,6 +826,8 @@ class AppState extends ChangeNotifier {
     try {
       for (final e in entries) {
         if (hitOffline || authAborted) break;
+        // A newer save may have removed this entry since the list was read: sending it would bring the old version back.
+        if (!(await store.readOutbox(scope: startScope)).any((x) => x.id == e.id)) continue;
         if (stale()) {
           authAborted = true;
           break;
