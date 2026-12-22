@@ -1004,6 +1004,7 @@ class OfflineStore {
     final statusCounts = <String, int>{};
     final paperSet = <String>{};
     final subjectCounts = <String, int>{};
+    var ratedCount = 0;
 
     final filtered = <Map<String, dynamic>>[];
     for (final m in all) {
@@ -1011,7 +1012,7 @@ class OfflineStore {
       final mTopic = '${m['topic'] ?? m['primary_topic'] ?? ''}'.trim();
       final mLevel = '${m['level'] ?? ''}'.trim().toUpperCase();
       final mPaper = '${m['paper'] ?? ''}'.trim();
-      final mDiff = '${m['difficulty'] ?? ''}'.trim().toLowerCase();
+      final mDiff = '${m['rating'] ?? ''}'.trim().toLowerCase();
       final mStatus = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
       final mYear = (m['year'] as num?)?.toInt() ?? 0;
       final mMarks = (m['marks'] as num?)?.toInt() ?? 0;
@@ -1041,11 +1042,12 @@ class OfflineStore {
       if (mTopic.isNotEmpty) topicCounts[mTopic] = (topicCounts[mTopic] ?? 0) + 1;
       statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] = (statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] ?? 0) + 1;
       if (mPaper.isNotEmpty) paperSet.add(mPaper);
+      if (mDiff.isNotEmpty) ratedCount++;
 
       if (topicSet.isNotEmpty && !topicSet.contains(mTopic.toLowerCase())) continue;
       if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp && !mLevel.contains(lvlUp)) continue;
       if (paperLow.isNotEmpty && !mPaper.toLowerCase().contains(paperLow)) continue;
-      if (diffLow.isNotEmpty && mDiff != diffLow) continue;
+      if (diffLow.isNotEmpty && (mDiff.isEmpty ? 'unrated' : mDiff) != diffLow) continue;
       if (statusLow.isNotEmpty) {
         if (statusLow == 'mistakes') {
           if (mStatus != 'wrong' && mStatus != 'partial') continue;
@@ -1067,16 +1069,17 @@ class OfflineStore {
       filtered.add(m);
     }
 
-    int diffRank(String d) => switch (d.toLowerCase()) { 'hard' => 3, 'medium' => 2, 'easy' => 1, _ => 0 };
+    // Unrated questions come last in both directions.
+    int diffRank(String d, int unrated) => switch (d.toLowerCase()) { 'hard' => 3, 'medium' => 2, 'easy' => 1, _ => unrated };
     int weakRank(String s) => switch (s.toLowerCase()) { 'wrong' => 0, 'partial' => 1, 'unseen' => 2, '' => 2, 'correct' => 3, _ => 2 };
 
     switch (sort) {
       case 'year_asc':
         filtered.sort((a, b) => ((a['year'] as num?)?.toInt() ?? 0).compareTo((b['year'] as num?)?.toInt() ?? 0));
       case 'difficulty_desc':
-        filtered.sort((a, b) => diffRank('${b['difficulty'] ?? ''}').compareTo(diffRank('${a['difficulty'] ?? ''}')));
+        filtered.sort((a, b) => diffRank('${b['rating'] ?? ''}', 0).compareTo(diffRank('${a['rating'] ?? ''}', 0)));
       case 'difficulty_asc':
-        filtered.sort((a, b) => diffRank('${a['difficulty'] ?? ''}').compareTo(diffRank('${b['difficulty'] ?? ''}')));
+        filtered.sort((a, b) => diffRank('${a['rating'] ?? ''}', 4).compareTo(diffRank('${b['rating'] ?? ''}', 4)));
       case 'marks_desc':
         filtered.sort((a, b) => ((b['marks'] as num?)?.toInt() ?? 0).compareTo((a['marks'] as num?)?.toInt() ?? 0));
       case 'marks_asc':
@@ -1115,6 +1118,7 @@ class OfflineStore {
       'page_size': pageSize,
       'offline': true,
       'facets': {
+        'rated_questions': ratedCount,
         'topics': sortedTopics.map((e) => {'topic': e.key, 'count': e.value}).toList(),
         'statuses': statusCounts,
         'papers': sortedPapers,

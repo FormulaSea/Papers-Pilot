@@ -533,6 +533,9 @@ class PageBody extends StatelessWidget {
   }
 }
 
+/// The difficulty filter. A label comes from students' results; until then a question is unrated.
+const difficultyChoices = [('', 'Any'), ('easy', 'Easy'), ('medium', 'Medium'), ('hard', 'Hard'), ('unrated', 'Unrated')];
+
 Color difficultyColor(BuildContext context, String d) {
   final c = PPColors.of(context);
   switch (d.toLowerCase()) {

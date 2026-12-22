@@ -120,7 +120,8 @@ class Question {
   int get year => asInt(raw['year']);
   int get marks => asInt(raw['marks']);
   bool get marksVerified => raw['marks_verified'] == null ? true : asBool(raw['marks_verified']);
-  String get difficulty => asStr(raw['difficulty']);
+  /// From students' results, '' while unrated. Not raw['difficulty']: copies saved by older versions hold a guess there.
+  String get difficulty => asStr(raw['rating']);
   double? get difficultyScore => asDoubleOrNull(raw['difficulty_score']);
   String get topic => asStr(raw['topic'])
       .replaceAllMapped(RegExp(r'(\s*\[(?:SL|HL|AHL)\])(?:\s*\[(?:SL|HL|AHL)\])+', caseSensitive: false), (m) => m[1]!)
