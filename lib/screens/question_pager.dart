@@ -58,6 +58,7 @@ class QuestionPagerState extends State<QuestionPager> {
   // Compact optional session timer (off -> stopwatch -> countdown at 1.2 min/mark).
   late int _timerMode = widget.timedMinutes != null ? 2 : 0; // 0 hidden/tap-to-start, 1 stopwatch, 2 countdown
   int _elapsedSec = 0;
+  DateTime? _lastTick;
   Timer? _ticker;
   bool _sessionLogged = false;
   final Set<int> _sessionGradedIds = <int>{};
@@ -81,7 +82,11 @@ class QuestionPagerState extends State<QuestionPager> {
     super.initState();
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (!mounted) return;
-      _elapsedSec++;
+      // A countdown runs by the clock: the seconds the phone slept count too. Practice counts time on the page.
+      final now = (_app?.clock ?? DateTime.now)();
+      final gap = _lastTick == null ? 1 : now.difference(_lastTick!).inSeconds;
+      _lastTick = now;
+      _elapsedSec += _timerMode == 2 && gap > 1 ? gap : 1;
       if (_timerMode != 0) setState(() {});
     });
   }
@@ -110,7 +115,7 @@ class QuestionPagerState extends State<QuestionPager> {
       'title': widget.title.isNotEmpty ? widget.title : _qs.first.subject,
       'subject_name': _qs.first.subject,
       'mode': _timerMode == 2 ? 'timed' : 'practice',
-      'duration_sec': _elapsedSec,
+      'duration_sec': _timerMode == 2 ? math.min(_elapsedSec, _budgetSec * 2) : _elapsedSec, // not the hours it was left open
       'target_sec': _timerMode == 2 ? _budgetSec : 0,
       'question_count': attempted.length,
       'correct_count': correct,

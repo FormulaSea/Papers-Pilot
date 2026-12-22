@@ -492,6 +492,20 @@ class InkDoc extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Puts back a save that is still waiting on this device, erased strokes included, so the next save carries it along.
+  void restoreQueued(Map<String, dynamic> body) {
+    objects = ((body['objects'] as List?) ?? const []).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    baseUpdatedAt = '${body['base_updated_at'] ?? ''}';
+    deletedIds
+      ..clear()
+      ..addAll(((body['deleted_ids'] as List?) ?? const []).map((e) => '$e'));
+    clearRequested = body['clear_all'] == true;
+    dirty = false;
+    selectedId = null;
+    version++;
+    notifyListeners();
+  }
+
   void _markRemoved(List<Map<String, dynamic>> before, List<Map<String, dynamic>> after) {
     final keep = after.map((o) => '${o['id']}').toSet();
     for (final o in before) {

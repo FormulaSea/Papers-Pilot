@@ -420,6 +420,23 @@ class _NoteReaderState extends State<NoteReader> {
   Future<void> _loadCanvas() async {
     final cacheKey = 'note_canvas:${note.id}';
     Map<String, dynamic>? r;
+    // Pages drawn offline go out first; what still cannot be sent is shown instead of the older server copy.
+    final waiting = <int, Map<String, dynamic>>{};
+    Future<void> readWaiting() async {
+      waiting.clear();
+      for (final p in _pages) {
+        final body = await _app.queuedBody('$cacheKey:${p.number}');
+        if (body != null) waiting[p.number] = body;
+      }
+    }
+
+    if (_app.outboxCount > 0) {
+      await readWaiting();
+      if (waiting.isNotEmpty) {
+        await _app.drainOutbox().timeout(const Duration(seconds: 5), onTimeout: () => 0); // do not hold the note back
+        await readWaiting();
+      }
+    }
     try {
       r = asMap(await _app.api.get('/api/notes/${note.id}/canvas'));
       unawaited(_app.store.writeJson(cacheKey, r));
@@ -427,7 +444,12 @@ class _NoteReaderState extends State<NoteReader> {
       final cached = await _app.store.readJson(cacheKey);
       if (cached is Map) r = asMap(cached);
     }
-    if (r == null || _disposed) return;
+    if (_disposed) return;
+    waiting.forEach((page, body) {
+      final d = _docs[page];
+      if (d == null || (!d.dirty && d.version == 0)) _docFor(page).restoreQueued(body);
+    });
+    if (r == null) return;
     final pages = asMap(r['pages']);
     final stamps = asMap(r['page_updated_at']);
     for (final p in _pages) {

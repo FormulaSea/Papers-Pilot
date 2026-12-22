@@ -273,6 +273,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         _error = _subjects.isEmpty ? 'No cards yet.' : null;
       });
       try {
+        if (app.outboxCount > 0) await app.drainOutbox().timeout(const Duration(seconds: 5), onTimeout: () => 0); // ratings given offline first, or their cards look due again
         final revRaw = asMap(await app.api.get('/api/exam-cards/reviews'));
         _liveReviewsLoaded = true;
         unawaited(app.store.writeJson('exam_cards_reviews', revRaw));

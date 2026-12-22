@@ -320,12 +320,14 @@ class _PacksScreenState extends State<PacksScreen> {
   Future<void> _savePack() async {
     final s = context.read<AppState>();
     final name = _title.text.trim().isEmpty ? 'Practice pack' : _title.text.trim();
+    final sentIds = s.packIds;
     try {
       final r = asMap(await s.write(() => s.api.post('/api/packs/save', {
             'name': name,
             'question_ids': s.packItems.map((q) => q.id).toList(),
             'meta': _meta(),
           })));
+      s.savedPackIds = sentIds;
       if (mounted) {
         setState(() => saved = asList(r['packs']).map((e) => Pack(asMap(e))).toList());
         s.setOnboarding({'pack': true});
@@ -338,11 +340,29 @@ class _PacksScreenState extends State<PacksScreen> {
 
   Future<void> _openSaved(Pack p) async {
     final s = context.read<AppState>();
+    if (s.packUnsaved) {
+      final n = s.packItems.length;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: PPColors.of(ctx).bg,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Replace your current pack?'),
+          content: Text('Its $n question${n == 1 ? ' is' : 's are'} not saved.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
     try {
       final r = asMap(await s.api.get('/api/packs/${p.id}'));
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       final meta = asMap(r['meta'] ?? r['pack']);
       s.setPack(qs);
+      s.savedPackIds = s.packIds;
       if (!mounted) return;
       setState(() {
         _title.text = asStr(meta['pack_title'], p.name);

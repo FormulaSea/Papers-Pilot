@@ -715,6 +715,14 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The body of a change that is still waiting on this device, so a screen can show it instead of an older copy.
+  Future<Map<String, dynamic>?> queuedBody(String dedupeKey) async {
+    for (final e in (await store.readOutbox()).reversed) {
+      if (e.dedupeKey == dedupeKey) return e.body;
+    }
+    return null;
+  }
+
   Future<void> _refreshOutboxCount() async {
     final entries = await store.readOutbox();
     if (outboxCount != entries.length) {
@@ -909,6 +917,17 @@ class AppState extends ChangeNotifier {
     _savePack();
     notifyListeners();
   }
+
+  /// The questions of the pack as it was last saved or opened, to know whether opening another one would lose work.
+  String get savedPackIds => _savedPackIds;
+  set savedPackIds(String v) {
+    _savedPackIds = v;
+    _prefs?.setString('pp_pack_saved_ids', v);
+  }
+
+  String _savedPackIds = '';
+  String get packIds => packItems.map((q) => q.id).join(',');
+  bool get packUnsaved => packItems.isNotEmpty && packIds != savedPackIds;
 
   void setPack(List<Question> qs) {
     packItems
