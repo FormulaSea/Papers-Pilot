@@ -10,14 +10,14 @@ class BankRequest {
   const BankRequest({this.subject = '', this.topic = '', this.status = '', this.paper = '', this.sort = ''});
 }
 
-/// Tabs: 0 Today, 1 Practice, 2 Notes (shelf 0 = Notes, shelf 1 = IA & EE), 3 You, 4 Cards.
+/// Tabs: 0 Today, 1 Practice, 2 Notes (shelf 0 = Notes, 1 = IA & EE, 2 = Languages), 3 You, 4 Cards.
 /// The bar shows them as Today, Practice, Cards, Notes, You (Cards was a Practice sub-tab before 1.9.0,
 /// so it got the next free number and every older number keeps its meaning).
 /// Practice shows Questions (0) or the pack builder (2); 1 (the old Cards sub-tab) opens the Cards tab.
 class NavController extends ChangeNotifier {
   int index = 0;
   int practiceTab = 0;
-  int notesShelf = 0; // 0 = Notes, 1 = IA & EE (Coursework)
+  int notesShelf = 0; // 0 = Notes, 1 = IA & EE (Coursework), 2 = Languages
   BankRequest? pendingBank;
   int? pendingNoteId;
   String? pendingNoteTopic;
@@ -51,6 +51,8 @@ class NavController extends ChangeNotifier {
   }
 
   void openCoursework() => setNotesShelf(1);
+
+  void openLanguages() => setNotesShelf(2);
 
   void openBank(BankRequest r) {
     pendingBank = r;

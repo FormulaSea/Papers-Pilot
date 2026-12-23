@@ -571,14 +571,14 @@ void main() {
       expect(errors, isEmpty, reason: 'Unexpected FlutterError at scale $scale: $errors');
 
       final practiceFitted = find.ancestor(
-        of: find.text('Practice'),
+        of: find.text('Questions'),
         matching: find.byType(FittedBox),
       );
       expect(practiceFitted, findsOneWidget);
 
       if (scale == 1.0) {
         final avatarBottom = tester.getRect(find.byType(AvatarCircle)).bottom;
-        final youTop = tester.getRect(find.text('You')).top;
+        final youTop = tester.getRect(find.text('Progress')).top;
         expect(avatarBottom, lessThanOrEqualTo(youTop));
       }
     }
@@ -669,7 +669,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump(const Duration(milliseconds: 100));
     }
-    await tester.tap(find.text('You'));
+    await tester.tap(find.text('Progress'));
     await tester.pump(const Duration(milliseconds: 300));
     final todayEl = tester.element(find.byType(TodayScreen, skipOffstage: false));
     expect(TickerMode.valuesOf(todayEl).enabled, isFalse);
@@ -690,7 +690,7 @@ void main() {
           textScale: scale,
         ));
         await tester.pump(const Duration(milliseconds: 100));
-        await tester.tap(find.text('Practice'));
+        await tester.tap(find.text('Questions'));
         await tester.pump(const Duration(milliseconds: 100));
         await tester.tap(find.byTooltip('Pack builder'));
         await tester.pump(const Duration(milliseconds: 100));

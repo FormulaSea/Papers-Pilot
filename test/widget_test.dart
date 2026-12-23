@@ -319,7 +319,7 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.text('Notifications'), findsOneWidget);
+    expect(find.text('Reminders'), findsOneWidget);
     expect(tester.takeException(), isNull);
 
     // 4) QuestionCard MCQ renders 2x2 grid cleanly on 800x1280 portrait tablet
@@ -518,7 +518,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Crawl every bottom nav tab and verify zero layout/runtime exceptions
-    for (final label in const ['Practice', 'Notes', 'You', 'Today']) {
+    for (final label in const ['Questions', 'Notes', 'Progress', 'Today']) {
       await tester.tap(find.text(label).last);
       await tester.pump(const Duration(milliseconds: 80));
       expect(tester.takeException(), isNull);

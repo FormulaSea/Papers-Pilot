@@ -20,6 +20,8 @@ import 'package:paperpilot/core/models.dart';
 import 'package:paperpilot/core/updater.dart';
 import 'package:paperpilot/widgets/update_ui.dart';
 import 'package:paperpilot/screens/cloud_offline_settings.dart';
+import 'package:paperpilot/screens/coursework_screen.dart';
+import 'package:paperpilot/screens/languages_screen.dart';
 import 'package:paperpilot/screens/login_screen.dart';
 import 'package:paperpilot/screens/practice_session.dart';
 import 'package:paperpilot/screens/settings_screen.dart';
@@ -387,7 +389,7 @@ void main() {
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -700), warnIfMissed: false);
       await _shot(tester, '${t}_03_today_scrolled');
 
-      await _tapText(tester, 'Practice');
+      await _tapText(tester, 'Questions');
       await _shot(tester, '${t}_04_questions');
       await _tapTooltip(tester, 'Pack builder');
       await _shot(tester, '${t}_06_packs');
@@ -397,7 +399,7 @@ void main() {
       await _shot(tester, '${t}_07_notes');
       await _tapText(tester, 'Chemistry');
       await _shot(tester, '${t}_07b_notes_book');
-      await _tapText(tester, 'You');
+      await _tapText(tester, 'Progress');
       await _shot(tester, '${t}_08_you');
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -700), warnIfMissed: false);
       await _shot(tester, '${t}_09_you_scrolled');
@@ -412,10 +414,14 @@ void main() {
 
       await tester.pumpWidget(_wrap(const SettingsScreen(), s, theme));
       await _shot(tester, '${t}_10_settings');
-      await _tapText(tester, 'Study');
-      await _shot(tester, '${t}_10b_settings_study');
-      await _tapText(tester, 'Account');
-      await _shot(tester, '${t}_10c_settings_account');
+      for (final x in SettingsSection.values) {
+        await tester.pumpWidget(_wrap(SettingsScreen(key: ValueKey(x), section: x), s, theme));
+        await _shot(tester, '${t}_10_settings_${x.name}');
+      }
+      await tester.pumpWidget(_wrap(const Scaffold(body: SafeArea(child: CourseworkScreen())), s, theme));
+      await _shot(tester, '${t}_18_coursework');
+      await tester.pumpWidget(_wrap(const Scaffold(body: SafeArea(child: LanguagesScreen())), s, theme));
+      await _shot(tester, '${t}_19_languages');
       await tester.pumpWidget(_wrap(const OfflineVaultPage(), s, theme));
       await _shot(tester, '${t}_11_offline');
       await tester.pumpWidget(_wrap(const NotificationsSettingsPage(), s, theme));
@@ -463,6 +469,22 @@ void main() {
     }, skip: !_enabled);
   }
 
+  // The experimental themes, one Today each.
+  testWidgets('screens · experimental themes', (tester) async {
+    debugDisableShadows = false;
+    tester.view.physicalSize = const Size(412 * 2.0, 915 * 2.0);
+    tester.view.devicePixelRatio = 2.0;
+    addTearDown(tester.view.reset);
+    for (final th in PPTheme.experimental) {
+      final s = _state()..theme = th;
+      await tester.pumpWidget(_wrap(AppShell(key: ValueKey(th)), s, th));
+      await _shot(tester, 'x_${th.name}');
+    }
+    await tester.pumpWidget(const SizedBox());
+    await _settle(tester);
+    debugDisableShadows = true;
+  }, skip: !_enabled);
+
   // Tablet (landscape): the rail with every section and the wide layouts.
   testWidgets('screens · tablet', (tester) async {
     debugDisableShadows = false;
@@ -478,7 +500,7 @@ void main() {
     await _shot(tester, 'tablet_05_cards');
     await _tapText(tester, 'Notes');
     await _shot(tester, 'tablet_07_notes');
-    await _tapText(tester, 'You');
+    await _tapText(tester, 'Progress');
     await _shot(tester, 'tablet_08_you');
     final tqs = _qs.take(5).map((e) => Question(Map<String, dynamic>.of(e))).toList();
     await tester.pumpWidget(_wrap(PracticeSession(title: 'Kinematics', questions: tqs), s, PPTheme.light));

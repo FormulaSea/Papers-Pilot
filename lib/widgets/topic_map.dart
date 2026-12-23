@@ -5,10 +5,11 @@ import 'package:flutter/material.dart';
 import '../core/api.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
-import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
+import 'subject_art.dart';
+import 'web_ui.dart';
 
 /// Mastery bands shared by the Notes shelf, the topic map and the website.
 String masteryBand(double? pct) {
@@ -605,21 +606,24 @@ String topicTitle(String topic, {String code = ''}) {
   return out.isEmpty ? topic : out;
 }
 
-/// Every topic as a readable, mastery-coloured row grouped by subject and collapsible theme.
-/// Keeps a glanceable heatmap strip on every theme header while showing real topic titles.
+/// The website's topic map: a box for each subject, its units, and a tile for every topic coloured by mastery;
+/// or the same topics as a table.
 class TopicMap extends StatefulWidget {
   final List<Map<String, dynamic>> topics;
   final ValueChanged<Map<String, dynamic>> onTap;
-  const TopicMap({super.key, required this.topics, required this.onTap});
+
+  /// "HL" or "SL" for a subject, or ''.
+  final String Function(String subject)? levelOf;
+  const TopicMap({super.key, required this.topics, required this.onTap, this.levelOf});
 
   @override
   State<TopicMap> createState() => _TopicMapState();
 }
 
 class _TopicMapState extends State<TopicMap> {
-  String _selectedSubject = '';
-  bool _weakestFirst = false;
-  final Set<String> _expandedThemes = <String>{};
+  bool _table = false;
+  Set<String>? _open; // null until the first subjects are known
+  final Set<String> _closedUnits = <String>{};
 
   Map<String, List<Map<String, dynamic>>> _groupBySubject(List<Map<String, dynamic>> list) {
     final map = <String, Map<String, Map<String, dynamic>>>{};
@@ -649,201 +653,29 @@ class _TopicMapState extends State<TopicMap> {
     return {for (final e in map.entries) e.key: e.value.values.toList()};
   }
 
-  void _syncSelection(Map<String, List<Map<String, dynamic>>> bySubject) {
-    if (bySubject.isEmpty) {
-      _selectedSubject = '';
-      _expandedThemes.clear();
-      return;
-    }
-    if (_selectedSubject.isEmpty || !bySubject.containsKey(_selectedSubject)) {
-      // Pick the subject with attempted topics & lowest average mastery first, else the first subject.
-      String pick = bySubject.keys.first;
-      double bestScore = double.infinity;
-      for (final e in bySubject.entries) {
-        final attempted = e.value.where((t) => asInt(t['attempted']) > 0).toList();
-        if (attempted.isEmpty) continue;
-        final avg = attempted.fold<double>(0, (sum, t) => sum + (asDoubleOrNull(t['mastery_pct']) ?? 0)) / attempted.length;
-        if (avg < bestScore) {
-          bestScore = avg;
-          pick = e.key;
-        }
-      }
-      _selectedSubject = pick;
-      _expandedThemes.clear();
-    }
-  }
-
-  Map<String, (int, String, List<Map<String, dynamic>>)> _groupThemes(List<Map<String, dynamic>> list) {
+  List<({String key, String label, List<Map<String, dynamic>> topics})> _units(List<Map<String, dynamic>> list) {
     final groups = <String, (int, String, List<Map<String, dynamic>>)>{};
     for (final t in list) {
       final u = resolveTopicUnit(t);
-      groups.putIfAbsent(u.key, () => (u.order, u.label, []));
-      groups[u.key]!.$3.add(t);
+      groups.putIfAbsent(u.key, () => (u.order, u.label, [])).$3.add(t);
     }
-    return groups;
-  }
-
-  List<String> _sortedGroupKeys(Map<String, (int, String, List<Map<String, dynamic>>)> groups) {
-    final keys = groups.keys.toList();
-    keys.sort((a, b) {
-      final cmp = groups[a]!.$1.compareTo(groups[b]!.$1);
-      return cmp != 0 ? cmp : groups[a]!.$2.compareTo(groups[b]!.$2);
-    });
-    return keys;
-  }
-
-  @override
-  void didUpdateWidget(covariant TopicMap oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.topics != widget.topics) {
-      final bySubject = _groupBySubject(widget.topics);
-      if (_selectedSubject.isNotEmpty && !bySubject.containsKey(_selectedSubject)) {
-        _selectedSubject = '';
-        _expandedThemes.clear();
-      }
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final c = PPColors.of(context);
-    final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final bySubject = _groupBySubject(widget.topics);
-    _syncSelection(bySubject);
-    if (bySubject.isEmpty) return const SizedBox.shrink();
-
-    final subjects = bySubject.keys.toList();
-    final activeItems = bySubject[_selectedSubject] ?? const <Map<String, dynamic>>[];
-    final groups = _groupThemes(activeItems);
-    final keys = _sortedGroupKeys(groups);
-    // Flat mode only when ungrouped OR non-science 1-item-per-unit lists (e.g. Politics 1..4, Economics 1..3).
-    // Always preserve named IB theme/structure headers for Chemistry (S1..R3), Physics (A..E), and Biology (A..D)!
-    final slActive = _selectedSubject.toLowerCase();
-    final isStructuredScience = slActive.contains('chem') || slActive.contains('phys') || slActive.contains('biolog');
-    final useFlatCard = (keys.length == 1 && keys.first == 'zz') ||
-        (!isStructuredScience && keys.length > 1 && keys.every((k) => groups[k]!.$3.length == 1));
-    final allExpanded = keys.isNotEmpty && keys.every(_expandedThemes.contains);
-    final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
-
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      if (subjects.length > 1) ...[
-        SizedBox(
-          height: 40 + (scale - 1) * 28,
-          child: ListView.separated(
-            scrollDirection: Axis.horizontal,
-            itemCount: subjects.length,
-            separatorBuilder: (_, __) => const SizedBox(width: 6),
-            itemBuilder: (_, i) {
-              final sj = subjects[i];
-              return PPChip(
-                shortSubject(sj),
-                icon: subjectIconKey(sj),
-                selected: sj == _selectedSubject,
-                onTap: () => setState(() {
-                  _selectedSubject = sj;
-                  _expandedThemes.clear();
-                }),
-              );
-            },
-          ),
-        ),
-        const SizedBox(height: 10),
-      ],
-      // Compact 4-band mastery legend + quick sort & expand/collapse controls.
-      Wrap(
-        spacing: 10,
-        runSpacing: 6,
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        children: [
-          Wrap(spacing: 10, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            _legendDot(context, c, 'none', 'New'),
-            _legendDot(context, c, 'weak', '<50%'),
-            _legendDot(context, c, 'building', '<75%'),
-            _legendDot(context, c, 'strong', '75%+'),
-          ]),
-          Wrap(spacing: 4, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            InkWell(
-              borderRadius: BorderRadius.circular(8),
-              onTap: () => setState(() => _weakestFirst = !_weakestFirst),
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: Text(
-                  _weakestFirst ? 'Syllabus' : 'Weakest',
-                  style: PPType.mono(context, size: 10.5, color: _weakestFirst ? c.accent : c.muted),
-                ),
-              ),
-            ),
-            if (!useFlatCard && keys.length > 1)
-              InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () => setState(() {
-                  if (allExpanded) {
-                    _expandedThemes.clear();
-                  } else {
-                    _expandedThemes.addAll(keys);
-                  }
-                }),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                  child: Text(
-                    allExpanded ? 'Collapse' : 'Expand all',
-                    style: PPType.mono(context, size: 10.5, color: c.accent),
-                  ),
-                ),
-              ),
-          ]),
-        ],
-      ),
-      const SizedBox(height: 10),
-      if (useFlatCard)
-        _flatSubjectCard(context, c, activeItems)
-      else
-        for (final k in keys) ...[
-          _themeCard(context, c, k, groups[k]!.$2, groups[k]!.$3, reduce),
-          const SizedBox(height: 8),
-        ],
-    ]);
-  }
-
-  Widget _legendDot(BuildContext context, PPColors c, String band, String label) {
-    final (fill, _) = bandColors(c, band);
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      Container(
-        width: 9,
-        height: 9,
-        decoration: BoxDecoration(
-          color: fill,
-          borderRadius: BorderRadius.circular(2.5),
-          border: band == 'none' ? Border.all(color: c.line2) : null,
-        ),
-      ),
-      const SizedBox(width: 4),
-      Text(label, style: PPType.body(context, size: 11, color: c.muted, height: 1.1)),
-    ]);
-  }
-
-  List<Map<String, dynamic>> _sortTopics(List<Map<String, dynamic>> rawItems) {
-    final items = List<Map<String, dynamic>>.of(rawItems);
-    if (_weakestFirst) {
-      items.sort((a, b) {
-        final pa = asInt(a['attempted']) > 0 ? (asDoubleOrNull(a['mastery_pct']) ?? 101.0) : 101.0;
-        final pb = asInt(b['attempted']) > 0 ? (asDoubleOrNull(b['mastery_pct']) ?? 101.0) : 101.0;
-        final cmp = pa.compareTo(pb);
-        return cmp != 0 ? cmp : _natCompare(asStr(a['topic']), asStr(b['topic']));
+    final keys = groups.keys.toList()
+      ..sort((a, b) {
+        final cmp = groups[a]!.$1.compareTo(groups[b]!.$1);
+        return cmp != 0 ? cmp : groups[a]!.$2.compareTo(groups[b]!.$2);
       });
-    } else {
-      items.sort((a, b) {
-        final ua = resolveTopicUnit(a);
-        final ub = resolveTopicUnit(b);
-        final oc = ua.order.compareTo(ub.order);
-        if (oc != 0) return oc;
-        final cc = compareSyllabusCode(ua.code, ub.code);
-        if (cc != 0) return cc;
-        return _natCompare(asStr(a['topic']), asStr(b['topic']));
-      });
-    }
-    return items;
+    return [
+      for (final k in keys)
+        (
+          key: k,
+          label: groups[k]!.$2,
+          topics: groups[k]!.$3
+            ..sort((a, b) {
+              final cc = compareSyllabusCode(resolveTopicUnit(a).code, resolveTopicUnit(b).code);
+              return cc != 0 ? cc : _natCompare(asStr(a['topic']), asStr(b['topic']));
+            }),
+        ),
+    ];
   }
 
   int _natCompare(String a, String b) {
@@ -859,186 +691,204 @@ class _TopicMapState extends State<TopicMap> {
     return pa.length.compareTo(pb.length);
   }
 
-  Widget _flatSubjectCard(BuildContext context, PPColors c, List<Map<String, dynamic>> rawItems) {
-    final items = _sortTopics(rawItems);
-    return Material(
-      color: c.paper,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: c.line)),
-      clipBehavior: Clip.antiAlias,
-      child: Column(children: [
-        for (var i = 0; i < items.length; i++) _topicRow(context, c, items[i], topBorder: i > 0),
+  static double? _pct(Map<String, dynamic> t) => asInt(t['attempted']) > 0 ? asDoubleOrNull(t['mastery_pct']) : null;
+  static int _tried(List<Map<String, dynamic>> l) => l.where((t) => asInt(t['attempted']) > 0).length;
+  static int _total(Map<String, dynamic> t) => asInt(t['total'], asInt(t['total_questions']));
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final bySubject = _groupBySubject(widget.topics);
+    final names = bySubject.keys.toList();
+    if (names.isEmpty) return const SizedBox.shrink();
+    // The first two subjects start open, like the website; a single one always is.
+    final open = _open ??= names.take(2).toSet();
+    final single = names.length == 1;
+    final allOpen = single || names.every(open.contains);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, alignment: WrapAlignment.spaceBetween, children: [
+        Semantics(header: true, child: Text('Topic map', style: PPType.display(context, size: 22, weight: FontWeight.w500))),
+        Wrap(spacing: 14, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          if (!_table && !single)
+            LinkText(allOpen ? 'Close all' : 'Expand all', strong: false, onTap: () => setState(() => _open = allOpen ? <String>{} : names.toSet())),
+          Segmented<bool>(dense: true, options: const [(false, 'Grid'), (true, 'Table')], value: _table, onChanged: (v) => setState(() => _table = v)),
+        ]),
       ]),
-    );
+      const SizedBox(height: 10),
+      const MapLegend(ranges: true),
+      const SizedBox(height: 14),
+      if (_table)
+        for (final n in names)
+          for (final u in _units(bySubject[n]!))
+            for (final t in u.topics) _tableRow(context, c, n, t)
+      else
+        LayoutBuilder(builder: (context, box) {
+          final two = box.maxWidth >= 760;
+          final w = two ? (box.maxWidth - 12) / 2 : box.maxWidth;
+          return Wrap(spacing: 12, runSpacing: 12, children: [
+            for (final n in names) SizedBox(width: w, child: _subjectBox(context, c, n, bySubject[n]!, single || open.contains(n), single)),
+          ]);
+        }),
+    ]);
   }
 
-  Widget _themeCard(BuildContext context, PPColors c, String key, String label, List<Map<String, dynamic>> rawItems, bool reduce) {
-    final items = _sortTopics(rawItems);
+  Widget _count(BuildContext context, PPColors c, List<Map<String, dynamic>> l) =>
+      Text('${_tried(l)}/${l.length}', style: PPType.body(context, size: 13, weight: FontWeight.w500, color: c.muted, height: 1.2));
 
-    final tried = items.where((t) => asInt(t['attempted']) > 0).toList();
-    final avgPct = tried.isEmpty
-        ? null
-        : (tried.fold<double>(0, (s, t) => s + (asDoubleOrNull(t['mastery_pct']) ?? 0)) / tried.length).round();
-    final open = _expandedThemes.contains(key);
-
-    return Material(
-      color: c.paper,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: c.line)),
-      clipBehavior: Clip.antiAlias,
+  Widget _subjectBox(BuildContext context, PPColors c, String name, List<Map<String, dynamic>> topics, bool open, bool single) {
+    final level = widget.levelOf?.call(name) ?? '';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: c.line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        InkWell(
-          onTap: () => setState(() {
-            if (open) {
-              _expandedThemes.remove(key);
-            } else {
-              _expandedThemes.add(key);
-            }
-          }),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
-            child: Row(children: [
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Flexible(
-                      child: Text(
-                        label,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: PPType.body(context, size: 13.5, weight: FontWeight.w600, height: 1.2),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Text(
-                      '${tried.length}/${items.length}${avgPct == null ? '' : ' · $avgPct%'}',
-                      style: PPType.mono(context, size: 10.5, color: c.muted),
-                    ),
-                  ]),
-                  const SizedBox(height: 6),
-                  // Inline mini heat-strip: instant macro scan even when collapsed.
-                  Wrap(spacing: 3, runSpacing: 3, children: [
-                    for (final t in items)
-                      Builder(builder: (_) {
-                        final pct = asInt(t['attempted']) > 0 ? asDoubleOrNull(t['mastery_pct']) : null;
-                        final band = masteryBand(pct);
-                        final (fill, _) = bandColors(c, band);
-                        return Container(
-                          width: 14,
-                          height: 6,
-                          decoration: BoxDecoration(
-                            color: band == 'none' ? c.surface2 : fill,
-                            borderRadius: BorderRadius.circular(2),
-                            border: band == 'none' ? Border.all(color: c.line2, width: 0.7) : null,
-                          ),
-                        );
-                      }),
-                  ]),
-                ]),
-              ),
-              const SizedBox(width: 8),
-              AnimatedRotation(
-                turns: open ? 0.5 : 0.0,
-                duration: PPMotion.of(context, PPMotion.medium),
-                curve: PPMotion.easeOut,
-                child: PPIcon('chev-down', size: 16, color: c.muted),
-              ),
-            ]),
+        Semantics(
+          button: true,
+          expanded: open,
+          child: InkWell(
+            onTap: single ? null : () => setState(() => open ? _open!.remove(name) : _open!.add(name)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 52),
+              child: Row(children: [
+                PPIcon(open ? 'chev-down' : 'chev-right', size: 15, color: c.muted),
+                const SizedBox(width: 9),
+                SubjectThumb(name, size: 36, radius: 9),
+                const SizedBox(width: 10),
+                Flexible(child: Text(shortSubject(name), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.25))),
+                if (level.isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(level)],
+                const SizedBox(width: 8),
+                const Spacer(),
+                _count(context, c, topics),
+              ]),
+            ),
           ),
         ),
-        if (reduce)
-          if (open)
-            Column(children: [
-              for (var i = 0; i < items.length; i++) _topicRow(context, c, items[i]),
-            ])
-          else
-            const SizedBox.shrink()
-        else
-          AnimatedSize(
-            duration: PPMotion.medium,
-            curve: PPMotion.easeOut,
-            alignment: Alignment.topCenter,
-            child: open
-                ? Column(children: [
-                    for (var i = 0; i < items.length; i++) _topicRow(context, c, items[i]),
-                  ])
-                : const SizedBox.shrink(),
+        if (open)
+          for (final u in _units(topics)) _unitBox(context, c, name, u.key, u.label, u.topics),
+      ]),
+    );
+  }
+
+  Widget _unitBox(BuildContext context, PPColors c, String subject, String key, String label, List<Map<String, dynamic>> topics) {
+    final id = '$subject|$key';
+    final closed = _closedUnits.contains(id);
+    final (code, title) = splitUnit(label);
+    return Container(
+      decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Semantics(
+          button: true,
+          expanded: !closed,
+          child: InkWell(
+            onTap: () => setState(() => closed ? _closedUnits.remove(id) : _closedUnits.add(id)),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(minHeight: 44),
+              child: Row(children: [
+                PPIcon(closed ? 'chev-right' : 'chev-down', size: 13, color: c.muted),
+                const SizedBox(width: 9),
+                Expanded(
+                  child: Text(code.isEmpty ? title : '$code · $title',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14.5, weight: FontWeight.w600, height: 1.3)),
+                ),
+                const SizedBox(width: 8),
+                _count(context, c, topics),
+              ]),
+            ),
+          ),
+        ),
+        if (!closed)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 12),
+            child: LayoutBuilder(builder: (context, box) {
+              // One tile a row when the text is too large for two.
+              final n = MediaQuery.textScalerOf(context).scale(1) > 1.5 && box.maxWidth < 420 ? 1 : (box.maxWidth >= 620 ? 3 : 2);
+              return Column(children: [
+                for (var i = 0; i < topics.length; i += n)
+                  Padding(
+                    padding: EdgeInsets.only(top: i == 0 ? 0 : 8),
+                    child: IntrinsicHeight(
+                      child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        for (var k = 0; k < n; k++) ...[
+                          if (k > 0) const SizedBox(width: 8),
+                          Expanded(child: i + k < topics.length ? _tile(context, c, topics[i + k]) : const SizedBox.shrink()),
+                        ],
+                      ]),
+                    ),
+                  ),
+              ]);
+            }),
           ),
       ]),
     );
   }
 
-  Widget _topicRow(BuildContext context, PPColors c, Map<String, dynamic> t, {bool topBorder = true}) {
+  Widget _tile(BuildContext context, PPColors c, Map<String, dynamic> t) {
     final topic = asStr(t['topic']);
-    final pct = asInt(t['attempted']) > 0 ? asDoubleOrNull(t['mastery_pct']) : null;
+    final pct = _pct(t);
     final band = masteryBand(pct);
-    final (fill, ink) = bandColors(c, band);
-    final resolved = resolveTopicUnit(t);
-    final code = resolved.code.isNotEmpty ? resolved.code : syllabusCode(topic);
-    final title = topicTitle(topic, code: code);
-    final rowBg = band == 'none'
-        ? Colors.transparent
-        : (band == 'strong' ? c.accent.withValues(alpha: 0.14) : fill.withValues(alpha: 0.55));
-    final barColor = band == 'none' ? c.line2 : (band == 'strong' ? c.accent : fill);
-
+    final u = resolveTopicUnit(t);
+    final code = u.code.isNotEmpty ? u.code : syllabusCode(topic);
+    final ink = band == 'strong' ? (c.dark ? c.bg : Colors.white) : c.ink;
+    final soft = ink.withValues(alpha: .82);
+    final body = Padding(
+      padding: const EdgeInsets.all(10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (code.isNotEmpty) ...[
+          Text(code, style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: soft, height: 1.2)),
+          const SizedBox(height: 4),
+        ],
+        Text(topicTitle(topic, code: code),
+            maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, weight: FontWeight.w500, color: ink, height: 1.3)),
+        const SizedBox(height: 5),
+        Text(pct == null ? 'Not started' : '${pct.round()}% · ${asInt(t['attempted'])}/${_total(t)}',
+            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, weight: FontWeight.w500, color: soft, height: 1.2)),
+      ]),
+    );
     return Semantics(
       button: true,
       label: '$topic, ${masteryBandLabel(pct)}',
       excludeSemantics: true,
       child: Material(
-        color: rowBg,
+        color: mapFill(c, band),
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => widget.onTap(t),
-          child: Container(
-            constraints: const BoxConstraints(minHeight: 44),
-            decoration: topBorder ? BoxDecoration(border: Border(top: BorderSide(color: c.line))) : null,
-            padding: const EdgeInsets.fromLTRB(0, 8, 10, 8),
-            child: Row(children: [
-              Container(
-                width: 4,
-                height: 24,
-                margin: const EdgeInsets.only(right: 10),
-                decoration: BoxDecoration(
-                  color: barColor,
-                  borderRadius: const BorderRadius.horizontal(right: Radius.circular(3)),
-                ),
-              ),
-              if (code.isNotEmpty) ...[
-                Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                  decoration: BoxDecoration(
-                    color: band == 'strong' ? c.accent : c.surface2,
-                    borderRadius: BorderRadius.circular(6),
-                  ),
-                  child: Text(
-                    code,
-                    style: PPType.mono(context, size: 10.5, weight: FontWeight.w700, color: band == 'strong' ? c.onAccent : c.ink),
-                  ),
-                ),
-                const SizedBox(width: 8),
-              ],
-              Expanded(
-                child: Text(
-                  title,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: PPType.body(context, size: 13, weight: FontWeight.w500, color: c.ink, height: 1.25),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
-                decoration: BoxDecoration(
-                  color: band == 'none' ? Colors.transparent : fill,
-                  borderRadius: BorderRadius.circular(7),
-                ),
-                child: Text(
-                  pct == null ? '—' : '${pct.round()}%',
-                  style: PPType.mono(context, size: 11.5, weight: FontWeight.w700, color: band == 'none' ? c.muted : ink),
-                ),
-              ),
-              const SizedBox(width: 2),
-              PPIcon('chev-right', size: 14, color: c.muted),
-            ]),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 78),
+            child: band == 'none' ? CustomPaint(painter: DashedBox(c.line2, 10), child: body) : body,
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tableRow(BuildContext context, PPColors c, String subject, Map<String, dynamic> t) {
+    final topic = asStr(t['topic']);
+    final pct = _pct(t);
+    return Semantics(
+      button: true,
+      label: '$topic, ${masteryBandLabel(pct)}, ${asInt(t['attempted'])} of ${_total(t)} tried',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: () => widget.onTap(t),
+        child: Container(
+          constraints: const BoxConstraints(minHeight: 46),
+          padding: const EdgeInsets.symmetric(vertical: 6),
+          decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+          child: Row(children: [
+            SubjectIcon(subject, size: 16, color: subjectTone(subject, dark: c.dark)),
+            const SizedBox(width: 10),
+            Expanded(child: Text(topic, maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, height: 1.3))),
+            const SizedBox(width: 8),
+            Text('${asInt(t['attempted'])}/${_total(t)}', style: PPType.body(context, size: 12.5, color: c.muted, height: 1.2)),
+            const SizedBox(width: 12),
+            MapMark(masteryBand(pct), size: 12),
+            const SizedBox(width: 6),
+            ConstrainedBox(
+              constraints: const BoxConstraints(minWidth: 36),
+              child: Text(pct == null ? '–' : '${pct.round()}%', style: PPType.body(context, size: 12.5, weight: FontWeight.w600, height: 1.2)),
+            ),
+          ]),
         ),
       ),
     );
@@ -1066,7 +916,7 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
           const SheetHandle(),
           const SizedBox(height: 8),
           Row(children: [
-            SizedBox(width: 64, height: 64, child: CustomPaint(painter: MasteryRingPainter(pct == null ? null : pct / 100, c.accent, c.line))),
+            SizedBox(width: 64, height: 64, child: CustomPaint(painter: MasteryRingPainter(pct == null ? null : pct / 100, pct == null ? c.muted : masteryTint(c, pct), c.surface2))),
             const SizedBox(width: 14),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

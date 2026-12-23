@@ -8,6 +8,7 @@ import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
+import 'subject_art.dart';
 import 'topic_map.dart';
 
 /// Pieces of the website's own look, shared by every screen (the iPhone app has the same set).
@@ -138,16 +139,17 @@ class MapMark extends StatelessWidget {
       width: size,
       height: size,
       child: band == 'none'
-          ? CustomPaint(painter: _DashedBox(c.line2, radius))
+          ? CustomPaint(painter: DashedBox(c.line2, radius))
           : DecoratedBox(decoration: BoxDecoration(color: mapFill(c, band), borderRadius: BorderRadius.circular(radius))),
     );
   }
 }
 
-class _DashedBox extends CustomPainter {
+/// A dashed rounded outline (topics not started yet).
+class DashedBox extends CustomPainter {
   final Color color;
   final double radius;
-  _DashedBox(this.color, this.radius);
+  DashedBox(this.color, this.radius);
   @override
   void paint(Canvas canvas, Size size) {
     final p = Paint()
@@ -163,7 +165,7 @@ class _DashedBox extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_DashedBox old) => old.color != color || old.radius != radius;
+  bool shouldRepaint(DashedBox old) => old.color != color || old.radius != radius;
 }
 
 /// "Not started  Weak  Building  Strong".
@@ -343,6 +345,46 @@ class BackBar extends StatelessWidget {
   }
 }
 
+/// The frame every page of Settings shares: the theme's page, a back arrow and a column that stays readable on tablets.
+class SettingsFrame extends StatelessWidget {
+  final Widget child;
+  final String back;
+  final List<Widget> trailing;
+  const SettingsFrame({super.key, required this.child, this.back = 'Back', this.trailing = const []});
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        body: ThemeBackdrop(
+          child: SafeArea(
+            child: Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 680),
+                child: Column(children: [
+                  Padding(padding: const EdgeInsets.fromLTRB(18, 10, 18, 4), child: BackBar(back, onBack: () => Navigator.of(context).maybePop(), trailing: trailing)),
+                  Expanded(child: child),
+                ]),
+              ),
+            ),
+          ),
+        ),
+      );
+}
+
+/// A Settings page's title with one line about it.
+class SettingsTitle extends StatelessWidget {
+  final String title;
+  final String note;
+  const SettingsTitle(this.title, {super.key, this.note = ''});
+  @override
+  Widget build(BuildContext context) => Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Semantics(header: true, child: Text(title, style: PPType.display(context, size: 28, weight: FontWeight.w600))),
+        if (note.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Text(note, style: PPType.body(context, size: 15, color: PPColors.of(context).muted, height: 1.4)),
+        ],
+      ]);
+}
+
 /// Rows in one white card with hairlines between them.
 class RowCard extends StatelessWidget {
   final List<Widget> rows;
@@ -391,8 +433,7 @@ class NavRow extends StatelessWidget {
                 child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, color: c.muted, height: 1.25)),
               ),
             ],
-            const SizedBox(width: 6),
-            PPIcon('chev-right', size: 16, color: c.muted),
+            if (onTap != null) ...[const SizedBox(width: 6), PPIcon('chev-right', size: 16, color: c.muted)],
           ]),
         ),
       ),
@@ -563,4 +604,116 @@ class PictureCard extends StatelessWidget {
   final w = (m.group(1) ?? '').toLowerCase();
   if (code.isNotEmpty && (w == 'structure' || w == 'reactivity')) code = '${w[0].toUpperCase()}$code';
   return (code, m.group(3)!);
+}
+
+/// "Not started", "Weak 40%" as a small grey pill.
+class BandPill extends StatelessWidget {
+  final double? pct;
+  const BandPill(this.pct, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final color = switch (masteryBand(pct)) { 'weak' => c.bad, 'building' => c.warn, 'strong' => c.ok, _ => c.ink };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: ShapeDecoration(color: c.surface2, shape: const StadiumBorder()),
+      child: Text(masteryBandLabel(pct), style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: color, height: 1.2)),
+    );
+  }
+}
+
+/// The website's subject chip: a small picture, the name, its level and how many. The chosen one has a dark edge.
+class SubjectChip extends StatelessWidget {
+  final String title;
+  final String subject;
+  final String level;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+  const SubjectChip(this.title, {super.key, this.subject = '', this.level = '', this.count = 0, required this.selected, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: c.paper,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12), side: BorderSide(color: selected ? c.primary : c.line2, width: selected ? 2 : 1)),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 46),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(subject.isEmpty ? 14 : 6, 4, 14, 4),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                if (subject.isNotEmpty) ...[SubjectThumb(subject, size: 34, radius: 8), const SizedBox(width: 8)],
+                Text(title, maxLines: 1, style: PPType.body(context, size: 14.5, weight: FontWeight.w500, height: 1.2)),
+                if (level.isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(level)],
+                if (count > 0) ...[const SizedBox(width: 8), Text('$count', style: PPType.body(context, size: 12.5, color: c.muted, height: 1.2))],
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Days as small squares, darker for busier days.
+class ActivityGrid extends StatelessWidget {
+  final List<int> counts;
+  final int columns;
+  const ActivityGrid(this.counts, {super.key, required this.columns});
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    return ExcludeSemantics(
+      child: LayoutBuilder(builder: (context, box) {
+        final w = (box.maxWidth - 5 * (columns - 1)) / columns;
+        return Wrap(spacing: 5, runSpacing: 5, children: [
+          for (final n in counts)
+            Container(
+              width: w.floorToDouble(),
+              height: w.floorToDouble(),
+              decoration: BoxDecoration(color: n == 0 ? c.surface2 : c.accent.withValues(alpha: n >= 6 ? 1 : (n >= 3 ? .7 : .4)), borderRadius: BorderRadius.circular(4)),
+            ),
+        ]);
+      }),
+    );
+  }
+}
+
+/// Smooth 3D card turn (collapses to instant swap under reduced motion).
+class FlipPanel extends StatelessWidget {
+  final bool flipped;
+  final Widget front;
+  final Widget back;
+
+  const FlipPanel({super.key, required this.flipped, required this.front, required this.back});
+
+  @override
+  Widget build(BuildContext context) {
+    final dur = PPMotion.of(context, PPMotion.long);
+    if (dur == Duration.zero) {
+      return flipped ? back : front;
+    }
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(begin: flipped ? 1.0 : 0.0, end: flipped ? 1.0 : 0.0),
+      duration: dur,
+      curve: PPMotion.easeInOut,
+      builder: (context, value, _) {
+        final showBack = value >= 0.5;
+        final angle = value * math.pi;
+        return Transform(
+          alignment: Alignment.center,
+          transform: Matrix4.identity()
+            ..setEntry(3, 2, 0.001)
+            ..rotateY(showBack ? angle - math.pi : angle),
+          child: showBack ? back : front,
+        );
+      },
+    );
+  }
 }

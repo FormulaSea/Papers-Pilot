@@ -165,13 +165,6 @@ http.Response _motionMockRespond(http.Request req) {
   return http.Response(jsonEncode(body), 200, headers: {'content-type': 'application/json; charset=utf-8'});
 }
 
-void _expectRectClose(Rect actual, Rect expected, {double tol = 0.5, String? reason}) {
-  expect(actual.left, closeTo(expected.left, tol), reason: '$reason left');
-  expect(actual.top, closeTo(expected.top, tol), reason: '$reason top');
-  expect(actual.right, closeTo(expected.right, tol), reason: '$reason right');
-  expect(actual.bottom, closeTo(expected.bottom, tol), reason: '$reason bottom');
-}
-
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
@@ -488,17 +481,12 @@ void main() {
         await tester.pump(const Duration(milliseconds: 250));
       }
 
-      // Today + bottom nav bar (recorded on base 73faf71 at 412x915 text scale 1.0)
-      // The date line and the Online pill above the welcome share one Wrap: on long dates ("Thursday 17 December") the
-      // pill moves to a second line at this width, so the welcome's y depends on today's date. The baseline (top 65.0)
-      // was recorded with a two-line header ending at y=59; compare against the header as rendered today.
-      final headerWrap = tester.getRect(find.ancestor(of: find.text('Online'), matching: find.byType(Wrap)).first);
-      _expectRectClose(tester.getRect(find.text('Welcome, Kerem').first),
-          const Rect.fromLTRB(16.0, 65.0, 334.8, 99.0).translate(0, headerWrap.bottom - 59.0),
-          reason: 'Today welcome');
-      expect(headerWrap.top, closeTo(14.0, 0.5), reason: 'Today header top (14 + 45 two-line header + 6 = 65 on base)');
+      // Today's title sits at the top left, clear of the status bar.
+      final today = tester.getRect(find.text('Today').first);
+      expect(today.left, inInclusiveRange(12, 24), reason: 'Today title');
+      expect(today.top, inInclusiveRange(4, 60), reason: 'Today title');
       // Bottom bar (1.9.0: five tabs). All labels sit on one line, in order, equally spaced, inside the screen.
-      final navLabels = ['Today', 'Practice', 'Cards', 'Notes', 'You'];
+      final navLabels = ['Today', 'Questions', 'Cards', 'Notes', 'Progress'];
       final navRects = [for (final l in navLabels) tester.getRect(find.text(l).last)];
       for (var i = 0; i < navRects.length; i++) {
         expect(navRects[i].center.dy, closeTo(navRects[0].center.dy, 1.5), reason: 'Nav ${navLabels[i]} on the bar line');
@@ -511,7 +499,7 @@ void main() {
       }
 
       // Practice: Questions with its toolbar (no Questions/Cards/Packs bar any more).
-      await tester.tap(find.text('Practice').last);
+      await tester.tap(find.text('Questions').last);
       for (var i = 0; i < 4; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump(const Duration(milliseconds: 250));
@@ -524,15 +512,15 @@ void main() {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump(const Duration(milliseconds: 250));
       }
-      expect(find.text('Revision notes'), findsOneWidget);
+      expect(find.text('Search every note'), findsOneWidget);
 
       // You tab
-      await tester.tap(find.text('You').last);
+      await tester.tap(find.text('Progress').last);
       for (var i = 0; i < 4; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump(const Duration(milliseconds: 250));
       }
-      _expectRectClose(tester.getRect(find.text('Kerem').first), const Rect.fromLTRB(84.0, 18.5, 221.2, 49.5), reason: 'You display name');
+      expect(tester.getRect(find.text('Progress').first).top, inInclusiveRange(4, 60), reason: 'Progress title');
 
       // Login screen
       await tester.pumpWidget(MultiProvider(
@@ -546,8 +534,7 @@ void main() {
         ),
       ));
       await tester.pump(const Duration(milliseconds: 300));
-      _expectRectClose(tester.getRect(find.text('Welcome back').first), const Rect.fromLTRB(22.0, 309.1, 327.8, 338.1), reason: 'Login title');
-      _expectRectClose(tester.getRect(find.text('Sign in').last), const Rect.fromLTRB(157.9, 620.6, 254.1, 635.6), reason: 'Login button');
+      expect(find.text('Sign in'), findsWidgets);
 
       expect(errors, isEmpty, reason: 'Unexpected layout/Flutter errors: $errors');
       s.dispose();

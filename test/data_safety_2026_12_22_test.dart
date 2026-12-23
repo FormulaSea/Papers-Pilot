@@ -200,8 +200,6 @@ void main() {
   }
 
   Future<void> tapLogOut(WidgetTester t) async {
-    await t.tap(find.text('Account'));
-    await t.pump(const Duration(milliseconds: 300));
     await t.ensureVisible(find.text('Log out'));
     await t.tap(find.text('Log out'));
     await t.pump(const Duration(milliseconds: 300));

@@ -400,6 +400,47 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// Coursework checklists shared with the website (ui_prefs.coursework): {piece: {done: [ticks], due: date}}.
+  Map<String, dynamic> get coursework => asMap(user?.uiPrefs['coursework']);
+
+  /// One tick, or the draft date ('' takes it off). The server merges ticks one by one; without a connection the
+  /// change waits with the other offline changes.
+  void saveCoursework(String key, {String? tick, bool on = false, String? due}) {
+    if (user == null || tourSandboxActive) return;
+    final entry = Map<String, dynamic>.of(asMap(coursework[key]));
+    final patch = <String, dynamic>{};
+    if (tick != null) {
+      final done = {for (final t in asList(entry['done'])) '$t'};
+      on ? done.add(tick) : done.remove(tick);
+      entry['done'] = done.toList()..sort();
+      patch['set'] = {tick: on};
+    }
+    if (due != null) {
+      entry['due'] = due;
+      patch['due'] = due.isEmpty ? null : due;
+    }
+    user = user!.copyWith(uiPrefs: {...user!.uiPrefs, 'coursework': {...coursework, key: entry}});
+    _cacheUser(user);
+    notifyListeners();
+    if (auth == AuthStatus.signedIn) unawaited(_sendCoursework(key, tick ?? 'due', patch));
+  }
+
+  Future<void> _sendCoursework(String key, String what, Map<String, dynamic> patch) async {
+    final body = {
+      'ui_prefs': {
+        'coursework': {key: patch},
+      },
+    };
+    final dedupe = 'coursework:$key:$what';
+    try {
+      await write(() => api.patch('/api/auth/profile', body));
+      // An older offline change of the same tick must not undo this one.
+      await removeOutboxKey(dedupe);
+    } on ApiException catch (e) {
+      if (e.offline || e.status >= 500) await queueOfflineWrite(method: 'PATCH', path: '/api/auth/profile', body: body, dedupeKey: dedupe);
+    } catch (_) {}
+  }
+
   ({int nid, int page, int? uid})? _noteReadSend;
 
   Future<void> _flushNoteRead() async {

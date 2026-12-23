@@ -443,7 +443,7 @@ void main() {
       // Subject decks + piles + next up card from Physics (user's first subject)
       expect(find.text('Physics'), findsWidgets);
       expect(find.text('Chemistry'), findsWidgets);
-      expect(find.text("Today's review"), findsOneWidget);
+      expect(find.text('Today'), findsOneWidget);
       expect(find.text('1 due · 1 new'), findsOneWidget);
       expect(find.text('Learning'), findsWidgets);
       expect(find.text('Known'), findsWidgets);
@@ -498,7 +498,7 @@ void main() {
       await _flush(tester);
 
       // Start Today's study session
-      await tester.tap(find.text('Study 4 cards'));
+      await tester.tap(find.text('Study today\'s 4 cards'));
       await _flush(tester, 2);
 
       // Default mode is Flip
@@ -581,7 +581,7 @@ void main() {
       await tester.pumpWidget(_wrapParityApp(const Scaffold(body: FlashcardsScreen()), appState: app, nav: nav));
       await _flush(tester);
 
-      await tester.tap(find.text('Study 4 cards'));
+      await tester.tap(find.text('Study today\'s 4 cards'));
       await _flush(tester, 2);
       await tester.ensureVisible(find.text('Show answer'));
       await tester.pump();
@@ -726,17 +726,17 @@ void main() {
 
       await tester.tap(find.text('Notes').last);
       await _flush(tester);
-      expect(find.text('Revision notes'), findsOneWidget);
+      expect(find.text('Search every note'), findsOneWidget);
       expect(find.text('IA & EE'), findsOneWidget);
 
       await tester.tap(find.text('IA & EE'));
       await _flush(tester);
-      expect(find.text('IA, EE & TOK samples'), findsOneWidget);
+      expect(find.text('Marked samples'), findsOneWidget);
 
       // Switch back to Notes via shelf switch
       await tester.tap(find.text('Notes').first);
       await _flush(tester);
-      expect(find.text('Revision notes'), findsOneWidget);
+      expect(find.text('Search every note'), findsOneWidget);
 
       // Tablet (900px): rail entry for IA & EE
       tester.view.physicalSize = const Size(900, 844);
@@ -746,7 +746,7 @@ void main() {
       expect(find.text('IA & EE'), findsOneWidget);
       await tester.tap(find.text('IA & EE'));
       await _flush(tester);
-      expect(find.text('IA, EE & TOK samples'), findsOneWidget);
+      expect(find.text('Marked samples'), findsOneWidget);
     });
   });
 

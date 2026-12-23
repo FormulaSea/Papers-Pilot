@@ -39,6 +39,8 @@ flutter:
   assets:
     - assets/fonts/
     - assets/coursework_samples.json
+    - assets/coursework_steps.json
+    - assets/languages.json
     - assets/art/
   fonts:
     - family: Inter

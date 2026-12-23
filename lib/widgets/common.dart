@@ -98,11 +98,14 @@ class PPButton extends StatelessWidget {
         child: InkWell(
           borderRadius: BorderRadius.circular(radius),
           onTap: disabled ? null : onPressed,
-          child: Container(
+          child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: height),
-            padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 16, vertical: 4),
-            alignment: Alignment.center,
-            child: child,
+            // As wide as its label, unless it is asked (or forced) to fill the row.
+            child: Align(
+              widthFactor: expand ? null : 1,
+              heightFactor: 1,
+              child: Padding(padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 16, vertical: 4), child: child),
+            ),
           ),
         ),
       ),

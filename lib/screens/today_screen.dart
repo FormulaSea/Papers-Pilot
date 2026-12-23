@@ -25,6 +25,7 @@ import 'note_reader.dart';
 import 'plan_calendar_screen.dart';
 import 'practice_session.dart';
 import 'settings_screen.dart';
+import 'subjects_editor.dart';
 
 /// Today, in the website's order: exam countdown, next up, first steps, streak, quick starts, today's plan, subjects.
 class TodayScreen extends StatefulWidget {
@@ -475,20 +476,21 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     return Row(children: [
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            if (!wide) ...[
-              const BrandMark(size: 24),
-              const SizedBox(width: 7),
-              Flexible(child: Text('Studylantern', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2))),
-              const SizedBox(width: 7),
-              Container(width: 4, height: 4, decoration: BoxDecoration(color: c.line2, shape: BoxShape.circle)),
-              const SizedBox(width: 7),
-            ],
-            Flexible(
-              flex: 2,
-              child: Text(dayLine(now), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, color: c.muted, height: 1.2)),
-            ),
-          ]),
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(children: [
+              if (!wide) ...[
+                const BrandMark(size: 24),
+                const SizedBox(width: 7),
+                Text('Studylantern', style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2)),
+                const SizedBox(width: 7),
+                Container(width: 4, height: 4, decoration: BoxDecoration(color: c.line2, shape: BoxShape.circle)),
+                const SizedBox(width: 7),
+              ],
+              Text(dayLine(now), style: PPType.body(context, size: 14, color: c.muted, height: 1.2)),
+            ]),
+          ),
           const SizedBox(height: 5),
           Semantics(
             header: true,
@@ -1025,97 +1027,4 @@ class _PaperStack extends StatelessWidget {
       ),
     );
   }
-}
-
-bool _openingSubjectsSheet = false;
-
-/// Edit "My IB subjects" with SL/HL per canonical subject (PATCH /api/auth/subjects).
-Future<void> showSubjectsEditor(BuildContext context) async {
-  if (_openingSubjectsSheet) return;
-  _openingSubjectsSheet = true;
-  try {
-    await _showSubjectsEditorBody(context);
-  } finally {
-    _openingSubjectsSheet = false;
-  }
-}
-
-Future<void> _showSubjectsEditorBody(BuildContext context) async {
-  final s = context.read<AppState>();
-  final rawChoices = <String>[];
-  try {
-    final b = asMap(await s.api.get('/api/bootstrap'));
-    rawChoices.addAll(asList(b['subject_choices']).map((e) => '$e'));
-  } catch (_) {}
-  // Deduplicate legacy / "(First Assessment 2025)" / trailing HL-SL duplicates into clean canonical IB subjects.
-  final draft = <String, String>{};
-  for (final p in s.user?.subjects ?? <SubjectPref>[]) {
-    final canon = canonicalSubjectName(p.subject);
-    if (canon.isEmpty) continue;
-    var lvl = p.level.trim().toUpperCase();
-    if (lvl != 'HL' && lvl != 'SL') {
-      final m = RegExp(r'\s+(HL|SL)\s*$', caseSensitive: false).firstMatch(p.subject.trim());
-      lvl = m != null ? m.group(1)!.toUpperCase() : 'HL';
-    }
-    draft[canon] = lvl;
-  }
-  final choices = dedupeCanonicalSubjects([...rawChoices, ...draft.keys])
-    ..sort((a, b) => a.replaceFirst(RegExp(r'^IB\s+'), '').compareTo(b.replaceFirst(RegExp(r'^IB\s+'), '')));
-  if (!context.mounted) return;
-  await PPSheet.show<void>(
-    context,
-    builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
-      final c = PPColors.of(ctx);
-      return DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.8,
-        builder: (ctx, scroll) => Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Row(children: [
-              Expanded(child: Text('My IB subjects', style: PPType.display(ctx, size: 22))),
-              PPButton('Save', kind: BtnKind.primary, height: 38, onPressed: () async {
-                try {
-                  final r = asMap(await s.api.patch('/api/auth/subjects', {
-                    'subjects': draft.entries.map((e) => {'subject': e.key, 'level': e.value}).toList(),
-                  }));
-                  if (r['user'] != null) s.setUser(User.fromJson(r['user']));
-                  if (ctx.mounted) Navigator.pop(ctx);
-                } on ApiException catch (e) {
-                  if (ctx.mounted) toast(ctx, e.message);
-                }
-              }),
-            ]),
-          ),
-          Expanded(
-            child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 30), children: [
-              if (choices.isEmpty) Text('Couldn\'t load the subject list.', style: PPType.body(ctx, color: c.muted)),
-              for (final subj in choices)
-                Container(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-                  child: Row(children: [
-                    SubjectIcon(subj, size: 22, color: draft.containsKey(subj) ? c.ink : c.sl),
-                    const SizedBox(width: 12),
-                    Expanded(child: Text(subj.replaceFirst(RegExp(r'^IB\s+'), ''), style: PPType.body(ctx, weight: FontWeight.w500))),
-                    Segmented<String>(
-                      dense: true,
-                      options: const [('', 'Off'), ('SL', 'SL'), ('HL', 'HL')],
-                      value: draft[subj] ?? '',
-                      onChanged: (v) => setSt(() {
-                        if (v.isEmpty) {
-                          draft.remove(subj);
-                        } else {
-                          draft[subj] = v;
-                        }
-                      }),
-                    ),
-                  ]),
-                ),
-            ]),
-          ),
-        ]),
-      );
-    }),
-  );
 }

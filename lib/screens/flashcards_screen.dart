@@ -17,6 +17,8 @@ import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/subject_art.dart';
+import '../widgets/web_ui.dart';
+import 'settings_screen.dart';
 
 /// Submits a Paper 1 MCQ flashcard attempt with optimistic local writes and
 /// definitive-rejection rollback matching [QuestionCard]. Kept for regression tests.
@@ -167,6 +169,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   String _subj = '';
   String _group = 'kind'; // 'kind' | 'topic'
   String _studyMode = 'flip'; // 'flip' | 'write'
+  bool _allIb = false; // every deck on the shelf, or only my subjects
   String _tab = '';
   String _query = '';
 
@@ -211,9 +214,11 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       final savedSubj = prefs.getString('pp_ex_subj') ?? '';
       final savedGroup = prefs.getString('pp_ex_group') ?? 'kind';
       final savedMode = prefs.getString('pp_ex_mode') ?? 'flip';
+      final savedAll = prefs.getString('pp_ex_all') ?? '';
       final decks = await ExamDecks.all(_userId);
       if (mounted) {
         setState(() {
+          _allIb = savedAll == '1';
           if (savedSubj.isNotEmpty) _subj = savedSubj;
           _group = savedGroup == 'topic' ? 'topic' : 'kind';
           _studyMode = savedMode == 'write' ? 'write' : 'flip';
@@ -349,6 +354,14 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       return rx.compareTo(ry);
     });
     return copy;
+  }
+
+  /// The decks on the shelf: mine, or all of them.
+  List<ExamCardSubject> get _shelf {
+    final userSubjects = context.read<AppState>().user?.subjects ?? const <SubjectPref>[];
+    final mine = userSubjects.map((s) => ExamCards.keyForSubject(s.subject)).whereType<String>().toSet();
+    final own = _orderedSubjects.where((s) => mine.contains(s.key)).toList();
+    return _allIb || own.isEmpty ? _orderedSubjects : own;
   }
 
   ExamCardSubject? get _current {
@@ -655,6 +668,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final c = PPColors.of(context);
     final w = MediaQuery.sizeOf(context).width;
     final wide = w >= 760;
+    final app = context.watch<AppState>();
     final qTrim = _query.trim();
     final qNorm = ExamCards.norm(qTrim);
     final hits = qTrim.isEmpty
@@ -667,66 +681,54 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     return PageBody(
       maxWidth: 1000,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 32 : 16, 12, wide ? 32 : 16, 28),
+      padding: EdgeInsets.fromLTRB(wide ? 32 : 18, wide ? 24 : 12, wide ? 32 : 18, 28),
       children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Cards', style: PPType.display(context, size: wide ? 32 : 28, weight: FontWeight.w700)),
-              const SizedBox(height: 2),
-              Text('Markscheme wording, spaced out', style: PPType.body(context, size: 13.5, color: c.muted)),
-            ]),
-          ),
-          const SizedBox(width: 8),
-          PPIconButton(
-            _group == 'topic' ? 'grid' : 'list',
-            tooltip: _group == 'topic' ? 'Browse by kind' : 'Browse by topic',
-            onPressed: () {
-              final next = _group == 'topic' ? 'kind' : 'topic';
-              setState(() {
-                _group = next;
-                _tab = '';
-              });
-              unawaited(_savePref('pp_ex_group', next));
-            },
+        LargeTitle('Cards', trailing: [
+          Semantics(
+            button: true,
+            label: 'Settings',
+            excludeSemantics: true,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => openSettings(context),
+              child: AvatarCircle(avatarId: app.avatar, initial: app.user?.initial ?? 'U', size: 40),
+            ),
           ),
         ]),
         const SizedBox(height: 14),
-        _buildSubjectDecks(context),
-        const SizedBox(height: 12),
         _buildSearchBar(context),
-        const SizedBox(height: 16),
+        const SizedBox(height: 12),
+        if ((app.user?.subjects ?? []).isNotEmpty)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 260),
+              child: WideSegmented<bool>(
+                options: const [(false, 'My subjects'), (true, 'All IB')],
+                value: _allIb,
+                onChanged: (v) {
+                  setState(() => _allIb = v);
+                  unawaited(_savePref('pp_ex_all', v ? '1' : ''));
+                },
+              ),
+            ),
+          ),
+        _buildSubjectDecks(context),
+        const SizedBox(height: 6),
         if (qTrim.isNotEmpty) ...[
           Text('${hits.length} card${hits.length == 1 ? '' : 's'} match',
               style: PPType.body(context, size: 13, color: c.muted)),
           const SizedBox(height: 10),
           _buildRows(context, hits),
         ] else ...[
-          if (wide && MediaQuery.textScalerOf(context).scale(1) < 1.6)
-            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Expanded(child: _buildPiles(context)),
-              const SizedBox(width: 20),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  _buildKinds(context),
-                  const SizedBox(height: 18),
-                  _buildMyDecks(context),
-                ]),
-              ),
-            ])
-          else ...[
-            _buildPiles(context),
-            const SizedBox(height: 18),
-            _buildKinds(context),
-            const SizedBox(height: 18),
-            _buildMyDecks(context),
-          ],
+          _buildPanel(context, wide),
           const SizedBox(height: 16),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4),
+          Container(
+            padding: const EdgeInsets.only(top: 10),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
             child: Text(
               'Wording follows IB markschemes. Highlighted words are the ones that earn the mark.',
-              style: PPType.body(context, size: 12.5, color: c.muted),
+              style: PPType.body(context, size: 13.5, color: c.muted, height: 1.4),
             ),
           ),
         ],
@@ -734,72 +736,135 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     );
   }
 
+  static String _short(String name) => name.replaceAll('Business Management', 'Business');
+
+  Color _tone(PPColors c) => subjectTone(_short(_current?.name ?? ''), dark: c.dark);
+
+  /// The chosen deck's own sheet, in its colour, with the subject's name on the tab.
+  Widget _buildPanel(BuildContext context, bool wide) {
+    final c = PPColors.of(context);
+    final tone = _tone(c);
+    final tint = Color.alphaBlend(tone.withValues(alpha: c.dark ? .16 : .1), c.bg);
+    final two = wide && MediaQuery.textScalerOf(context).scale(1) < 1.6;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Row(children: [
+        Flexible(
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 40),
+            padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 6),
+            decoration: BoxDecoration(color: tint, borderRadius: const BorderRadius.vertical(top: Radius.circular(14))),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Container(width: 9, height: 9, decoration: BoxDecoration(color: tone, shape: BoxShape.circle)),
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(_short(_current?.name ?? ''),
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.2)),
+              ),
+            ]),
+          ),
+        ),
+      ]),
+      Container(
+        padding: const EdgeInsets.fromLTRB(16, 20, 16, 16),
+        decoration: BoxDecoration(
+          color: tint,
+          borderRadius: const BorderRadius.only(topRight: Radius.circular(20), bottomLeft: Radius.circular(20), bottomRight: Radius.circular(20)),
+        ),
+        child: two
+            ? Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Expanded(child: _buildPiles(context)),
+                const SizedBox(width: 24),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_buildKinds(context), const SizedBox(height: 20), _buildMyDecks(context)]),
+                ),
+              ])
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _buildPiles(context),
+                const SizedBox(height: 24),
+                _buildKinds(context),
+                const SizedBox(height: 22),
+                _buildMyDecks(context),
+              ]),
+      ),
+    ]);
+  }
+
+  /// The shelf: one card per deck, with its drawing. The chosen one stands a little higher.
   Widget _buildSubjectDecks(BuildContext context) {
     final c = PPColors.of(context);
-    final ordered = _orderedSubjects;
     final curKey = _current?.key;
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
-      child: Row(children: [
-        for (var i = 0; i < ordered.length; i++) ...[
-          if (i > 0) const SizedBox(width: 8),
-          _subjectChip(context, c, ordered[i], ordered[i].key == curKey),
-        ],
-      ]),
+      clipBehavior: Clip.none,
+      padding: const EdgeInsets.only(top: 18, bottom: 14),
+      child: IntrinsicHeight(
+        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final (i, s) in _shelf.indexed) ...[
+            if (i > 0) const SizedBox(width: 10),
+            _deckCard(context, c, s, s.key == curKey),
+          ],
+        ]),
+      ),
     );
   }
 
-  Widget _subjectChip(BuildContext context, PPColors c, ExamCardSubject s, bool on) {
-    final name = s.name.replaceAll('Business Management', 'Business');
+  Widget _deckCard(BuildContext context, PPColors c, ExamCardSubject s, bool on) {
+    final name = _short(s.name);
     final tone = subjectTone(name, dark: c.dark);
     final pc = _counts(s.cards);
+    final known = s.cards.isEmpty ? 0.0 : pc.known / s.cards.length;
     return Semantics(
       button: true,
       selected: on,
       label: '$name: ${s.cards.length} cards${pc.due > 0 ? ', ${pc.due} due' : ''}',
-      child: PPPressable(
-        child: Material(
-          color: on ? c.primary : c.paper,
-          shape: StadiumBorder(side: BorderSide(color: on ? Colors.transparent : c.line2)),
-          child: InkWell(
-            customBorder: const StadiumBorder(),
-            onTap: () {
-              setState(() {
-                _subj = s.key;
-                _tab = '';
-                _heroFlipped = false;
-              });
-              unawaited(_savePref('pp_ex_subj', s.key));
-            },
-            child: Container(
-              constraints: const BoxConstraints(minHeight: 40),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(color: on ? c.onPrimary : tone, shape: BoxShape.circle),
-                ),
-                const SizedBox(width: 7),
-                Text(
-                  name,
-                  maxLines: 1,
-                  style: PPType.body(context, size: 14, weight: FontWeight.w600, color: on ? c.onPrimary : c.ink, height: 1.15),
-                ),
-                if (pc.due > 0) ...[
-                  const SizedBox(width: 7),
+      excludeSemantics: true,
+      child: Transform.translate(
+        offset: Offset(0, on ? -8 : 0),
+        child: PPPressable(
+          child: Material(
+            color: c.paper,
+            elevation: on ? 6 : 1.5,
+            shadowColor: Colors.black.withValues(alpha: c.dark ? .6 : .35),
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: on ? tone : c.line, width: on ? 2 : 1)),
+            clipBehavior: Clip.antiAlias,
+            child: InkWell(
+              onTap: () {
+                setState(() {
+                  _subj = s.key;
+                  _tab = '';
+                  _heroFlipped = false;
+                });
+                unawaited(_savePref('pp_ex_subj', s.key));
+              },
+              child: SizedBox(
+                width: 142,
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Container(
-                    constraints: const BoxConstraints(minWidth: 20, minHeight: 20),
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                    decoration: BoxDecoration(color: on ? c.onPrimary : c.accent, borderRadius: BorderRadius.circular(99)),
-                    alignment: Alignment.center,
-                    child: Text(
-                      '${pc.due}',
-                      style: PPType.body(context, size: 11.5, weight: FontWeight.w700, color: on ? c.primary : c.onAccent, height: 1.0),
-                    ),
+                    height: 100,
+                    color: Color.alphaBlend(tone.withValues(alpha: c.dark ? .2 : .12), c.paper),
+                    padding: const EdgeInsets.symmetric(vertical: 6),
+                    child: WebPicture('deck_${s.key}'),
                   ),
-                ],
-              ]),
+                  Container(height: 4, color: tone),
+                  Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.2)),
+                      const SizedBox(height: 3),
+                      Text('${s.cards.length} cards', style: PPType.body(context, size: 13.5, color: c.muted, height: 1.25)),
+                      const SizedBox(height: 14),
+                      Row(children: [
+                        Expanded(child: SoftBar(known, tint: tone, height: 4)),
+                        const SizedBox(width: 8),
+                        Text(pc.due > 0 ? '${pc.due} due' : '${(known * 100).round()}% known',
+                            textScaler: TextScaler.noScaling,
+                            style: PPType.body(context, size: 11.5, weight: FontWeight.w600, color: pc.due > 0 ? c.accent : c.muted, height: 1.2)),
+                      ]),
+                    ]),
+                  ),
+                ]),
+              ),
             ),
           ),
         ),
@@ -826,10 +891,6 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 },
                 icon: PPIcon('close', size: 16, color: c.muted),
               ),
-      ).copyWith(
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: c.line2)),
-        enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: c.line2)),
-        focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(24), borderSide: BorderSide(color: c.ink, width: 1.4)),
       ),
       onChanged: (v) => setState(() => _query = v),
     );
@@ -838,40 +899,32 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   Widget _buildPiles(BuildContext context) {
     final c = PPColors.of(context);
     final pc = _counts(_cards);
-    final narrowScaled = MediaQuery.sizeOf(context).width < 380 && MediaQuery.textScalerOf(context).scale(1) >= 1.6;
-    final learningTile = _pileTile(
-      context,
-      keyName: 'learning',
-      title: 'Learning',
-      count: pc.learning,
-      sub: 'Back within three weeks',
-      tint: c.warn,
-      onTap: () => _openList(const _CardSelection(pile: 'learning')),
-    );
-    final knownTile = _pileTile(
-      context,
-      keyName: 'known',
-      title: 'Known',
-      count: pc.known,
-      sub: 'Checked about monthly',
-      tint: c.ok,
-      onTap: () => _openList(const _CardSelection(pile: 'known')),
-    );
+    final today = _listCards(const _CardSelection(today: true));
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _buildTodayHero(context, pc),
-      const SizedBox(height: 12),
-      if (narrowScaled) ...[
-        learningTile,
-        const SizedBox(height: 10),
-        knownTile,
-      ] else
-        IntrinsicHeight(
-          child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Expanded(child: learningTile),
-            const SizedBox(width: 12),
-            Expanded(child: knownTile),
-          ]),
-        ),
+      if (today.isNotEmpty) _topCard(context, c, today, pc.today),
+      Semantics(header: true, child: Text('Today', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3))),
+      const SizedBox(height: 2),
+      Text(pc.today > 0 ? '${pc.due} due · ${math.min(pc.fresh, ExamCards.newPerDay)} new' : 'All caught up',
+          style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
+      const SizedBox(height: 16),
+      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Expanded(child: _pileBox(context, c, 'learning', 'Learning', pc.learning, 'Back within three weeks')),
+        const SizedBox(width: 12),
+        Expanded(child: _pileBox(context, c, 'known', 'Known', pc.known, 'Checked about monthly')),
+      ]),
+      const SizedBox(height: 16),
+      PPButton(
+        pc.today > 0 ? 'Study today\'s ${pc.today} card${pc.today == 1 ? '' : 's'}' : 'Nothing to study today',
+        kind: BtnKind.primary,
+        expand: true,
+        height: 48,
+        onPressed: pc.today == 0
+            ? null
+            : () {
+                setState(() => _heroFlipped = false);
+                _startSession(today);
+              },
+      ),
       if (_reviewsFailed) ...[
         const SizedBox(height: 10),
         Text(
@@ -882,212 +935,101 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     ]);
   }
 
-  Widget _buildTodayHero(BuildContext context, _PileCounts pc) {
-    final c = PPColors.of(context);
-    final today = _listCards(const _CardSelection(today: true));
-    final next = today.isEmpty ? null : today.first;
-    final layers = math.min(2, math.max(0, today.length - 1));
+  Widget _paper(PPColors c, Color edge, {double radius = 14}) =>
+      DecoratedBox(decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(radius), border: Border.all(color: edge)));
 
-    return Container(
-      padding: const EdgeInsets.all(18),
-      decoration: BoxDecoration(
-        color: c.paper,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: c.line),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(crossAxisAlignment: CrossAxisAlignment.baseline, textBaseline: TextBaseline.alphabetic, children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text("Today's review", style: PPType.display(context, size: 20, weight: FontWeight.w700)),
-              const SizedBox(height: 2),
-              Text(
-                pc.today > 0
-                    ? '${pc.due} due · ${math.min(pc.fresh, ExamCards.newPerDay)} new'
-                    : 'All caught up',
-                style: PPType.body(context, size: 13.5, weight: FontWeight.w500, color: c.muted),
+  /// The top card of today's pile, slightly turned, with how many are under it. Tap it to turn it over.
+  Widget _topCard(BuildContext context, PPColors c, List<ExamCard> today, int count) {
+    final card = today.first;
+    final tone = _tone(c);
+    Widget face(Widget child) => Container(
+          width: double.infinity,
+          constraints: const BoxConstraints(minHeight: 128),
+          padding: const EdgeInsets.all(16),
+          alignment: Alignment.bottomLeft,
+          decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(14), border: Border.all(color: tone, width: 2)),
+          child: child,
+        );
+    Widget under(double angle, double dy, Color edge) => Positioned.fill(
+          child: Transform.translate(offset: Offset(0, dy), child: Transform.rotate(angle: angle, child: _paper(c, edge))),
+        );
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 20),
+      child: Stack(clipBehavior: Clip.none, children: [
+        if (today.length > 2) under(.031, 5, c.line),
+        if (today.length > 1) under(.0105, 2, c.line2),
+        Transform.rotate(
+          angle: -.0175,
+          child: GestureDetector(
+            onTap: () {
+              HapticFeedback.selectionClick();
+              setState(() => _heroFlipped = !_heroFlipped);
+            },
+            child: Semantics(
+              button: true,
+              hint: _heroFlipped ? 'Shows the question' : 'Shows the answer',
+              child: FlipPanel(
+                flipped: _heroFlipped,
+                front: face(Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(
+                    child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(card.code.isEmpty ? (_current?.catName(card.cat) ?? '') : card.code,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, weight: FontWeight.w500, color: c.muted, height: 1.2)),
+                      const SizedBox(height: 6),
+                      Text(card.question, maxLines: 4, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 16, height: 1.4)),
+                    ]),
+                  ),
+                  const SizedBox(width: 14),
+                  Semantics(label: '$count cards today', excludeSemantics: true, child: Text('$count', style: PPType.display(context, size: 36, weight: FontWeight.w700))),
+                ])),
+                back: face(Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Markscheme wording', style: PPType.body(context, size: 13, weight: FontWeight.w600, color: tone, height: 1.2)),
+                  const SizedBox(height: 6),
+                  Text.rich(_markedSpan(context, card.answer, size: 15), maxLines: 6, overflow: TextOverflow.ellipsis),
+                ])),
               ),
-            ]),
-          ),
-          const SizedBox(width: 10),
-          Semantics(
-            label: '${pc.today} cards today',
-            child: Text(
-              '${pc.today}',
-              style: PPType.display(context, size: 32, weight: FontWeight.w700, color: pc.today > 0 ? c.accent : c.ok),
             ),
           ),
-        ]),
-        if (next != null) ...[
-          const SizedBox(height: 14),
-          Padding(
-            padding: EdgeInsets.only(bottom: layers * 6.0),
-            child: Stack(clipBehavior: Clip.none, children: [
-              for (var k = layers - 1; k >= 0; k--)
-                Positioned.fill(
-                  left: (k + 1) * 8.0,
-                  right: (k + 1) * 8.0,
-                  top: (k + 1) * 6.0,
-                  bottom: -(k + 1) * 6.0,
-                  child: Transform.rotate(
-                    angle: (k == 0 ? 1.2 : -1.4) * math.pi / 180,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: c.paper,
-                        borderRadius: BorderRadius.circular(18),
-                        border: Border.all(color: c.line),
-                      ),
-                    ),
-                  ),
-                ),
-              GestureDetector(
-                onTap: () {
-                  HapticFeedback.selectionClick();
-                  setState(() => _heroFlipped = !_heroFlipped);
-                },
-                child: Semantics(
-                  button: true,
-                  hint: _heroFlipped ? 'Shows the question' : 'Shows the answer',
-                  child: _FlipPanel(
-                    flipped: _heroFlipped,
-                    front: _heroFace(
-                      context,
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(
-                          'NEXT UP · ${(next.code.isEmpty ? (_current?.catName(next.cat) ?? '') : next.code).toUpperCase()}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PPType.mono(context, size: 10, weight: FontWeight.w600, color: c.muted)
-                              .copyWith(letterSpacing: 0.8),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          next.question,
-                          maxLines: 4,
-                          overflow: TextOverflow.ellipsis,
-                          style: PPType.serif(context, size: 18, weight: FontWeight.w600),
-                        ),
-                        const SizedBox(height: 12),
-                        Row(mainAxisSize: MainAxisSize.min, children: [
-                          PPIcon('flip', size: 13, color: c.muted),
-                          const SizedBox(width: 5),
-                          Flexible(
-                            child: Text('Tap to flip',
-                                style: PPType.body(context, size: 12, weight: FontWeight.w500, color: c.muted)),
-                          ),
-                        ]),
-                      ]),
-                    ),
-                    back: _heroFace(
-                      context,
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(
-                          'MARKSCHEME WORDING',
-                          style: PPType.mono(context, size: 10, weight: FontWeight.w600, color: c.accent)
-                              .copyWith(letterSpacing: 0.8),
-                        ),
-                        const SizedBox(height: 8),
-                        Text.rich(
-                          _markedSpan(context, next.answer, size: 15),
-                          maxLines: 6,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ]),
-                    ),
-                  ),
-                ),
-              ),
-            ]),
-          ),
-        ],
-        const SizedBox(height: 16),
-        PPButton(
-          pc.today > 0 ? 'Study ${pc.today} card${pc.today == 1 ? '' : 's'}' : 'Nothing to study today',
-          kind: BtnKind.primary,
-          trailingIcon: pc.today > 0 ? 'arrow-right' : null,
-          expand: true,
-          height: 50,
-          onPressed: pc.today == 0
-              ? null
-              : () {
-                  setState(() => _heroFlipped = false);
-                  _startSession(today);
-                },
         ),
       ]),
     );
   }
 
-  Widget _heroFace(BuildContext context, {required Widget child}) {
-    final c = PPColors.of(context);
-    return Container(
-      width: double.infinity,
-      constraints: const BoxConstraints(minHeight: 140),
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: c.paper,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: c.line2),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.3 : 0.07), blurRadius: 10, offset: const Offset(0, 4)),
-        ],
-      ),
-      child: child,
-    );
-  }
-
-  Widget _pileTile(
-    BuildContext context, {
-    required String keyName,
-    required String title,
-    required int count,
-    required String sub,
-    required Color tint,
-    required VoidCallback onTap,
-  }) {
-    final c = PPColors.of(context);
+  /// Learning and Known: a dashed place on the table until there is a pile on it.
+  Widget _pileBox(BuildContext context, PPColors c, String pile, String title, int n, String sub) {
     return Semantics(
       button: true,
-      enabled: count > 0,
-      label: 'Browse $title: $count cards',
-      child: Opacity(
-        opacity: count == 0 ? 0.6 : 1,
-        child: PPPressable(
-          enabled: count > 0,
-          child: Material(
-            color: c.paper,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(20),
-              onTap: count == 0 ? null : onTap,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Container(
-                      width: 32,
-                      height: 32,
-                      decoration: BoxDecoration(color: tint.withValues(alpha: 0.14), borderRadius: BorderRadius.circular(10)),
-                      alignment: Alignment.center,
-                      child: PPIcon(keyName == 'known' ? 'seal' : 'flip', size: 17, color: tint),
-                    ),
-                    const Spacer(),
-                    PPIcon('chev-right', size: 14, color: c.muted.withValues(alpha: 0.7)),
-                  ]),
-                  const SizedBox(height: 10),
-                  Text('$count', style: PPType.display(context, size: 26, weight: FontWeight.w700)),
-                  const SizedBox(height: 2),
-                  Text(title, style: PPType.body(context, size: 14.5, weight: FontWeight.w600)),
-                  Text(sub, style: PPType.body(context, size: 12, color: c.muted, height: 1.3)),
-                ]),
-              ),
+      enabled: n > 0,
+      label: 'Browse $title: $n cards',
+      child: PPPressable(
+        enabled: n > 0,
+        child: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: n == 0 ? null : () => _openList(_CardSelection(pile: pile)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SizedBox(
+              height: 88,
+              child: n == 0
+                  ? CustomPaint(painter: DashedBox(c.muted.withValues(alpha: .6), 12))
+                  : Stack(fit: StackFit.expand, children: [
+                      if (n > 1) Transform.rotate(angle: .035, child: _paper(c, c.line2, radius: 12)),
+                      _paper(c, c.line2, radius: 12),
+                      Align(
+                        alignment: Alignment.bottomRight,
+                        child: Padding(padding: const EdgeInsets.all(12), child: Text('$n', style: PPType.display(context, size: 28, weight: FontWeight.w700))),
+                      ),
+                    ]),
             ),
-          ),
+            const SizedBox(height: 8),
+            Text(title, style: PPType.body(context, size: 15.5, weight: FontWeight.w600, color: n > 0 ? c.ink : c.muted, height: 1.25)),
+            Text(sub, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
+          ]),
         ),
       ),
     );
   }
 
+  /// Kinds (or topics) as folder tabs over a short list of the most examined cards.
   Widget _buildKinds(BuildContext context) {
     final c = PPColors.of(context);
     final all = _cards;
@@ -1104,15 +1046,11 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final selCards = List<ExamCard>.from(_listCards(sel))..sort((a, b) => b.weight.compareTo(a.weight));
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        runSpacing: 8,
-        children: [
-          Text('Browse', style: PPType.display(context, size: 20, weight: FontWeight.w700)),
-          _pillToggle(
-            context,
+      Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 230),
+          child: WideSegmented<String>(
             options: const [('kind', 'By kind'), ('topic', 'By topic')],
             value: _group,
             onChanged: (v) {
@@ -1123,121 +1061,75 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
               unawaited(_savePref('pp_ex_group', v));
             },
           ),
-        ],
+        ),
       ),
-      const SizedBox(height: 10),
+      const SizedBox(height: 12),
       SingleChildScrollView(
         scrollDirection: Axis.horizontal,
-        child: Row(children: [
-          for (var i = 0; i < tabs.length; i++) ...[
-            if (i > 0) const SizedBox(width: 8),
-            PPChip(
-              '${tabs[i].name} ${tabs[i].n}',
-              selected: (effectiveTab.isEmpty && tabs[i].key.isEmpty) || effectiveTab == tabs[i].key,
-              onTap: () => setState(() => _tab = tabs[i].key),
+        child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (final (i, t) in tabs.indexed) ...[
+            if (i > 0) const SizedBox(width: 5),
+            Semantics(
+              button: true,
+              selected: t.key == effectiveTab,
+              child: GestureDetector(
+                onTap: () => setState(() => _tab = t.key),
+                child: Container(
+                  constraints: BoxConstraints(minHeight: t.key == effectiveTab ? 44 : 40),
+                  padding: const EdgeInsets.symmetric(horizontal: 13),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: t.key == effectiveTab ? c.paper : c.paper.withValues(alpha: .55),
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(10)),
+                  ),
+                  child: Text.rich(TextSpan(children: [
+                    TextSpan(text: t.name, style: PPType.body(context, size: 14, weight: t.key == effectiveTab ? FontWeight.w600 : FontWeight.w500, height: 1.2)),
+                    TextSpan(text: '  ${t.n}', style: PPType.body(context, size: 12.5, color: c.muted, height: 1.2)),
+                  ])),
+                ),
+              ),
             ),
           ],
         ]),
       ),
-      const SizedBox(height: 10),
       Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14),
         decoration: BoxDecoration(
           color: c.paper,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: c.line),
+          borderRadius: const BorderRadius.only(topRight: Radius.circular(12), bottomLeft: Radius.circular(12), bottomRight: Radius.circular(12)),
         ),
-        child: Column(children: [
-          if (selCards.isEmpty)
-            Padding(
-              padding: const EdgeInsets.all(16),
-              child: Text('No cards in this section yet.', style: PPType.body(context, size: 13.5, color: c.muted)),
-            )
-          else
-            for (var i = 0; i < math.min(6, selCards.length); i++) ...[
-              if (i > 0) Divider(height: 1, thickness: 1, indent: 12, color: c.line),
-              _previewRow(context, c, selCards[i]),
-            ],
-        ]),
-      ),
-      const SizedBox(height: 10),
-      Wrap(
-        alignment: WrapAlignment.spaceBetween,
-        crossAxisAlignment: WrapCrossAlignment.center,
-        spacing: 10,
-        runSpacing: 8,
-        children: [
-          Text(
-            selCards.length > 6
-                ? 'Most examined 6 of ${selCards.length}'
-                : '${selCards.length} card${selCards.length == 1 ? '' : 's'}',
-            style: PPType.body(context, size: 12.5, color: c.muted),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final card in selCards.take(6)) _previewRow(context, c, card),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 8, children: [
+              Text(
+                selCards.length > 6 ? 'Most examined 6 of ${selCards.length}' : '${selCards.length} card${selCards.length == 1 ? '' : 's'}',
+                style: PPType.body(context, size: 13.5, color: c.muted),
+              ),
+              PPButton('Browse all', height: 42, onPressed: () => _openList(sel)),
+              PPButton(
+                'Study these',
+                kind: BtnKind.primary,
+                height: 42,
+                onPressed: selCards.isEmpty ? null : () => _startSession(ExamCards.order(selCards, _reviews).take(20).toList(), from: sel),
+              ),
+            ]),
           ),
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            PPButton('Browse all', height: 40, onPressed: () => _openList(sel)),
-            PPButton(
-              'Study these',
-              kind: BtnKind.primary,
-              height: 40,
-              onPressed: selCards.isEmpty
-                  ? null
-                  : () => _startSession(ExamCards.order(selCards, _reviews).take(20).toList(), from: sel),
-            ),
-          ]),
-        ],
+        ]),
       ),
     ]);
   }
 
   Widget _previewRow(BuildContext context, PPColors c, ExamCard card) {
-    final compact = MediaQuery.sizeOf(context).width < 400 && MediaQuery.textScalerOf(context).scale(1) >= 1.4;
-    if (compact) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Wrap(
-            spacing: 8,
-            runSpacing: 4,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            children: [
-              Text(
-                card.code.isEmpty ? '—' : card.code,
-                style: PPType.mono(context, size: 11, weight: FontWeight.w600, color: c.muted),
-              ),
-              if (card.hl) const LevelBadge('HL'),
-              _pileChip(context, card),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            card.question,
-            maxLines: 3,
-            overflow: TextOverflow.ellipsis,
-            style: PPType.body(context, size: 14, height: 1.35),
-          ),
-        ]),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 42),
-          child: Text(
-            card.code.isEmpty ? '—' : card.code,
-            style: PPType.mono(context, size: 11, weight: FontWeight.w600, color: c.muted),
-          ),
-        ),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            card.question,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: PPType.body(context, size: 14, height: 1.35),
-          ),
-        ),
-        if (card.hl) ...[const SizedBox(width: 6), const LevelBadge('HL')],
-        const SizedBox(width: 6),
+    return Container(
+      constraints: const BoxConstraints(minHeight: 50),
+      padding: const EdgeInsets.symmetric(vertical: 12),
+      decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
+      child: Row(children: [
+        Expanded(child: Text(card.question, maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, height: 1.35))),
+        if (card.hl) ...[const SizedBox(width: 8), const LevelBadge('HL')],
+        const SizedBox(width: 10),
         _pileChip(context, card),
       ]),
     );
@@ -1247,12 +1139,12 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final c = PPColors.of(context);
     final st = _cardState(card);
     final pl = (st == ExamCardState.fresh || st == ExamCardState.due) ? 'today' : ExamCards.pile(_reviews[card.id]);
-    final tint = pl == 'today' ? c.accent : (pl == 'known' ? c.ok : c.warn);
+    final tint = pl == 'today' ? _tone(c) : (pl == 'known' ? c.ok : c.warn);
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(color: tint.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(99)),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(color: tint.withValues(alpha: 0.16), borderRadius: BorderRadius.circular(99)),
       child: Text(_pileNames[pl] ?? '',
-          style: PPType.body(context, size: 11, weight: FontWeight.w600, color: tint, height: 1.2)),
+          style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: pl == 'today' ? c.ink : tint, height: 1.2)),
     );
   }
 
@@ -1261,7 +1153,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final curKey = _current?.key ?? '';
     final mine = _decks.where((d) => d.subj == curKey || d.subj.isEmpty).toList();
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Text('My decks', style: PPType.display(context, size: 19, weight: FontWeight.w700)),
+      Text('My decks', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3)),
       const SizedBox(height: 10),
       if (mine.isEmpty)
         Container(
@@ -1560,7 +1452,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                 _shown.add(card.id);
               }
             }),
-            child: _FlipPanel(
+            child: FlipPanel(
               flipped: open,
               front: Container(
                 width: double.infinity,
@@ -1718,7 +1610,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     final write = _studyMode == 'write' && card.write;
     final revealed = write ? s.checked : s.revealed;
 
-    final panel = _FlipPanel(
+    final panel = FlipPanel(
       key: ValueKey(card.id),
       flipped: revealed,
       front: _buildCardFront(context, card, s, write: write),
@@ -2226,39 +2118,6 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
         for (var i = 0; i < parts.length; i++)
           if (parts[i].isNotEmpty) TextSpan(text: parts[i], style: i.isOdd ? bold : null),
       ],
-    );
-  }
-}
-
-/// Smooth 3D card turn (collapses to instant swap under reduced motion).
-class _FlipPanel extends StatelessWidget {
-  final bool flipped;
-  final Widget front;
-  final Widget back;
-
-  const _FlipPanel({super.key, required this.flipped, required this.front, required this.back});
-
-  @override
-  Widget build(BuildContext context) {
-    final dur = PPMotion.of(context, PPMotion.long);
-    if (dur == Duration.zero) {
-      return flipped ? back : front;
-    }
-    return TweenAnimationBuilder<double>(
-      tween: Tween<double>(begin: flipped ? 1.0 : 0.0, end: flipped ? 1.0 : 0.0),
-      duration: dur,
-      curve: PPMotion.easeInOut,
-      builder: (context, value, _) {
-        final showBack = value >= 0.5;
-        final angle = value * math.pi;
-        return Transform(
-          alignment: Alignment.center,
-          transform: Matrix4.identity()
-            ..setEntry(3, 2, 0.001)
-            ..rotateY(showBack ? angle - math.pi : angle),
-          child: showBack ? back : front,
-        );
-      },
     );
   }
 }
