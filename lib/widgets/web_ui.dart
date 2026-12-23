@@ -669,7 +669,7 @@ class SubjectChip extends StatelessWidget {
               padding: EdgeInsets.fromLTRB(subject.isEmpty ? 14 : 6, 4, 14, 4),
               child: Row(mainAxisSize: MainAxisSize.min, children: [
                 if (subject.isNotEmpty) ...[SubjectThumb(subject, size: 34, radius: 8), const SizedBox(width: 8)],
-                Text(title, maxLines: 1, style: PPType.body(context, size: 14.5, weight: FontWeight.w500, height: 1.2)),
+                Flexible(child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14.5, weight: FontWeight.w500, height: 1.2))),
                 if (level.isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(level)],
                 if (count > 0) ...[const SizedBox(width: 8), Text('$count', style: PPType.body(context, size: 12.5, color: c.muted, height: 1.2))],
               ]),

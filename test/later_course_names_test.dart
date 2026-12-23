@@ -6,8 +6,9 @@ void main() {
   testWidgets('a checklist says which exams it is for and is not shown for the next course', (tester) async {
     await tester.runAsync(CWSteps.load);
     final docs = CWSteps.docs('IA', ['IB History', 'IB Mathematics: Analysis & Approaches (First Assessment 2029)', 'IB Physics']);
-    expect([for (final d in docs) d.key], ['ia_history', 'ia_physics']);
+    expect([for (final d in docs) d.key], ['ia_history', 'ia_maths_2029', 'ia_physics']);
     expect(docs.first.exams, startsWith('For exams up to November 2027.'));
+    expect(docs[1].steps, isEmpty); // its criteria are not known yet: never the old ones
     expect(docs.last.exams, isEmpty);
   });
 
