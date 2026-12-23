@@ -74,7 +74,7 @@ class AppState extends ChangeNotifier {
     if (prev != null) return prev != next;
     final owners = await store.diskOwnerIds();
     if (owners.isNotEmpty) return owners.any((id) => id != next);
-    for (final k in const ['pp_pack_items', 'pp_last_note', 'pp_dismissed_ann']) {
+    for (final k in const ['pp_pack_items', 'pp_pack_saved_ids', 'pp_last_note', 'pp_dismissed_ann']) {
       await p.remove(k);
     }
     return false;
@@ -83,9 +83,11 @@ class AppState extends ChangeNotifier {
   Future<void> _wipeLocalUserData(SharedPreferences p) async {
     OfflineVaultSync.instance.cancel();
     ZkVaultSession.instance.lock();
-    await store.purgeAllUserData();
+    await store.purgeAllUserData(keepUnsent: true);
     await NotificationService.instance.cancelAll();
     await p.remove('pp_pack_items');
+    await p.remove('pp_pack_saved_ids');
+    _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
     packItems.clear();
@@ -166,6 +168,7 @@ class AppState extends ChangeNotifier {
         packItems.addAll(asList(jsonDecode(pk)).map((e) => Question(asMap(e))));
       } catch (_) {}
     }
+    _savedPackIds = _prefs!.getString('pp_pack_saved_ids') ?? '';
     final ln = _prefs!.getString('pp_last_note');
     if (ln != null) {
       try {
@@ -227,7 +230,8 @@ class AppState extends ChangeNotifier {
           _applyUiPrefsFromUser(user);
         } catch (_) {}
       }
-      auth = AuthStatus.signedIn;
+      // A session without a known student (it ended earlier) would drop every answer: wait for the server instead.
+      if (user != null) auth = AuthStatus.signedIn;
       unawaited(_postBootSync());
     }
     notifyListeners();
@@ -239,6 +243,10 @@ class AppState extends ChangeNotifier {
     await refreshDeadLetters();
     unawaited(OfflineVaultSync.instance.refreshStats());
     await refreshMe();
+    if (auth == AuthStatus.unknown) {
+      auth = AuthStatus.signedOut;
+      notifyListeners();
+    }
     if (auth == AuthStatus.signedIn) {
       unawaited(drainOutbox());
       unawaited(NotificationService.instance.checkCloudCoachNudges(api));
@@ -283,7 +291,7 @@ class AppState extends ChangeNotifier {
     theme = t;
     if (!tourSandboxActive) {
       _prefs?.setString('ib_studio_theme', t.name);
-      _syncUiPrefs();
+      _syncUiPrefs({'theme': t.name});
     }
     notifyListeners();
   }
@@ -293,19 +301,20 @@ class AppState extends ChangeNotifier {
     _accentIds[theme] = id;
     if (!tourSandboxActive) {
       _prefs?.setString('pp_accent_${theme.name}', id);
-      _syncUiPrefs();
+      _syncUiPrefs({'accent': {theme.name: accentFor(theme, id).id}});
     }
     notifyListeners();
   }
 
-  void _syncUiPrefs() {
+  /// Sends only what was changed here: the other colours may have been changed on the website since.
+  void _syncUiPrefs(Map<String, dynamic> payload) {
     if (auth != AuthStatus.signedIn || tourSandboxActive) return;
-    final accMap = <String, String>{
-      for (final t in PPTheme.values) t.name: accentFor(t, _accentIds[t]).id,
-    };
-    final payload = {'theme': theme.name, 'accent': accMap};
     if (user != null) {
-      user = user!.copyWith(uiPrefs: {...user!.uiPrefs, ...payload});
+      user = user!.copyWith(uiPrefs: {
+        ...user!.uiPrefs,
+        ...payload,
+        if (payload['accent'] is Map) 'accent': {...asMap(user!.uiPrefs['accent']), ...asMap(payload['accent'])},
+      });
       _cacheUser(user);
     }
     unawaited(api.patch('/api/auth/profile', {'ui_prefs': payload}).catchError((_) => null));
@@ -355,6 +364,7 @@ class AppState extends ChangeNotifier {
     noteReadsVersion++;
     _noteReadTimer?.cancel();
     _noteReadTimer = null;
+    _noteReadSend = null;
     _lastNoteSyncTimer?.cancel();
     _lastNoteSyncTimer = null;
     NetImage.clearCache();
@@ -375,6 +385,38 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  ({int nid, int page, int? uid})? _noteReadSend;
+
+  Future<void> _flushNoteRead() async {
+    _noteReadTimer?.cancel();
+    _noteReadTimer = null;
+    final r = _noteReadSend;
+    _noteReadSend = null;
+    if (r != null) await _sendNoteRead(r.nid, r.page, r.uid);
+  }
+
+  /// Saves the reading position. Without a connection it waits in the outbox like any other change; the server
+  /// goes by the time of reading, so an old position sent late never replaces a newer one.
+  Future<void> _sendNoteRead(int nid, int page, int? uid) async {
+    try {
+      await api.post('/api/notes/$nid/read', {'page': page});
+      if (user?.id == uid) setOnboarding({'note': true});
+    } on ApiException catch (e) {
+      if (e.shouldQueue) await _queueNoteRead(nid, page, uid);
+    } catch (_) {}
+  }
+
+  Future<void> _queueNoteRead(int nid, int page, int? uid) async {
+    if (_disposed || uid == null || user?.id != uid) return;
+    final furthest = asInt(noteReads[nid]?['max_page']);
+    await queueOfflineWrite(
+      method: 'POST',
+      path: '/api/notes/$nid/read',
+      body: {'page': page, if (furthest > page) 'max_page': furthest},
+      dedupeKey: 'note_read:$nid',
+    );
+  }
+
   void rememberNote(Map<String, dynamic> note) {
     lastNote = note;
     final nid = asInt(note['id']);
@@ -391,11 +433,9 @@ class AppState extends ChangeNotifier {
       noteReadsVersion++;
       if (auth == AuthStatus.signedIn) {
         _noteReadTimer?.cancel();
-        _noteReadTimer = Timer(const Duration(milliseconds: 1500), () {
-          unawaited(api.post('/api/notes/$nid/read', {'page': page}).then((_) {
-            setOnboarding({'note': true});
-          }).catchError((_) => null));
-        });
+        final uid = user?.id;
+        _noteReadSend = (nid: nid, page: page, uid: uid);
+        _noteReadTimer = Timer(const Duration(milliseconds: 1500), () => unawaited(_flushNoteRead()));
       }
     }
     _prefs?.setString('pp_last_note', jsonEncode(note));
@@ -493,7 +533,7 @@ class AppState extends ChangeNotifier {
         deadLetterCount = 0;
         unawaited(NotificationService.instance.cancelAll());
       } else {
-        auth = AuthStatus.signedIn;
+        auth = user == null ? AuthStatus.signedOut : AuthStatus.signedIn;
         if (e.offline || e.status >= 500 || e.status == 429) sync = SyncState.offline;
       }
     }
@@ -531,6 +571,7 @@ class AppState extends ChangeNotifier {
       ZkVaultSession.instance.lock();
     }
     await p.setInt(_kLastUserId, nextUser.id);
+    api.sessionStarted();
     user = nextUser;
     store.setUserScope(user!.id);
     NotificationService.instance.setUserScope(user!.id);
@@ -558,6 +599,27 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Before a sign-out: send what is still waiting on this phone, for a few seconds at most. Returns how many changes
+  /// are left; signing out deletes those.
+  Future<int> sendBeforeSignOut({Duration limit = const Duration(seconds: 8)}) async {
+    final scope = store.userScope;
+    // the page being read goes into the outbox first, so it is counted if it cannot be sent in time
+    _noteReadTimer?.cancel();
+    final r = _noteReadSend;
+    _noteReadSend = null;
+    if (r != null) await _queueNoteRead(r.nid, r.page, r.uid);
+    // a reading position the server refuses (the note was removed) is nothing to warn about
+    Future<int> refused() async =>
+        (await store.readDeadLetters()).where((e) => !e.dedupeKey.startsWith('note_read:')).length;
+    final before = await refused();
+    try {
+      await drainOutbox(force: true).timeout(limit);
+    } catch (_) {}
+    // an ended session (401) leaves this student's folder: count there, not in the signed-out one
+    return (await store.readOutbox(scope: scope)).length +
+        (store.userScope == scope ? await refused() : before);
+  }
+
   /// Strict cross-user privacy wipe on logout (matching PaperPilot web).
   Future<void> signOut() async {
     OfflineVaultSync.instance.cancel();
@@ -576,6 +638,8 @@ class AppState extends ChangeNotifier {
     await p.remove(_kCachedUser);
     await p.remove(_kLastUserId);
     await p.remove('pp_pack_items');
+    await p.remove('pp_pack_saved_ids');
+    _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
 
@@ -662,6 +726,14 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The body of a change that is still waiting on this device, so a screen can show it instead of an older copy.
+  Future<Map<String, dynamic>?> queuedBody(String dedupeKey) async {
+    for (final e in (await store.readOutbox()).reversed) {
+      if (e.dedupeKey == dedupeKey) return e.body;
+    }
+    return null;
+  }
+
   Future<void> _refreshOutboxCount() async {
     final entries = await store.readOutbox();
     if (outboxCount != entries.length) {
@@ -702,7 +774,7 @@ class AppState extends ChangeNotifier {
 
   /// Drains queued offline mutations in FIFO order when connectivity is back.
   ///
-  /// Policy: offline errors and 401 stop the drain without counting; 404/410 on a DELETE count as done;
+  /// Policy: offline errors (or two time-outs in a row) and 401 stop the drain without counting; 404/410 on a DELETE count as done;
   /// 5xx/408/429 back off that entry (and later entries for the same target) and the drain continues;
   /// other 4xx dead-letter at once. Each success is removed immediately. [force] ignores back-off waits.
   Future<int> drainOutbox({bool force = false}) {
@@ -755,11 +827,14 @@ class AppState extends ChangeNotifier {
     var synced = 0;
     var hitOffline = false;
     var authAborted = false;
+    var timeouts = 0;
     final blocked = <String>{};
     bool stale() => auth != AuthStatus.signedIn || user?.id != startUid;
     try {
       for (final e in entries) {
         if (hitOffline || authAborted) break;
+        // A newer save may have removed this entry since the list was read: sending it would bring the old version back.
+        if (!(await store.readOutbox(scope: startScope)).any((x) => x.id == e.id)) continue;
         if (stale()) {
           authAborted = true;
           break;
@@ -792,12 +867,19 @@ class AppState extends ChangeNotifier {
           // abort or a kill never replays an entry the server already accepted.
           final left = await store.completeOutboxEntry(e.id, e.rev, scope: startScope);
           synced++;
+          timeouts = 0;
           if (stale()) {
             authAborted = true;
             break;
           }
           outboxCount = left;
         } on ApiException catch (err) {
+          if (err.timedOut && ++timeouts < 2 && !stale()) {
+            // One slow upload does not hold the others: it waits its turn again, and they go on. Two in a row are the connection.
+            await store.recordOutboxFailure(e.id, now: clock());
+            blocked..add(e.target)..add('key:${e.dedupeKey}');
+            continue;
+          }
           if (err.offline || err.status == 401) {
             if (err.status == 401) authAborted = true;
             hitOffline = err.offline;
@@ -857,6 +939,17 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// The questions of the pack as it was last saved or opened, to know whether opening another one would lose work.
+  String get savedPackIds => _savedPackIds;
+  set savedPackIds(String v) {
+    _savedPackIds = v;
+    _prefs?.setString('pp_pack_saved_ids', v);
+  }
+
+  String _savedPackIds = '';
+  String get packIds => packItems.map((q) => q.id).join(',');
+  bool get packUnsaved => packItems.isNotEmpty && packIds != savedPackIds;
+
   void setPack(List<Question> qs) {
     packItems
       ..clear()
@@ -883,8 +976,11 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> _pullServerPackDraft() async {
+    final epoch = api.sessionEpoch;
+    final uid = user?.id;
     try {
       final r = asMap(await api.get('/api/packs/draft'));
+      if (epoch != api.sessionEpoch || uid != user?.id) return; // somebody else signed in meanwhile
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       if (qs.isNotEmpty && packItems.isEmpty) {
         packItems.addAll(qs);

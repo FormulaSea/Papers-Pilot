@@ -57,12 +57,12 @@ class BankFilters {
     if (level.isNotEmpty) q['level'] = level;
     if (paper.isNotEmpty) q['paper'] = paper;
     if (difficulty.isNotEmpty) q['difficulty'] = difficulty;
-    if (status.isNotEmpty) q['status'] = status;
+    if (status.isNotEmpty && status != 'bookmarked') q['status'] = status;
     if (tz.isNotEmpty) q['tz'] = tz;
     if (yearMin != null) q['year_min'] = '$yearMin';
     if (marksMin != null) q['marks_min'] = '$marksMin';
     if (marksMax != null) q['marks_max'] = '$marksMax';
-    if (bookmarked) q['bookmarked'] = 'true';
+    if (bookmarked || status == 'bookmarked') q['bookmarked'] = 'true';
     if (search.isNotEmpty) q['search'] = search;
     q['sort'] = sort;
     q['page'] = '$page';
@@ -186,8 +186,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       }
     }
 
+    if (!mounted) return;
     setState(() {
       loading = true;
+      loadingMore = false; // a next page of the previous list may still be on its way; its answer is not used
       error = null;
       page = 1;
     });
@@ -255,6 +257,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           sort: f.sort,
           page: 1,
           pageSize: pageSize,
+          mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
         );
         final localQs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
         final hasVault = (await s.store.readVaultMeta()).hasData;
@@ -272,12 +275,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           }
           loading = false;
         });
+        if (localQs.isEmpty && !hasVault && questions.isNotEmpty) toast(context, '${e.message}. The list is from before.');
         return;
       }
       setState(() {
         if (questions.isEmpty) error = e.message;
         loading = false;
       });
+      if (questions.isNotEmpty) toast(context, '${e.message}. The list is from before.');
     }
   }
 
@@ -305,6 +310,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           sort: f.sort,
           page: page + 1,
           pageSize: pageSize,
+          mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
         );
         final more = asList(local['questions']).map((e) => Question(asMap(e))).toList();
         if (mounted && myGen == _loadGen) {
@@ -1504,12 +1510,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   for (final p in (papers.isEmpty ? const ['Paper 1', 'Paper 2', 'Paper 3'] : papers))
                     PPChip(p, selected: f.paper == p, onTap: () => setSt(() => f.paper = p)),
                 ]),
-                label('Difficulty'),
-                WideSegmented<String>(
-                  options: const [('', 'Any'), ('easy', 'Easy'), ('medium', 'Medium'), ('hard', 'Hard')],
-                  value: f.difficulty,
-                  onChanged: (v) => setSt(() => f.difficulty = v),
-                ),
+                // Offered once something here is rated, or to undo a choice already made.
+                if (asInt(facets['rated_questions']) > 0 || f.difficulty.isNotEmpty) ...[
+                  label('Difficulty'),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final d in difficultyChoices) PPChip(d.$2, selected: f.difficulty == d.$1, onTap: () => setSt(() => f.difficulty = d.$1)),
+                  ]),
+                ],
                 label('Year'),
                 WideSegmented<int?>(
                   options: const [(null, 'Any'), (2020, '2020+'), (2022, '2022+'), (2024, '2024+')],

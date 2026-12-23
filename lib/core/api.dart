@@ -18,6 +18,9 @@ class ApiException implements Exception {
   final int status;
   final String message;
   final bool offline;
+
+  /// No answer in time. The connection may be fine and only this request slow.
+  final bool timedOut;
   final int retryAfter;
   final Map<String, dynamic>? body;
 
@@ -50,6 +53,7 @@ class ApiException implements Exception {
     this.status,
     this.message, {
     this.offline = false,
+    this.timedOut = false,
     this.retryAfter = 0,
     this.body,
   });
@@ -81,11 +85,14 @@ class Api {
   static const _kServer = 'pp_server';
   static const _kCookies = 'pp_cookies';
 
-  /// Equivalent PaperPilot origins served by the exact same Render backend & session cookie jar.
+  /// Equivalent Studylantern origins served by the exact same Render backend & session cookie jar.
   static Set<String> get _sameServiceOrigins => {
         _origin(kDefaultServer),
         _origin(kFallbackServer),
         'https://paperpilot.page',
+        'https://www.paperpilot.page',
+        'https://studylantern.net',
+        'https://www.studylantern.net',
       };
 
   /// True only for failures that happen before any request byte is sent: a TLS handshake/certificate failure or a
@@ -220,6 +227,15 @@ class Api {
     await _cookieSaveChain;
     final p = await SharedPreferences.getInstance();
     await p.remove(_kCookies);
+  }
+
+  /// A sign-in starts a new session: answers to requests of the one before no longer concern it.
+  void sessionStarted() => _sessionEpoch++;
+
+  /// A 401 ends the session it belongs to. One that arrives after that session was left (sign-out, another
+  /// sign-in) says nothing about the current one.
+  void _sessionEnded(int reqEpoch) {
+    if (reqEpoch == _sessionEpoch) onUnauthorized?.call();
   }
 
   bool get hasSession => _cookies.isNotEmpty;
@@ -397,6 +413,7 @@ class Api {
               0,
               e is TimeoutException ? 'The server took too long — please retry' : 'No connection — check your internet',
               offline: true,
+              timedOut: e is TimeoutException,
             );
           }
           await Future.delayed(Duration(milliseconds: i == 1 ? 350 : 900));
@@ -419,12 +436,16 @@ class Api {
             : jsonDecode(utf8.decode(resp.bodyBytes));
       } catch (_) {}
     }
-    if (resp.statusCode >= 200 && resp.statusCode < 300) return data ?? <String, dynamic>{};
+    if (resp.statusCode >= 200 && resp.statusCode < 300) {
+      // A page from a proxy or a cut-off answer is not a "saved": treated like a server error, so it is tried again.
+      if (data == null && resp.bodyBytes.isNotEmpty && utf8.decode(resp.bodyBytes, allowMalformed: true).trim() != 'null') {
+        throw ApiException(502, 'The server sent an answer the app could not read. Please try again.');
+      }
+      return data ?? <String, dynamic>{};
+    }
     final bodyMap = data is Map ? Map<String, dynamic>.from(data) : null;
     final detail = (bodyMap != null && bodyMap['detail'] != null) ? '${bodyMap['detail']}' : 'HTTP ${resp.statusCode}';
-    if (resp.statusCode == 401) {
-      onUnauthorized?.call();
-    }
+    if (resp.statusCode == 401) _sessionEnded(reqEpoch);
     if (resp.statusCode == 503 && bodyMap != null && bodyMap['maintenance'] == true) {
       onMaintenance?.call(detail);
     }
@@ -535,6 +556,8 @@ class Api {
     try {
       const maxAttempts = 4;
       for (var attempt = 1;; attempt++) {
+        // a retry must not go on with the next session's sign-in
+        if (allowAuth && reqEpoch != _sessionEpoch) throw ApiException(401, 'You signed in again. Please try once more.');
         try {
           var currentUri = activeInitialUri;
           http.StreamedResponse? streamed;
@@ -573,7 +596,7 @@ class Api {
             // Only our own server's 401 means the session ended; an expired
             // signed link on external storage (B2/R2/S3) must not sign us out.
             if (isSameOrigin(currentUri.toString())) {
-              onUnauthorized?.call();
+              _sessionEnded(reqEpoch);
               throw ApiException(401, 'Session expired. Please sign in again.');
             }
             throw ApiException(403, 'This download link has expired. Please try again.');
@@ -623,6 +646,7 @@ class Api {
               0,
               e is TimeoutException ? 'Download timed out. Try again.' : 'No connection. Check your internet.',
               offline: true,
+              timedOut: e is TimeoutException,
             );
           }
           await Future.delayed(Duration(milliseconds: 500 * attempt * attempt));
@@ -664,7 +688,7 @@ class Api {
       final resp = await http.Response.fromStream(streamed).timeout(const Duration(seconds: 75));
       _storeCookies(resp, epoch: reqEpoch);
       if (resp.statusCode == 401) {
-        onUnauthorized?.call();
+        _sessionEnded(reqEpoch);
         throw ApiException(401, 'Session expired. Please sign in again.');
       }
       if (resp.statusCode >= 200 && resp.statusCode < 300) {

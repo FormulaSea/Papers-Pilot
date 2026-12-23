@@ -300,9 +300,11 @@ class _NetImageState extends State<NetImage> {
                 children: [
                   Icon(Icons.refresh_rounded, size: 15, color: c.accent),
                   const SizedBox(width: 6),
-                  Text(
-                    'Image temporarily unavailable · Tap to retry',
-                    style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, color: c.ink2),
+                  Flexible(
+                    child: Text(
+                      'Image temporarily unavailable · Tap to retry',
+                      style: TextStyle(fontFamily: 'Inter', fontSize: 12.5, color: c.ink2),
+                    ),
                   ),
                 ],
               ),

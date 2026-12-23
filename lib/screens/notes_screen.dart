@@ -708,7 +708,7 @@ class _NotesScreenState extends State<NotesScreen> {
             physics: const NeverScrollableScrollPhysics(),
             mainAxisSpacing: 14,
             crossAxisSpacing: 12,
-            childAspectRatio: 0.62 / MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3),
+            childAspectRatio: 0.62 / MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0),
             children: [
               for (final sj in books)
                 _SubjectBook(
@@ -736,7 +736,7 @@ class _NotesScreenState extends State<NotesScreen> {
               physics: const NeverScrollableScrollPhysics(),
               mainAxisSpacing: 10,
               crossAxisSpacing: 10,
-              childAspectRatio: (wide ? 2.6 : 1.9) / MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4),
+              childAspectRatio: (wide ? 2.6 : 1.9) / MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0),
               children: [
                 for (final p in upNextShown) _ReadNextCard(kicker: p.$1, info: p.$2, onOpen: () => _openAt(p.$2.n, 1)),
               ],
@@ -945,7 +945,7 @@ class _NotesScreenState extends State<NotesScreen> {
             onOpen: (rect, cover) => _openAt(i.n, i.partial ? asInt(i.read!['last_page'], 1) : 1, from: rect, cover: cover),
           ),
       ];
-      final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.3);
+      final scale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
       out.add(wide
           ? Wrap(spacing: 12, runSpacing: 14, children: books)
           : SizedBox(
@@ -1475,7 +1475,7 @@ class _ReadNextCard extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(12, 9, 10, 9),
       onTap: onOpen,
       child: SizedBox(
-        height: 62 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4) - 1) * 40,
+        height: 62 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 52,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           MonoLabel(kicker, size: 10, maxLines: 1, overflow: TextOverflow.ellipsis),
           const SizedBox(height: 4),

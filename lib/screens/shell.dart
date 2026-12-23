@@ -162,7 +162,9 @@ class _ShellBanners extends StatelessWidget {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                '$outboxCount offline change${outboxCount == 1 ? '' : 's'} queued',
+                s.store.outboxUnstored
+                    ? 'No space left on this phone. Keep the app open until $outboxCount change${outboxCount == 1 ? ' is' : 's are'} sent.'
+                    : '$outboxCount offline change${outboxCount == 1 ? '' : 's'} queued',
                 style: PPType.body(context, size: 12.5, color: c.ink2),
               ),
             ),

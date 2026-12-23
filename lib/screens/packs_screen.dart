@@ -40,6 +40,7 @@ class _PacksScreenState extends State<PacksScreen> {
   String level = '';
   String paper = '';
   String difficulty = '';
+  bool anyRated = false;
   String status = 'unseen';
   int? yearMin;
   int? marksMin;
@@ -86,6 +87,7 @@ class _PacksScreenState extends State<PacksScreen> {
       final b = asMap(await s.api.get('/api/bootstrap'));
       if (!mounted) return;
       setState(() {
+        anyRated = asInt(asMap(b['facets'])['rated_questions']) > 0;
         subjects = asList(asMap(b['facets'])['subjects']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
         if (subjects.isEmpty) subjects = asList(b['subject_choices']).map((e) => '$e').toList();
         saved = asList(b['packs']).map((e) => Pack(asMap(e))).toList();
@@ -181,7 +183,10 @@ class _PacksScreenState extends State<PacksScreen> {
         previewTotal = asInt(r['matched_count'], asInt(r['total_matching']));
         previewTopicCounts = tc;
       });
-    } catch (_) {}
+    } catch (_) {
+      // the number shown belongs to the filters before
+      if (mounted && myGen == _previewGen) setState(() => previewTotal = null);
+    }
   }
 
   Future<void> _fill() async {
@@ -318,12 +323,14 @@ class _PacksScreenState extends State<PacksScreen> {
   Future<void> _savePack() async {
     final s = context.read<AppState>();
     final name = _title.text.trim().isEmpty ? 'Practice pack' : _title.text.trim();
+    final sentIds = s.packIds;
     try {
       final r = asMap(await s.write(() => s.api.post('/api/packs/save', {
             'name': name,
             'question_ids': s.packItems.map((q) => q.id).toList(),
             'meta': _meta(),
           })));
+      s.savedPackIds = sentIds;
       if (mounted) {
         setState(() => saved = asList(r['packs']).map((e) => Pack(asMap(e))).toList());
         s.setOnboarding({'pack': true});
@@ -336,11 +343,29 @@ class _PacksScreenState extends State<PacksScreen> {
 
   Future<void> _openSaved(Pack p) async {
     final s = context.read<AppState>();
+    if (s.packUnsaved) {
+      final n = s.packItems.length;
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: PPColors.of(ctx).bg,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Replace your current pack?'),
+          content: Text('Its $n question${n == 1 ? ' is' : 's are'} not saved.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Replace')),
+          ],
+        ),
+      );
+      if (ok != true) return;
+    }
     try {
       final r = asMap(await s.api.get('/api/packs/${p.id}'));
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       final meta = asMap(r['meta'] ?? r['pack']);
       s.setPack(qs);
+      s.savedPackIds = s.packIds;
       if (!mounted) return;
       setState(() {
         _title.text = asStr(meta['pack_title'], p.name);
@@ -725,15 +750,16 @@ class _PacksScreenState extends State<PacksScreen> {
                 _schedulePreview();
               },
             ),
-            _label(context, 'Difficulty'),
-            WideSegmented<String>(
-              options: const [('', 'Any'), ('easy', 'Easy'), ('medium', 'Med'), ('hard', 'Hard')],
-              value: difficulty,
-              onChanged: (v) {
-                setState(() => difficulty = v);
-                _schedulePreview();
-              },
-            ),
+            if (anyRated || difficulty.isNotEmpty) ...[
+              _label(context, 'Difficulty'),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final d in difficultyChoices)
+                  PPChip(d.$2, selected: difficulty == d.$1, onTap: () {
+                    setState(() => difficulty = d.$1);
+                    _schedulePreview();
+                  }),
+              ]),
+            ],
             _label(context, 'Year'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final y in const [(null, 'Any'), (2020, '2020+'), (2022, '2022+'), (2024, '2024+')])

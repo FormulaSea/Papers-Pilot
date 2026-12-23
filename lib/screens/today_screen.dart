@@ -54,11 +54,14 @@ class TodayScreen extends StatefulWidget {
     return 'Evening · Online';
   }
 
+  @visibleForTesting
+  static DateTime Function() clock = DateTime.now;
+
   @override
   State<TodayScreen> createState() => _TodayScreenState();
 }
 
-class _TodayScreenState extends State<TodayScreen> {
+class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   Map<String, dynamic>? home;
   Map<String, dynamic>? plan;
   Map<String, dynamic>? rec;
@@ -72,6 +75,7 @@ class _TodayScreenState extends State<TodayScreen> {
   int _lastNavIndex = 0;
   int _ticketGen = 0;
   int _loadGen = 0;
+  DateTime? _loadedAt;
 
   Future<void> _refreshToday() async {
     if (mounted) setState(() => _ticketGen++);
@@ -81,13 +85,30 @@ class _TodayScreenState extends State<TodayScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _load();
     });
   }
 
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Left open overnight: the page still shows yesterday.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final at = _loadedAt;
+    if (state != AppLifecycleState.resumed || at == null) return;
+    if (!DateUtils.isSameDay(at, TodayScreen.clock())) _refreshToday();
+  }
+
   Future<void> _load() async {
     if (!mounted) return;
+    _loadedAt = TodayScreen.clock();
+    if (home != null) home = LocalAnalytics.homeForToday(home!, _loadedAt!);
     final myGen = ++_loadGen;
     final app = context.read<AppState>();
     final api = app.api;
@@ -101,7 +122,7 @@ class _TodayScreenState extends State<TodayScreen> {
       final cp = await app.store.readJson('study_plan');
       if (mounted && myGen == _loadGen && (ch is Map || cp is Map)) {
         setState(() {
-          if (ch is Map) home = asMap(ch);
+          if (ch is Map) home = LocalAnalytics.homeForToday(asMap(ch), TodayScreen.clock());
           if (cp is Map) plan = asMap(cp);
         });
       }
