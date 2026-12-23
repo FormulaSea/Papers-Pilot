@@ -13,9 +13,9 @@ import 'package:paperpilot/state/app_state.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
 
-Widget _wrap(Widget child, AppState s) => MultiProvider(
+Widget _wrap(Widget child, AppState s, {PPTheme look = PPTheme.light}) => MultiProvider(
       providers: [ChangeNotifierProvider.value(value: s), ChangeNotifierProvider(create: (_) => Updater())],
-      child: MaterialApp(theme: buildTheme(PPTheme.light, accentFor(PPTheme.light, 'clay')), home: child),
+      child: MaterialApp(theme: buildTheme(look, accentFor(look, 'clay')), home: child),
     );
 
 void main() {
@@ -69,6 +69,29 @@ void main() {
     await t.pumpAndSettle();
     expect(find.text('1 of ${doc.count}'), findsOneWidget);
     expect(s.coursework['ia_physics']['done'], ['${doc.steps.first.id}0']);
+  });
+
+  testWidgets('the exam line of a checklist fits every screen and theme, with large text', (t) async {
+    addTearDown(t.view.reset);
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    await t.runAsync(CWSteps.load);
+    final s = AppState()
+      ..auth = AuthStatus.signedOut
+      ..user = User.fromJson({'id': 1, 'username': 'k', 'my_subjects': [{'subject': 'IB History', 'level': 'HL'}, {'subject': 'IB Physics', 'level': 'HL'}]});
+    addTearDown(s.dispose);
+    t.view.devicePixelRatio = 1;
+    for (final look in PPTheme.values) {
+      for (final size in const [Size(320, 640), Size(412, 915), Size(915, 412), Size(820, 1180), Size(1280, 800)]) {
+        for (final scale in [1.0, 2.0]) {
+          t.view.physicalSize = size;
+          t.platformDispatcher.textScaleFactorTestValue = scale;
+          await t.pumpWidget(_wrap(const Scaffold(body: SingleChildScrollView(child: CourseworkChecklist(kind: 'IA'))), s, look: look));
+          await t.pumpAndSettle();
+          expect(t.takeException(), isNull, reason: '$look $size x$scale');
+          expect(find.textContaining('For exams up to November 2027'), findsOneWidget, reason: '$look $size x$scale');
+        }
+      }
+    }
   });
 
   testWidgets('settings can be searched, and every page of it opens without an error', (t) async {

@@ -883,7 +883,7 @@ String canonicalSubjectName(String raw) {
   if (s.isEmpty) return '';
   s = s.replaceAll(RegExp(r'\bAnalysis\s+and\s+Approaches\b', caseSensitive: false), 'Analysis & Approaches');
   s = s.replaceAll(RegExp(r'\bApplications\s+and\s+Interpretation\b', caseSensitive: false), 'Applications & Interpretation');
-  s = s.replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '').trim();
+  s = s.replaceFirst(RegExp(r'\s*\(First Assessment (?:20[01]\d|202[0-5])\)\s*$', caseSensitive: false), '').trim();
   s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
   final low = s.toLowerCase();
   if (low == 'ib mathematics' || low == 'mathematics' || low == 'ib mathematics aa' || low == 'ib math aa' || low == 'math aa') {
@@ -946,7 +946,7 @@ List<String> dedupeCanonicalSubjects(Iterable<String> raw, {Iterable<String> pre
 String shortSubject(String s) {
   final clean = s
       .replaceFirst(RegExp(r'^IB\s+', caseSensitive: false), '')
-      .replaceFirst(RegExp(r'\s*\(First Assessment \d{4}\)\s*$', caseSensitive: false), '')
+      .replaceFirst(RegExp(r'\s*\(First Assessment (?:20[01]\d|202[0-5])\)\s*$', caseSensitive: false), '')
       .replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '')
       .trim();
   final low = clean.toLowerCase();
