@@ -10,7 +10,6 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
-import '../widgets/brand_details.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/lanterns.dart';
@@ -21,7 +20,7 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStateMixin {
+class _LoginScreenState extends State<LoginScreen> {
   String mode = 'login'; // login | register
   final _user = TextEditingController();
   final _pass = TextEditingController();
@@ -36,18 +35,6 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
   final _fUser = FocusNode();
   final _fPass = FocusNode();
   final _fPass2 = FocusNode();
-  // The plane crosses the window once when the screen opens and again on each switch; at rest nothing animates.
-  late final AnimationController _fly = AnimationController(vsync: this, duration: const Duration(milliseconds: 2600));
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (_still(context)) {
-      _fly.value = 1;
-    } else if (_fly.value == 0 && !_fly.isAnimating) {
-      _fly.forward();
-    }
-  }
 
   static bool _still(BuildContext context) => MediaQuery.maybeDisableAnimationsOf(context) ?? false;
 
@@ -58,7 +45,6 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
       mode = v;
       error = null;
     });
-    if (!_still(context)) _fly.forward(from: 0);
   }
 
   @override
@@ -72,7 +58,6 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     _fUser.dispose();
     _fPass.dispose();
     _fPass2.dispose();
-    _fly.dispose();
     super.dispose();
   }
 
@@ -203,63 +188,82 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
     pwCtl.dispose();
   }
 
+  /// Laid out like the website's front page: the seal and name, the one-line promise with a sky lantern beside it,
+  /// then the sign-in card.
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final size = MediaQuery.sizeOf(context);
-    final wide = size.width >= 860;
-    final still = _still(context);
-    final window = _Window(fly: _fly, register: mode == 'register', wide: wide);
-    final sheet = _sheet(context, c, still, wide);
-
-    if (wide) {
-      // Tablet / desktop: the window on the left, the form beside it.
-      return Scaffold(
-        backgroundColor: c.bg,
-        body: SafeArea(
-          child: Row(children: [
-            Expanded(
-                child:
-                    Padding(padding: const EdgeInsets.all(16), child: ClipRRect(borderRadius: BorderRadius.circular(28), child: window))),
-            SizedBox(
-              width: 480,
-              child: Center(
-                child: SingleChildScrollView(padding: const EdgeInsets.fromLTRB(8, 24, 32, 24), child: sheet),
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    final reg = mode == 'register';
+    return Scaffold(
+      backgroundColor: c.bg,
+      body: Stack(fit: StackFit.expand, children: [
+        RepaintBoundary(child: CustomPaint(painter: _GridPainter(c.line.withValues(alpha: c.dark ? .55 : .6)))),
+        SafeArea(
+          child: LayoutBuilder(
+            builder: (context, box) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: box.maxHeight),
+                child: Align(
+                  // Centred on tablets; starts at the top on phones.
+                  alignment: wide ? Alignment.center : Alignment.topCenter,
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 480),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(20, 14, 20, 28),
+                      child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                        Row(children: [
+                          const BrandMark(size: 38),
+                          const SizedBox(width: 11),
+                          Flexible(child: FittedBox(fit: BoxFit.scaleDown, alignment: Alignment.centerLeft, child: Wordmark(size: 22, ink: c.ink, accent: c.accent))),
+                        ]),
+                        if (!reg) _promise(context, c, wide),
+                        SizedBox(height: reg ? 22 : 26),
+                        _sheet(context, c, _still(context)),
+                      ]),
+                    ),
+                  ),
+                ),
               ),
             ),
-          ]),
+          ),
         ),
-      );
-    }
-    // Phone: the window across the top, the form as a sheet pulled up over its lower edge, in thumb reach.
-    // larger text needs a taller window for the board and tagline (checked up to 2x on a 320x568 phone)
-    final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
-    final windowH = ((size.height * 0.34).clamp(210.0, 320.0) + (textScale - 1) * 90).clamp(210.0, size.height * 0.55);
-    return Scaffold(
-      backgroundColor: c.paper, // the sheet runs to the bottom of the screen
-      body: SingleChildScrollView(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          SizedBox(height: windowH + MediaQuery.paddingOf(context).top, child: window),
-          Transform.translate(offset: const Offset(0, -26), child: sheet),
-        ]),
-      ),
+      ]),
     );
   }
 
-  Widget _sheet(BuildContext context, PPColors c, bool still, bool wide) {
+  Widget _promise(BuildContext context, PPColors c, bool wide) {
+    final small = MediaQuery.textScalerOf(context).scale(1) > 1.25 || MediaQuery.sizeOf(context).width < 350;
+    return Padding(
+      padding: const EdgeInsets.only(top: 30),
+      child: Stack(clipBehavior: Clip.none, children: [
+        const Positioned(right: -6, top: -66, child: SizedBox(width: 74, height: 94, child: SkyLantern())),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('For IB Diploma students', style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.accent, height: 1.3)),
+          const SizedBox(height: 10),
+          Text('Every past paper, sorted by the topic you\'re stuck on.', style: PPType.display(context, size: small ? 25 : 35, weight: FontWeight.w600)),
+          if (wide) ...[
+            const SizedBox(height: 14),
+            Text('Practise real IB questions, read notes that remember your page, and see which topics are slipping before the exam does.',
+                style: PPType.body(context, size: 16, color: c.ink2, height: 1.45)),
+          ],
+        ]),
+      ]),
+    );
+  }
+
+  Widget _sheet(BuildContext context, PPColors c, bool still) {
     final reg = mode == 'register';
     final serverWaking = context.select<AppState, bool>((s) => s.serverWaking);
     final grow = still ? Duration.zero : PPMotion.long;
     Widget gap([double h = 12]) => SizedBox(height: h);
     return Container(
-      padding: EdgeInsets.fromLTRB(22, 24, 22, 22 + MediaQuery.paddingOf(context).bottom),
+      padding: EdgeInsets.fromLTRB(22, 24, 22, reg ? 22 : 10),
       decoration: BoxDecoration(
         color: c.paper,
-        borderRadius: wide ? BorderRadius.circular(24) : const BorderRadius.vertical(top: Radius.circular(28)),
-        border: wide ? Border.all(color: c.line) : null,
-        boxShadow: [
-          BoxShadow(color: Colors.black.withValues(alpha: c.dark ? 0.45 : 0.10), blurRadius: 28, offset: Offset(0, wide ? 12 : -6))
-        ],
+        borderRadius: BorderRadius.circular(22),
+        border: Border.all(color: c.line),
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? .4 : .07), blurRadius: 40, offset: const Offset(0, 8))],
       ),
       child: AutofillGroup(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -274,9 +278,9 @@ class _LoginScreenState extends State<LoginScreen> with SingleTickerProviderStat
               key: ValueKey(reg),
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(reg ? 'Join your class' : 'Welcome back', style: PPType.display(context, size: 26, weight: FontWeight.w600)),
+                Text(reg ? 'Join your class' : 'Welcome back', style: PPType.display(context, size: 24, weight: FontWeight.w600)),
                 const SizedBox(height: 4),
-                Text(reg ? 'Your teacher gave you an invite code.' : 'Pick up where you left off.',
+                Text(reg ? 'Use the invite code from your teacher.' : 'Sign in to pick up where you left off.',
                     style: PPType.body(context, size: 14, color: c.muted, height: 1.35)),
               ],
             ),
@@ -434,7 +438,7 @@ class _ModeSwitch extends StatelessWidget {
 
     return Container(
       padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(16)),
+      decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(12)),
       child: Stack(children: [
         Positioned.fill(
           child: AnimatedAlign(
@@ -444,7 +448,7 @@ class _ModeSwitch extends StatelessWidget {
             child: FractionallySizedBox(
               widthFactor: 0.5,
               heightFactor: 1,
-              child: DecoratedBox(decoration: BoxDecoration(color: c.primary, borderRadius: BorderRadius.circular(12))),
+              child: DecoratedBox(decoration: BoxDecoration(color: c.primary, borderRadius: BorderRadius.circular(9))),
             ),
           ),
         ),
@@ -454,106 +458,26 @@ class _ModeSwitch extends StatelessWidget {
   }
 }
 
-/// The cabin window: a dark sky with the route drawn across it, the plane flying it, and a departure board that
-/// flips to say what you are doing. Different from the website's boarding pass on purpose: this is the phone's.
-class _Window extends StatelessWidget {
-  final Animation<double> fly;
-  final bool register;
-  final bool wide;
-  const _Window({required this.fly, required this.register, required this.wide});
-
-  @override
-  Widget build(BuildContext context) {
-    final c = PPColors.of(context);
-    final sky = c.dark ? c.surface2 : const Color(0xFF16150F);
-    final bigText = MediaQuery.textScalerOf(context).scale(1) >= 1.5;
-    const ink = Color(0xFFF3EDE1);
-    return Container(
-      color: sky,
-      child: Stack(fit: StackFit.expand, children: [
-        RepaintBoundary(child: CustomPaint(painter: _RoutePainter(fly, c.accent))),
-        // a sky lantern rises along the route (the paper plane before the lanterns)
-        RepaintBoundary(
-          child: LayoutBuilder(builder: (context, box) {
-            final size = Size(box.maxWidth, box.maxHeight);
-            final metric = _RoutePainter.route(size).computeMetrics().first;
-            return AnimatedBuilder(
-              animation: fly,
-              child: const SizedBox(width: 30, height: 38, child: SkyLantern()),
-              builder: (_, child) {
-                final p = _RoutePainter.progress(fly.value);
-                final at = metric.getTangentForOffset(metric.length * math.max(p, 0.001))?.position ?? Offset.zero;
-                final bob = math.sin(fly.value * math.pi * 2) * 3;
-                return Stack(children: [Positioned(left: at.dx - 15, top: at.dy - 30 + bob, child: child!)]);
-              },
-            );
-          }),
-        ),
-        SafeArea(
-          bottom: false,
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(22, 16, 22, wide ? 28 : 44),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(children: [
-                const BrandMark(size: 34),
-                const SizedBox(width: 10),
-                Flexible(
-                    child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        alignment: Alignment.centerLeft,
-                        child: Wordmark(size: 21, ink: ink, accent: c.accent))),
-              ]),
-              const Spacer(),
-              Text('PAST PAPERS · NOTES · CARDS', style: PPType.mono(context, size: 10.5, color: ink.withValues(alpha: 0.6))),
-              const SizedBox(height: 6),
-              SplitFlap(register ? 'JOIN UP' : 'SIGN IN', size: wide ? 22 : 17, line: sky),
-              if (!bigText) const SizedBox(height: 12),
-              if (!bigText)
-                Text('Past papers, one topic at a time.',
-                    style: PPType.body(context, size: wide ? 17 : 14.5, color: ink.withValues(alpha: 0.82), height: 1.3)),
-            ]),
-          ),
-        ),
-      ]),
-    );
-  }
-}
-
-class _RoutePainter extends CustomPainter {
-  final Animation<double> t;
-  final Color accent;
-  _RoutePainter(this.t, this.accent) : super(repaint: t);
-
-  // Up the right-hand side, clear of the wordmark (top left) and the board and tagline (bottom left).
-  static Path route(Size s) => Path()
-    ..moveTo(s.width * 0.50, s.height + 16)
-    ..cubicTo(s.width * 0.66, s.height * 0.78, s.width * 1.02, s.height * 0.74, s.width * 0.86, s.height * 0.46)
-    ..cubicTo(s.width * 0.72, s.height * 0.22, s.width * 0.80, s.height * 0.10, s.width + 30, s.height * 0.02);
+/// The website's squared paper behind the sign-in page, fading out towards the bottom.
+class _GridPainter extends CustomPainter {
+  final Color color;
+  _GridPainter(this.color);
 
   @override
   void paint(Canvas canvas, Size size) {
-    final path = route(size);
-    final p = progress(t.value);
-    final metric = path.computeMetrics().first;
-    // the whole route, faint and dotted; the flown part, solid
-    final dots = Paint()..color = accent.withValues(alpha: 0.35);
-    for (double d = 0; d < metric.length; d += 11) {
-      final pos = metric.getTangentForOffset(d)!.position;
-      canvas.drawCircle(pos, 1.3, dots);
+    if (size.isEmpty) return;
+    final p = Paint()
+      ..strokeWidth = 1
+      ..shader = LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [color, color.withValues(alpha: 0)], stops: const [.2, .85])
+          .createShader(Offset.zero & size);
+    for (var x = .5; x < size.width; x += 28) {
+      canvas.drawLine(Offset(x, 0), Offset(x, size.height), p);
     }
-    final flown = metric.extractPath(0, metric.length * p);
-    canvas.drawPath(
-        flown,
-        Paint()
-          ..color = accent.withValues(alpha: 0.8)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.8
-          ..strokeCap = StrokeCap.round);
+    for (var y = .5; y < size.height; y += 28) {
+      canvas.drawLine(Offset(0, y), Offset(size.width, y), p);
+    }
   }
 
-  /// How far along the route the lantern is: it stops a little before the end, so it stays in the window.
-  static double progress(double t) => 0.82 * PPMotion.easeInOut.transform(t.clamp(0.0, 1.0));
-
   @override
-  bool shouldRepaint(_RoutePainter old) => old.accent != accent || old.t != t;
+  bool shouldRepaint(_GridPainter old) => old.color != color;
 }

@@ -13,9 +13,11 @@ import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/web_ui.dart';
+import 'coursework_steps.dart';
+import 'settings_screen.dart';
 
-/// "Notes | IA & EE" switch shown at the top of both shelves on phones
-/// (matching iOS `RootView.swift:219-227`). On tablets the side rail lists both directly.
+/// "Notes | IA & EE | Languages" switch at the top of each shelf on phones. On tablets the side rail lists them.
 class NotesShelfSwitch extends StatelessWidget {
   const NotesShelfSwitch({super.key});
 
@@ -28,9 +30,9 @@ class NotesShelfSwitch extends StatelessWidget {
       label: 'Shelf',
       child: Container(
         padding: const EdgeInsets.all(3),
-        decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(10)),
+        decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(12)),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          for (final item in const [(0, 'Notes'), (1, 'IA & EE')])
+          for (final item in const [(0, 'Notes'), (1, 'IA & EE'), (2, 'Languages')])
             Flexible(
               fit: FlexFit.loose,
               child: Semantics(
@@ -41,7 +43,7 @@ class NotesShelfSwitch extends StatelessWidget {
                   child: AnimatedContainer(
                     duration: PPMotion.of(context, PPMotion.short),
                     curve: PPMotion.easeOut,
-                    constraints: const BoxConstraints(minHeight: 34),
+                    constraints: const BoxConstraints(minHeight: 40),
                     padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                     alignment: Alignment.center,
                     decoration: BoxDecoration(
@@ -144,27 +146,34 @@ class _CourseworkScreenState extends State<CourseworkScreen> {
     return PageBody(
       maxWidth: 1040,
       onRefresh: () => _store.load(context.read<AppState>().api, force: true),
-      padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 20 : 12, wide ? 36 : 16, 28),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 18, wide ? 24 : 12, wide ? 36 : 18, 28),
       children: [
-        Wrap(
-          alignment: WrapAlignment.spaceBetween,
-          crossAxisAlignment: WrapCrossAlignment.center,
-          spacing: 10,
-          runSpacing: 8,
-          children: [
-            const Kicker('Coursework · examiner-marked'),
-            if (!wide) const NotesShelfSwitch(),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text('IA, EE & TOK samples',
-            style: PPType.display(context, size: wide ? 30 : 25, weight: FontWeight.w700)),
+        LargeTitle('Coursework', trailing: [
+          Semantics(
+            button: true,
+            label: 'Settings',
+            excludeSemantics: true,
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => openSettings(context),
+              child: Builder(builder: (context) {
+                final app = context.watch<AppState>();
+                return AvatarCircle(avatarId: app.avatar, initial: app.user?.initial ?? 'U', size: 40);
+              }),
+            ),
+          ),
+        ]),
+        if (!wide) ...[const SizedBox(height: 12), const NotesShelfSwitch()],
         const SizedBox(height: 12),
         ConstrainedBox(
           constraints: BoxConstraints(maxWidth: wide ? 460 : double.infinity),
           child: _kindSegmented(context),
         ),
         const SizedBox(height: 14),
+        CourseworkChecklist(kind: _kind),
+        const SizedBox(height: 26),
+        Semantics(header: true, child: Text('Marked samples', style: PPType.display(context, size: 20, weight: FontWeight.w600))),
+        const SizedBox(height: 12),
         if (d == null)
           const LoadingView(label: 'Loading samples…')
         else if (splitGuide)
@@ -305,11 +314,11 @@ class _CourseworkScreenState extends State<CourseworkScreen> {
                 ),
             ],
             child: Container(
-              constraints: const BoxConstraints(minHeight: 44),
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              constraints: const BoxConstraints(minHeight: 48),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               decoration: BoxDecoration(
                 color: _grade.isNotEmpty ? c.primary : c.paper,
-                borderRadius: BorderRadius.circular(99),
+                borderRadius: BorderRadius.circular(12),
                 border: Border.all(color: _grade.isNotEmpty ? c.primary : c.line2),
               ),
               child: Row(mainAxisSize: MainAxisSize.min, children: [

@@ -56,12 +56,12 @@ class PPButton extends StatelessWidget {
         border = Colors.transparent;
         break;
       case BtnKind.danger:
-        bg = Colors.transparent;
+        bg = c.badSoft;
         fg = c.bad;
-        border = c.bad;
+        border = c.badSoft;
         break;
       case BtnKind.outline:
-        bg = Colors.transparent;
+        bg = c.paper;
         fg = color ?? c.ink;
         border = color ?? c.line2;
         break;
@@ -81,28 +81,31 @@ class PPButton extends StatelessWidget {
         Flexible(
           child: Text(label,
               overflow: TextOverflow.ellipsis,
-              style: PPType.body(context, size: height <= 36 ? 13 : 13.5, weight: FontWeight.w600, color: fg, height: 1.1)),
+              style: PPType.body(context, size: height <= 40 ? 14 : 15, weight: FontWeight.w600, color: fg, height: 1.15)),
         ),
         if (trailingIcon != null)
           Padding(padding: const EdgeInsets.only(left: 6), child: PPIcon(trailingIcon!, size: height <= 36 ? 14 : 15, color: fg)),
       ],
     );
-    // Pill shaped, like the iOS app and the website.
-    final radius = height / 2 + 4;
+    // The website's rounded rectangle.
+    const radius = 12.0;
     return Opacity(
       opacity: disabled && !busy ? 0.45 : 1,
       child: Material(
         color: bg,
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radius), side: BorderSide(color: border, width: kind == BtnKind.ghost ? 0 : (kind == BtnKind.outline ? 1.15 : 1))),
+            borderRadius: BorderRadius.circular(radius), side: BorderSide(color: border, width: kind == BtnKind.ghost ? 0 : 1)),
         child: InkWell(
           borderRadius: BorderRadius.circular(radius),
           onTap: disabled ? null : onPressed,
-          child: Container(
+          child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: height),
-            padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 16, vertical: 4),
-            alignment: Alignment.center,
-            child: child,
+            // As wide as its label, unless it is asked (or forced) to fill the row.
+            child: Align(
+              widthFactor: expand ? null : 1,
+              heightFactor: 1,
+              child: Padding(padding: EdgeInsets.symmetric(horizontal: kind == BtnKind.ghost ? 8 : 16, vertical: 4), child: child),
+            ),
           ),
         ),
       ),
@@ -130,7 +133,7 @@ class PPIconButton extends StatelessWidget {
       message: tooltip,
       child: Material(
         shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(radius), side: BorderSide(color: active ? c.primary : c.line)),
+            borderRadius: BorderRadius.circular(radius), side: BorderSide(color: active ? c.primary : c.line2)),
         color: active ? c.primary : c.paper,
         child: InkWell(
           borderRadius: BorderRadius.circular(radius),
@@ -187,7 +190,7 @@ class Segmented<T> extends StatelessWidget {
     final c = PPColors.of(context);
     return Container(
       padding: const EdgeInsets.all(3),
-      decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(10)),
+      decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(12)),
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -236,7 +239,7 @@ class PPChip extends StatelessWidget {
       selected: selected,
       button: true,
       child: Material(
-        color: selected ? c.primary : Colors.transparent,
+        color: selected ? c.primary : c.paper,
         shape: StadiumBorder(side: BorderSide(color: selected ? c.primary : c.line2)),
         child: InkWell(
           customBorder: const StadiumBorder(),
@@ -294,7 +297,7 @@ class Kicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    return Text(text.toUpperCase(), style: PPType.mono(context, size: 11.5, color: c.accent).copyWith(letterSpacing: 0.6));
+    return Text(text, style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: c.accent, height: 1.3));
   }
 }
 
@@ -562,7 +565,7 @@ class PPCard extends StatelessWidget {
   final double radius;
   final VoidCallback? onTap;
   final Color? color;
-  const PPCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.radius = 18, this.onTap, this.color});
+  const PPCard({super.key, required this.child, this.padding = const EdgeInsets.all(16), this.radius = 20, this.onTap, this.color});
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -604,8 +607,9 @@ class MonoLabel extends StatelessWidget {
     return Text(text.toUpperCase(),
         maxLines: maxLines,
         overflow: overflow,
-        // 11 is the smallest size that stays readable on a phone.
-        style: PPType.mono(context, size: size < 11 ? 11 : size, color: color ?? PPColors.of(context).muted).copyWith(letterSpacing: 0.66));
+        // Sans caps, as on the website; 11 is the smallest size that stays readable on a phone.
+        style: PPType.body(context, size: size < 11 ? 11 : size, weight: FontWeight.w600, color: color ?? PPColors.of(context).muted, height: 1.3)
+            .copyWith(letterSpacing: 0.3));
   }
 }
 
@@ -619,7 +623,7 @@ class SectionHead extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     return Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
-      Expanded(child: Text(title, style: PPType.display(context, size: 17, weight: FontWeight.w600))),
+      Expanded(child: Text(title, style: PPType.display(context, size: 22, weight: FontWeight.w500))),
       if (action != null)
         InkWell(
           onTap: onAction,
@@ -792,7 +796,7 @@ class SettingsGroup extends StatelessWidget {
       if (rows.isNotEmpty)
         Material(
           color: c.paper,
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: c.line)),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
           clipBehavior: Clip.antiAlias,
           child: Column(children: items),
         ),
@@ -814,18 +818,22 @@ class SettingsRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-        child: Row(children: [
+        child: LayoutBuilder(
+          builder: (context, box) => Row(children: [
           Expanded(child: Text(label, style: PPType.body(context, size: 15, color: labelColor ?? c.ink, height: 1.2))),
           if (value.isNotEmpty)
-            Flexible(
-              child: Text(value,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: PPType.body(context, size: 15, color: c.muted, height: 1.2)),
+            Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: box.maxWidth * .55),
+                child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, color: c.muted, height: 1.2)),
+              ),
             ),
           if (chevron && onTap != null) ...[
             const SizedBox(width: 6),
             PPIcon('chev-right', size: 16, color: c.muted),
           ],
-        ]),
+        ])),
       ),
     );
   }

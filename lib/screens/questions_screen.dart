@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -17,6 +18,8 @@ import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/icons.dart';
 import '../widgets/subject_art.dart';
+import '../widgets/topic_map.dart';
+import '../widgets/web_ui.dart';
 import 'practice_session.dart';
 import 'question_card.dart';
 
@@ -47,6 +50,23 @@ class BankFilters {
       (yearMin != null ? 1 : 0) +
       (marksMin != null || marksMax != null ? 1 : 0) +
       (bookmarked ? 1 : 0);
+
+  void reset() {
+    subject = '';
+    topics = {};
+    level = '';
+    paper = '';
+    difficulty = '';
+    status = '';
+    tz = '';
+    yearMin = null;
+    marksMin = null;
+    marksMax = null;
+    bookmarked = false;
+    search = '';
+    sort = 'year_desc';
+    myOnly = true;
+  }
 
   Map<String, String> query(int page, int pageSize, bool hasMySubjects) {
     final q = <String, String>{};
@@ -105,6 +125,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   bool _browseAll = false;
   Map<String, double> _topicMastery = {};
   Map<String, double> _subjectMastery = {};
+  final Map<String, int> _topicTried = {};
+  int _mistakes = 0;
+
+  // Start a set, on the front page.
+  String _setKind = 'unseen';
+  int _setMinutes = 25;
+  bool _startingSet = false;
+  List<Question> _missed = [];
 
   @override
   void initState() {
@@ -153,12 +181,116 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       final m = asDoubleOrNull(card['mastery_pct']);
       if (subj.isNotEmpty && m != null && asInt(card['attempted']) > 0) sm[subj.toLowerCase()] = m;
     }
+    final tried = <String, int>{};
+    for (final r in asList(a['analytics']).map(asMap)) {
+      tried[asStr(r['topic'])] = asInt(r['attempted']);
+    }
+    final st = asMap(asMap(a['facets'])['statuses']);
     if (mounted) {
       setState(() {
         _topicMastery = tm;
         _subjectMastery = sm;
+        _topicTried
+          ..clear()
+          ..addAll(tried);
+        _mistakes = st.isNotEmpty ? asInt(st['wrong']) + asInt(st['partial']) : asInt(asMap(h['totals'])['mistakes']);
       });
     }
+  }
+
+  /// The last few questions marked Partly or Missed, for the bottom of the front page.
+  Future<void> _loadMissed() async {
+    final s = context.read<AppState>();
+    final hasMine = (s.user?.subjects ?? []).isNotEmpty;
+    try {
+      final r = asMap(await s.api.get('/api/bank', query: {
+        'status': 'mistakes',
+        'sort': 'weakest',
+        'page': '1',
+        'page_size': '5',
+        if (hasMine) 'my_subjects_only': 'true',
+      }));
+      final list = asList(r['questions']).map((e) => Question(asMap(e))).take(5).toList();
+      if (mounted) setState(() => _missed = list);
+    } catch (_) {
+      // Extra on this page; it stays empty offline.
+    }
+  }
+
+  /// Up to ten questions, straight into the viewer.
+  Future<void> _startSet(String status, {String subject = ''}) async {
+    if (_startingSet) return;
+    final s = context.read<AppState>();
+    final mine = s.user?.subjects ?? const <SubjectPref>[];
+    final sort = status == 'mistakes' ? 'weakest' : 'year_desc';
+    setState(() => _startingSet = true);
+    var set = <Question>[];
+    try {
+      final r = asMap(await s.api.get('/api/bank', query: {
+        'status': status,
+        'sort': sort,
+        'page': '1',
+        'page_size': '10',
+        if (subject.isNotEmpty) 'subject': subject else if (f.myOnly && mine.isNotEmpty) 'my_subjects_only': 'true',
+      }));
+      set = asList(r['questions']).map((e) => Question(asMap(e))).take(10).toList();
+    } on ApiException catch (e) {
+      final local = await s.store.queryOfflineBank(
+        subject: subject,
+        status: status,
+        sort: sort,
+        page: 1,
+        pageSize: 10,
+        mySubjects: subject.isEmpty && f.myOnly ? mine : const [],
+      );
+      set = asList(local['questions']).map((e) => Question(asMap(e))).toList();
+      if (set.isEmpty && mounted) toast(context, e.message);
+      if (set.isEmpty) {
+        if (mounted) setState(() => _startingSet = false);
+        return;
+      }
+    }
+    if (!mounted) return;
+    setState(() => _startingSet = false);
+    if (set.isEmpty) {
+      if (subject.isNotEmpty) {
+        _show(subject: subject);
+      } else {
+        toast(context, status == 'unseen' ? 'You\'ve tried every question here' : 'Nothing to redo');
+      }
+      return;
+    }
+    final title = status == 'mistakes' ? 'Redo mistakes' : (subject.isEmpty ? 'Unseen set' : shortSubject(subject));
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => PracticeSession(title: title, questions: set)));
+    if (!mounted) return;
+    _loadMastery();
+    _loadMissed();
+  }
+
+  /// The list for a subject, or for some of its topics.
+  Future<void> _show({String subject = '', List<String> topics = const [], String sort = ''}) {
+    _search.clear();
+    final mine = f.myOnly;
+    f.reset();
+    f
+      ..myOnly = mine
+      ..subject = subject
+      ..topics = topics.toSet();
+    if (sort.isNotEmpty) f.sort = sort;
+    setState(() => _browseAll = subject.isEmpty);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    return _load();
+  }
+
+  /// Back to the front page: subjects, sets and what you missed.
+  void _home() {
+    _search.clear();
+    final mine = f.myOnly;
+    f.reset();
+    f.myOnly = mine;
+    setState(() => _browseAll = false);
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _load();
   }
 
   Future<void> _load() async {
@@ -341,6 +473,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   Future<void> _applyRequest(BankRequest r) {
     _search.clear();
+    _browseAll = false;
     f
       ..subject = r.subject
       ..topics = r.topic.isNotEmpty ? {r.topic} : {}
@@ -478,10 +611,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   List<(String, VoidCallback)> _activeChips() {
     final out = <(String, VoidCallback)>[];
     void reload() => _load();
-    if (_browseAll && f.count == 0 && f.search.isEmpty && f.myOnly) {
+    if (_browseAll && f.count == 0 && f.search.isEmpty) {
       out.add(('All questions', () => setState(() => _browseAll = false)));
     }
-    if (!f.myOnly && f.subject.isEmpty) {
+    if (!f.myOnly && f.subject.isEmpty && !_browseAll) {
       out.add(('All IB', () {
         f.myOnly = true;
         reload();
@@ -592,6 +725,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           if (!mounted) return;
           _load();
           _loadMastery();
+          _loadMissed();
         });
       }
     }
@@ -616,7 +750,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final chips = _activeChips();
     final feed = s.bankView == 'feed';
     final dirSubjects = _dirSubjects(s);
-    final showDir = !_browseAll && f.count == 0 && f.search.isEmpty && f.myOnly && dirSubjects.isNotEmpty;
+    final atRoot = !_browseAll && f.count == 0 && f.search.isEmpty;
+    final showDir = atRoot && (dirSubjects.isNotEmpty || (loading && questions.isEmpty));
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
     final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
     final barH = 56.0 + (textScale - 1.0) * 16.0;
@@ -880,9 +1015,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       );
     }
 
-    final barVisible = _showBottomBar || questions.isEmpty;
+    // The front page has its own Start buttons.
+    final barVisible = !showDir && (_showBottomBar || questions.isEmpty);
 
-    return Column(children: [
+    final body = Column(children: [
       Expanded(
         child: NotificationListener<UserScrollNotification>(
           onNotification: (n) {
@@ -903,28 +1039,28 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               // Keep nearby cards built so scrolling back up doesn't rebuild (and resize) them.
               scrollCacheExtent: ScrollCacheExtent.pixels(feed ? 2400 : 800),
               slivers: [
-                SliverToBoxAdapter(
-                  child: Center(
-                    child: ConstrainedBox(
-                      constraints: BoxConstraints(maxWidth: listMax),
-                      child: Padding(padding: EdgeInsets.fromLTRB(hp, 12, hp, 2), child: _bankHeader(context, c, s)),
+                if (showDir)
+                  SliverToBoxAdapter(
+                    child: Center(
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: screenW >= 900 ? 1120 : 760),
+                        child: Padding(
+                          padding: EdgeInsets.fromLTRB(hp, 12, hp, 24),
+                          child: _frontPage(context, c, s, nav, dirSubjects, screenW >= 900),
+                        ),
+                      ),
                     ),
-                  ),
-                ),
-                searchSliver,
-                if (showDir) ...[
+                  )
+                else ...[
                   SliverToBoxAdapter(
                     child: Center(
                       child: ConstrainedBox(
                         constraints: BoxConstraints(maxWidth: listMax),
-                        child: Padding(
-                          padding: EdgeInsets.fromLTRB(hp, 4, hp, 18),
-                          child: _directory(context, c, s, dirSubjects, twoCol || screenW >= 900),
-                        ),
+                        child: Padding(padding: EdgeInsets.fromLTRB(hp, 12, hp, 2), child: _bankHeader(context, c, s)),
                       ),
                     ),
                   ),
-                ] else ...[
+                  searchSliver,
                   statusSliver,
                   contentSliver,
                 ],
@@ -964,6 +1100,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               : const SizedBox.shrink(),
         ),
     ]);
+    // Back from a list goes to the front page before it leaves the app.
+    return PopScope(
+      canPop: atRoot || nav.index != 1 || nav.practiceTab != 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _home();
+      },
+      child: body,
+    );
   }
 
   /// My subjects for the directory, from the bank's facets: name, count and topics.
@@ -975,7 +1119,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       final raw = asStr(sj['name']);
       final canon = canonicalSubjectName(raw);
       if (canon.isEmpty) continue;
-      if (mine.isNotEmpty && !mine.contains(canon.toLowerCase())) continue;
+      if (f.myOnly && mine.isNotEmpty && !mine.contains(canon.toLowerCase())) continue;
       final topics = <(String, int)>[];
       for (final t in asList(sj['topics']).map(asMap)) {
         if (asStr(t['name']).isNotEmpty) topics.add((asStr(t['name']), asInt(t['count'])));
@@ -1009,145 +1153,378 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     return '';
   }
 
-  /// Kicker, title and counts; on one subject the subject's banner goes behind it.
+  /// Back to the front page, then what this list is; on one subject its banner goes behind it.
   Widget _bankHeader(BuildContext context, PPColors c, AppState s) {
-    final title = f.subject.isNotEmpty ? shortSubject(f.subject) : (f.myOnly ? 'My IB Subjects' : 'All IB subjects');
-    final sub = loading && questions.isEmpty ? 'Loading…' : '$total question${total == 1 ? '' : 's'}${f.topics.length == 1 ? ' · ${f.topics.first}' : ''}';
+    final code = f.topics.length == 1 ? syllabusCode(f.topics.first) : '';
+    final title = f.topics.length == 1
+        ? [code, topicTitle(f.topics.first, code: code)].where((x) => x.isNotEmpty).join(' ')
+        : (f.topics.length > 1
+            ? '${f.topics.length} topics'
+            : (f.subject.isNotEmpty
+                ? shortSubject(f.subject)
+                : (f.status == 'mistakes' ? 'Redo mistakes' : (f.status == 'unseen' ? 'Unseen questions' : (f.myOnly ? 'My subjects' : 'All IB questions')))));
+    final level = f.subject.isEmpty ? '' : _levelFor(s, f.subject);
+    final sub = [
+      if (f.topics.isNotEmpty && f.subject.isNotEmpty) shortSubject(f.subject),
+      loading && questions.isEmpty ? 'Loading…' : '$total question${total == 1 ? '' : 's'}',
+    ].join(' · ');
     final text = Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-      Text('QUESTION BANK · PAST IB PAPERS', style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8)),
-      const SizedBox(height: 4),
       Row(children: [
-        if (f.subject.isNotEmpty) ...[SubjectIcon(f.subject, size: 22, color: subjectTone(f.subject, dark: c.dark)), const SizedBox(width: 8)],
+        if (f.subject.isNotEmpty) ...[SubjectIcon(f.subject, size: 22, color: c.ink), const SizedBox(width: 9)],
         Flexible(
-          child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 30, weight: FontWeight.w700)),
-        ),
-        if (f.subject.isNotEmpty && _levelFor(s, f.subject).isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(_levelFor(s, f.subject))],
-      ]),
-      const SizedBox(height: 2),
-      Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, color: c.muted)),
-    ]);
-    if (f.subject.isEmpty) return text;
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(22),
-      child: Stack(children: [
-        Positioned.fill(child: SubjectBanner(subject: f.subject, fade: false, artOpacity: .9)),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 40, 12, 12),
-          child: Container(
-            padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
-            decoration: BoxDecoration(color: c.paper.withValues(alpha: .9), borderRadius: BorderRadius.circular(16)),
-            child: text,
+          child: Semantics(
+            header: true,
+            child: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: f.subject.isEmpty ? 28 : 22, weight: FontWeight.w600)),
           ),
         ),
+        if (level.isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(level)],
+      ]),
+      const SizedBox(height: 3),
+      Text(sub, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
+    ]);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      BackBar('Questions', onBack: _home),
+      const SizedBox(height: 12),
+      if (f.subject.isEmpty)
+        text
+      else
+        Material(
+          color: c.paper,
+          clipBehavior: Clip.antiAlias,
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SubjectBanner(subject: f.subject, height: 76),
+            Padding(padding: const EdgeInsets.fromLTRB(18, 4, 18, 14), child: text),
+          ]),
+        ),
+      const SizedBox(height: 4),
+    ]);
+  }
+
+  static const _orders = [
+    ('year_desc', 'Newest'),
+    ('year_asc', 'Oldest'),
+    ('weakest', 'Weakest first'),
+    ('marks_desc', 'Most marks'),
+    ('marks_asc', 'Fewest marks'),
+    ('topic', 'Topic'),
+    ('newest', 'Recently added'),
+  ];
+
+  /// The website's Questions page: search, filters and pack, a set to start, then a card for each subject.
+  Widget _frontPage(BuildContext context, PPColors c, AppState s, NavController nav, List<({String name, int count, List<(String, int)> topics})> subs, bool grid) {
+    final count = subs.fold<int>(0, (a, e) => a + e.count);
+    final tried = subs.fold<int>(0, (a, e) => a + e.topics.fold<int>(0, (x, t) => x + (_topicTried[t.$1] ?? 0)));
+    final marks = asInt(facets['total_marks']);
+    final facts = ['$count questions', if (marks > 0) '$marks marks', tried > 0 ? '$tried tried' : 'No attempts yet'].join(' · ');
+    final cards = [for (final e in subs) _subjectCard(context, c, s, e)];
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const LargeTitle('Questions'),
+      const SizedBox(height: 3),
+      Text(facts, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.35)),
+      Align(alignment: Alignment.centerLeft, child: LinkText('Browse all questions →', onTap: () => _show())),
+      const SizedBox(height: 6),
+      if ((s.user?.subjects ?? []).isNotEmpty) ...[
+        Align(
+          alignment: Alignment.centerLeft,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 260),
+            child: WideSegmented<bool>(
+              options: const [(true, 'My subjects'), (false, 'All IB')],
+              value: f.myOnly,
+              onChanged: (v) {
+                if (v == f.myOnly) return;
+                setState(() => f.myOnly = v);
+                _load();
+              },
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+      ],
+      KeyedSubtree(
+        key: AppTourTargets.questionsFilter,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          SearchBox(
+            controller: _search,
+            hint: 'Search questions',
+            onChanged: (v) {
+              _searchTimer?.cancel();
+              _searchTimer = Timer(const Duration(milliseconds: 600), () {
+                f.search = v.trim();
+                if (f.search.isEmpty) return;
+                setState(() => _browseAll = true);
+                _load();
+                // The list has its own box: carry on typing there.
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _searchFocus.requestFocus();
+                });
+              });
+            },
+          ),
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            PPButton('Filters', icon: 'filter', onPressed: _openFilters),
+            Tooltip(
+              message: 'Pack builder',
+              child: PPButton(s.packItems.isEmpty ? 'Pack' : 'Pack · ${s.packItems.length}',
+                  kind: BtnKind.primary, icon: 'pack', onPressed: () => nav.openPacks(step: s.packItems.isEmpty ? 1 : 2)),
+            ),
+            PopupMenuButton<String>(
+              tooltip: 'Order',
+              color: c.paper,
+              surfaceTintColor: Colors.transparent,
+              onSelected: (v) => _show(sort: v),
+              itemBuilder: (_) => [
+                for (final o in _orders) PopupMenuItem(value: o.$1, child: Text(o.$2, style: PPType.body(context, size: 15))),
+              ],
+              child: Container(
+                height: 44,
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                decoration: BoxDecoration(color: c.paper, borderRadius: BorderRadius.circular(12), border: Border.all(color: c.line2)),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(_orders.where((o) => o.$1 == f.sort).firstOrNull?.$2 ?? 'Newest', style: PPType.body(context, size: 15, weight: FontWeight.w500, height: 1.15)),
+                  const SizedBox(width: 6),
+                  PPIcon('chev-down', size: 15, color: c.ink),
+                ]),
+              ),
+            ),
+          ]),
+        ]),
+      ),
+      const SizedBox(height: 16),
+      _setCard(context, c, math.max(0, count - tried)),
+      const SizedBox(height: 18),
+      const MapLegend(),
+      const SizedBox(height: 14),
+      if (subs.isEmpty)
+        const SizedBox(height: 160, child: LoadingView(label: 'Loading questions'))
+      else if (grid)
+        LayoutBuilder(builder: (context, bc) {
+          final w = (bc.maxWidth - 16) / 2;
+          return Wrap(spacing: 16, runSpacing: 16, children: [for (final card in cards) SizedBox(width: w, child: card)]);
+        })
+      else
+        for (final card in cards) Padding(padding: const EdgeInsets.only(bottom: 16), child: card),
+      SizedBox(height: grid ? 16 : 2),
+      _missedCard(context, c),
+    ]);
+  }
+
+  Widget _setCard(BuildContext context, PPColors c, int unseen) {
+    final hint = _setKind == 'timed'
+        ? 'Questions that fit $_setMinutes minutes'
+        : (_setKind == 'mistakes'
+            ? (_mistakes > 0 ? 'Up to 10 you missed or got partly, $_mistakes in all' : 'Nothing to redo. Questions you miss come back here')
+            : (unseen > 0 ? 'Up to 10 you haven\'t tried, $unseen left' : 'Up to 10 you haven\'t tried'));
+    final can = !(_setKind == 'mistakes' && _mistakes == 0);
+    return PPCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Semantics(header: true, child: Text('Start a set', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3))),
+        const SizedBox(height: 12),
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(12)),
+          child: Row(children: [
+            for (final (id, label) in const [('unseen', 'Unseen'), ('mistakes', 'Mistakes'), ('timed', 'Timed')])
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: _setKind == id,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => setState(() => _setKind = id),
+                    child: AnimatedContainer(
+                      duration: PPMotion.of(context, PPMotion.short),
+                      curve: PPMotion.easeOut,
+                      constraints: const BoxConstraints(minHeight: 44),
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(color: _setKind == id ? c.paper : Colors.transparent, borderRadius: BorderRadius.circular(9)),
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(mainAxisSize: MainAxisSize.min, children: [
+                          WebPicture('set_$id', width: 24, height: 22),
+                          const SizedBox(width: 6),
+                          Text(label,
+                              style: PPType.body(context,
+                                  size: 14, weight: _setKind == id ? FontWeight.w600 : FontWeight.w500, color: _setKind == id ? c.ink : c.muted, height: 1.2)),
+                        ]),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+          ]),
+        ),
+        if (_setKind == 'timed') ...[
+          const SizedBox(height: 10),
+          WideSegmented<int>(
+            options: const [(15, '15'), (25, '25'), (45, '45'), (60, '60 min')],
+            value: _setMinutes,
+            onChanged: (v) => setState(() => _setMinutes = v),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Row(children: [
+          Expanded(child: Text(hint, style: PPType.body(context, size: 14, color: c.muted, height: 1.4))),
+          const SizedBox(width: 12),
+          PPButton('Start',
+              kind: BtnKind.primary,
+              busy: _startingSet,
+              onPressed: !can
+                  ? null
+                  : () {
+                      if (_setKind != 'timed') {
+                        _startSet(_setKind);
+                      } else if (questions.isEmpty) {
+                        toast(context, 'Load some questions first.');
+                      } else {
+                        _startTimed(_setMinutes);
+                      }
+                    }),
+        ]),
       ]),
     );
   }
 
-  Widget _directory(BuildContext context, PPColors c, AppState s, List<({String name, int count, List<(String, int)> topics})> subs, bool grid) {
-    Widget legend(Color col, String t) => Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(width: 9, height: 9, decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(3))),
-          const SizedBox(width: 4),
-          Text(t, style: PPType.body(context, size: 11.5, color: c.muted)),
-        ]);
-    final cards = [for (final e in subs) _subjectCard(context, c, s, e)];
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      Padding(
-        padding: const EdgeInsets.only(bottom: 10, top: 2),
-        child: Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text('${subs.length} subject${subs.length == 1 ? '' : 's'}', style: PPType.body(context, size: 12.5, color: c.muted)),
-          legend(c.accent.withValues(alpha: .25), 'Weak'),
-          legend(c.accent.withValues(alpha: .6), 'Building'),
-          legend(c.accent, 'Strong'),
-        ]),
-      ),
-      if (grid)
-        LayoutBuilder(builder: (context, bc) {
-          final w = (bc.maxWidth - 14) / 2;
-          return Wrap(spacing: 14, runSpacing: 14, children: [for (final card in cards) SizedBox(width: w, child: card)]);
-        })
-      else
-        for (final card in cards) Padding(padding: const EdgeInsets.only(bottom: 12), child: card),
-      const SizedBox(height: 4),
-      Center(
-        child: IntrinsicWidth(child: PPButton('Browse all questions', trailingIcon: 'arrow-right', onPressed: () => setState(() => _browseAll = true))),
-      ),
-    ]);
+  Widget _missedCard(BuildContext context, PPColors c) {
+    return PPCard(
+      padding: const EdgeInsets.all(20),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Semantics(header: true, child: Text('Recently missed', style: PPType.display(context, size: 22, weight: FontWeight.w500))),
+        if (_missed.isEmpty) ...[
+          const SizedBox(height: 8),
+          Text('Nothing to redo. Questions you mark Partly or Missed show up here.', style: PPType.body(context, size: 14, color: c.muted, height: 1.4)),
+        ] else
+          const SizedBox(height: 4),
+        for (var i = 0; i < _missed.length; i++)
+          InkWell(
+            onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => PracticeSession(title: 'Recently missed', questions: List.of(_missed), initialIndex: i),
+            )),
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 58),
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              decoration: BoxDecoration(border: i == _missed.length - 1 ? null : Border(bottom: BorderSide(color: c.line))),
+              child: Row(children: [
+                SubjectThumb(_missed[i].subject, size: 38),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.center, children: [
+                    Text(_missed[i].topic, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w500, height: 1.3)),
+                    Text([shortSubject(_missed[i].subject), _missed[i].paper, if (_missed[i].marks > 0) '${_missed[i].marks} marks'].where((x) => x.isNotEmpty).join(' · '),
+                        maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
+                  ]),
+                ),
+                const SizedBox(width: 8),
+                PPIcon('arrow-right', size: 17, color: c.ink2),
+              ]),
+            ),
+          ),
+      ]),
+    );
   }
 
+  /// The website's subject card: banner, name, one row per unit with a ten-part mastery bar, then Start and Browse.
   Widget _subjectCard(BuildContext context, PPColors c, AppState s, ({String name, int count, List<(String, int)> topics}) e) {
-    final tone = subjectTone(e.name, dark: c.dark);
     final level = _levelFor(s, e.name);
     final ring = _subjectMastery[canonicalSubjectName(e.name).toLowerCase()];
-    final shown = e.topics.take(3).toList();
-    Future<void> browse({String topic = ''}) {
-      setState(() => _browseAll = false);
-      return _applyRequest(BankRequest(subject: e.name, topic: topic));
+    final name = shortSubject(e.name);
+    final tried = e.topics.fold<int>(0, (a, t) => a + (_topicTried[t.$1] ?? 0));
+    final units = <String, ({String label, int order, List<(String, int)> topics})>{};
+    for (final t in e.topics) {
+      final u = resolveTopicUnitByName(e.name, t.$1);
+      units.putIfAbsent(u.key, () => (label: u.label, order: u.order, topics: [])).topics.add(t);
+    }
+    final rows = units.values.toList()..sort((a, b) => a.order != b.order ? a.order.compareTo(b.order) : a.label.compareTo(b.label));
+
+    Widget unitRow(({String label, int order, List<(String, int)> topics}) u) {
+      final (code, title) = splitUnit(u.label);
+      var sum = 0.0, weight = 0;
+      for (final t in u.topics) {
+        final m = _topicMastery[t.$1];
+        if (m == null) continue;
+        final n = math.max(1, _topicTried[t.$1] ?? 1);
+        sum += m * n;
+        weight += n;
+      }
+      final pct = weight == 0 ? null : sum / weight;
+      final n = u.topics.fold<int>(0, (a, t) => a + t.$2);
+      return Semantics(
+        button: true,
+        label: '$code $title: ${masteryBandLabel(pct)}, $n questions',
+        excludeSemantics: true,
+        child: InkWell(
+          onTap: () => _show(subject: e.name, topics: [for (final t in u.topics) t.$1]),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+            child: Row(children: [
+              SizedBox(width: 38, child: TopicCover(subject: e.name, title: title, code: code)),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(code.isEmpty ? title : '$code · $title',
+                    maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14.5, weight: FontWeight.w500, height: 1.3)),
+              ),
+              const SizedBox(width: 10),
+              ScaleTicks(pct, width: 70),
+              const SizedBox(width: 8),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 26),
+                child: Text('$n', textAlign: TextAlign.right, style: PPType.body(context, size: 13, weight: FontWeight.w500, color: c.muted, height: 1.2)),
+              ),
+            ]),
+          ),
+        ),
+      );
     }
 
     return Material(
       color: c.paper,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24), side: BorderSide(color: c.line)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        SubjectBanner(subject: e.name, height: 92),
+        SubjectBanner(subject: e.name, height: 98),
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 14),
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Row(children: [
-              SubjectThumb(e.name, size: 40, radius: 12),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Row(children: [
-                    Flexible(
-                      child: Text(shortSubject(e.name),
-                          maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 17, weight: FontWeight.w700, height: 1.2)),
-                    ),
-                    if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
-                  ]),
-                  Text('${e.count} question${e.count == 1 ? '' : 's'}', style: PPType.body(context, size: 12, color: c.muted)),
+            InkWell(
+              onTap: () => _show(subject: e.name),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Row(children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(11)),
+                    alignment: Alignment.center,
+                    child: SubjectIcon(e.name, size: 21, color: c.ink),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Row(children: [
+                        Flexible(
+                          child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 17, weight: FontWeight.w600, height: 1.25)),
+                        ),
+                        if (level.isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(level)],
+                      ]),
+                      const SizedBox(height: 2),
+                      Text('${e.count} question${e.count == 1 ? '' : 's'}${tried > 0 ? ' · $tried tried' : ''}',
+                          maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
+                    ]),
+                  ),
+                  if (ring != null) ...[const SizedBox(width: 8), PctRing(ring)],
                 ]),
               ),
-              Semantics(
-                label: ring == null ? 'Not started' : '${ring.round()} percent mastered',
-                excludeSemantics: true,
-                child: SizedBox(
-                  width: 42,
-                  height: 42,
-                  child: Stack(alignment: Alignment.center, children: [
-                    CircularProgressIndicator(value: (ring ?? 0) / 100, strokeWidth: 4, color: tone, backgroundColor: c.line),
-                    Text(ring == null ? '–' : '${ring.round()}%', style: PPType.body(context, size: 10.5, weight: FontWeight.w600)),
-                  ]),
-                ),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            for (final t in shown)
-              InkWell(
-                onTap: () => browse(topic: t.$1),
-                child: Container(
-                  constraints: const BoxConstraints(minHeight: 44),
-                  decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
-                  child: Row(children: [
-                    Expanded(
-                      child: Text(t.$1, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, height: 1.3)),
-                    ),
-                    const SizedBox(width: 8),
-                    MasteryTicks(pct: _topicMastery[t.$1], color: tone),
-                    SizedBox(width: 26, child: Text('${t.$2}', textAlign: TextAlign.right, style: PPType.body(context, size: 12, color: c.muted))),
-                  ]),
-                ),
-              ),
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              PPButton('Start ${shortSubject(e.name)}', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 40, onPressed: () async {
-                final loadFuture = browse();
-                final startGen = _loadGen;
-                await loadFuture;
-                if (!mounted || startGen != _loadGen) return;
-                if (questions.isNotEmpty) _openPager(0);
-              }),
-              PPButton('Browse all ${e.count}', kind: BtnKind.ghost, height: 40, onPressed: browse),
+            ),
+            for (final u in rows) unitRow(u),
+            const SizedBox(height: 14),
+            Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              PPButton('Start $name', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => _startSet('unseen', subject: e.name)),
+              LinkText('Browse all ${e.count}', onTap: () => _show(subject: e.name)),
             ]),
           ]),
         ),

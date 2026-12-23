@@ -11,7 +11,7 @@ import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
-import '../widgets/icons.dart';
+import '../widgets/web_ui.dart';
 
 Future<void> openOfflineVaultSettings(BuildContext context) =>
     Navigator.of(context).push(MaterialPageRoute(builder: (_) => const OfflineVaultPage()));
@@ -94,24 +94,8 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
         final isDownloaded = meta.hasData;
         final isFull = meta.complete;
 
-        return Scaffold(
-          body: SafeArea(
-            child: Column(children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 680),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
-                    child: Row(children: [
-                      IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-                      Expanded(
-                        child: Text(
-                          'Offline downloads',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PPType.display(context, size: 20, weight: FontWeight.w600),
-                        ),
-                      ),
+        return SettingsFrame(
+          trailing: [
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
                         decoration: BoxDecoration(
@@ -127,18 +111,12 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                           ),
                         ]),
                       ),
-                    ]),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 680),
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+          ],
+          child: ListView(
+                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 40),
                       children: [
+                        const SettingsTitle('Offline downloads', note: 'Questions, notes and cards without a connection'),
+                        const SizedBox(height: 18),
                         if (s.outboxCount > 0) ...[
                           Container(
                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
@@ -520,11 +498,6 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                         ),
                       ],
                     ),
-                  ),
-                ),
-              ),
-            ]),
-          ),
         );
       },
     );
@@ -643,36 +616,12 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
         final ns = NotificationService.instance;
         final p = ns.prefs;
 
-        return Scaffold(
-          body: SafeArea(
-            child: Column(children: [
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 680),
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(8, 8, 16, 4),
-                    child: Row(children: [
-                      IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
-                      Expanded(
-                        child: Text(
-                          'Notifications',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: PPType.display(context, size: 20, weight: FontWeight.w600),
-                        ),
-                      ),
-                    ]),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Align(
-                  alignment: Alignment.topCenter,
-                  child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 680),
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 8, 16, 40),
+        return SettingsFrame(
+          child: ListView(
+                      padding: const EdgeInsets.fromLTRB(18, 10, 18, 40),
                       children: [
+                        const SettingsTitle('Reminders', note: 'When to nudge you about what\'s due'),
+                        const SizedBox(height: 18),
                         Container(
                           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
                           decoration: BoxDecoration(
@@ -906,11 +855,6 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
                         ),
                       ],
                     ),
-                  ),
-                ),
-              ),
-            ]),
-          ),
         );
       },
     );

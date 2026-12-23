@@ -1,7 +1,78 @@
 import 'package:flutter/material.dart';
 
-/// The four PaperPilot themes, matching the website.
-enum PPTheme { light, ivory, midnight, plum }
+/// The four Studylantern themes the server stores, then the website's experimental ones, which stay on this device.
+enum PPTheme {
+  light,
+  ivory,
+  midnight,
+  plum,
+  nixie,
+  blueprint,
+  chalk,
+  festival,
+  sumi,
+  aizome,
+  bojagi,
+  dancheong,
+  iznik,
+  zellige,
+  diwali,
+  nouveau;
+
+  static const List<PPTheme> standard = [light, ivory, midnight, plum];
+  static final List<PPTheme> experimental = [for (final t in values) if (t.isExperimental) t];
+
+  bool get isExperimental => index > 3;
+
+  String get label => switch (this) {
+        light => 'Light',
+        ivory => 'Ivory',
+        midnight => 'Midnight',
+        plum => 'Plum',
+        _ => kThemeSheets[this]!.label,
+      };
+}
+
+/// What page and card titles are set in: some experimental themes use a serif, the mono or a handwritten face.
+enum PPTitles { sans, serif, mono, chalk }
+
+/// The colours of one experimental theme (the website's window.PP_XTHEMES).
+class ThemeSheet {
+  final String label;
+  final String note;
+  final bool dark;
+  final PPTitles titles;
+  final int bg, surface2, paper, line, line2, ink, ink2, muted, primary, onPrimary, accent, accentSoft, onAccent;
+  const ThemeSheet(this.label, this.note, this.dark, this.titles, this.bg, this.surface2, this.paper, this.line, this.line2, this.ink, this.ink2,
+      this.muted, this.primary, this.onPrimary, this.accent, this.accentSoft, this.onAccent);
+}
+
+const Map<PPTheme, ThemeSheet> kThemeSheets = {
+  PPTheme.nixie: ThemeSheet('Nixie', 'Warm black and orange neon', true, PPTitles.sans,
+      0xFF0D0A08, 0xFF1D1510, 0xFF17110D, 0xFF2E2219, 0xFF45332A, 0xFFFFE3BE, 0xFFD9B48D, 0xFFB48C69, 0xFFFF8A2A, 0xFF1A0F08, 0xFFFF7A1F, 0xFF3A1E0C, 0xFF1A0F08),
+  PPTheme.blueprint: ThemeSheet('Blueprint', 'A blue grid, dashed lines and a yellow pencil', true, PPTitles.mono,
+      0xFF0F3A6E, 0xFF0D3463, 0xFF134680, 0xFF3C6AA6, 0xFF5C86BD, 0xFFF2F7FF, 0xFFC8DBF5, 0xFFA9C3E6, 0xFFFFD34D, 0xFF10233F, 0xFFFFD34D, 0xFF2A4B6B, 0xFF10233F),
+  PPTheme.chalk: ThemeSheet('Chalkboard', 'Slate green with chalk', true, PPTitles.chalk,
+      0xFF1F3328, 0xFF1A2C22, 0xFF263C30, 0xFF4A6253, 0xFF62796A, 0xFFEDEBE3, 0xFFC9D3C9, 0xFFA9B8AC, 0xFFF5D76E, 0xFF1F3328, 0xFFF5D76E, 0xFF3A4A30, 0xFF1F3328),
+  PPTheme.festival: ThemeSheet('Lantern festival', 'Indigo night with red and gold lanterns', true, PPTitles.sans,
+      0xFF131932, 0xFF161D3B, 0xFF1D2647, 0xFF2E3966, 0xFF404C7E, 0xFFF6EEDC, 0xFFC9CEE2, 0xFFA6AECB, 0xFFC23B26, 0xFFFFF6EA, 0xFFF2B544, 0xFF3A3222, 0xFF1A1205),
+  PPTheme.sumi: ThemeSheet('Sumi-e', 'Japan: ink wash on washi paper', false, PPTitles.serif,
+      0xFFF3EEE3, 0xFFEAE3D4, 0xFFFCF9F3, 0xFFD8CFBD, 0xFFC4B8A2, 0xFF1B1A17, 0xFF5A5347, 0xFF6E675B, 0xFF1B1A17, 0xFFF3EEE3, 0xFFC8372D, 0xFFF3DCD4, 0xFFFFFFFF),
+  PPTheme.aizome: ThemeSheet('Aizome', 'Japan: indigo-dyed cotton with shibori rings', true, PPTitles.sans,
+      0xFF1B2A4A, 0xFF182543, 0xFF243860, 0xFF3B5283, 0xFF506AA0, 0xFFEEF1F7, 0xFFC6CFE2, 0xFFA9B4CC, 0xFFEEF1F7, 0xFF1B2A4A, 0xFFE9DFC4, 0xFF33456B, 0xFF1B2A4A),
+  PPTheme.bojagi: ThemeSheet('Bojagi', 'Korea: patchwork wrapping cloth', false, PPTitles.sans,
+      0xFFF7F1E8, 0xFFEFE6D8, 0xFFFFFDF9, 0xFFE2D6C3, 0xFFCDBFA8, 0xFF2B2A33, 0xFF5D5866, 0xFF6A6570, 0xFF2B2A33, 0xFFF7F1E8, 0xFFD6455D, 0xFFF8DDE2, 0xFFFFFFFF),
+  PPTheme.dancheong: ThemeSheet('Dancheong', 'Korea: painted temple eaves', true, PPTitles.sans,
+      0xFF1E4A44, 0xFF1A3F3A, 0xFF265B53, 0xFF3E7A70, 0xFF55918A, 0xFFFBF3E2, 0xFFD6E5E0, 0xFFB9D3CB, 0xFFB8392A, 0xFFFFF7EA, 0xFFF2C14E, 0xFF3D5A3C, 0xFF1E2A1A),
+  PPTheme.iznik: ThemeSheet('İznik', 'Türkiye: cobalt, red and turquoise tiles', false, PPTitles.serif,
+      0xFFFBF8F2, 0xFFEEF3F7, 0xFFFFFFFF, 0xFFB9C6DD, 0xFF94A6C6, 0xFF13306B, 0xFF3E5486, 0xFF4E628F, 0xFF13306B, 0xFFFFFFFF, 0xFFC8372D, 0xFFF6DDD8, 0xFFFFFFFF),
+  PPTheme.zellige: ThemeSheet('Zellige', 'Morocco: star tiles and a brass lantern', false, PPTitles.sans,
+      0xFFEEF3EF, 0xFFDDE8E1, 0xFFFFFFFF, 0xFFB7CDC2, 0xFF93B2A3, 0xFF0E3B39, 0xFF3F625C, 0xFF4D6F69, 0xFF0E3B39, 0xFFEEF3EF, 0xFF1F6FB2, 0xFFDCE8F4, 0xFFFFFFFF),
+  PPTheme.diwali: ThemeSheet('Diwali', 'India: the festival of lamps', true, PPTitles.sans,
+      0xFF2A0F2E, 0xFF240A28, 0xFF391540, 0xFF5A2A63, 0xFF723B7C, 0xFFFFF1DC, 0xFFE9CFE3, 0xFFD8B6D2, 0xFFFF9F1C, 0xFF2A0F2E, 0xFFFF9F1C, 0xFF4A2524, 0xFF2A0F2E),
+  PPTheme.nouveau: ThemeSheet('Art Nouveau', 'Cream paper, sage and gold, whiplash curves', false, PPTitles.serif,
+      0xFFF2EAD8, 0xFFE9DFC6, 0xFFFCF8EE, 0xFFD6C7A3, 0xFFBFAE86, 0xFF2E3A2C, 0xFF5E6A4F, 0xFF6E6A55, 0xFF8C2F39, 0xFFFFF8EE, 0xFF8C2F39, 0xFFF1DCD6, 0xFFFFFFFF),
+};
 
 PPTheme ppThemeFromName(String? s) {
   switch (s) {
@@ -13,7 +84,7 @@ PPTheme ppThemeFromName(String? s) {
     case 'plum':
       return PPTheme.plum;
     default:
-      return PPTheme.light;
+      return PPTheme.values.firstWhere((t) => t.name == s, orElse: () => PPTheme.light);
   }
 }
 
@@ -64,6 +135,9 @@ const Map<PPTheme, List<AccentOption>> kAccents = {
 };
 
 AccentOption accentFor(PPTheme theme, String? id) {
+  // An experimental theme has its own accent.
+  final sheet = kThemeSheets[theme];
+  if (sheet != null) return AccentOption('clay', sheet.label, Color(sheet.accent));
   final list = kAccents[theme]!;
   for (final a in list) {
     if (a.id == id) return a;
@@ -79,7 +153,16 @@ class PPColors extends ThemeExtension<PPColors> {
   final Color accent, accentSoft, onAccent, brandFold, brandPlane;
   final bool dark;
 
+  /// An experimental theme's page background in assets/art ('' for a plain colour), how many of its top points
+  /// (at a width of 430) are ornament, and what titles are set in.
+  final String backdrop;
+  final double topStrip;
+  final PPTitles titles;
+
   const PPColors({
+    this.backdrop = '',
+    this.topStrip = 0,
+    this.titles = PPTitles.sans,
     required this.bg,
     required this.surface2,
     required this.paper,
@@ -107,7 +190,42 @@ class PPColors extends ThemeExtension<PPColors> {
 
   static PPColors of(BuildContext context) => Theme.of(context).extension<PPColors>()!;
 
+  factory PPColors._sheet(PPTheme theme, ThemeSheet s) {
+    final base = PPColors.build(s.dark ? PPTheme.midnight : PPTheme.light, accentFor(PPTheme.light, null));
+    return PPColors(
+      bg: Color(s.bg),
+      surface2: Color(s.surface2),
+      paper: Color(s.paper),
+      line: Color(s.line),
+      line2: Color(s.line2),
+      ink: Color(s.ink),
+      ink2: Color(s.ink2),
+      muted: Color(s.muted),
+      sl: Color(s.ink2),
+      primary: Color(s.primary),
+      onPrimary: Color(s.onPrimary),
+      ok: base.ok,
+      okSoft: base.okSoft,
+      warn: base.warn,
+      warnSoft: base.warnSoft,
+      bad: base.bad,
+      badSoft: base.badSoft,
+      accent: Color(s.accent),
+      accentSoft: Color(s.accentSoft),
+      onAccent: Color(s.onAccent),
+      brandFold: base.brandFold,
+      brandPlane: Color(s.bg),
+      dark: s.dark,
+      backdrop: 'assets/art/theme_${theme.name}.webp',
+      // The stained glass and the string of lanterns run along the top edge; pages start below them.
+      topStrip: theme == PPTheme.nouveau ? 30 : (theme == PPTheme.festival ? 26 : 0),
+      titles: s.titles,
+    );
+  }
+
   factory PPColors.build(PPTheme theme, AccentOption accent) {
+    final sheet = kThemeSheets[theme];
+    if (sheet != null) return PPColors._sheet(theme, sheet);
     switch (theme) {
       case PPTheme.ivory:
         return PPColors(
@@ -187,7 +305,7 @@ class PPColors extends ThemeExtension<PPColors> {
           brandPlane: const Color(0xFF1A1120),
           dark: true,
         );
-      case PPTheme.light:
+      default:
         return PPColors(
           bg: const Color(0xFFFAF9F7),
           surface2: const Color(0xFFF0EEE9),
@@ -247,6 +365,9 @@ class PPColors extends ThemeExtension<PPColors> {
       brandFold: l(brandFold, other.brandFold),
       brandPlane: l(brandPlane, other.brandPlane),
       dark: t < 0.5 ? dark : other.dark,
+      backdrop: t < 0.5 ? backdrop : other.backdrop,
+      topStrip: t < 0.5 ? topStrip : other.topStrip,
+      titles: t < 0.5 ? titles : other.titles,
     );
   }
 }

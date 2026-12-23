@@ -10,6 +10,7 @@ import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/icons.dart';
+import '../widgets/web_ui.dart';
 import 'flashcards_screen.dart';
 import 'notes_screen.dart';
 import 'practice_screen.dart';
@@ -60,7 +61,7 @@ class _AppShellState extends State<AppShell> {
     if (wide) {
       // Tablets: a floating glass rail with every section, like the iPad app.
       shellScaffold = Scaffold(
-        body: Stack(children: [
+        body: ThemeBackdrop(child: Stack(children: [
           Positioned.fill(
             left: railWidth + 24,
             child: const SafeArea(left: false, child: body),
@@ -76,13 +77,13 @@ class _AppShellState extends State<AppShell> {
               child: _ShellRail(tabKeys: _tabKeys),
             ),
           ),
-        ]),
+        ])),
       );
     } else {
       // Phones: content runs under a five-tab floating glass bar (search lives inside Questions & Notes).
       shellScaffold = Scaffold(
         extendBody: true,
-        body: const SafeArea(bottom: false, child: body),
+        body: const SafeArea(bottom: false, child: ThemeBackdrop(child: body)),
         bottomNavigationBar: SafeArea(
           top: false,
           minimum: const EdgeInsets.only(bottom: 10),
@@ -98,19 +99,6 @@ class _AppShellState extends State<AppShell> {
       value: nav,
       child: AppTourOverlay(tabKeys: _tabKeys, child: shellScaffold),
     );
-  }
-}
-
-int _shellSyncIndex(SyncState s) {
-  switch (s) {
-    case SyncState.syncing:
-      return 1;
-    case SyncState.offline:
-      return 2;
-    case SyncState.retry:
-      return 3;
-    case SyncState.synced:
-      return 0;
   }
 }
 
@@ -230,19 +218,8 @@ Widget _shellTabIcon(
   bool on, {
   required bool pdfReady,
   required bool pdfBuilding,
-  required String? avatar,
-  required String initial,
-  required SyncState sync,
 }) {
-  if (i == 3) {
-    return AvatarCircle(
-      avatarId: avatar,
-      initial: initial,
-      size: 22,
-      dot: syncColor(c, _shellSyncIndex(sync)),
-    );
-  }
-  final name = switch (i) { 0 => 'home', 1 => 'bank', 2 => 'notes', _ => 'cards' };
+  final name = switch (i) { 0 => 'home', 1 => 'bank', 2 => 'notes', 3 => 'progress', _ => 'cards' };
   return Stack(clipBehavior: Clip.none, children: [
     PPIcon(name, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
     if (i == 1 && (pdfReady || pdfBuilding))
@@ -266,19 +243,16 @@ class _ShellBottomBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final navIndex = context.select<NavController, int>((n) => n.index);
-    final (pdfReady, pdfBuilding, avatar, initial, sync) =
-        context.select<AppState, (bool, bool, String?, String, SyncState)>(
-      (s) => (s.readyPdfs > 0, s.pdfBuilding, s.avatar, s.user?.initial ?? 'U', s.sync),
-    );
+    final (pdfReady, pdfBuilding) = context.select<AppState, (bool, bool)>((s) => (s.readyPdfs > 0, s.pdfBuilding));
     final n = context.read<NavController>();
     // Bar order; the numbers are the tabs' NavController numbers.
     const order = [0, 1, NavController.cardsTab, 2, 3];
-    const labels = {0: 'Today', 1: 'Practice', NavController.cardsTab: 'Cards', 2: 'Notes', 3: 'You'};
+    const labels = {0: 'Today', 1: 'Questions', NavController.cardsTab: 'Cards', 2: 'Notes', 3: 'Progress'};
     final animDur = PPMotion.of(context, PPMotion.short);
 
     Widget item(int i) {
       final on = navIndex == i;
-      final semantic = i == 1 && pdfReady ? 'Practice, PDF ready' : labels[i]!;
+      final semantic = i == 1 && pdfReady ? 'Questions, PDF ready' : labels[i]!;
       return Semantics(
         key: tabKeys[i],
         button: true,
@@ -305,7 +279,7 @@ class _ShellBottomBar extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 6),
             decoration: ShapeDecoration(shape: const StadiumBorder(), color: on ? c.ink.withValues(alpha: c.dark ? .14 : .07) : Colors.transparent),
             child: Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
-              _shellTabIcon(c, i, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding, avatar: avatar, initial: initial, sync: sync),
+              _shellTabIcon(c, i, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding),
               const SizedBox(height: 3),
               FittedBox(
                 fit: BoxFit.scaleDown,
@@ -336,10 +310,7 @@ class _ShellRail extends StatelessWidget {
     final c = PPColors.of(context);
     final (navIndex, practiceTab, notesShelf) =
         context.select<NavController, (int, int, int)>((n) => (n.index, n.practiceTab, n.notesShelf));
-    final (pdfReady, pdfBuilding, avatar, initial, sync) =
-        context.select<AppState, (bool, bool, String?, String, SyncState)>(
-      (s) => (s.readyPdfs > 0, s.pdfBuilding, s.avatar, s.user?.initial ?? 'U', s.sync),
-    );
+    final (pdfReady, pdfBuilding) = context.select<AppState, (bool, bool)>((s) => (s.readyPdfs > 0, s.pdfBuilding));
     final n = context.read<NavController>();
     final animDur = PPMotion.of(context, PPMotion.short);
 
@@ -349,7 +320,7 @@ class _ShellRail extends StatelessWidget {
           (shelf == null || notesShelf == shelf);
       final Widget glyph;
       if (tab == 3) {
-        glyph = _shellTabIcon(c, 3, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding, avatar: avatar, initial: initial, sync: sync);
+        glyph = _shellTabIcon(c, 3, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding);
       } else if (iconName.isNotEmpty) {
         if (practice == 2 && (pdfBuilding || pdfReady)) {
           glyph = Stack(clipBehavior: Clip.none, children: [
@@ -368,7 +339,7 @@ class _ShellRail extends StatelessWidget {
           glyph = PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
         }
       } else if (practice == null) {
-        glyph = _shellTabIcon(c, tab, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding, avatar: avatar, initial: initial, sync: sync);
+        glyph = _shellTabIcon(c, tab, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding);
       } else {
         glyph = PPIcon('bank', size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
       }
@@ -432,11 +403,13 @@ class _ShellRail extends StatelessWidget {
           railItem(tab: 2, shelf: 0, label: 'Notes', key: tabKeys[2]),
           const SizedBox(height: 4),
           railItem(tab: 2, shelf: 1, label: 'IA & EE', iconName: 'coursework'),
+          const SizedBox(height: 4),
+          railItem(tab: 2, shelf: 2, label: 'Languages', iconName: 'subj-language'),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Container(width: 32, height: 1, color: c.line),
           ),
-          railItem(tab: 3, label: 'You', key: tabKeys[3]),
+          railItem(tab: 3, label: 'Progress', key: tabKeys[3]),
         ]),
       ),
     );

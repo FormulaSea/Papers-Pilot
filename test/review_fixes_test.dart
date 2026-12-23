@@ -62,7 +62,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('Option B TopicMap shows real topic titles, switches subjects, toggles themes, and never overflows at 320px or 2.0x text scale', (tester) async {
+  testWidgets('TopicMap shows real topic titles, opens and closes subjects, has a table, and never overflows at 320px or 2.0x text scale', (tester) async {
     final topics = [
       {'subject_name': 'IB Physics', 'topic': 'A.1 Kinematics', 'attempted': 6, 'mastery_pct': 82.0},
       {'subject_name': 'IB Physics', 'topic': 'A.2 Forces and momentum', 'attempted': 5, 'mastery_pct': 36.0},
@@ -98,22 +98,32 @@ void main() {
       expect(tester.takeException(), isNull, reason: 'Overflow or error at ${cfg.$1} @ ${cfg.$2}x');
     }
 
-    // Units must default to collapsed on initial visit (no random auto-expansion); tapping Expand all reveals real titles.
-    expect(find.textContaining('How fast? The rate of chemical change'), findsNothing);
-    await tester.tap(find.text('Expand all'));
-    await tester.pump();
-    expect(find.textContaining('How fast? The rate of chemical change'), findsOneWidget);
-    await tester.tap(find.textContaining('How fast? The rate of chemical change'));
+    // The first two subjects start open, as on the website; a tile opens its topic.
+    final rates = find.text('How fast? The rate of chemical change');
+    expect(rates, findsOneWidget);
+    await tester.ensureVisible(rates);
+    await tester.tap(rates);
     await tester.pump();
     expect(tapped?['topic'], contains('Reactivity 2.2'));
 
-    // Switch subject pill to Physics: starts collapsed, then Expand all reveals real Physics title.
-    await tester.tap(find.text('Physics'));
+    // A subject's own row closes it; "Close all" and "Expand all" work on every subject.
+    await tester.ensureVisible(find.text('Chemistry'));
+    await tester.tap(find.text('Chemistry'));
     await tester.pump();
-    expect(find.text('Forces and momentum'), findsNothing);
+    expect(rates, findsNothing);
+    expect(find.text('Forces and momentum'), findsOneWidget);
+    await tester.ensureVisible(find.text('Expand all'));
     await tester.tap(find.text('Expand all'));
     await tester.pump();
-    expect(find.text('Forces and momentum'), findsOneWidget);
+    expect(rates, findsOneWidget);
+    await tester.tap(find.text('Close all'));
+    await tester.pump();
+    expect(find.text('Forces and momentum'), findsNothing);
+
+    // The same topics as a table.
+    await tester.tap(find.text('Table'));
+    await tester.pump();
+    expect(find.text('A.2 Forces and momentum'), findsOneWidget);
     await tester.binding.setSurfaceSize(null);
   });
 

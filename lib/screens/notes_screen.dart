@@ -16,8 +16,11 @@ import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/subject_art.dart';
+import '../widgets/web_ui.dart';
 import 'coursework_screen.dart';
+import 'languages_screen.dart';
 import 'note_reader.dart';
+import 'settings_screen.dart';
 
 /// Revision notes as a notebook shelf (same as the website): one shelf per unit,
 /// cover colour = mastery, ribbon = partly read, plus "Pick up where you left off".
@@ -384,9 +387,8 @@ class _NotesScreenState extends State<NotesScreen> {
     );
     final s = context.read<AppState>();
     final nav = context.watch<NavController>();
-    if (nav.notesShelf == 1) {
-      return const CourseworkScreen();
-    }
+    if (nav.notesShelf == 1) return const CourseworkScreen();
+    if (nav.notesShelf == 2) return const LanguagesScreen();
     if (nav.index == 2 && nav.pendingNoteId == null && nav.pendingNoteTopic == null && nav.pendingNoteSubject != null) {
       // "Notes for Physics" from Today: open that subject's shelf.
       _wantSubject = nav.pendingNoteSubject;
@@ -459,51 +461,13 @@ class _NotesScreenState extends State<NotesScreen> {
       child: PageBody(
       maxWidth: 900,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 14 : 4, wide ? 36 : 16, 28),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 18, wide ? 18 : 10, wide ? 36 : 18, 28),
       children: [
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            onPressed: _backToLibrary,
-            style: TextButton.styleFrom(minimumSize: const Size(48, 44), padding: const EdgeInsets.symmetric(horizontal: 6)),
-            icon: PPIcon('arrow-left', size: 18, color: c.ink),
-            label: Text('Library', style: PPType.body(context, size: 14.5, weight: FontWeight.w600, color: c.ink)),
-          ),
-        ),
-        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              Text(
-                [
-                  effectiveSubj.isEmpty ? 'Your shelf' : 'Your ${shortSubject(effectiveSubj)} shelf',
-                  if (shelf.isNotEmpty) '${shelf.length} notebook${shelf.length == 1 ? '' : 's'}',
-                ].join(' · ').toUpperCase(),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8),
-              ),
-              if (!wide) const NotesShelfSwitch(),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text('Revision notes', style: PPType.display(context, size: wide ? 34 : 30, weight: FontWeight.w700)),
-        ]),
+        BackBar('Library', onBack: _backToLibrary),
+        const SizedBox(height: 12),
+        LargeTitle(effectiveSubj.isEmpty ? 'Notes' : shortSubject(effectiveSubj)),
         const SizedBox(height: 10),
-        TextField(
-          controller: _searchCtl,
-          decoration: ppInput(context, hint: 'Search notes', prefix: Padding(padding: const EdgeInsets.all(10), child: PPIcon('search', size: 17, color: c.muted))).copyWith(
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.ink, width: 1.4)),
-          ),
-          onChanged: (v) => setState(() => search = v.trim()),
-        ),
+        SearchBox(controller: _searchCtl, hint: 'Search notes', onChanged: (v) => setState(() => search = v.trim())),
         const SizedBox(height: 8),
         if (activeSubs.isNotEmpty || mineNorm.isNotEmpty)
           SizedBox(
@@ -662,37 +626,25 @@ class _NotesScreenState extends State<NotesScreen> {
     return PageBody(
       maxWidth: 1000,
       onRefresh: _load,
-      padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 12, wide ? 36 : 16, 28),
+      padding: EdgeInsets.fromLTRB(wide ? 36 : 18, wide ? 24 : 12, wide ? 36 : 18, 28),
       children: [
-        Column(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 10,
-            runSpacing: 8,
-            children: [
-              Text(
-                (mineWithNotes.isNotEmpty ? 'Your library · ${books.length} book${books.length == 1 ? '' : 's'}' : 'IB library').toUpperCase(),
-                style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8),
+        Column(key: AppTourTargets.notesShelf, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          LargeTitle('Notes', trailing: [
+            Semantics(
+              button: true,
+              label: 'Settings',
+              excludeSemantics: true,
+              child: InkWell(
+                customBorder: const CircleBorder(),
+                onTap: () => openSettings(context),
+                child: AvatarCircle(avatarId: s.avatar, initial: s.user?.initial ?? 'U', size: 40),
               ),
-              if (!wide) const NotesShelfSwitch(),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text('Revision notes', style: PPType.display(context, size: wide ? 34 : 30, weight: FontWeight.w700)),
+            ),
+          ]),
+          if (!wide) ...[const SizedBox(height: 12), const NotesShelfSwitch()],
         ]),
-        const SizedBox(height: 10),
-        TextField(
-          controller: _searchCtl,
-          decoration: ppInput(context, hint: 'Search every note', prefix: Padding(padding: const EdgeInsets.all(10), child: PPIcon('search', size: 17, color: c.muted))).copyWith(
-            isDense: true,
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
-            enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.line)),
-            focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(13), borderSide: BorderSide(color: c.ink, width: 1.4)),
-          ),
-          onChanged: (v) => setState(() => search = v.trim()),
-        ),
+        const SizedBox(height: 12),
+        SearchBox(controller: _searchCtl, hint: 'Search every note', onChanged: (v) => setState(() => search = v.trim())),
         const SizedBox(height: 14),
         if (loading && notes.isEmpty) const LoadingView(),
         if (error != null && notes.isEmpty) MessageView(title: 'Couldn\'t load notes', body: error, actionLabel: 'Try again', onAction: _load),
@@ -702,6 +654,9 @@ class _NotesScreenState extends State<NotesScreen> {
           if (results.isEmpty) PPEmptyState(title: 'Nothing matches "$search"', body: 'Search by topic name or syllabus code, like A.2.'),
           for (final i in results) _resultRow(context, c, nav, i),
         ] else if (books.isNotEmpty) ...[
+          _shelfHead(context, 'Your shelf',
+              '${books.length} book${books.length == 1 ? '' : 's'} · ${all.length} notes · ${all.where((i) => i.read != null).length} read'),
+          _panel(c, Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           GridView.count(
             crossAxisCount: cols,
             shrinkWrap: true,
@@ -719,17 +674,16 @@ class _NotesScreenState extends State<NotesScreen> {
                 ),
             ],
           ),
-          Container(height: 4, margin: const EdgeInsets.only(top: 8), decoration: BoxDecoration(color: c.line2, borderRadius: BorderRadius.circular(2))),
-          const SizedBox(height: 18),
+          _plank(c),
+          ])),
+          const SizedBox(height: 20),
           if (hero != null) ...[
-            const SectionHead('Continue reading'),
-            const SizedBox(height: 6),
+            _shelfHead(context, 'Continue reading', ''),
             _PickupCard(info: hero, onOpen: () => _openAt(hero.n, asInt(hero.read!['last_page'], 1))),
             const SizedBox(height: 18),
           ],
           if (upNextShown.isNotEmpty) ...[
-            const SectionHead('Up next'),
-            const SizedBox(height: 6),
+            _shelfHead(context, 'Up next', 'From your books'),
             GridView.count(
               crossAxisCount: wide ? 3 : 2,
               shrinkWrap: true,
@@ -744,10 +698,10 @@ class _NotesScreenState extends State<NotesScreen> {
             const SizedBox(height: 18),
           ],
           if (others.isNotEmpty) ...[
-            const SectionHead('More in the library'),
-            const SizedBox(height: 8),
+            _shelfHead(context, 'More in the library', '${others.length} more subject${others.length == 1 ? '' : 's'}'),
+            _panel(c, Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SizedBox(
-              height: 168,
+              height: 150,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 clipBehavior: Clip.none,
@@ -760,12 +714,42 @@ class _NotesScreenState extends State<NotesScreen> {
                 ),
               ),
             ),
-            Container(height: 4, margin: const EdgeInsets.only(top: 2), decoration: BoxDecoration(color: c.line2, borderRadius: BorderRadius.circular(2))),
+            _plank(c),
+            ])),
           ],
         ],
       ],
     );
   }
+
+  Widget _shelfHead(BuildContext context, String title, String sub) => Padding(
+        padding: const EdgeInsets.fromLTRB(4, 0, 4, 10),
+        child: Wrap(spacing: 12, runSpacing: 2, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Semantics(header: true, child: Text(title, style: PPType.body(context, size: 17, weight: FontWeight.w600, height: 1.3))),
+          if (sub.isNotEmpty) Text(sub, style: PPType.body(context, size: 13.5, color: PPColors.of(context).muted, height: 1.3)),
+        ]),
+      );
+
+  /// A shelf's own panel, fading into the page.
+  Widget _panel(PPColors c, Widget child) => Container(
+        padding: const EdgeInsets.fromLTRB(12, 18, 12, 18),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: c.line),
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color.alphaBlend(c.line.withValues(alpha: .38), c.bg), c.bg]),
+        ),
+        child: child,
+      );
+
+  /// The shelf's plank under the books.
+  Widget _plank(PPColors c) => Container(
+        height: 11,
+        decoration: BoxDecoration(
+          color: c.line2,
+          border: Border(bottom: BorderSide(color: c.ink.withValues(alpha: .08), width: 3)),
+          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: c.dark ? .35 : .12), blurRadius: 10, offset: const Offset(0, 5))],
+        ),
+      );
 
   /// The website's shelf top: the subject's banner behind a short summary, then
   /// "Continue" and "Read next" on top of it.
@@ -777,9 +761,9 @@ class _NotesScreenState extends State<NotesScreen> {
     final level = level0(subj);
     final top = _top(context, c, shelf, wide);
     return ClipRRect(
-      borderRadius: BorderRadius.circular(26),
+      borderRadius: BorderRadius.circular(20),
       child: DecoratedBox(
-        decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(26)),
+        decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(20)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Stack(children: [
             Positioned.fill(child: SubjectBanner(subject: subj, artOpacity: .9)),
@@ -799,7 +783,7 @@ class _NotesScreenState extends State<NotesScreen> {
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
                         decoration: BoxDecoration(color: c.accent, borderRadius: BorderRadius.circular(5)),
-                        child: Text('HAND-DRAWN', style: PPType.mono(context, size: 9, weight: FontWeight.w600, color: c.onAccent)),
+                        child: Text('Hand-drawn', style: PPType.body(context, size: 11, weight: FontWeight.w600, color: c.onAccent, height: 1.2)),
                       ),
                   ]),
                   const SizedBox(height: 4),
@@ -931,9 +915,7 @@ class _NotesScreenState extends State<NotesScreen> {
     for (final k in keys) {
       final items = units[k]!;
       final opened = items.where((i) => i.read != null).length;
-      out.add(Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Expanded(child: Text(k, style: PPType.display(context, size: 17, weight: FontWeight.w600))),
-        const SizedBox(width: 10),
+      out.add(HeadRow(Text(k, style: PPType.display(context, size: 17, weight: FontWeight.w600)), [
         Text('$opened of ${items.length} opened', style: PPType.body(context, size: 12, color: c.muted)),
       ]));
       out.add(const SizedBox(height: 10));
@@ -1052,13 +1034,11 @@ class _NotebookColors {
   static _NotebookColors of(PPColors c, String band) {
     switch (band) {
       case 'weak':
-        final cover = Color.alphaBlend(c.accent.withValues(alpha: 0.2), c.paper);
-        return _NotebookColors(cover, c.ink, Color.alphaBlend(c.accent.withValues(alpha: 0.35), c.paper));
+        return _NotebookColors(mapFill(c, band), c.ink, Color.alphaBlend(c.ok.withValues(alpha: 0.4), c.paper));
       case 'building':
-        final cover = Color.alphaBlend(c.accent.withValues(alpha: 0.45), c.paper);
-        return _NotebookColors(cover, c.ink, Color.alphaBlend(c.accent.withValues(alpha: 0.65), c.paper));
+        return _NotebookColors(mapFill(c, band), c.ink, Color.alphaBlend(c.ok.withValues(alpha: 0.75), c.paper));
       case 'strong':
-        return _NotebookColors(c.accent, c.onAccent, Color.alphaBlend(Colors.black.withValues(alpha: 0.18), c.accent));
+        return _NotebookColors(c.ok, c.dark ? c.bg : Colors.white, Color.alphaBlend(Colors.black.withValues(alpha: 0.18), c.ok));
       default:
         return _NotebookColors(c.paper, c.ink, c.surface2);
     }

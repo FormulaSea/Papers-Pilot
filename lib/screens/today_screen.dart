@@ -1,5 +1,3 @@
-import 'dart:math' as math;
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -11,24 +9,25 @@ import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
-import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
-import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/atmosphere.dart';
 import '../widgets/lanterns.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/subject_art.dart';
 import '../widgets/update_ui.dart';
-import '../widgets/glass.dart';
+import '../widgets/topic_map.dart' show syllabusCode, topicTitle;
+import '../widgets/web_ui.dart';
 import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
+import 'plan_calendar_screen.dart';
 import 'practice_session.dart';
 import 'settings_screen.dart';
+import 'subjects_editor.dart';
 
-/// Today: greeting, today's plan drawn as a flight path, the next topic as a
-/// boarding pass, quick starts and your subjects.
+/// Today, in the website's order: exam countdown, next up, first steps, streak, quick starts, today's plan, subjects.
 class TodayScreen extends StatefulWidget {
   const TodayScreen({super.key});
 
@@ -73,13 +72,10 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   String? error;
   int _seenVisit = -1;
   int _seenSubjectsVer = -1;
-  int _lastNavIndex = 0;
-  int _ticketGen = 0;
   int _loadGen = 0;
   DateTime? _loadedAt;
 
   Future<void> _refreshToday() async {
-    if (mounted) setState(() => _ticketGen++);
     await _load();
   }
 
@@ -231,13 +227,9 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _startPack(String kind) async {
-    void resetTicket() {
-      if (mounted) setState(() => _ticketGen++);
-    }
     final s = context.read<AppState>();
     if ((s.user?.subjects ?? []).isEmpty) {
       toast(context, 'Pick your IB subjects (SL/HL) first so packs match your syllabus.');
-      resetTicket();
       return;
     }
     try {
@@ -247,7 +239,6 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       if (!mounted) return;
       if (qs.isEmpty) {
         toast(context, kind == 'mistakes' ? 'No mistakes left. Try unseen questions.' : 'No unseen questions left in your subjects.');
-        resetTicket();
         return;
       }
       await Navigator.of(context).push(MaterialPageRoute(
@@ -266,7 +257,6 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         if (!mounted) return;
         if (qs.isEmpty) {
           toast(context, 'No downloaded questions match. Check Offline downloads.');
-          resetTicket();
           return;
         }
         await Navigator.of(context).push(MaterialPageRoute(
@@ -279,23 +269,14 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         return;
       }
       if (mounted) toast(context, e.message);
-      resetTicket();
     }
-  }
-
-  String _dateLine() {
-    const days = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
-    const months = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-    final d = DateTime.now();
-    return '${days[d.weekday - 1]} ${d.day} ${months[d.month - 1]}';
   }
 
   List<Map<String, dynamic>> get _blocks {
     final p = plan;
     if (p == null || !asBool(p['enabled'])) return [];
     final raw = asList(p['today_schedule']).map(asMap).where((b) => asStr(b['topic']).isNotEmpty).toList();
-    // Always keep completed stops on the left and remaining stops in stable order on the right,
-    // so the Flight Path progresses left-to-right and NEVER flies past undone stops!
+    // Finished blocks first, the rest in their own order.
     final completed = <Map<String, dynamic>>[];
     final remaining = <Map<String, dynamic>>[];
     for (final b in raw) {
@@ -311,60 +292,83 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   static bool blockDone(Map<String, dynamic> b) =>
       asBool(b['done']) || asBool(b['completed']) || asStr(b['status']) == 'done' || asStr(b['status']) == 'completed';
 
-  /// "IB Mocks in 46 days" from the plan's exam dates.
-  String? get _countdown {
-    final days = _examDays;
-    if (days == null) return null;
-    final label = asStr(plan?['curriculum_mode']) == 'meb_ib' ? 'IB Mocks' : 'IB Exams';
-    return days == 0 ? '$label today' : '$label in $days day${days == 1 ? '' : 's'}';
-  }
-
-  /// Days to the first exam, for the split-flap board.
-  int? get _examDays {
+  /// The nearest exam in the plan: days left, subject and date.
+  ({int days, String subject, DateTime date})? get _nextExam {
     final p = plan;
     if (p == null || !asBool(p['enabled'])) return null;
-    final today = DateTime.now();
-    final t0 = DateTime(today.year, today.month, today.day);
-    int? best;
+    final today = TodayScreen.clock();
+    ({int days, String subject, DateTime date})? best;
     for (final e in asList(p['exam_calendar']).map(asMap)) {
       final d = DateTime.tryParse(asStr(e['exam_date']));
       if (d == null) continue;
-      final n = DateTime(d.year, d.month, d.day).difference(t0).inDays;
+      final n = daysBetween(today, d);
       if (n < 0) continue;
-      if (best == null || n < best) best = n;
+      if (best == null || n < best.days) best = (days: n, subject: asStr(e['subject']), date: d);
     }
     return best;
+  }
+
+  /// Opens what a block of today's plan asks for: a note, cards, or the right set of questions.
+  void _launchBlock(NavController nav, Map<String, dynamic> b) {
+    final subject = asStr(b['subject'], asStr(b['subject_name']));
+    final topic = asStr(b['topic']);
+    final act = asStr(b['action_type']).toLowerCase();
+    final text = asStr(b['recommended_action']).toLowerCase();
+    if (act == 'notes' || act == 'read_notes' || act == 'review_notes') {
+      nav.openNote(subject: subject, topic: topic);
+      return;
+    }
+    if (act == 'flashcards' || act == 'concept_cards') {
+      nav.openFlashcards();
+      return;
+    }
+    var status = '';
+    var paper = '';
+    if (act.contains('mistake') || text.contains('mistake') || text.contains('redo')) {
+      status = 'mistakes';
+    } else if (act.contains('unseen') || act.contains('new') || text.contains('unseen')) {
+      status = 'unseen';
+    }
+    if (act.contains('paper_1') || act.contains('paper1') || act == 'p1' || text.contains('paper 1')) {
+      paper = 'Paper 1';
+    } else if (act.contains('paper_2') || act.contains('paper2') || act == 'p2' || text.contains('paper 2')) {
+      paper = 'Paper 2';
+    }
+    nav.openBank(BankRequest(subject: subject, topic: topic, status: status, paper: paper, sort: 'weakest'));
+  }
+
+  Future<void> _openCalendar(NavController nav) async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => PlanCalendarScreen(
+        plan: plan ?? const {},
+        days: asList(home?['calendar']).map(asMap).toList(),
+        onBlock: (b) => _launchBlock(nav, b),
+        onSubject: (subject) => nav.openBank(BankRequest(subject: subject)),
+      ),
+    ));
+    if (mounted) _load();
   }
 
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    context.select<AppState, (int, bool, String?, int, bool, bool, bool, int, int, String, Map<String, dynamic>)>(
+    context.select<AppState, (int, SyncState, String?, String?, int, bool, bool, bool, int, Map<String, dynamic>)>(
       (s) => (
         s.subjectsVersion,
-        s.sync == SyncState.offline,
+        s.sync,
         s.user?.name,
+        s.avatar,
         s.user?.subjects.length ?? 0,
         asBool(s.onboarding['hidden']),
         asBool(s.onboarding['note']),
         asBool(s.onboarding['pack']),
-        asInt(s.lastNote['id']),
-        asInt(s.lastNote['page']),
-        asStr(s.lastNote['title']),
-        // identity: rememberNote replaces the map, so any field the tile reads (code, raw) triggers a rebuild
+        s.noteReadsVersion,
+        // identity: rememberNote replaces the map, so any field the tile reads triggers a rebuild
         s.lastNote,
       ),
     );
     final s = context.read<AppState>();
     final nav = context.watch<NavController>();
-    // Regenerate any partially/fully torn boarding pass whenever the student leaves or returns to Today.
-    if (nav.index != _lastNavIndex) {
-      final wasToday = _lastNavIndex == 0;
-      _lastNavIndex = nav.index;
-      if (wasToday || nav.index == 0) {
-        _ticketGen++;
-      }
-    }
     if (nav.index == 0 && nav.visit != _seenVisit) {
       final first = _seenVisit == -1;
       _seenVisit = nav.visit;
@@ -384,139 +388,135 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     final streak = asMap(h?['streak']);
     final cards = asList(h?['subject_cards']).map(asMap).toList();
     final ann = announcements.where((a) => !dismissed.contains(asStr(a['id']))).toList();
-
-    final isOffline = s.sync == SyncState.offline || asBool(h?['is_offline_deterministic']);
-    final moodLabel = isOffline ? 'Offline' : 'Online';
-    final moodDot = isOffline ? c.warn : c.ok;
-
     final screenW = MediaQuery.sizeOf(context).width;
     final wide = screenW >= 700;
-    final subjN = (s.user?.subjects ?? const <SubjectPref>[]).length;
-    final weekQ = asList(h?['calendar']).map(asMap).toList().reversed.take(7).fold<int>(0, (a, d) => a + asInt(d['count']));
-    final header = Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Expanded(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Wrap(spacing: 8, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-            MonoLabel(_dateLine()),
-            GestureDetector(
-              onTap: isOffline ? () => openOfflineVaultSettings(context) : null,
-              child: FlightMoodPill(label: moodLabel, dotColor: moodDot),
-            ),
-          ]),
-          const SizedBox(height: 6),
-          Text(
-            'Welcome, ${(s.user?.name ?? '').split(' ').first}'.trim().replaceAll(RegExp(r',$'), ''),
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: PPType.display(context, size: wide ? 34 : 30, weight: FontWeight.w700),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            '$subjN subject${subjN == 1 ? '' : 's'} · $weekQ tried this week',
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: PPType.body(context, size: 13, color: c.muted),
-          ),
-        ]),
-      ),
-      if (streak.isNotEmpty) _streakChip(context, c, nav, streak),
-    ]);
-    final subjectsHead = SectionHead('Your subjects', action: 'Edit', onAction: () => showSubjectsEditor(context));
-    final noSubjects = Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted));
+    final columns = screenW >= 960;
+
+    List<Widget> spaced(List<Widget?> list, [double gap = 18]) {
+      final shown = list.whereType<Widget>().toList();
+      return [for (var i = 0; i < shown.length; i++) ...[if (i > 0) SizedBox(height: gap), shown[i]]];
+    }
+
+    final offlineNow = s.sync == SyncState.offline || asBool(h?['is_offline_deterministic']);
+    final exam = _examCard(context, c, nav);
+    final subjects = cards.isNotEmpty
+        ? _subjects(context, c, nav, cards, columns: screenW >= 1100 ? 3 : 2)
+        : (h == null
+            ? null
+            : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                _subjectsHead(context),
+                Text('Pick your IB subjects to see progress here.', style: PPType.body(context, size: 14, color: c.muted)),
+              ]));
+    final waiting = h == null
+        ? (error == null
+            ? const LoadingView()
+            : MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load))
+        : null;
+
     final children = <Widget>[
-      header,
-      const UpdateCard(),
-      if (ann.isNotEmpty) ...[
-        const SizedBox(height: 12),
-        _announcement(context, c, ann.first),
+      _header(context, c, nav, s, wide),
+      if (offlineNow) ...[
+        const SizedBox(height: 10),
+        Align(
+          alignment: Alignment.centerLeft,
+          child: GestureDetector(
+            onTap: () => openOfflineVaultSettings(context),
+            child: FlightMoodPill(label: 'Offline', dotColor: c.warn),
+          ),
+        ),
       ],
-      const SizedBox(height: 14),
-      if (screenW >= 960)
+      const UpdateCard(),
+      if (ann.isNotEmpty) ...[const SizedBox(height: 14), _announcement(context, c, ann.first)],
+      const SizedBox(height: 18),
+      if (waiting != null)
+        waiting
+      else if (columns)
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             flex: 12,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (h == null && error == null) const LoadingView(),
-              if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
-              if (h != null) _nextUp(context, c, nav, wide: true),
-              const SizedBox(height: 14),
-              _quick(context, c, nav, s),
-              const SizedBox(height: 20),
-              subjectsHead,
-              const SizedBox(height: 10),
-              if (h != null && cards.isEmpty) noSubjects,
-              if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards, grid: true),
-            ]),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: spaced([_nextUp(context, c, nav, wide: screenW >= 1100), _todayList(context, c, nav, s), _quick(context, c, nav, s), subjects]),
+            ),
           ),
           const SizedBox(width: 20),
           Expanded(
-            flex: 5,
-            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (streak.isNotEmpty) ...[_streakCard(context, c, streak), const SizedBox(height: 12)],
-              _flight(context, c, nav),
-              const SizedBox(height: 12),
-              if (h != null) ..._gettingStarted(context, c, nav, s, h, top: false),
-            ]),
+            flex: 6,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: spaced([exam, if (streak.isNotEmpty) _streakCard(context, c, streak), _gettingStarted(context, c, nav, s, h!)]),
+            ),
           ),
         ])
-      else ...[
-        if (h == null && error == null) const LoadingView(),
-        if (error != null && h == null) MessageView(title: 'Couldn\'t load Today', body: error, actionLabel: 'Try again', onAction: _load),
-        if (h != null) _nextUp(context, c, nav, wide: screenW >= 640),
-        const SizedBox(height: 12),
-        _quick(context, c, nav, s),
-        if (streak.isNotEmpty) ...[const SizedBox(height: 12), _streakCard(context, c, streak)],
-        const SizedBox(height: 12),
-        _flight(context, c, nav),
-        if (h != null) ..._gettingStarted(context, c, nav, s, h),
-        const SizedBox(height: 20),
-        subjectsHead,
-        const SizedBox(height: 10),
-        if (h != null && cards.isEmpty) noSubjects,
-        if (cards.isNotEmpty) _subjectsPanel(context, c, nav, cards, grid: wide),
-      ],
+      else
+        ...spaced([
+          exam,
+          _nextUp(context, c, nav),
+          _gettingStarted(context, c, nav, s, h!),
+          if (streak.isNotEmpty) _streakCard(context, c, streak),
+          _quick(context, c, nav, s),
+          _todayList(context, c, nav, s),
+          subjects,
+        ]),
     ];
     return TickerMode(
       enabled: nav.index == 0,
-      child: AtmosphericBackdrop(
-        child: PageBody(
-          maxWidth: screenW >= 1200 ? 1120 : (screenW >= 960 ? 960 : 680),
-          onRefresh: _refreshToday,
-          padding: EdgeInsets.fromLTRB(wide ? 36 : 16, wide ? 24 : 14, wide ? 36 : 16, 28),
-          children: children,
-        ),
+      child: PageBody(
+        maxWidth: screenW >= 1200 ? 1120 : (columns ? 960 : 680),
+        onRefresh: _refreshToday,
+        padding: EdgeInsets.fromLTRB(wide ? 36 : 18, wide ? 24 : 12, wide ? 36 : 18, 28),
+        children: children,
       ),
     );
   }
 
-  Widget _streakChip(BuildContext context, PPColors c, NavController nav, Map<String, dynamic> st) {
-    final done = asBool(st['today_done']);
-    final goal = math.max(1, asInt(st['daily_goal_questions'], 5));
-    final today = asInt(st['today_distinct_questions'], asInt(st['today_attempts']));
-    final progress = done ? 1.0 : (today / goal).clamp(0.0, 1.0);
-    final flame = asStr(st['flame_state'], done ? 'active' : (today > 0 ? 'warning' : 'extinguished'));
-    return Semantics(
-      button: true,
-      label: '${asInt(st['current'])}-day streak',
-      excludeSemantics: true,
-      child: PPGlass(
-        child: Material(
-        type: MaterialType.transparency,
-        child: InkWell(
-          customBorder: const StadiumBorder(),
-          onTap: () => nav.go(3),
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(10, 7, 13, 7),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              StreakFlame(state: flame, progress: progress, accent: c.accent, off: c.line2, size: 22),
-              const SizedBox(width: 6),
-              Text('${asInt(st['current'])}', style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.1)),
+  Widget _header(BuildContext context, PPColors c, NavController nav, AppState s, bool wide) {
+    final now = TodayScreen.clock();
+    final syncIdx = switch (s.sync) { SyncState.syncing => 1, SyncState.offline => 2, SyncState.retry => 3, SyncState.synced => 0 };
+    return Row(children: [
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: Row(children: [
+              if (!wide) ...[
+                const BrandMark(size: 24),
+                const SizedBox(width: 7),
+                Text('Studylantern', style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2)),
+                const SizedBox(width: 7),
+                Container(width: 4, height: 4, decoration: BoxDecoration(color: c.line2, shape: BoxShape.circle)),
+                const SizedBox(width: 7),
+              ],
+              Text(dayLine(now), style: PPType.body(context, size: 14, color: c.muted, height: 1.2)),
             ]),
           ),
+          const SizedBox(height: 5),
+          Semantics(
+            header: true,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(TodayScreen.greetingForHour(now.hour, s.user?.name ?? ''),
+                  maxLines: 1, style: PPType.display(context, size: wide ? 34 : 27, weight: FontWeight.w600)),
+            ),
+          ),
+        ]),
+      ),
+      const SizedBox(width: 10),
+      PPIconButton('search', tooltip: 'Search questions', size: 40, onPressed: nav.openSearch),
+      const SizedBox(width: 8),
+      Semantics(
+        button: true,
+        label: s.sync == SyncState.offline ? 'Settings, offline' : 'Settings',
+        excludeSemantics: true,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: () => openSettings(context),
+          child: AvatarCircle(avatarId: s.avatar, initial: s.user?.initial ?? 'U', size: 40, dot: syncColor(c, syncIdx)),
         ),
       ),
-      ),
-    );
+    ]);
   }
 
   Widget _announcement(BuildContext context, PPColors c, Map<String, dynamic> a) {
@@ -561,198 +561,129 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     );
   }
 
-  static String _shortStopCode(Map<String, dynamic> b) {
-    final subj = asStr(b['subject']).toLowerCase();
-    final topic = asStr(b['topic']).trim();
-    String iata;
-    if (subj.contains('math')) {
-      iata = subj.contains('ai') ? 'MAI' : 'MAA';
-    } else if (subj.contains('chem')) {
-      iata = 'CHM';
-    } else if (subj.contains('phys')) {
-      iata = 'PHY';
-    } else if (subj.contains('bio')) {
-      iata = 'BIO';
-    } else if (subj.contains('econ')) {
-      iata = 'ECN';
-    } else if (subj.contains('psych')) {
-      iata = 'PSY';
-    } else if (subj.contains('comp')) {
-      iata = 'CSC';
-    } else {
-      final clean = shortSubject(asStr(b['subject'])).replaceAll(RegExp(r'[^A-Za-z]'), '').toUpperCase();
-      iata = clean.length >= 3 ? clean.substring(0, 3) : (clean.isEmpty ? 'IB' : clean);
-    }
-    final codeMatch = RegExp(r'^([A-Za-z]?\d+(?:\.\d+)?)').firstMatch(topic);
-    if (codeMatch != null) {
-      return '$iata ${codeMatch.group(1)!.toUpperCase()}';
-    }
-    // No numeric prefix: show crisp 1-word topic snippet without mid-word chopping
-    final firstWord = topic.split(RegExp(r'[\s:\-]+')).firstWhere((w) => w.isNotEmpty, orElse: () => iata);
-    return firstWord.length <= 7 ? firstWord : '${firstWord.substring(0, 6)}…';
-  }
+  Widget _cardTitle(BuildContext context, String text) =>
+      Semantics(header: true, child: Text(text, style: PPType.display(context, size: 22, weight: FontWeight.w500)));
 
-  // ---------- Today's flight ----------
-  Widget _flight(BuildContext context, PPColors c, NavController nav) {
-    final blocks = _blocks;
-    if (plan != null && blocks.isEmpty) {
+  // ---------- Exams in N days ----------
+  Widget? _examCard(BuildContext context, PPColors c, NavController nav) {
+    final e = _nextExam;
+    if (e == null) {
+      if (plan == null) return null;
       return PPCard(
         onTap: () => openStudyPlan(context).then((_) => _load()),
         child: Row(children: [
-          const SizedBox(width: 44, height: 44, child: Center(child: RouteLantern(lit: true, width: 26))),
+          const SizedBox(width: 40, height: 44, child: Center(child: RouteLantern(lit: true, width: 26))),
           const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Plan your day', style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+              Text('Plan your day', style: PPType.body(context, size: 15.5, weight: FontWeight.w600, height: 1.3)),
+              const SizedBox(height: 2),
               Text(asBool(plan!['enabled']) ? 'Set your exam dates to get today\'s topics.' : 'Turn on a study plan to see today\'s topics.',
-                  style: PPType.body(context, size: 13, color: c.muted, height: 1.35)),
+                  style: PPType.body(context, size: 13.5, color: c.muted, height: 1.35)),
             ]),
           ),
           PPIcon('chev-right', size: 18, color: c.muted),
         ]),
       );
     }
-    if (blocks.isEmpty) return const SizedBox.shrink();
-    final done = blocks.where(blockDone).length;
-    final nextIndex = blocks.indexWhere((b) => !blockDone(b));
-    final countdown = _countdown;
-    final compactStops = MediaQuery.sizeOf(context).width < 520 && blocks.length >= 4;
+    final mocks = asStr(plan?['curriculum_mode']) == 'meb_ib';
     return PPCard(
-      padding: const EdgeInsets.fromLTRB(14, 12, 14, 10),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: 14, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          Text(e.days == 0 ? '${mocks ? 'Mocks' : 'Exams'} start today' : '${mocks ? 'Mocks' : 'Exams'} in',
+              style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: c.accent, height: 1.3)),
+          if (e.days > 0) NixieDays(e.days),
+        ]),
+        const SizedBox(height: 8),
         Row(children: [
-          Expanded(
-            child: MonoLabel(
-              'Today\'s plan · $done/${blocks.length}',
-              size: 10.5,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-            ),
+          SubjectIcon(e.subject, size: 15, color: c.muted),
+          const SizedBox(width: 6),
+          Flexible(
+            child: Text('${shortSubject(e.subject)} · ${longDate(e.date)}',
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, color: c.muted, height: 1.3)),
           ),
-          if (countdown != null && _examDays != null) ...[
-            const SizedBox(width: 8),
-            Semantics(
-              label: countdown,
-              excludeSemantics: true,
-              child: Row(mainAxisSize: MainAxisSize.min, children: [
-                MonoLabel(asStr(plan?['curriculum_mode']) == 'meb_ib' ? 'Mocks' : 'Exams'),
-                const SizedBox(width: 6),
-                if (_examDays == 0)
-                  const MonoLabel('today')
-                else ...[
-                  SplitFlap(_examDays!.toString().padLeft(3, ' '), size: 13),
-                  const SizedBox(width: 4),
-                  MonoLabel(_examDays == 1 ? 'day' : 'days'),
-                ],
-              ]),
-            ),
-          ],
         ]),
-        const SizedBox(height: 4),
-        Semantics(
-          label: 'Today\'s plan: $done of ${blocks.length} done',
-          child: SizedBox(
-            height: 46,
-            child: TickerMode(
-              enabled: nav.index == 0,
-              // a string of lanterns, lit up to the next topic, with an ember running to it
-              child: LanternString(
-                stops: blocks.length,
-                lit: [for (var i = 0; i < blocks.length; i++) blockDone(blocks[i]) || i == nextIndex],
-                current: nextIndex,
-                ember: _emberAt(blocks.length, nextIndex, asInt(asMap(home?['streak'])['today_distinct_questions'])),
-                lanternWidth: 20,
-              ),
-            ),
-          ),
-        ),
+        LinkText('See the calendar', onTap: () => _openCalendar(nav)),
+      ]),
+    );
+  }
+
+  // ---------- Quick starts ----------
+  Widget _quick(BuildContext context, PPColors c, NavController nav, AppState s) {
+    final wrong = mistakes ?? 0;
+    final due = dueCards ?? 0;
+    final read = s.noteReads.length;
+    final last = s.lastNote;
+    Widget card(String art, String label, String number, String go, VoidCallback? onTap) => PictureCard(
+          label: '$label${number.isEmpty ? '' : ': $number'}. $go',
+          onTap: onTap,
+          picture: Opacity(opacity: onTap == null ? .55 : 1, child: WebPicture(art, width: 62, height: 58)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            Text(label, style: PPType.body(context, size: 14, color: c.muted, height: 1.3)),
+            if (number.isNotEmpty) Text(number, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 24, weight: FontWeight.w500)),
+            const SizedBox(height: 2),
+            Text(onTap == null ? go : '$go →',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PPType.body(context, size: 14, weight: onTap == null ? FontWeight.w400 : FontWeight.w600, color: onTap == null ? c.muted : c.ink, height: 1.3)),
+          ]),
+        );
+    final list = [
+      card('quick_mistakes', 'Mistakes to redo', wrong > 0 ? '$wrong' : '', wrong > 0 ? 'Redo mistakes' : 'Nothing to redo yet', wrong > 0 ? () => _startPack('mistakes') : null),
+      card('quick_cards', 'Cards to review', due > 0 ? '$due' : '', due > 0 ? 'Review cards' : 'Learn new cards', nav.openFlashcards),
+      last.isEmpty
+          ? card('quick_notes', 'Revision notes', read > 0 ? '$read read' : '', 'Open notes', () => nav.go(2))
+          : card('quick_notes', 'Revision notes', read > 0 ? '$read read' : '', 'Carry on: ${asStr(last['code']).isNotEmpty ? asStr(last['code']) : asStr(last['title'], 'last note')}', () {
+              final raw = asMap(last['raw']);
+              if (raw.isEmpty) {
+                nav.openNote(id: asInt(last['id']));
+              } else {
+                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => NoteReader(note: Note(raw))));
+              }
+            }),
+    ];
+    return KeyedSubtree(
+      key: AppTourTargets.todayQuickActions,
+      child: Column(children: [for (var i = 0; i < list.length; i++) ...[if (i > 0) const SizedBox(height: 10), list[i]]]),
+    );
+  }
+
+  // ---------- Today, 44 min ----------
+  Widget? _todayList(BuildContext context, PPColors c, NavController nav, AppState s) {
+    final list = _blocks;
+    if (list.isEmpty) return null;
+    final minutes = list.where((b) => !blockDone(b)).fold<int>(0, (a, b) => a + asInt(b['allocated_minutes']));
+    return PPCard(
+      padding: const EdgeInsets.fromLTRB(20, 20, 20, 8),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        _cardTitle(context, minutes > 0 ? 'Today, $minutes min' : 'Today'),
         const SizedBox(height: 6),
-        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          for (var i = 0; i < blocks.length; i++)
-            Expanded(
-              child: InkWell(
-                borderRadius: BorderRadius.circular(8),
-                onTap: () {
-                  final b = blocks[i];
-                  final act = asStr(b['action_type']).toLowerCase();
-                  final subj = asStr(b['subject']);
-                  final top = asStr(b['topic']);
-                  if (act == 'flashcards') {
-                    nav.openFlashcards();
-                  } else if (act == 'mistake_drill') {
-                    nav.openBank(BankRequest(subject: subj, topic: top, status: 'mistakes', sort: 'weakest'));
-                  } else if (act == 'timed_paper2') {
-                    nav.openBank(BankRequest(subject: subj, topic: top, paper: 'Paper 2', sort: 'weakest'));
-                  } else {
-                    nav.openBank(BankRequest(subject: subj, topic: top, sort: 'weakest'));
-                  }
-                },
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
-                  child: Column(
-                    crossAxisAlignment: i == 0
-                        ? CrossAxisAlignment.start
-                        : (i == blocks.length - 1 ? CrossAxisAlignment.end : CrossAxisAlignment.center),
-                    children: [
-                      Text(
-                        compactStops ? _shortStopCode(blocks[i]) : asStr(blocks[i]['topic']),
-                        maxLines: compactStops ? 1 : 2,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: i == 0 ? TextAlign.left : (i == blocks.length - 1 ? TextAlign.right : TextAlign.center),
-                        style: PPType.body(context,
-                                size: compactStops ? 11.5 : 12,
-                                height: 1.25,
-                                weight: i == nextIndex ? FontWeight.w700 : FontWeight.w500,
-                                color: blockDone(blocks[i]) ? c.muted : (i == nextIndex ? c.ink : c.ink2))
-                            .copyWith(decoration: blockDone(blocks[i]) ? TextDecoration.lineThrough : null),
-                      ),
-                      Text(
-                        blockDone(blocks[i])
-                            ? 'done'
-                            : (i == nextIndex
-                                ? (compactStops ? '${asInt(blocks[i]['allocated_minutes'])}m · next' : 'next · ${asInt(blocks[i]['allocated_minutes'])}m')
-                                : '${asInt(blocks[i]['allocated_minutes'])}m'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: PPType.body(
-                          context,
-                          size: 11,
-                          weight: i == nextIndex ? FontWeight.w600 : FontWeight.w400,
-                          color: i == nextIndex ? c.accent : c.muted,
-                          height: 1.3,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-        ]),
+        for (var i = 0; i < list.length; i++)
+          PlanBlockRow(block: list[i], done: blockDone(list[i]), last: i == list.length - 1, onTap: () => _launchBlock(nav, list[i])),
+        Align(alignment: Alignment.centerLeft, child: LinkText('Open the calendar', strong: false, onTap: () => _openCalendar(nav))),
       ]),
     );
   }
 
   // ---------- Next up (the website's card: subject banner with a stack of paper) ----------
-  ({String topic, String subject, String reason, int minutes}) _next() {
+  ({String topic, String subject, String reason, int minutes, Map<String, dynamic>? block}) _next() {
     final next = _blocks.where((b) => !blockDone(b)).toList();
-    final r = rec ?? const <String, dynamic>{};
     if (next.isNotEmpty) {
-      return (
-        topic: asStr(next.first['topic']),
-        subject: asStr(next.first['subject']),
-        reason: asStr(next.first['recommended_action']),
-        minutes: asInt(next.first['allocated_minutes']),
-      );
+      final b = next.first;
+      return (topic: asStr(b['topic']), subject: asStr(b['subject']), reason: asStr(b['recommended_action']), minutes: asInt(b['allocated_minutes']), block: b);
     }
-    if (rec != null && asStr(r['topic']).isNotEmpty) {
+    final r = rec ?? const <String, dynamic>{};
+    if (asStr(r['topic']).isNotEmpty) {
       return (
         topic: asStr(r['topic']),
         subject: asStr(r['subject_name'], asStr(r['subject'])),
         reason: asStr(r['recommended_activity'], asStr(r['reason'])),
         minutes: 0,
+        block: null,
       );
     }
-    return (topic: '', subject: '', reason: '', minutes: 0);
+    return (topic: '', subject: '', reason: '', minutes: 0, block: null);
   }
 
   Widget _nextUp(BuildContext context, PPColors c, NavController nav, {bool wide = false}) {
@@ -762,155 +693,128 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     final subject = hasTopic ? n.subject : firstSubject;
     final name = subject.isEmpty ? '' : shortSubject(subject);
     void launch() {
-      if (hasTopic) {
+      if (n.block != null) {
+        _launchBlock(nav, n.block!);
+      } else if (hasTopic) {
         nav.openBank(BankRequest(subject: n.subject, topic: n.topic, sort: 'weakest'));
       } else {
         _startPack('unseen');
       }
     }
 
-    final artStack = Stack(fit: StackFit.expand, children: [
-      SubjectBanner(subject: subject.isEmpty ? 'default' : subject, artOpacity: .9, fade: !wide),
-      Center(child: _PaperStack(subject: subject, label: name.isEmpty ? 'Your subjects' : name)),
-    ]);
-    final art = wide ? artStack : SizedBox(height: 150, child: artStack);
-    final reason = n.reason.isNotEmpty && n.reason != '—'
-        ? n.reason
-        : (hasTopic ? 'Your next topic. A pack of 3 keeps the streak alive.' : 'Picked from your subjects. Finishing a pack of 3 or more keeps your streak alive.');
-    final text = Padding(
-      padding: EdgeInsets.fromLTRB(18, wide ? 22 : 4, 18, 18),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
-        Text('NEXT UP${name.isNotEmpty ? ' · ${name.toUpperCase()}' : ''}${n.minutes > 0 ? ' · ${n.minutes} MIN' : ''}',
-            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.mono(context, size: 10.5, color: c.accent).copyWith(letterSpacing: .8)),
-        const SizedBox(height: 6),
-        Text(hasTopic ? n.topic : 'A fresh set of unseen questions',
-            maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: wide ? 26 : 22, weight: FontWeight.w700)),
-        const SizedBox(height: 6),
-        Text(reason, maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, color: c.muted, height: 1.45)),
-        const SizedBox(height: 14),
-        Wrap(spacing: 14, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          IntrinsicWidth(child: PPButton('Start', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 46, onPressed: launch)),
-          TextButton(
-            onPressed: () => hasTopic ? nav.openNote(subject: n.subject, topic: n.topic) : nav.go(2),
-            style: TextButton.styleFrom(foregroundColor: c.ink, minimumSize: const Size(48, 44)),
-            child: Text('Revision notes', style: PPType.body(context, size: 14, weight: FontWeight.w500).copyWith(decoration: TextDecoration.underline)),
-          ),
+    final code = syllabusCode(n.topic);
+    final title = hasTopic ? [code, topicTitle(n.topic, code: code)].where((x) => x.isNotEmpty).join(' ') : 'A fresh set of unseen questions';
+    final line = [if (hasTopic) name, if (n.reason != '—') n.reason, if (n.minutes > 0) '${n.minutes} min'].where((x) => x.isNotEmpty).join(' · ');
+    final artHeight = wide ? 280.0 : 156.0;
+    final art = SizedBox(
+      height: artHeight,
+      child: ClipRect(
+        child: Stack(fit: StackFit.expand, children: [
+          SubjectBanner(subject: subject.isEmpty ? 'default' : subject, height: artHeight, fade: !wide),
+          Positioned(top: wide ? 62 : 12, left: 0, right: 0, child: Center(child: _PaperStack(subject: subject, label: name.isEmpty ? 'Your subjects' : name))),
         ]),
+      ),
+    );
+    final text = Padding(
+      padding: EdgeInsets.fromLTRB(20, wide ? 22 : 14, 20, 10),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+        Text('Next up', style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: c.accent, height: 1.3)),
+        const SizedBox(height: 10),
+        Text(title, maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: wide ? 29 : 25, weight: FontWeight.w500)),
+        if (line.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(line, maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14.5, color: c.muted, height: 1.4)),
+        ],
+        const SizedBox(height: 16),
+        Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          PPButton('Start', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 48, onPressed: launch),
+          LinkText(hasTopic ? 'Read the note first' : 'Browse revision notes', onTap: () => hasTopic ? nav.openNote(subject: n.subject, topic: n.topic) : nav.go(2)),
+        ]),
+        LinkText('Pick something else', strong: false, onTap: () => nav.openBank(const BankRequest())),
       ]),
     );
     return Material(
       key: AppTourTargets.todayNextUp,
       color: c.paper,
       clipBehavior: Clip.antiAlias,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(26), side: BorderSide(color: c.line)),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
       child: wide
-          ? ConstrainedBox(
-              constraints: const BoxConstraints(minHeight: 270),
-              child: IntrinsicHeight(
-                child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Expanded(child: text),
-                  SizedBox(width: 280, child: art),
-                ]),
-              ),
-            )
+          ? Row(children: [Expanded(child: text), SizedBox(width: 280, child: art)])
           : Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [art, text]),
     );
   }
 
-  /// The week as seven dots: filled when you studied that day, a ring on today.
+  // ---------- Streak ----------
   Widget _streakCard(BuildContext context, PPColors c, Map<String, dynamic> st) {
+    final rule = StreakRule(st);
+    final done = asBool(st['today_done']);
+    final current = asInt(st['current']);
     final cal = asList(home?['calendar']).map(asMap).toList();
-    final last = cal.length > 7 ? cal.sublist(cal.length - 7) : cal;
-    final goal = math.max(1, asInt(st['daily_goal_questions'], 5));
-    final today = asInt(st['today_distinct_questions'], asInt(st['today_attempts']));
-    const names = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
-    final days = <Widget>[];
-    for (var i = 0; i < last.length; i++) {
-      final d = DateTime.tryParse(asStr(last[i]['date']));
-      final isToday = i == last.length - 1;
-      final on = asInt(last[i]['count']) > 0 || asBool(last[i]['pack_completed']);
-      days.add(Column(mainAxisSize: MainAxisSize.min, children: [
-        Text(d == null ? '' : names[d.weekday - 1], style: PPType.body(context, size: 10.5, weight: FontWeight.w500, color: c.muted)),
-        const SizedBox(height: 5),
-        Container(
-          width: 24,
-          height: 24,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            color: on && !isToday ? c.accent : Colors.transparent,
-            border: isToday ? Border.all(color: c.ink, width: 2) : (on ? null : Border.all(color: c.line2, width: 1.5)),
-          ),
-          alignment: Alignment.center,
-          child: isToday
-              ? Container(width: 8, height: 8, decoration: BoxDecoration(shape: BoxShape.circle, color: on ? c.accent : c.line2))
-              : (on ? PPIcon('check', size: 12, color: c.onAccent, stroke: 3) : null),
-        ),
-      ]));
-    }
+    final week = cal.length > 7 ? cal.sublist(cal.length - 7) : cal;
     return Semantics(
-      label: '${asInt(st['current'])}-day streak, $today of $goal questions today',
+      label: '$current-day streak. ${rule.need}',
       excludeSemantics: true,
       child: PPCard(
-        radius: 22,
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+        padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Expanded(child: Text('Streak · ${asInt(st['current'])} day${asInt(st['current']) == 1 ? '' : 's'}', style: PPType.body(context, size: 16, weight: FontWeight.w600))),
-            Text('${math.min(today, goal)} OF $goal TODAY', style: PPType.mono(context, size: 10, color: c.accent).copyWith(letterSpacing: .8)),
+          HeadRow(_cardTitle(context, 'Streak'), [
+            EdgePill(done ? 'Done today ✓' : (asStr(st['flame_state']) == 'warning' ? 'Keep it alive' : (rule.questions > 0 ? 'In progress' : 'Not started')), done ? c.ok : c.warn),
           ]),
-          if (days.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: days),
-          ],
+          const SizedBox(height: 14),
+          Row(children: [
+            SizedBox(
+              width: 64,
+              child: StreakFlame(state: done ? 'active' : (rule.value > 0 ? 'warning' : 'extinguished'), progress: rule.value, accent: c.accent, off: c.line2, size: 60),
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(rule.need, style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.35)),
+                if (current > 0) ...[
+                  const SizedBox(height: 4),
+                  Text('$current day${current == 1 ? '' : 's'} · best ${asInt(st['best'])} days', style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
+                ],
+              ]),
+            ),
+          ]),
+          if (week.isNotEmpty) ...[const SizedBox(height: 14), WeekDots(week)],
         ]),
       ),
     );
   }
 
   // ---------- Getting started (first visit; same four tasks as the website) ----------
-  List<Widget> _gettingStarted(BuildContext context, PPColors c, NavController nav, AppState s, Map<String, dynamic> h, {bool top = true}) {
+  Widget? _gettingStarted(BuildContext context, PPColors c, NavController nav, AppState s, Map<String, dynamic> h) {
     final f = s.onboarding;
-    if (asBool(f['hidden'])) return const [];
+    if (asBool(f['hidden'])) return null;
     final attempted = asInt(asMap(h['totals'])['attempted']);
-    final tasks = <(String, String, String, bool, VoidCallback)>[
-      ('Pick your subjects', 'So questions and notes match your syllabus', '1 min', (s.user?.subjects ?? []).isNotEmpty, () => showSubjectsEditor(context)),
-      ('Answer 3 questions', 'And mark them with the markscheme', '10 min', attempted >= 3, () => nav.openBank(const BankRequest())),
-      ('Read one note', 'Start with your weakest topic', '8 min', asBool(f['note']), () => nav.go(2)),
-      ('Make your first pack', 'Print it or do it on screen', '3 min', asBool(f['pack']), () => nav.openPacks()),
+    final tasks = <(String, String, bool, VoidCallback)>[
+      ('Pick your subjects', '1 min', (s.user?.subjects ?? []).isNotEmpty, () => showSubjectsEditor(context)),
+      ('Answer 3 questions', '10 min', attempted >= 3, () => nav.openBank(const BankRequest())),
+      ('Read one note', '8 min', asBool(f['note']), () => nav.go(2)),
+      ('Make your first pack', '3 min', asBool(f['pack']), () => nav.openPacks()),
     ];
-    final done = tasks.where((t) => t.$4).length;
-    if (done == tasks.length) return const [];
-    final card = PPCard(
-      radius: 18,
-      padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+    final done = tasks.where((t) => t.$3).length;
+    if (done == tasks.length) return null;
+    return PPCard(
+      padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              MonoLabel('Getting started · $done of ${tasks.length}'),
-              const SizedBox(height: 2),
-              Text('Your first ten minutes', style: PPType.display(context, size: 18, weight: FontWeight.w600)),
-            ]),
-          ),
-          TextButton(
-            onPressed: () => s.setOnboarding({'hidden': true}),
-            style: TextButton.styleFrom(minimumSize: const Size(48, 48), foregroundColor: c.muted),
-            child: Text('Hide', style: PPType.body(context, size: 14, color: c.muted)),
-          ),
+        HeadRow(_cardTitle(context, 'Getting started'), [
+          Text('$done of ${tasks.length}', style: PPType.body(context, size: 13.5, color: c.muted)),
+          LinkText('Hide', onTap: () => s.setOnboarding({'hidden': true})),
         ]),
-        const SizedBox(height: 4),
-        Padding(padding: const EdgeInsets.only(right: 8, bottom: 8), child: RunwayProgress(done: done, total: tasks.length)),
+        const SizedBox(height: 6),
+        RunwayProgress(done: done, total: tasks.length),
+        const SizedBox(height: 8),
         for (final t in tasks)
           Semantics(
-            button: !t.$4,
-            label: '${t.$1}, ${t.$4 ? 'done' : 'to do, about ${t.$3}'}',
+            button: !t.$3,
+            label: '${t.$1}, ${t.$3 ? 'done' : 'to do, about ${t.$2}'}',
             excludeSemantics: true,
             child: InkWell(
-              borderRadius: BorderRadius.circular(10),
-              onTap: t.$4 ? null : t.$5,
+              onTap: t.$3 ? null : t.$4,
               child: Container(
-                constraints: const BoxConstraints(minHeight: 56),
-                padding: const EdgeInsets.fromLTRB(0, 8, 8, 8),
+                constraints: const BoxConstraints(minHeight: 50),
                 decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
                 child: Row(children: [
                   Container(
@@ -918,152 +822,147 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
                     height: 24,
                     decoration: BoxDecoration(
                       shape: BoxShape.circle,
-                      color: t.$4 ? c.ok : Colors.transparent,
-                      border: Border.all(color: t.$4 ? c.ok : c.line2, width: 1.6),
+                      color: t.$3 ? c.ok : Colors.transparent,
+                      border: Border.all(color: t.$3 ? c.ok : c.line2, width: 1.6),
                     ),
-                    child: t.$4 ? Icon(Icons.check_rounded, size: 16, color: c.dark ? c.bg : Colors.white) : null,
+                    alignment: Alignment.center,
+                    child: t.$3 ? PPIcon('check', size: 14, color: c.dark ? c.bg : Colors.white, stroke: 2.6) : null,
                   ),
                   const SizedBox(width: 12),
                   Expanded(
-                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(t.$1,
-                          style: PPType.body(context,
-                              size: 15, weight: FontWeight.w600, height: 1.3, color: t.$4 ? c.muted : c.ink)),
-                      if (!t.$4) Text(t.$2, style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
-                    ]),
+                    child: Text(t.$1,
+                        style: PPType.body(context, size: 15.5, weight: FontWeight.w600, height: 1.3, color: t.$3 ? c.muted : c.ink)
+                            .copyWith(decoration: t.$3 ? TextDecoration.lineThrough : null, decorationColor: c.muted)),
                   ),
-                  if (!t.$4) ...[
-                    Text(t.$3, style: PPType.mono(context, size: 11, color: c.muted)),
-                    const SizedBox(width: 6),
-                    PPIcon('chev-right', size: 16, color: c.muted),
-                  ],
+                  Text(t.$3 ? 'Done' : t.$2, style: PPType.body(context, size: 13.5, color: c.muted)),
                 ]),
               ),
             ),
           ),
       ]),
     );
-    return top ? [const SizedBox(height: 18), card] : [card, const SizedBox(height: 22)];
   }
 
-  // ---------- Quick starts: three small cards with a number, like the website ----------
-  Widget _quick(BuildContext context, PPColors c, NavController nav, AppState s) {
-    final last = s.lastNote;
-    Widget tile(String label, String value, String action, Widget art, VoidCallback onTap) => Expanded(
-          child: Semantics(
-            button: true,
-            label: '$label $value, $action',
-            excludeSemantics: true,
-            child: PPCard(
-              radius: 18,
-              padding: const EdgeInsets.fromLTRB(12, 12, 10, 10),
-              onTap: onTap,
-              child: Stack(children: [
-                Positioned(right: 0, top: 0, child: art),
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, weight: FontWeight.w500, color: c.muted)),
-                  const SizedBox(height: 2),
-                  Text(value, style: PPType.display(context, size: 26, weight: FontWeight.w700)),
-                  const SizedBox(height: 2),
-                  Text('$action →', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, weight: FontWeight.w500)),
-                ]),
-              ]),
-            ),
-          ),
-        );
-    return Row(key: AppTourTargets.todayQuickActions, children: [
-      tile('Mistakes', mistakes == null ? '–' : '$mistakes', 'Redo them', _MiniArt.mistakes(c), () => _startPack('mistakes')),
-      const SizedBox(width: 8),
-      tile('Cards', dueCards == null ? '–' : '$dueCards', dueCards == 0 ? 'Learn new' : 'Review', _MiniArt.cards(c), nav.openFlashcards),
-      const SizedBox(width: 8),
-      last.isEmpty
-          ? tile('Notes', '–', 'Browse', _MiniArt.note(c), () => nav.go(2))
-          : tile('Notes', asStr(last['code'], '1'), 'Resume', _MiniArt.note(c), () {
-              final raw = asMap(last['raw']);
-              if (raw.isEmpty) {
-                nav.openNote(id: asInt(last['id']));
-              } else {
-                Navigator.of(context).push(MaterialPageRoute(builder: (_) => NoteReader(note: Note(raw))));
-              }
-            }),
-    ]);
-  }
+  // ---------- Your subjects ----------
+  Widget _subjectsHead(BuildContext context) => HeadRow(_cardTitle(context, 'Your subjects'), [
+        LinkText('Edit subjects', onTap: () => showSubjectsEditor(context)),
+      ]);
 
-  /// Your subjects as cards with their banners; a row that scrolls on phones, a grid on tablets.
-  Widget _subjectsPanel(BuildContext context, PPColors c, NavController nav, List<Map<String, dynamic>> cards, {bool grid = false}) {
+  Widget _subjects(BuildContext context, PPColors c, NavController nav, List<Map<String, dynamic>> cards, {required int columns}) {
     Widget tile(Map<String, dynamic> card) {
       final subject = asStr(card['subject'], asStr(card['subject_name']));
       final level = asStr(card['level']);
       final att = asInt(card['attempted']);
       final tot = asInt(card['total_questions']);
-      final pct = att > 0 ? (asDoubleOrNull(card['mastery_pct']) ?? 0) : 0.0;
-      final tone = subjectTone(subject, dark: c.dark);
-      return Semantics(
-        button: true,
-        label: '${shortSubject(subject)} $level, ${att == 0 ? 'not started' : '${pct.round()}% mastery'}. Practise.',
-        excludeSemantics: true,
-        child: PPPressable(
-          child: Material(
-            color: c.paper,
-            clipBehavior: Clip.antiAlias,
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
+      final name = shortSubject(subject);
+      void practise() => nav.openBank(BankRequest(subject: subject));
+      return Material(
+        color: c.paper,
+        clipBehavior: Clip.antiAlias,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18), side: BorderSide(color: c.line)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Semantics(
+            button: true,
+            label: '$name $level, $att of $tot attempted. Practise.',
+            excludeSemantics: true,
             child: InkWell(
-              onTap: () => nav.openBank(BankRequest(subject: subject)),
+              onTap: practise,
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                SubjectBanner(subject: subject, height: grid ? 96 : 72),
+                SubjectBanner(subject: subject, height: 76),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 12),
+                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Row(children: [
-                      SubjectIcon(subject, size: 15, color: tone),
+                      SubjectIcon(subject, size: 17, color: c.ink),
                       const SizedBox(width: 6),
-                      Flexible(child: Text(shortSubject(subject), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2))),
+                      Flexible(child: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2))),
                       if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
                     ]),
-                    const SizedBox(height: 8),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(3),
-                      child: LinearProgressIndicator(value: pct / 100, minHeight: 4, color: tone, backgroundColor: c.line),
-                    ),
                     const SizedBox(height: 6),
-                    Row(children: [
-                      Expanded(
-                        child: Text(att == 0 ? (tot > 0 ? 'Not started · $tot' : 'Not started') : '${pct.round()}% · $att of $tot tried',
-                            maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11.5, color: c.muted)),
-                      ),
-                      InkWell(
-                        onTap: () => nav.openNote(subject: subject),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
-                          child: Text('Notes', style: PPType.body(context, size: 11.5, weight: FontWeight.w600)),
-                        ),
-                      ),
-                    ]),
+                    Text('$att / $tot attempted', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, color: c.muted, height: 1.3)),
+                    const SizedBox(height: 8),
+                    SoftBar(tot > 0 ? att / tot : 0, tint: subjectTone(subject, dark: c.dark)),
                   ]),
                 ),
               ]),
             ),
           ),
-        ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+            child: Wrap(spacing: 14, crossAxisAlignment: WrapCrossAlignment.center, children: [
+              InkWell(
+                onTap: practise,
+                excludeFromSemantics: true,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 44),
+                  child: Align(widthFactor: 1, child: Text('Practise →', style: PPType.body(context, size: 13.5, weight: FontWeight.w600, height: 1.2))),
+                ),
+              ),
+              LinkText('Notes', size: 13.5, onTap: () => nav.openNote(subject: subject)),
+            ]),
+          ),
+        ]),
       );
     }
 
-    if (grid) {
-      return LayoutBuilder(builder: (context, bc) {
-        final cols = bc.maxWidth >= 640 ? 3 : 2;
-        final w = (bc.maxWidth - 12 * (cols - 1)) / cols;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      _subjectsHead(context),
+      const SizedBox(height: 4),
+      LayoutBuilder(builder: (context, bc) {
+        // One column when the text is so large that two would cut every name.
+        final n = MediaQuery.textScalerOf(context).scale(1) > 1.6 && bc.maxWidth < 500 ? 1 : columns;
+        final w = (bc.maxWidth - 12 * (n - 1)) / n;
         return Wrap(spacing: 12, runSpacing: 12, children: [for (final card in cards) SizedBox(width: w, child: tile(card))]);
-      });
-    }
-    final scale = MediaQuery.textScalerOf(context).scale(1.0);
-    return SizedBox(
-      height: 176 + (scale - 1.0).clamp(0.0, 2.0) * 32,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        clipBehavior: Clip.none,
-        itemCount: cards.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 10),
-        itemBuilder: (context, i) => SizedBox(width: 160, child: tile(cards[i])),
+      }),
+    ]);
+  }
+}
+
+/// One block of today's plan: the subject's picture, the topic, how long, and an arrow (or a tick once done).
+class PlanBlockRow extends StatelessWidget {
+  final Map<String, dynamic> block;
+  final bool done;
+  final bool last;
+  final VoidCallback onTap;
+  const PlanBlockRow({super.key, required this.block, required this.done, required this.last, required this.onTap});
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final raw = asStr(block['subject'], asStr(block['subject_name']));
+    final canon = canonicalSubjectName(raw).toLowerCase();
+    final mine = context.read<AppState>().user?.subjects.where((p) => canonicalSubjectName(p.subject).toLowerCase() == canon).firstOrNull;
+    final level = asStr(block['level'], mine?.level ?? '');
+    final topic = asStr(block['topic']);
+    final code = syllabusCode(topic);
+    final minutes = asInt(block['allocated_minutes']);
+    final meta = ['${shortSubject(raw)}${level.isEmpty ? '' : ' $level'}', if (minutes > 0) '$minutes min', if (done) 'Done'].join(' · ');
+    return Semantics(
+      button: true,
+      label: '$topic, $meta',
+      excludeSemantics: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          decoration: BoxDecoration(border: last ? null : Border(bottom: BorderSide(color: c.line))),
+          child: Row(children: [
+            SubjectThumb(raw, size: 44, radius: 11),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text([code, topicTitle(topic, code: code)].where((x) => x.isNotEmpty).join(' '),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: PPType.body(context, size: 15.5, weight: FontWeight.w600, height: 1.3, color: done ? c.muted : c.ink)
+                        .copyWith(decoration: done ? TextDecoration.lineThrough : null, decorationColor: c.muted)),
+                const SizedBox(height: 3),
+                Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
+              ]),
+            ),
+            const SizedBox(width: 8),
+            PPIcon(done ? 'check' : 'arrow-right', size: 18, color: done ? c.ok : c.ink2),
+          ]),
+        ),
       ),
     );
   }
@@ -1077,41 +976,44 @@ class _PaperStack extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    Widget line(double w) => Container(height: 6, width: w, margin: const EdgeInsets.only(top: 8), decoration: BoxDecoration(color: c.line, borderRadius: BorderRadius.circular(3)));
+    Widget line(double w) => Container(height: 7, width: w, margin: const EdgeInsets.only(top: 13), decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(4)));
     return ExcludeSemantics(
       child: SizedBox(
-        width: 170,
-        height: 112,
+        width: 250,
+        height: 168,
         child: Stack(clipBehavior: Clip.none, children: [
           Positioned(
-            left: 12,
-            top: 8,
+            left: 26,
+            top: 10,
             child: Transform.rotate(
-              angle: .12,
-              child: Container(width: 150, height: 96, decoration: BoxDecoration(color: c.paper.withValues(alpha: .7), borderRadius: BorderRadius.circular(10))),
+              angle: .087,
+              child: Container(width: 222, height: 150, decoration: BoxDecoration(color: c.paper.withValues(alpha: .72), borderRadius: BorderRadius.circular(12))),
             ),
           ),
           Positioned(
-            left: 4,
-            top: 4,
+            left: 8,
+            top: 6,
             child: Transform.rotate(
-              angle: -.07,
+              angle: -.052,
               child: Container(
-                width: 156,
-                height: 100,
-                padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+                width: 230,
+                height: 152,
+                padding: const EdgeInsets.all(18),
                 decoration: BoxDecoration(
                   color: c.paper,
-                  borderRadius: BorderRadius.circular(10),
-                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .16), blurRadius: 28, offset: const Offset(0, 14))],
+                  borderRadius: BorderRadius.circular(12),
+                  boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .14), blurRadius: 28, offset: const Offset(0, 8))],
                 ),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Row(children: [
-                    if (subject.isNotEmpty) ...[SubjectIcon(subject, size: 13, color: subjectTone(subject, dark: c.dark)), const SizedBox(width: 6)],
-                    Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 11, weight: FontWeight.w600))),
+                    if (subject.isNotEmpty) ...[SubjectIcon(subject, size: 16, color: c.ink), const SizedBox(width: 8)],
+                    Flexible(
+                      child: Text(label,
+                          maxLines: 1, overflow: TextOverflow.ellipsis, textScaler: TextScaler.noScaling, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.2)),
+                    ),
                   ]),
-                  line(128),
-                  line(100),
+                  line(190),
+                  line(160),
                   line(114),
                 ]),
               ),
@@ -1121,175 +1023,4 @@ class _PaperStack extends StatelessWidget {
       ),
     );
   }
-}
-
-/// Little drawings on the quick-start cards.
-class _MiniArt {
-  static Widget mistakes(PPColors c) => SizedBox(
-        width: 30,
-        height: 30,
-        child: CustomPaint(painter: _MiniPainter(0, c)),
-      );
-  static Widget cards(PPColors c) => SizedBox(width: 30, height: 30, child: CustomPaint(painter: _MiniPainter(1, c)));
-  static Widget note(PPColors c) => SizedBox(width: 30, height: 30, child: CustomPaint(painter: _MiniPainter(2, c)));
-}
-
-class _MiniPainter extends CustomPainter {
-  final int kind;
-  final PPColors c;
-  _MiniPainter(this.kind, this.c);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final stroke = Paint()
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.6
-      ..strokeCap = StrokeCap.round;
-    final fill = Paint();
-    switch (kind) {
-      case 0:
-        final sheet = RRect.fromRectAndRadius(const Rect.fromLTWH(5, 3, 18, 24), const Radius.circular(2));
-        canvas.drawRRect(sheet, fill..color = c.paper);
-        canvas.drawRRect(sheet, stroke..color = c.muted);
-        canvas.drawLine(const Offset(9, 10), const Offset(19, 10), stroke..color = c.line2);
-        canvas.drawLine(const Offset(9, 14), const Offset(16, 14), stroke);
-        stroke
-          ..color = c.bad
-          ..strokeWidth = 2.4;
-        canvas.drawLine(const Offset(17, 18), const Offset(25, 26), stroke);
-        canvas.drawLine(const Offset(25, 18), const Offset(17, 26), stroke);
-        break;
-      case 1:
-        canvas.save();
-        canvas.translate(10, 17);
-        canvas.rotate(-.18);
-        final a = RRect.fromRectAndRadius(const Rect.fromLTWH(-8, -10, 15, 19), const Radius.circular(3));
-        canvas.drawRRect(a, fill..color = const Color(0xFF7B4AE2).withValues(alpha: .18));
-        canvas.drawRRect(a, stroke..color = const Color(0xFF7B4AE2));
-        canvas.restore();
-        canvas.save();
-        canvas.translate(19, 13);
-        canvas.rotate(.14);
-        final b = RRect.fromRectAndRadius(const Rect.fromLTWH(-8, -10, 15, 19), const Radius.circular(3));
-        canvas.drawRRect(b, fill..color = c.paper);
-        canvas.drawRRect(b, stroke..color = const Color(0xFF3B63E0));
-        canvas.restore();
-        break;
-      default:
-        const book = Rect.fromLTWH(5, 3, 20, 24);
-        canvas.drawRect(book, fill..color = const Color(0xFFD9521C).withValues(alpha: .12));
-        canvas.drawRect(book, stroke..color = const Color(0xFFD9521C));
-        canvas.drawLine(const Offset(5, 3), const Offset(5, 27), stroke..strokeWidth = 3.5);
-        final wave = Path()
-          ..moveTo(10, 19)
-          ..cubicTo(12, 12, 15, 12, 17, 19)
-          ..cubicTo(19, 24, 21, 21, 23, 15);
-        canvas.drawPath(wave, stroke..strokeWidth = 1.6);
-    }
-  }
-
-  @override
-  bool shouldRepaint(_MiniPainter old) => old.kind != kind || old.c != c;
-}
-
-/// Today's plan as a dotted flight path: done stops filled, the plane heading to the next one.
-/// Where the ember sits on Today's string (0..1 from the first lantern to the last): between the last lit lantern
-/// and the next one, a little further along for each question done today; none once every topic is done.
-double _emberAt(int stops, int nextIndex, int todayQuestions) {
-  if (nextIndex < 0) return -1;
-  if (stops <= 1 || nextIndex == 0) return 0;
-  final boost = (todayQuestions.clamp(0, 5) / 5.0) * 0.35;
-  return ((nextIndex - 1) + 0.45 + boost) / (stops - 1);
-}
-
-bool _openingSubjectsSheet = false;
-
-/// Edit "My IB subjects" with SL/HL per canonical subject (PATCH /api/auth/subjects).
-Future<void> showSubjectsEditor(BuildContext context) async {
-  if (_openingSubjectsSheet) return;
-  _openingSubjectsSheet = true;
-  try {
-    await _showSubjectsEditorBody(context);
-  } finally {
-    _openingSubjectsSheet = false;
-  }
-}
-
-Future<void> _showSubjectsEditorBody(BuildContext context) async {
-  final s = context.read<AppState>();
-  final rawChoices = <String>[];
-  try {
-    final b = asMap(await s.api.get('/api/bootstrap'));
-    rawChoices.addAll(asList(b['subject_choices']).map((e) => '$e'));
-  } catch (_) {}
-  // Deduplicate legacy / "(First Assessment 2025)" / trailing HL-SL duplicates into clean canonical IB subjects.
-  final draft = <String, String>{};
-  for (final p in s.user?.subjects ?? <SubjectPref>[]) {
-    final canon = canonicalSubjectName(p.subject);
-    if (canon.isEmpty) continue;
-    var lvl = p.level.trim().toUpperCase();
-    if (lvl != 'HL' && lvl != 'SL') {
-      final m = RegExp(r'\s+(HL|SL)\s*$', caseSensitive: false).firstMatch(p.subject.trim());
-      lvl = m != null ? m.group(1)!.toUpperCase() : 'HL';
-    }
-    draft[canon] = lvl;
-  }
-  final choices = dedupeCanonicalSubjects([...rawChoices, ...draft.keys])
-    ..sort((a, b) => a.replaceFirst(RegExp(r'^IB\s+'), '').compareTo(b.replaceFirst(RegExp(r'^IB\s+'), '')));
-  if (!context.mounted) return;
-  await PPSheet.show<void>(
-    context,
-    builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
-      final c = PPColors.of(ctx);
-      return DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.8,
-        builder: (ctx, scroll) => Column(children: [
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-            child: Row(children: [
-              Expanded(child: Text('My IB subjects', style: PPType.display(ctx, size: 22))),
-              PPButton('Save', kind: BtnKind.primary, height: 38, onPressed: () async {
-                try {
-                  final r = asMap(await s.api.patch('/api/auth/subjects', {
-                    'subjects': draft.entries.map((e) => {'subject': e.key, 'level': e.value}).toList(),
-                  }));
-                  if (r['user'] != null) s.setUser(User.fromJson(r['user']));
-                  if (ctx.mounted) Navigator.pop(ctx);
-                } on ApiException catch (e) {
-                  if (ctx.mounted) toast(ctx, e.message);
-                }
-              }),
-            ]),
-          ),
-          Expanded(
-            child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 30), children: [
-              if (choices.isEmpty) Text('Couldn\'t load the subject list.', style: PPType.body(ctx, color: c.muted)),
-              for (final subj in choices)
-                Container(
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-                  child: Row(children: [
-                    SubjectIcon(subj, size: 22, color: draft.containsKey(subj) ? c.ink : c.sl),
-                    const SizedBox(width: 12),
-                    Expanded(child: Text(subj.replaceFirst(RegExp(r'^IB\s+'), ''), style: PPType.body(ctx, weight: FontWeight.w500))),
-                    Segmented<String>(
-                      dense: true,
-                      options: const [('', 'Off'), ('SL', 'SL'), ('HL', 'HL')],
-                      value: draft[subj] ?? '',
-                      onChanged: (v) => setSt(() {
-                        if (v.isEmpty) {
-                          draft.remove(subj);
-                        } else {
-                          draft[subj] = v;
-                        }
-                      }),
-                    ),
-                  ]),
-                ),
-            ]),
-          ),
-        ]),
-      );
-    }),
-  );
 }

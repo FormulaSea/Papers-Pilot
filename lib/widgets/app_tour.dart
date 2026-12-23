@@ -35,7 +35,7 @@ class MobileTourStep {
   final String tabLabel;
   final String title;
   final String body;
-  final int navTab; // 0 Today, 1 Practice, 2 Notes, 3 You, 4 Cards
+  final int navTab; // 0 Today, 1 Questions, 2 Notes, 3 Progress, 4 Cards
   final int? practiceSubtab; // 0 Questions, 2 Packs
   final GlobalKey? targetKey;
   final bool isLast;
@@ -129,7 +129,7 @@ class AppTourController extends ChangeNotifier {
     MobileTourStep(
       id: 'you',
       code: 'YOU',
-      tabLabel: 'You',
+      tabLabel: 'Progress',
       title: 'Topic map and settings',
       body: 'Track your topic map, mistake patterns, and streak here. Offline downloads and tour replay live in Settings.',
       navTab: 3,
@@ -508,7 +508,7 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Replay any time in Settings → Account → Tour',
+                            'Replay any time in Settings → App tour',
                             textAlign: TextAlign.center,
                             style: PPType.body(context, size: 11.5, color: c.muted),
                           ),

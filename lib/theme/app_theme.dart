@@ -29,6 +29,19 @@ class PPType {
     Color? color,
   }) {
     final cs = PPColors.of(c);
+    if (size >= 18 && cs.titles != PPTitles.sans) {
+      final mono = cs.titles == PPTitles.mono;
+      return TextStyle(
+        // 'casual' is Android's own handwritten face.
+        fontFamily: mono ? fontMono : (cs.titles == PPTitles.serif ? fontSerif : 'casual'),
+        fontFamilyFallback: const [fontDisplay],
+        fontSize: mono ? size * .88 : size,
+        fontWeight: cs.titles == PPTitles.chalk ? FontWeight.w400 : FontWeight.w600,
+        letterSpacing: mono ? -.02 * size : 0,
+        height: 1.16,
+        color: color ?? cs.ink,
+      );
+    }
     return TextStyle(
       fontFamily: fontDisplay,
       fontSize: size,
@@ -198,7 +211,7 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
 InputDecoration ppInput(BuildContext context, {String? label, String? hint, Widget? prefix, Widget? suffix}) {
   final c = PPColors.of(context);
   OutlineInputBorder b(Color col, [double w = 1]) =>
-      OutlineInputBorder(borderRadius: BorderRadius.circular(10), borderSide: BorderSide(color: col, width: w));
+      OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide(color: col, width: w));
   return InputDecoration(
     labelText: label,
     hintText: hint,
