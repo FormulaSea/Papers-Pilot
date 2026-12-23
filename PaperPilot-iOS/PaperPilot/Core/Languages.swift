@@ -119,6 +119,9 @@ final class LangStore: ObservableObject {
     @Published private(set) var pieces: [J] = []
     @Published private(set) var status = ""
     @Published private(set) var loaded = false
+    /// The saved work could not be read and there is no copy here. Editing now would later replace it, so the page
+    /// asks to try again instead.
+    @Published private(set) var failed = false
 
     private var course: LangCourse?
     private var user = 0
@@ -137,11 +140,12 @@ final class LangStore: ObservableObject {
     ]
 
     func open(_ c: LangCourse, user id: Int) async {
-        if course == c && user == id && loaded { return }
+        if course == c && user == id && loaded && !failed { return }
         await flush()
         course = c
         user = id
         loaded = false
+        failed = false
         version = 0
         dirty = false
         pieces = []
@@ -159,8 +163,10 @@ final class LangStore: ObservableObject {
             }
         } catch {
             status = "Not connected"
+            failed = waiting == nil
         }
         loaded = true
+        if failed { return }
         if let l = try? await API.shared.get("/api/languages/docs", query: ["prefix": "\(c.id):w:"]), course == c {
             pieces = l["docs"].list
         }
