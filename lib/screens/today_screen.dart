@@ -13,6 +13,7 @@ import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
+import '../widgets/atmosphere.dart';
 import '../widgets/lanterns.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/subject_art.dart';
