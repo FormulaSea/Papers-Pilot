@@ -143,9 +143,9 @@ jobs:
           shot 02-today today light
           shot 03-today-started today light started
           shot 04-today-subjects today light subjects
-          shot 05-questions questions light
+          WAIT=9 shot 05-questions questions light
           shot 05b-search search light
-          shot 06-question question light
+          WAIT=10 shot 06-question question light
           shot 07-timed timed light
           shot 08-flashcards flashcards light
           shot 09-packs packs light
@@ -158,8 +158,27 @@ jobs:
           shot 13-you you light
           shot 14-you-map you light map
           shot 15-topic topic light
-          shot 16-settings settings light
-          shot 17-settings-account settings light account
+          WAIT=9 shot 16-settings settings light
+          shot 05c-questions-missed questions light missed
+          shot 05d-questions-cards questions light subject-Physics
+          shot 13b-progress-focus you light focus
+          shot 14b-progress-table youtable light map
+          shot 17-settings-appearance setappearance light
+          shot 17b-settings-profile setprofile light
+          shot 17c-settings-security setsecurity light
+          shot 17d-settings-subjects setsubjects light
+          shot 18-plan-calendar plancal light
+          shot 19-languages languages light
+          shot 19b-languages-practice languages light practice
+          shot 19c-language-reading langread light
+          shot 19d-language-terms langterms light
+          shot 19e-language-oral langoral light
+          for t in nixie blueprint chalk festival sumi aizome bojagi dancheong iznik zellige diwali nouveau; do shot "60-$t" today "$t"; done
+          shot 61-nouveau-questions questions nouveau
+          shot 61b-nouveau-settings setappearance nouveau
+          shot 61c-nouveau-progress you nouveau
+          shot 62-calendar-midnight plancal midnight
+          shot 63-cards-plum flashcards plum
 
           shot 40-scratchpad scratchpad light
           shot 41-booklet booklet light
@@ -167,8 +186,8 @@ jobs:
           WAIT=16 shot 43-pack-pdf packpdf light
           shot 44-tour tour light
           shot 45-reset reset light
-          shot 46-settings-study settings light study
-          shot 47-settings-offline settings light offline
+          shot 46-settings-plan setplan light
+          shot 47-settings-offline setoffline light
           shot 48-flashcards-midnight flashcards midnight
           shot 49-scratchpad-midnight scratchpad midnight
 

@@ -77,7 +77,11 @@ enum Demo {
             "display_name": "Kerem",
             "role": "student",
             "my_subjects": subjects,
-            "ui_prefs": ["onboarding": ["note": false, "pack": false]] as [String: Any],
+            "ui_prefs": [
+                "onboarding": ["note": false, "pack": false],
+                "coursework": ["ia_physics": ["done": ["q0", "q1", "q2", "m0"], "due": examDate(days: 54)] as [String: Any]],
+                "lang_courses": [["course": "lit", "language": "Turkish", "level": "HL"], ["course": "b", "language": "English", "level": "HL"]],
+            ] as [String: Any],
         ]
     }
 
@@ -244,11 +248,11 @@ enum Demo {
         return ["subjects": subs, "subject_groups": subjectGroups]
     }
 
-    private static func examDate() -> String {
+    private static func examDate(days: Int = 146) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.dateFormat = "yyyy-MM-dd"
-        let d = Calendar.current.date(byAdding: .day, value: 146, to: Date()) ?? Date()
+        let d = Calendar.current.date(byAdding: .day, value: days, to: Date()) ?? Date()
         return f.string(from: d)
     }
 
@@ -293,7 +297,8 @@ enum Demo {
                 "enabled": true,
                 "effective_daily_minutes": 45,
                 "today_schedule": schedule,
-                "exam_calendar": [["exam_date": examDate(), "subject": "Physics"] as [String: Any]],
+                "exam_calendar": [["exam_date": examDate(), "subject": "Physics", "level": "HL"] as [String: Any],
+                                  ["exam_date": examDate(days: 153), "subject": "Chemistry", "level": "HL"] as [String: Any]],
             ]
             return J(plan)
         case "/api/bank":

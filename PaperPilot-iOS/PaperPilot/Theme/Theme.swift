@@ -2,9 +2,19 @@ import SwiftUI
 import CoreText
 import UIKit
 
-/// The four PaperPilot themes, same names and colours as the website and the Android app.
+/// The four Studylantern themes, same names and colours as the website and the Android app, then the website's
+/// experimental ones (colours in ExperimentalThemes).
 enum PPTheme: String, CaseIterable, Identifiable {
     case light, ivory, midnight, plum
+    case nixie, blueprint, chalk, festival, sumi, aizome
+    case bojagi, dancheong, iznik, zellige, diwali, nouveau
+
+    /// The ones the server stores and every device shares.
+    static let standard: [PPTheme] = [.light, .ivory, .midnight, .plum]
+    static let experimental: [PPTheme] = PPTheme.allCases.filter { $0.isExperimental }
+
+    var isExperimental: Bool { !PPTheme.standard.contains(self) }
+    var titles: PPFont.Titles { ExperimentalThemes.sheets[self]?.titles ?? .sans }
 
     var id: String { rawValue }
 
@@ -14,18 +24,14 @@ enum PPTheme: String, CaseIterable, Identifiable {
         case .ivory: return "Ivory"
         case .midnight: return "Midnight"
         case .plum: return "Plum"
+        default: return ExperimentalThemes.sheets[self]?.label ?? rawValue.capitalized
         }
     }
 
-    var isDark: Bool { self == .midnight || self == .plum }
+    var isDark: Bool { self == .midnight || self == .plum || (ExperimentalThemes.sheets[self]?.dark ?? false) }
 
     static func named(_ s: String?) -> PPTheme {
-        switch s ?? "" {
-        case "ivory": return .ivory
-        case "midnight", "dark": return .midnight
-        case "plum": return .plum
-        default: return .light
-        }
+        s == "dark" ? .midnight : (PPTheme(rawValue: s ?? "") ?? .light)
     }
 }
 
@@ -100,6 +106,9 @@ enum Accents {
                 AccentOption(id: "teal", label: "Mint", color: Color(hex: 0x5FD0C0)),
                 AccentOption(id: "amber", label: "Gold", color: Color(hex: 0xEBC866)),
             ]
+        default:
+            // An experimental theme has its own accent.
+            return [AccentOption(id: "clay", label: theme.label, color: Color(hex: ExperimentalThemes.sheets[theme]?.accent ?? 0xC4410C))]
         }
     }
 
@@ -135,8 +144,12 @@ struct Palette {
     let tintViolet: Color
     let tintOrange: Color
     let dark: Bool
+    /// An experimental theme's page background (Resources/Art), and how much of its top edge is ornament.
+    var backdrop = ""
+    var topStrip: CGFloat = 0
 
     static func build(_ theme: PPTheme, accent: Color) -> Palette {
+        if let extra = ExperimentalThemes.palette(theme) { return extra }
         switch theme {
         case .ivory:
             let bg = Color(hex: 0xF3EDE1)
@@ -183,7 +196,7 @@ struct Palette {
                 tintBlue: Color(hex: 0x8DB0FF), tintViolet: Color(hex: 0xD7A6FF), tintOrange: Color(hex: 0xF4A27A),
                 dark: true
             )
-        case .light:
+        default:
             // Matches the winning web light palette (studio.css:6516-6550) & Android tokens.dart.
             let bg = Color(hex: 0xFAF9F7)
             return Palette(
@@ -218,6 +231,10 @@ extension EnvironmentValues {
 enum PPFont {
     private static var registered = false
 
+    /// What page and card titles are set in: some experimental themes use a serif or the mono.
+    enum Titles { case sans, serif, mono, mincho, chalk }
+    static var titles: Titles = .sans
+
     /// Loads the bundled .ttf files once at launch.
     static func register() {
         if registered { return }
@@ -240,6 +257,10 @@ enum PPFont {
     /// Inter Tight, for titles and big numbers.
     static func display(_ size: CGFloat, _ weight: Font.Weight = .semibold) -> Font {
         let w = suffix(weight) == "Regular" ? "Medium" : suffix(weight)
+        if size >= 18 && titles == .serif { return Font.custom("SourceSerif4-SemiBold", size: size, relativeTo: .title2) }
+        if size >= 18 && titles == .mincho { return Font.custom("HiraMinProN-W6", size: size, relativeTo: .title2) }
+        if size >= 18 && titles == .chalk { return Font.custom("ChalkboardSE-Regular", size: size, relativeTo: .title2) }
+        if size >= 18 && titles == .mono { return Font.custom("JetBrainsMono-SemiBold", size: size * 0.9, relativeTo: .title2) }
         return Font.custom("InterTight-\(w)", size: size, relativeTo: .title2)
     }
 

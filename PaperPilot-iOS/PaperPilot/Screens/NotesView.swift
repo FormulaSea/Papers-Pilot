@@ -341,7 +341,7 @@ struct NotesView: View {
         VStack(alignment: .leading, spacing: 12) {
             if subject.isEmpty {
                 LargeTitle("Notes") {
-                    Button { app.tab = 3 } label: { V5Avatar() }.buttonStyle(PressStyle()).accessibilityLabel("You")
+                    Button { app.openSettings() } label: { V5Avatar() }.buttonStyle(PressStyle()).accessibilityLabel("Settings")
                 }
                 ShelfSwitch()
             } else {

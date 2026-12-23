@@ -199,7 +199,7 @@ struct LiveTourOverlay: View {
         Stop(tab: 1, practiceTab: 2, icon: "tray.full", tag: "Packs", title: "Custom & printable packs", body: "Auto-fill a custom practice pack, run it timed, or export a clean A4 PDF with markschemes."),
         Stop(tab: 2, practiceTab: 0, icon: "book", tag: "Notes", title: "Syllabus notes & handwriting", body: "Notes filtered to your subjects and level. Write directly on PDF pages and save subjects offline."),
         Stop(tab: 2, practiceTab: 1, icon: "doc.text.magnifyingglass", tag: "IA & EE", title: "Examiner-marked coursework", body: "In Notes, switch to IA & EE to see how real marks are won and lost in IAs and extended essays, criterion by criterion, and use one as a checklist for your draft."),
-        Stop(tab: 3, practiceTab: 0, icon: "person.crop.circle", tag: "You", title: "Topic map & mistake patterns", body: "Track mastery across every unit in order, spot mistake patterns, and configure your study plan in Settings."),
+        Stop(tab: 3, practiceTab: 0, icon: "chart.bar", tag: "Progress", title: "Topic map & mistake patterns", body: "Track mastery across every unit in order, spot mistake patterns, and configure your study plan in Settings."),
         Stop(tab: 0, practiceTab: 0, icon: "checkmark", tag: "Today", title: "Your lamp is lit.", body: "Three starter questions next. Your first steps stay on Today."),
     ]
 
