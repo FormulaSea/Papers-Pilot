@@ -91,6 +91,84 @@ Future<String?> submitP1FlashcardAttempt({
   }
 }
 
+/// A turned card follows the finger sideways: left for Again, right for Good. Short of the mark it springs back.
+class SwipeToRate extends StatefulWidget {
+  final bool enabled;
+  final ValueChanged<String> onRate;
+  final Widget child;
+  const SwipeToRate({super.key, required this.enabled, required this.onRate, required this.child});
+  @override
+  State<SwipeToRate> createState() => _SwipeToRateState();
+}
+
+class _SwipeToRateState extends State<SwipeToRate> with SingleTickerProviderStateMixin {
+  static const double _threshold = 90;
+  late final AnimationController _back = AnimationController.unbounded(vsync: this);
+  double get _dx => _back.value;
+
+  @override
+  void dispose() {
+    _back.dispose();
+    super.dispose();
+  }
+
+  void _settle() {
+    if (PPMotion.reduced(context)) {
+      _back.value = 0;
+    } else {
+      _back.animateTo(0, duration: PPMotion.short, curve: PPMotion.easeOut);
+    }
+  }
+
+  void _release() {
+    final rating = _dx <= -_threshold ? 'again' : (_dx >= _threshold ? 'good' : '');
+    if (rating.isEmpty) {
+      _settle();
+      return;
+    }
+    _back.value = 0;
+    widget.onRate(rating);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final on = widget.enabled;
+    return GestureDetector(
+      // sideways only, so the page still scrolls up and down
+      onHorizontalDragStart: on ? (_) => _back.stop() : null,
+      onHorizontalDragUpdate: on ? (d) => _back.value += d.delta.dx : null,
+      onHorizontalDragEnd: on ? (_) => _release() : null,
+      onHorizontalDragCancel: on ? _settle : null,
+      child: AnimatedBuilder(
+        animation: _back,
+        child: widget.child,
+        builder: (context, child) => Transform.translate(
+          offset: Offset(_dx, 0),
+          child: Stack(fit: StackFit.passthrough, children: [
+            child!,
+            if (_dx.abs() >= _threshold)
+              Positioned(
+                top: 12,
+                left: _dx > 0 ? 12 : null,
+                right: _dx < 0 ? 12 : null,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: _dx > 0 ? c.okSoft : c.badSoft,
+                    borderRadius: BorderRadius.circular(99),
+                    border: Border.all(color: _dx > 0 ? c.ok : c.bad),
+                  ),
+                  child: Text(_dx > 0 ? 'Good' : 'Again', style: PPType.body(context, size: 15, weight: FontWeight.w700, color: _dx > 0 ? c.ok : c.bad)),
+                ),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
 enum _CardScreen { home, list, study }
 
 class _CardSelection {
@@ -1616,14 +1694,20 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       front: _buildCardFront(context, card, s, write: write),
       back: _buildCardBack(context, card, s, write: write),
     );
-    if (write) return panel;
-    return GestureDetector(
-      onTap: _flipStudyCard,
-      child: Semantics(
-        button: true,
-        hint: revealed ? 'Show question' : 'Show answer',
-        child: panel,
-      ),
+    return SwipeToRate(
+      key: ValueKey('swipe-${card.id}'),
+      enabled: revealed,
+      onRate: (r) => unawaited(_rate(card, r)),
+      child: write
+          ? panel
+          : GestureDetector(
+              onTap: _flipStudyCard,
+              child: Semantics(
+                button: true,
+                hint: revealed ? 'Show question' : 'Show answer',
+                child: panel,
+              ),
+            ),
     );
   }
 
@@ -1886,6 +1970,9 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             ],
           ]),
         const SizedBox(height: 10),
+        Text('Swipe left for Again, right for Good',
+            textAlign: TextAlign.center, style: PPType.body(context, size: 12.5, color: c.muted)),
+        const SizedBox(height: 6),
         Wrap(
           alignment: WrapAlignment.spaceBetween,
           crossAxisAlignment: WrapCrossAlignment.center,

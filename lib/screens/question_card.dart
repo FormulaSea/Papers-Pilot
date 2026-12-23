@@ -63,6 +63,7 @@ class _QuestionCardState extends State<QuestionCard> {
   bool busy = false;
   bool _markedHere = false;
   String _sessionGrade = '';
+  double? _dragMarks; // the Partly slider while it is being moved
   bool _disposed = false;
   DateTime _shownAt = DateTime.now();
   late String _passId = _mintPassId(widget.q.id);
@@ -161,6 +162,7 @@ class _QuestionCardState extends State<QuestionCard> {
       pick = null;
       _markedHere = false;
       _sessionGrade = '';
+      _dragMarks = null;
       msOpen = false;
       _shownAt = DateTime.now();
       _passId = _mintPassId(widget.q.id);
@@ -293,6 +295,20 @@ class _QuestionCardState extends State<QuestionCard> {
       }
     }
     final idemKey = Api.newIdempotencyKey();
+    // A change to an attempt that is still waiting on this device goes behind it, not ahead of it.
+    if (isUpdateLatest && await s.queuedBody('attempt:${q.id}:$_passId') != null) {
+      await s.queueOfflineWrite(
+        method: 'POST',
+        path: '/api/bank/question/${q.id}/attempt',
+        body: body,
+        dedupeKey: 'attempt:${q.id}:$_passId',
+        idempotencyKey: idemKey,
+      );
+      unawaited(s.drainOutbox());
+      widget.onChanged?.call();
+      if (mounted) setState(() {});
+      return true;
+    }
     try {
       final r = asMap(await s.write(() => s.api.post('/api/bank/question/${q.id}/attempt', body, const Duration(seconds: 75), idemKey)));
       if (r['question'] != null) {
@@ -388,7 +404,8 @@ class _QuestionCardState extends State<QuestionCard> {
       if (_sessionGrade == 'correct') return;
     }
     final isFreshPass = !_markedHere;
-    final earned = status == 'correct' ? q.marks : status == 'partial' ? (q.marks / 2).ceil() : 0;
+    if (isFreshPass) q.partMarks = null;
+    final earned = status == 'correct' ? q.marks : status == 'partial' ? _partly : 0;
     final tag = _markedHere && q.errorTags.isNotEmpty ? q.errorTags.first : '';
     setState(() => busy = true);
     try {
@@ -401,12 +418,44 @@ class _QuestionCardState extends State<QuestionCard> {
         'update_latest': !isFreshPass,
       }, newStatus: status);
       if (saved && mounted) {
+        if (status == 'partial') q.partMarks = earned;
         setState(() {
           _markedHere = true;
           _sessionGrade = status;
         });
         if (isFreshPass) toast(context, 'Saved (${_statusLabel(status)})');
       }
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  /// Marks a Partly is worth: the student's own number, else half.
+  int get _partly => _markedHere && q.partMarks != null ? q.partMarks! : (q.marks / 2).ceil();
+
+  /// Sends the same pass again with the marks chosen on the slider.
+  Future<void> _setPartMarks(int v) async {
+    if (busy || v == _partly) {
+      setState(() => _dragMarks = null);
+      return;
+    }
+    final target = q;
+    final before = target.partMarks;
+    target.partMarks = v;
+    setState(() {
+      busy = true;
+      _dragMarks = null;
+    });
+    try {
+      final saved = await _attempt({
+        'status': 'partial',
+        'error_tag': target.errorTags.isEmpty ? '' : target.errorTags.first,
+        'marks_earned': v,
+        'duration_sec': 0,
+        'pass_id': _passId,
+        'update_latest': true,
+      });
+      if (!saved) target.partMarks = before;
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -420,7 +469,7 @@ class _QuestionCardState extends State<QuestionCard> {
     final saved = await _attempt({
       'status': q.status,
       'error_tag': next.isEmpty ? '' : tag,
-      'marks_earned': q.status == 'partial' ? (q.marks / 2).ceil() : 0,
+      'marks_earned': q.status == 'partial' ? _partly : 0,
       'duration_sec': 0,
       'pass_id': _passId,
       'update_latest': true,
@@ -1087,6 +1136,23 @@ class _QuestionCardState extends State<QuestionCard> {
           const SizedBox(width: 8),
           Expanded(child: _markBtn(context, c, 'Missed it', 'No marks', 'wrong', 'close', c.bad, c.badSoft)),
         ]),
+      ],
+      if (!q.isMcq && _markedHere && _sessionGrade == 'partial' && q.marksVerified && q.marks >= 3) ...[
+        const SizedBox(height: 12),
+        Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, children: [
+          Text('Marks you got', style: PPType.body(context, size: 14, weight: FontWeight.w600)),
+          Text('${_dragMarks?.round() ?? _partly} / ${q.marks}', style: PPType.body(context, size: 14, color: c.muted)),
+        ]),
+        Slider(
+          min: 1,
+          // A slider needs two ends apart, so 3 marks is the fewest that offers one.
+          max: (q.marks - 1).toDouble(),
+          divisions: q.marks - 2,
+          value: (_dragMarks ?? _partly.toDouble()).clamp(1, q.marks - 1).toDouble(),
+          semanticFormatterCallback: (v) => '${v.round()} of ${q.marks} marks',
+          onChanged: busy ? null : (v) => setState(() => _dragMarks = v),
+          onChangeEnd: (v) => _setPartMarks(v.round()),
+        ),
       ],
       if (!q.isMcq && _markedHere && (_sessionGrade == 'partial' || _sessionGrade == 'wrong')) ...[
         const SizedBox(height: 12),

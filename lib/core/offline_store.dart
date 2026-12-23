@@ -1009,6 +1009,7 @@ class OfflineStore {
     String difficulty = '',
     String status = '',
     int? yearMin,
+    int? yearMax,
     int? marksMin,
     int? marksMax,
     String tz = '',
@@ -1019,10 +1020,13 @@ class OfflineStore {
     int pageSize = 25,
     List<SubjectPref> mySubjects = const [],
   }) async {
-    if (status == 'bookmarked') {
-      status = '';
-      bookmarked = true;
-    }
+    // Paper, difficulty and status may each name several values; a question needs one of them.
+    final statusPicks = filterValues(status.toLowerCase());
+    if (statusPicks.remove('bookmarked')) bookmarked = true;
+    final statuses = <String>{
+      for (final v in statusPicks)
+        ...switch (v) { 'mistakes' => const ['wrong', 'partial'], 'unseen' => const ['unseen', ''], _ => [v] },
+    };
     final all = await readVaultQuestions();
     if (all.isEmpty) {
       return {
@@ -1040,9 +1044,8 @@ class OfflineStore {
 
     final subjLow = subject.trim().toLowerCase();
     final lvlUp = level.trim().toUpperCase();
-    final paperLow = paper.trim().toLowerCase();
-    final diffLow = difficulty.trim().toLowerCase();
-    final statusLow = status.trim().toLowerCase();
+    final papers = filterValues(paper.toLowerCase());
+    final diffs = filterValues(difficulty.toLowerCase()).toSet();
     final tzUp = tz.trim().toUpperCase();
     final qSearch = search.trim().toLowerCase();
     final topicSet = topics.map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet();
@@ -1101,18 +1104,11 @@ class OfflineStore {
 
       if (topicSet.isNotEmpty && !topicSet.contains(mTopic.toLowerCase())) continue;
       if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp && !mLevel.contains(lvlUp)) continue;
-      if (paperLow.isNotEmpty && !mPaper.toLowerCase().contains(paperLow)) continue;
-      if (diffLow.isNotEmpty && (mDiff.isEmpty ? 'unrated' : mDiff) != diffLow) continue;
-      if (statusLow.isNotEmpty) {
-        if (statusLow == 'mistakes') {
-          if (mStatus != 'wrong' && mStatus != 'partial') continue;
-        } else if (statusLow == 'unseen') {
-          if (mStatus.isNotEmpty && mStatus != 'unseen') continue;
-        } else if (mStatus != statusLow) {
-          continue;
-        }
-      }
+      if (papers.isNotEmpty && !papers.any(mPaper.toLowerCase().contains)) continue;
+      if (diffs.isNotEmpty && !diffs.contains(mDiff.isEmpty ? 'unrated' : mDiff)) continue;
+      if (statuses.isNotEmpty && !statuses.contains(mStatus)) continue;
       if (yearMin != null && mYear > 0 && mYear < yearMin) continue;
+      if (yearMax != null && mYear > yearMax) continue;
       if (marksMin != null && mMarks < marksMin) continue;
       if (marksMax != null && mMarks > marksMax) continue;
       if (tzUp.isNotEmpty && !mTz.contains(tzUp)) continue;

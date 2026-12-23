@@ -94,6 +94,24 @@ class User {
   bool get isAdmin => role == 'admin' || isRootOwner;
 }
 
+/// A filter can name several values, comma-joined as the server takes them. None means all.
+const pickValues = {
+  'paper': ['Paper 1', 'Paper 2', 'Paper 3'],
+  'difficulty': ['easy', 'medium', 'hard', 'unrated'],
+  'status': ['unseen', 'mistakes', 'correct'],
+};
+
+List<String> filterValues(String v) => [for (final x in v.split(',')) if (x.trim().isNotEmpty) x.trim()];
+
+/// [cur] with [val] switched on or off. Every known value on is the same as none.
+String pickToggled(String key, String cur, String val) {
+  final on = filterValues(cur).toSet();
+  if (!on.remove(val)) on.add(val);
+  final known = pickValues[key]!;
+  if (known.every(on.contains)) on.removeAll(known);
+  return [...known.where(on.contains), ...on.where((v) => !known.contains(v))].join(',');
+}
+
 /// One past-paper question as the bank returns it.
 class Question {
   final Map<String, dynamic> raw;
@@ -119,6 +137,9 @@ class Question {
   String get tz => asStr(raw['tz']);
   int get year => asInt(raw['year']);
   int get marks => asInt(raw['marks']);
+
+  /// Marks the student gave themselves for Partly in this sitting.
+  int? partMarks;
   bool get marksVerified => raw['marks_verified'] == null ? true : asBool(raw['marks_verified']);
   /// From students' results, '' while unrated. Not raw['difficulty']: copies saved by older versions hold a guess there.
   String get difficulty => asStr(raw['rating']);

@@ -109,7 +109,7 @@ class QuestionPagerState extends State<QuestionPager> {
     final marksPoss = attempted.fold<int>(0, (a, q) => a + math.max(1, q.marks));
     final marksEarn = attempted.fold<int>(
       0,
-      (a, q) => a + (q.status == 'correct' ? math.max(1, q.marks) : (q.status == 'partial' ? (math.max(1, q.marks) / 2).ceil() : 0)),
+      (a, q) => a + (q.status == 'correct' ? math.max(1, q.marks) : (q.status == 'partial' ? q.partMarks ?? (math.max(1, q.marks) / 2).ceil() : 0)),
     );
     final payload = {
       'title': widget.title.isNotEmpty ? widget.title : _qs.first.subject,
