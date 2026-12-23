@@ -38,7 +38,15 @@ struct LanguagesView: View {
                 }
                 ShelfSwitch()
                 if let course = course {
-                    home(course)
+                    if store.failed {
+                        MessageView(title: "Couldn't load your languages", message: "Check your connection and try again. Your saved work is safe on the website.", actionLabel: "Try again") {
+                            Task { await store.open(course, user: app.user?.id ?? 0) }
+                        }
+                    } else if store.loaded {
+                        home(course)
+                    } else {
+                        LoadingView()
+                    }
                 } else {
                     empty
                 }
