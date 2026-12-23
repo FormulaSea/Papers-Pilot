@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'api.dart';
+import 'day_query.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'offline_store.dart';
@@ -619,7 +620,7 @@ class OfflineVaultSync extends ChangeNotifier {
       await Future.wait([
         () async {
           try {
-            await store.writeJson('home', await api.get('/api/home', query: {'tz_offset': '$tz'}));
+            await store.writeJson('home', await api.get('/api/home', query: await dayQuery()));
             _addBytes(16 * 1024, notify: false);
           } on ApiException catch (e) {
             if (e.offline) {

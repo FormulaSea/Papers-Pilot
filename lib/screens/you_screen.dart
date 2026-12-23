@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/day_query.dart';
 import '../core/local_analytics.dart';
 import '../core/notification_service.dart';
 import '../core/offline_pack_sync.dart';
@@ -98,8 +99,7 @@ class _YouScreenState extends State<YouScreen> {
       if (mounted && myGen == _loadGen && data == null) setState(() => error = e.message);
     }
     try {
-      final tz = DateTime.now().timeZoneOffset.inMinutes;
-      final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
+      final h = asMap(await api.get('/api/home', query: await dayQuery()));
       s.store.writeJson('home', h);
       if (mounted && myGen == _loadGen) setState(() => home = h);
     } catch (_) {}
