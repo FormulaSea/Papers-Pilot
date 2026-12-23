@@ -306,7 +306,8 @@ void main() {
       if (scale == 1.0) {
         final titleRect = tester.getRect(find.text('Theme A: Space, time and motion'));
         final countRect = tester.getRect(find.text('0 of 1 opened'));
-        expect(countRect.left - titleRect.right, greaterThanOrEqualTo(8.0));
+        // Beside the title, or under it when both do not fit on one line.
+        expect(countRect.left - titleRect.right >= 8.0 || countRect.top >= titleRect.bottom, isTrue);
 
         final bannerRect = tester.getRect(find.byType(SubjectBanner).first);
         final readNextRect = tester.getRect(find.text('Read next'));

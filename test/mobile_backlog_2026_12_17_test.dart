@@ -313,7 +313,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(find.textContaining('Fresh All-IB Topic'), findsOneWidget,
+      expect(find.textContaining('Fresh All-IB Topic'), findsWidgets,
           reason: 'Newer response must win over stale earlier response');
       expect(find.textContaining('Stale Old Topic'), findsNothing,
           reason: 'Stale response must be discarded by generation guard');

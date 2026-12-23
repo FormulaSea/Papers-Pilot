@@ -818,13 +818,14 @@ class SettingsRow extends StatelessWidget {
       onTap: onTap,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 15),
-        child: Row(children: [
+        child: LayoutBuilder(
+          builder: (context, box) => Row(children: [
           Expanded(child: Text(label, style: PPType.body(context, size: 15, color: labelColor ?? c.ink, height: 1.2))),
           if (value.isNotEmpty)
             Padding(
               padding: const EdgeInsets.only(left: 10),
               child: ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .5),
+                constraints: BoxConstraints(maxWidth: box.maxWidth * .55),
                 child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, color: c.muted, height: 1.2)),
               ),
             ),
@@ -832,7 +833,7 @@ class SettingsRow extends StatelessWidget {
             const SizedBox(width: 6),
             PPIcon('chev-right', size: 16, color: c.muted),
           ],
-        ]),
+        ])),
       ),
     );
   }

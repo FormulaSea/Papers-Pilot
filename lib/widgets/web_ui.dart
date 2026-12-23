@@ -441,19 +441,20 @@ class NavRow extends StatelessWidget {
         constraints: const BoxConstraints(minHeight: 54),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-          child: Row(children: [
+          child: LayoutBuilder(
+            builder: (context, box) => Row(children: [
             PPIcon(icon, size: 19, color: c.ink2),
             const SizedBox(width: 14),
             Expanded(child: Text(title, style: PPType.body(context, size: 16, weight: FontWeight.w500, height: 1.25))),
             if (value.isNotEmpty) ...[
               const SizedBox(width: 10),
               ConstrainedBox(
-                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .4),
+                constraints: BoxConstraints(maxWidth: box.maxWidth * .45),
                 child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, color: c.muted, height: 1.25)),
               ),
             ],
             if (onTap != null) ...[const SizedBox(width: 6), PPIcon('chev-right', size: 16, color: c.muted)],
-          ]),
+          ])),
         ),
       ),
     );
