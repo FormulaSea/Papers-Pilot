@@ -187,6 +187,10 @@ void main() {
   group('R-15 account switch after a session end still purges', () {
     late Directory tmp;
     tearDown(() async {
+      // Work the last sign-in started in the background ends here, not in the next test's folder.
+      await pumpEventQueue(times: 200);
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+      OfflineStore.instance.setUserScope(null);
       if (await tmp.exists()) await tmp.delete(recursive: true);
     });
 

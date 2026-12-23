@@ -12,6 +12,7 @@ import 'package:timezone/timezone.dart' as tz;
 import 'package:workmanager/workmanager.dart';
 
 import 'api.dart';
+import 'day_query.dart';
 import 'local_analytics.dart';
 import 'offline_store.dart';
 
@@ -1077,7 +1078,7 @@ class NotificationService extends ChangeNotifier {
       if (!done && !homeFresh && Api.instance.hasSession && todayQuestionIds(attempts, now).length >= 3) {
         try {
           final h = asMap(await Api.instance
-              .get('/api/home', query: {'tz_offset': '${now.timeZoneOffset.inMinutes}'}, timeout: const Duration(seconds: 30)));
+              .get('/api/home', query: await dayQuery(), timeout: const Duration(seconds: 30)));
           done = asBool(asMap(h['streak'])['today_done']) && _dayKey(DateTime.now()) == _dayKey(now);
         } catch (_) {}
       }
@@ -1245,7 +1246,7 @@ class NotificationService extends ChangeNotifier {
         final api = Api.instance;
         if (!api.hasSession) await api.load();
         if (!api.hasSession) return false; // signed out: never run background checks
-        home = asMap(await api.get('/api/home', query: {'tz_offset': '${now.timeZoneOffset.inMinutes}'}));
+        home = asMap(await api.get('/api/home', query: await dayQuery()));
       }
     } catch (_) {
       return false;
@@ -1346,9 +1347,8 @@ class NotificationService extends ChangeNotifier {
 
     try {
       final now = DateTime.now();
-      final tzMin = now.timeZoneOffset.inMinutes;
       final res = asMap(await api.get('/api/notifications/coach', query: {
-        'tz_offset': '$tzMin',
+        ...await dayQuery(),
         'reminder_hour': '${prefs.reminderHour}',
         'reminder_minute': '${prefs.reminderMinute}',
         'morning_hour': '${prefs.morningHour}',
@@ -1471,9 +1471,8 @@ class NotificationService extends ChangeNotifier {
     await requestPermission();
 
     try {
-      final tzMin = DateTime.now().timeZoneOffset.inMinutes;
       final res = asMap(await api.get('/api/notifications/coach', query: {
-        'tz_offset': '$tzMin',
+        ...await dayQuery(),
         'reminder_hour': '${prefs.reminderHour}',
         'reminder_minute': '${prefs.reminderMinute}',
         'morning_hour': '${prefs.morningHour}',

@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/day_query.dart';
 import '../core/local_analytics.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
@@ -124,8 +125,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     }
 
     try {
-      final tz = DateTime.now().timeZoneOffset.inMinutes;
-      final h = asMap(await api.get('/api/home', query: {'tz_offset': '$tz'}));
+      final h = asMap(await api.get('/api/home', query: await dayQuery()));
       app.store.writeJson('home', h);
       if (!mounted || myGen != _loadGen) return;
       final totals = asMap(h['totals']);
