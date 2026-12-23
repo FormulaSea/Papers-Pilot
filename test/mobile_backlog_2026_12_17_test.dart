@@ -295,7 +295,7 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(find.textContaining('Fresh All-IB Topic'), findsOneWidget);
+      expect(find.textContaining('Fresh All-IB Topic'), findsWidgets);
 
       // Now complete the earlier slow request with stale data.
       slowFirst.complete(

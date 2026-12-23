@@ -915,9 +915,7 @@ class _NotesScreenState extends State<NotesScreen> {
     for (final k in keys) {
       final items = units[k]!;
       final opened = items.where((i) => i.read != null).length;
-      out.add(Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        Expanded(child: Text(k, style: PPType.display(context, size: 17, weight: FontWeight.w600))),
-        const SizedBox(width: 10),
+      out.add(HeadRow(Text(k, style: PPType.display(context, size: 17, weight: FontWeight.w600)), [
         Text('$opened of ${items.length} opened', style: PPType.body(context, size: 12, color: c.muted)),
       ]));
       out.add(const SizedBox(height: 10));

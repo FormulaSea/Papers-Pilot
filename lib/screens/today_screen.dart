@@ -11,7 +11,6 @@ import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
-import '../widgets/atmosphere.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/lanterns.dart';
@@ -757,8 +756,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       child: PPCard(
         padding: const EdgeInsets.all(20),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Expanded(child: _cardTitle(context, 'Streak')),
+          HeadRow(_cardTitle(context, 'Streak'), [
             EdgePill(done ? 'Done today ✓' : (asStr(st['flame_state']) == 'warning' ? 'Keep it alive' : (rule.questions > 0 ? 'In progress' : 'Not started')), done ? c.ok : c.warn),
           ]),
           const SizedBox(height: 14),
@@ -800,10 +798,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     return PPCard(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Row(children: [
-          Expanded(child: _cardTitle(context, 'Getting started')),
+        HeadRow(_cardTitle(context, 'Getting started'), [
           Text('$done of ${tasks.length}', style: PPType.body(context, size: 13.5, color: c.muted)),
-          const SizedBox(width: 12),
           LinkText('Hide', onTap: () => s.setOnboarding({'hidden': true})),
         ]),
         const SizedBox(height: 6),
@@ -847,8 +843,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   }
 
   // ---------- Your subjects ----------
-  Widget _subjectsHead(BuildContext context) => Row(children: [
-        Expanded(child: _cardTitle(context, 'Your subjects')),
+  Widget _subjectsHead(BuildContext context) => HeadRow(_cardTitle(context, 'Your subjects'), [
         LinkText('Edit subjects', onTap: () => showSubjectsEditor(context)),
       ]);
 

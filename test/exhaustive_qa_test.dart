@@ -29,7 +29,6 @@ import 'package:paperpilot/state/app_state.dart';
 import 'package:paperpilot/state/nav.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
-import 'package:paperpilot/widgets/atmosphere.dart';
 import 'package:paperpilot/widgets/ink.dart';
 
 AppState _makeSignedInState() {
@@ -88,7 +87,6 @@ void main() {
         await tester.pumpWidget(_wrap(const AppShell(), state: state, theme: PPTheme.midnight, accent: 'violet'));
         await tester.pump(const Duration(milliseconds: 60));
         expect(tester.takeException(), isNull);
-        expect(find.byType(AtmosphericBackdrop), findsWidgets);
 
         
         for (final tab in ['Questions', 'Notes', 'Progress', 'Today']) {

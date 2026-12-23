@@ -181,7 +181,7 @@ class MapLegend extends StatelessWidget {
           Row(mainAxisSize: MainAxisSize.min, children: [
             MapMark(band),
             const SizedBox(width: 7),
-            Text(name + (ranges ? range : ''), style: PPType.body(context, size: 13, color: c.muted, height: 1.2)),
+            Flexible(child: Text(name + (ranges ? range : ''), style: PPType.body(context, size: 13, color: c.muted, height: 1.2))),
           ]),
       ]),
     );
@@ -317,7 +317,10 @@ class BackBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     return Row(children: [
-      Tooltip(
+      Expanded(
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: Tooltip(
         message: 'Back',
         child: Material(
           color: c.paper,
@@ -332,17 +335,33 @@ class BackBar extends StatelessWidget {
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
                   PPIcon('chev-left', size: 18, color: c.ink),
                   const SizedBox(width: 4),
-                  Text(label, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2)),
+                  Flexible(child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.2))),
                 ]),
               ),
             ),
           ),
         ),
       ),
-      const Spacer(),
+        ),
+      ),
       for (final w in trailing) ...[const SizedBox(width: 8), w],
     ]);
   }
+}
+
+/// A card's heading with something on its right, which moves under it when the text is large.
+class HeadRow extends StatelessWidget {
+  final Widget title;
+  final List<Widget> trailing;
+  const HeadRow(this.title, this.trailing, {super.key});
+  @override
+  Widget build(BuildContext context) => Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        runSpacing: 4,
+        children: [title, Wrap(spacing: 12, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: trailing)],
+      );
 }
 
 /// The frame every page of Settings shares: the theme's page, a back arrow and a column that stays readable on tablets.

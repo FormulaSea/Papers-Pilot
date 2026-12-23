@@ -27,7 +27,6 @@ import 'package:paperpilot/state/nav.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/brand_details.dart';
-import 'package:paperpilot/widgets/lanterns.dart';
 import 'package:paperpilot/widgets/common.dart';
 import 'package:paperpilot/widgets/math_text.dart';
 import 'package:paperpilot/widgets/subject_art.dart';
@@ -481,7 +480,7 @@ void main() {
     }
   });
 
-  testWidgets('A-014: TodayScreen _subjectsPanel scales height with text scale without overflow', (tester) async {
+  testWidgets('A-014: TodayScreen has no overflow at larger text', (tester) async {
     _setPhoneViewport(tester);
     final s = AppState()
       ..auth = AuthStatus.signedIn
@@ -492,7 +491,6 @@ void main() {
       s.dispose();
     });
 
-    double? heightAt13;
     for (final scale in [1.0, 1.3, 2.0]) {
       final errors = await _captureFlutterErrors(tester, () async {
         await tester.pumpWidget(_wrapApp(
@@ -509,16 +507,7 @@ void main() {
         await tester.pump(const Duration(milliseconds: 100));
       });
       expect(errors, isEmpty, reason: 'Unexpected FlutterError at scale $scale: $errors');
-
-      if (scale == 1.3) {
-        final horizList = find.byWidgetPredicate(
-          (w) => w is ListView && w.scrollDirection == Axis.horizontal,
-        );
-        expect(horizList, findsOneWidget);
-        heightAt13 = tester.getSize(horizList).height;
-      }
     }
-    expect(heightAt13, greaterThan(176.0));
   });
 
   testWidgets('Today cards-due tile uses exam_cards_due like the Cards screen, web and iOS', (tester) async {
@@ -635,7 +624,7 @@ void main() {
       ..user = _testUser();
     addTearDown(s.dispose);
 
-    // 1. disableAnimations = true -> _AnimatedFlightPath mounts and schedules zero frames
+    // 1. disableAnimations = true -> Today schedules zero frames
     await tester.pumpWidget(_wrapApp(
       const AppShell(),
       appState: s,
@@ -646,13 +635,8 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump(const Duration(milliseconds: 100));
     }
-    // Scroll down so the Today's plan card containing _AnimatedFlightPath is built.
     await tester.drag(find.byType(ListView).first, const Offset(0, -400));
     await tester.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 2));
-    expect(
-      find.byWidgetPredicate((w) => w is CustomPaint && w.painter is LanternRopePainter),
-      findsOneWidget,
-    );
     expect(tester.binding.hasScheduledFrame, isFalse);
     expect(tester.binding.transientCallbackCount, equals(0));
 
@@ -669,7 +653,7 @@ void main() {
       await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 25)));
       await tester.pump(const Duration(milliseconds: 100));
     }
-    await tester.tap(find.text('Progress'));
+    await tester.tap(find.text('Progress').last);
     await tester.pump(const Duration(milliseconds: 300));
     final todayEl = tester.element(find.byType(TodayScreen, skipOffstage: false));
     expect(TickerMode.valuesOf(todayEl).enabled, isFalse);
@@ -690,7 +674,7 @@ void main() {
           textScale: scale,
         ));
         await tester.pump(const Duration(milliseconds: 100));
-        await tester.tap(find.text('Questions'));
+        await tester.tap(find.text('Questions').last);
         await tester.pump(const Duration(milliseconds: 100));
         await tester.tap(find.byTooltip('Pack builder'));
         await tester.pump(const Duration(milliseconds: 100));

@@ -821,9 +821,12 @@ class SettingsRow extends StatelessWidget {
         child: Row(children: [
           Expanded(child: Text(label, style: PPType.body(context, size: 15, color: labelColor ?? c.ink, height: 1.2))),
           if (value.isNotEmpty)
-            Flexible(
-              child: Text(value,
-                  maxLines: 1, overflow: TextOverflow.ellipsis, textAlign: TextAlign.right, style: PPType.body(context, size: 15, color: c.muted, height: 1.2)),
+            Padding(
+              padding: const EdgeInsets.only(left: 10),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * .5),
+                child: Text(value, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, color: c.muted, height: 1.2)),
+              ),
             ),
           if (chevron && onTap != null) ...[
             const SizedBox(width: 6),

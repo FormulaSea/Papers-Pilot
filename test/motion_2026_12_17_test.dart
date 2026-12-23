@@ -482,7 +482,7 @@ void main() {
       }
 
       // Today's title sits at the top left, clear of the status bar.
-      final today = tester.getRect(find.text('Today').first);
+      final today = tester.getRect(find.textContaining(', Kerem').first);
       expect(today.left, inInclusiveRange(12, 24), reason: 'Today title');
       expect(today.top, inInclusiveRange(4, 60), reason: 'Today title');
       // Bottom bar (1.9.0: five tabs). All labels sit on one line, in order, equally spaced, inside the screen.
