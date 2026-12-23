@@ -30,11 +30,11 @@ String masteryBandLabel(double? pct) {
 (Color, Color) bandColors(PPColors c, String band) {
   switch (band) {
     case 'weak':
-      return (Color.alphaBlend(c.accent.withValues(alpha: 0.2), c.paper), c.ink);
+      return (Color.alphaBlend(c.ok.withValues(alpha: 0.24), c.paper), c.ink);
     case 'building':
-      return (Color.alphaBlend(c.accent.withValues(alpha: 0.45), c.paper), c.ink);
+      return (Color.alphaBlend(c.ok.withValues(alpha: 0.5), c.paper), c.ink);
     case 'strong':
-      return (c.accent, c.onAccent);
+      return (c.ok, c.dark ? c.bg : Colors.white);
     default:
       return (c.paper, c.ink2);
   }

@@ -101,6 +101,9 @@ class AppState extends ChangeNotifier {
   User? user;
 
   PPTheme theme = PPTheme.light;
+
+  /// The experimental theme chosen on this device, or ''. The account keeps the ordinary one under it.
+  String _extraTheme = '';
   final Map<PPTheme, String> _accentIds = {};
   String? _localAvatar;
 
@@ -156,6 +159,8 @@ class AppState extends ChangeNotifier {
     }
 
     theme = ppThemeFromName(_prefs!.getString('ib_studio_theme'));
+    _extraTheme = _prefs!.getString('pp_xtheme') ?? '';
+    if (_extraTheme.isNotEmpty) theme = ppThemeFromName(_extraTheme);
     for (final t in PPTheme.values) {
       final v = _prefs!.getString('pp_accent_${t.name}');
       if (v != null) _accentIds[t] = v;
@@ -260,8 +265,9 @@ class AppState extends ChangeNotifier {
     if (u == null || u.uiPrefs.isEmpty) return;
     final serverTheme = asStr(u.uiPrefs['theme']);
     if (serverTheme.isNotEmpty) {
-      theme = ppThemeFromName(serverTheme);
-      _prefs?.setString('ib_studio_theme', theme.name);
+      final ordinary = ppThemeFromName(serverTheme);
+      _prefs?.setString('ib_studio_theme', ordinary.name);
+      if (_extraTheme.isEmpty) theme = ordinary;
     }
     final rawAccent = u.uiPrefs['accent'];
     if (rawAccent is Map) {
@@ -273,8 +279,9 @@ class AppState extends ChangeNotifier {
         }
       }
     } else if (rawAccent is String && rawAccent.isNotEmpty) {
-      _accentIds[theme] = rawAccent;
-      _prefs?.setString('pp_accent_${theme.name}', rawAccent);
+      final ordinary = theme.isExperimental ? ppThemeFromName(serverTheme) : theme;
+      _accentIds[ordinary] = rawAccent;
+      _prefs?.setString('pp_accent_${ordinary.name}', rawAccent);
     }
     final rawLast = u.uiPrefs['last_note'];
     if (rawLast is Map && lastNote.isEmpty) {
@@ -290,14 +297,22 @@ class AppState extends ChangeNotifier {
     if (theme == t) return;
     theme = t;
     if (!tourSandboxActive) {
-      _prefs?.setString('ib_studio_theme', t.name);
-      _syncUiPrefs({'theme': t.name});
+      if (t.isExperimental) {
+        // As on the website, an experimental theme belongs to this device only.
+        _extraTheme = t.name;
+        _prefs?.setString('pp_xtheme', t.name);
+      } else {
+        _extraTheme = '';
+        _prefs?.remove('pp_xtheme');
+        _prefs?.setString('ib_studio_theme', t.name);
+        _syncUiPrefs({'theme': t.name});
+      }
     }
     notifyListeners();
   }
 
   void setAccent(String id) {
-    if (_accentIds[theme] == id) return;
+    if (theme.isExperimental || _accentIds[theme] == id) return;
     _accentIds[theme] = id;
     if (!tourSandboxActive) {
       _prefs?.setString('pp_accent_${theme.name}', id);

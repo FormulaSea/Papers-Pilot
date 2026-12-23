@@ -31,7 +31,7 @@ void main() {
   test('every theme has the same six accent ids', () {
     final ids = kAccents[PPTheme.light]!.map((a) => a.id).toSet();
     expect(ids.length, 6);
-    for (final t in PPTheme.values) {
+    for (final t in PPTheme.standard) {
       expect(kAccents[t]!.map((a) => a.id).toSet(), ids);
     }
   });
