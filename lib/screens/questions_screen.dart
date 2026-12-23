@@ -32,6 +32,7 @@ class BankFilters {
   String status = '';
   String tz = '';
   int? yearMin;
+  int? yearMax;
   int? marksMin;
   int? marksMax;
   bool bookmarked = false;
@@ -43,13 +44,30 @@ class BankFilters {
       (subject.isNotEmpty ? 1 : 0) +
       (topics.isNotEmpty ? 1 : 0) +
       (level.isNotEmpty ? 1 : 0) +
-      (paper.isNotEmpty ? 1 : 0) +
-      (difficulty.isNotEmpty ? 1 : 0) +
-      (status.isNotEmpty ? 1 : 0) +
+      filterValues(paper).length +
+      filterValues(difficulty).length +
+      statusValues.length +
       (tz.isNotEmpty ? 1 : 0) +
-      (yearMin != null ? 1 : 0) +
+      (yearMin != null || yearMax != null ? 1 : 0) +
       (marksMin != null || marksMax != null ? 1 : 0) +
-      (bookmarked ? 1 : 0);
+      (saved ? 1 : 0);
+
+  List<String> get statusValues => filterValues(status).where((v) => v != 'bookmarked').toList();
+  bool get saved => bookmarked || filterValues(status).contains('bookmarked');
+
+  /// One chip of the status row: '' is All; Saved is its own switch.
+  void toggleStatus(String v) {
+    if (v == 'bookmarked') {
+      final on = !saved;
+      status = statusValues.join(',');
+      bookmarked = on;
+    } else if (v.isEmpty) {
+      status = '';
+      bookmarked = false;
+    } else {
+      status = pickToggled('status', status, v);
+    }
+  }
 
   void reset() {
     subject = '';
@@ -60,6 +78,7 @@ class BankFilters {
     status = '';
     tz = '';
     yearMin = null;
+    yearMax = null;
     marksMin = null;
     marksMax = null;
     bookmarked = false;
@@ -77,12 +96,13 @@ class BankFilters {
     if (level.isNotEmpty) q['level'] = level;
     if (paper.isNotEmpty) q['paper'] = paper;
     if (difficulty.isNotEmpty) q['difficulty'] = difficulty;
-    if (status.isNotEmpty && status != 'bookmarked') q['status'] = status;
+    if (statusValues.isNotEmpty) q['status'] = statusValues.join(',');
     if (tz.isNotEmpty) q['tz'] = tz;
     if (yearMin != null) q['year_min'] = '$yearMin';
+    if (yearMax != null) q['year_max'] = '$yearMax';
     if (marksMin != null) q['marks_min'] = '$marksMin';
     if (marksMax != null) q['marks_max'] = '$marksMax';
-    if (bookmarked || status == 'bookmarked') q['bookmarked'] = 'true';
+    if (saved) q['bookmarked'] = 'true';
     if (search.isNotEmpty) q['search'] = search;
     q['sort'] = sort;
     q['page'] = '$page';
@@ -130,7 +150,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   // Start a set, on the front page.
   String _setKind = 'unseen';
-  int _setMinutes = 25;
+  int get _setMinutes => context.read<AppState>().timedMinutes;
   bool _startingSet = false;
   List<Question> _missed = [];
 
@@ -381,6 +401,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           difficulty: f.difficulty,
           status: f.status,
           yearMin: f.yearMin,
+          yearMax: f.yearMax,
           marksMin: f.marksMin,
           marksMax: f.marksMax,
           tz: f.tz,
@@ -434,6 +455,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           difficulty: f.difficulty,
           status: f.status,
           yearMin: f.yearMin,
+          yearMax: f.yearMax,
           marksMin: f.marksMin,
           marksMax: f.marksMax,
           tz: f.tz,
@@ -483,6 +505,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       ..difficulty = ''
       ..tz = ''
       ..yearMin = null
+      ..yearMax = null
       ..marksMin = null
       ..marksMax = null
       ..search = ''
@@ -542,54 +565,28 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               const SizedBox(height: 4),
               Text('$scope · exam pace (~1.2 min / mark)', style: PPType.body(ctx, size: 13, color: cc.muted)),
               const SizedBox(height: 14),
-              for (final m in const [15, 30, 60]) ...[
-                Builder(builder: (_) {
-                  final pick = _pickTimedQuestions(m);
-                  final totalM = pick.fold<int>(0, (sum, q) => sum + (q.marks < 1 ? 1 : q.marks));
-                  return Padding(
-                    padding: const EdgeInsets.only(bottom: 8),
-                    child: Material(
-                      color: cc.surface2,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: cc.line)),
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(14),
-                        onTap: () {
-                          Navigator.pop(ctx);
-                          _startTimed(m);
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                          child: Row(children: [
-                            Container(
-                              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
-                              decoration: BoxDecoration(color: m == 60 ? cc.accent : cc.paper, borderRadius: BorderRadius.circular(9)),
-                              child: Text('$m min',
-                                  style: PPType.mono(ctx, size: 12, weight: FontWeight.w700, color: m == 60 ? cc.onAccent : cc.ink)),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                                Text('${pick.length} question${pick.length == 1 ? '' : 's'} · $totalM mark${totalM == 1 ? '' : 's'}',
-                                    style: PPType.body(ctx, size: 14, weight: FontWeight.w600)),
-                                Text(
-                                  m == 15 ? 'Quick sprint' : (m == 30 ? 'Half-paper drill' : 'Full exam block'),
-                                  style: PPType.body(ctx, size: 12, color: cc.muted),
-                                ),
-                              ]),
-                            ),
-                            PPIcon('arrow-right', size: 17, color: cc.ink),
-                          ]),
-                        ),
-                      ),
-                    ),
-                  );
-                }),
-              ],
+              StatefulBuilder(builder: (_, setSt) {
+                final m = _setMinutes;
+                final pick = _pickTimedQuestions(m);
+                final totalM = pick.fold<int>(0, (sum, q) => sum + (q.marks < 1 ? 1 : q.marks));
+                return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                  MinutesSlider(value: m, onChanged: (v) => setSt(() => context.read<AppState>().setTimedMinutes(v))),
+                  Text('${pick.length} question${pick.length == 1 ? '' : 's'} · $totalM mark${totalM == 1 ? '' : 's'}',
+                      style: PPType.body(ctx, size: 13, color: cc.muted)),
+                  const SizedBox(height: 12),
+                  PPButton('Start', kind: BtnKind.primary, expand: true, height: 52, onPressed: () {
+                    Navigator.pop(ctx);
+                    _startTimed(m);
+                  }),
+                ]);
+              }),
             ]),
           ),
         );
       },
-    );
+    ).then((_) {
+      if (mounted) setState(() {}); // the card on the front page shows the same minutes
+    });
   }
 
   void _openPager(int index) {
@@ -639,28 +636,28 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         reload();
       }));
     }
-    if (f.paper.isNotEmpty) {
-      out.add((f.paper, () {
-        f.paper = '';
+    for (final v in filterValues(f.paper)) {
+      out.add((v, () {
+        f.paper = pickToggled('paper', f.paper, v);
         reload();
       }));
     }
-    if (f.difficulty.isNotEmpty) {
-      out.add((capitalize(f.difficulty), () {
-        f.difficulty = '';
+    for (final v in filterValues(f.difficulty)) {
+      out.add((capitalize(v), () {
+        f.difficulty = pickToggled('difficulty', f.difficulty, v);
         reload();
       }));
     }
-    if (f.status.isNotEmpty) {
-      const names = {'unseen': 'Unseen', 'mistakes': 'Mistakes', 'correct': 'Mastered', 'bookmarked': 'Saved'};
-      out.add((names[f.status] ?? f.status, () {
-        f.status = '';
+    const names = {'unseen': 'Unseen', 'mistakes': 'Mistakes', 'correct': 'Mastered'};
+    for (final v in f.statusValues) {
+      out.add((names[v] ?? v, () {
+        f.toggleStatus(v);
         reload();
       }));
     }
-    if (f.bookmarked && f.status != 'bookmarked') {
+    if (f.saved) {
       out.add(('Saved', () {
-        f.bookmarked = false;
+        f.toggleStatus('bookmarked');
         reload();
       }));
     }
@@ -670,14 +667,15 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         reload();
       }));
     }
-    if (f.yearMin != null) {
-      out.add(('${f.yearMin}+', () {
+    if (f.yearMin != null || f.yearMax != null) {
+      out.add((rangeWords(f.yearMin, f.yearMax), () {
+        f.yearMax = null;
         f.yearMin = null;
         reload();
       }));
     }
     if (f.marksMin != null || f.marksMax != null) {
-      final lbl = f.marksMax != null ? '${f.marksMin ?? 1}–${f.marksMax}m' : '${f.marksMin}+m';
+      final lbl = rangeWords(f.marksMin, f.marksMax, unit: 'mark');
       out.add((lbl, () {
         f.marksMin = null;
         f.marksMax = null;
@@ -938,6 +936,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               ..status = ''
               ..tz = ''
               ..yearMin = null
+              ..yearMax = null
               ..marksMin = null
               ..marksMax = null
               ..search = ''
@@ -1359,11 +1358,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         ),
         if (_setKind == 'timed') ...[
           const SizedBox(height: 10),
-          WideSegmented<int>(
-            options: const [(15, '15'), (25, '25'), (45, '45'), (60, '60 min')],
-            value: _setMinutes,
-            onChanged: (v) => setState(() => _setMinutes = v),
-          ),
+          MinutesSlider(value: _setMinutes, onChanged: (v) => setState(() => context.read<AppState>().setTimedMinutes(v))),
         ],
         const SizedBox(height: 12),
         Row(children: [
@@ -1548,6 +1543,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       sheetAnimationStyle: PPMotion.sheetStyle(context),
       backgroundColor: Colors.transparent,
       elevation: 0,
+      isScrollControlled: true,
       builder: (ctx) {
         final cc = PPColors.of(ctx);
         Widget row(String icon, Color ic, String title, String sub, VoidCallback onTap) => Material(
@@ -1581,12 +1577,12 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             solid: true,
             borderRadius: BorderRadius.circular(26),
             padding: const EdgeInsets.fromLTRB(14, 12, 14, 14),
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            child: SingleChildScrollView(child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: cc.line2, borderRadius: BorderRadius.circular(2)))),
               const SizedBox(height: 10),
               Text('Practice', style: PPType.display(ctx, size: 20, weight: FontWeight.w700)),
               const SizedBox(height: 10),
-              row('timer', cc.ink, 'Timed paper', '15, 30 or 60 minutes at exam pace', () {
+              row('timer', cc.ink, 'Timed paper', '5 to 120 minutes at exam pace', () {
                 if (questions.isEmpty) {
                   toast(context, 'Load some questions first.');
                 } else {
@@ -1597,7 +1593,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               row('close', c.bad, 'Mistake drill', 'Questions you got wrong or partly right', () => setStatus('mistakes')),
               const SizedBox(height: 8),
               row('star', c.accent, 'Unseen set', 'Questions you have not tried yet', () => setStatus('unseen')),
-            ]),
+            ])),
           ),
         );
       },
@@ -1773,6 +1769,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                           ..status = ''
                           ..tz = ''
                           ..yearMin = null
+                          ..yearMax = null
                           ..marksMin = null
                           ..marksMax = null
                           ..bookmarked = false
@@ -1799,7 +1796,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 label('Status'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   for (final st in const [('', 'All'), ('unseen', 'Unseen'), ('mistakes', 'Mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
-                    PPChip(st.$2, selected: f.status == st.$1, onTap: () => setSt(() => f.status = st.$1)),
+                    PPChip(st.$2,
+                        selected: switch (st.$1) { '' => f.statusValues.isEmpty && !f.saved, 'bookmarked' => f.saved, _ => f.statusValues.contains(st.$1) },
+                        onTap: () => setSt(() => f.toggleStatus(st.$1))),
                 ]),
                 label('Subject'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
@@ -1885,40 +1884,40 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   PPChip('All', selected: f.paper.isEmpty, onTap: () => setSt(() => f.paper = '')),
                   for (final p in (papers.isEmpty ? const ['Paper 1', 'Paper 2', 'Paper 3'] : papers))
-                    PPChip(p, selected: f.paper == p, onTap: () => setSt(() => f.paper = p)),
+                    PPChip(p, selected: filterValues(f.paper).contains(p), onTap: () => setSt(() => f.paper = pickToggled('paper', f.paper, p))),
                 ]),
                 // Offered once something here is rated, or to undo a choice already made.
                 if (asInt(facets['rated_questions']) > 0 || f.difficulty.isNotEmpty) ...[
                   label('Difficulty'),
                   Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (final d in difficultyChoices) PPChip(d.$2, selected: f.difficulty == d.$1, onTap: () => setSt(() => f.difficulty = d.$1)),
+                    for (final d in difficultyChoices)
+                      PPChip(d.$2,
+                          selected: d.$1.isEmpty ? f.difficulty.isEmpty : filterValues(f.difficulty).contains(d.$1),
+                          onTap: () => setSt(() => f.difficulty = d.$1.isEmpty ? '' : pickToggled('difficulty', f.difficulty, d.$1))),
                   ]),
                 ],
-                label('Year'),
-                WideSegmented<int?>(
-                  options: const [(null, 'Any'), (2020, '2020+'), (2022, '2022+'), (2024, '2024+')],
-                  value: f.yearMin,
-                  onChanged: (v) => setSt(() => f.yearMin = v),
+                const SizedBox(height: 18),
+                SpanSlider(
+                  title: 'Exam years',
+                  min: 1999,
+                  max: DateTime.now().year,
+                  from: f.yearMin,
+                  to: f.yearMax,
+                  onChanged: (a, b) => setSt(() => f
+                    ..yearMin = a
+                    ..yearMax = b),
                 ),
-                label('Marks'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  PPChip('Any', selected: f.marksMin == null && f.marksMax == null, onTap: () => setSt(() {
-                    f.marksMin = null;
-                    f.marksMax = null;
-                  })),
-                  PPChip('1–3m', selected: f.marksMin == 1 && f.marksMax == 3, onTap: () => setSt(() {
-                    f.marksMin = 1;
-                    f.marksMax = 3;
-                  })),
-                  PPChip('4–8m', selected: f.marksMin == 4 && f.marksMax == 8, onTap: () => setSt(() {
-                    f.marksMin = 4;
-                    f.marksMax = 8;
-                  })),
-                  PPChip('9+m', selected: f.marksMin == 9 && f.marksMax == null, onTap: () => setSt(() {
-                    f.marksMin = 9;
-                    f.marksMax = null;
-                  })),
-                ]),
+                SpanSlider(
+                  title: 'Marks per question',
+                  unit: 'mark',
+                  min: 1,
+                  max: 25,
+                  from: f.marksMin,
+                  to: f.marksMax,
+                  onChanged: (a, b) => setSt(() => f
+                    ..marksMin = a
+                    ..marksMax = b),
+                ),
                 label('Time zone'),
                 WideSegmented<String>(
                   options: const [('', 'Any'), ('TZ0', 'TZ0'), ('TZ1', 'TZ1'), ('TZ2', 'TZ2')],

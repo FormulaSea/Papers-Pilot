@@ -43,6 +43,7 @@ class _PacksScreenState extends State<PacksScreen> {
   bool anyRated = false;
   String status = 'unseen';
   int? yearMin;
+  int? yearMax;
   int? marksMin;
   int? marksMax;
   int count = 10;
@@ -144,7 +145,7 @@ class _PacksScreenState extends State<PacksScreen> {
       'level': level,
       'difficulty': difficulty,
       'year_min': yearMin,
-      'year_max': null,
+      'year_max': yearMax,
       'marks_min': marksMin,
       'marks_max': marksMax,
       'status': status,
@@ -209,7 +210,13 @@ class _PacksScreenState extends State<PacksScreen> {
           topics: topics.toList(),
           level: level,
           paper: paper,
+          difficulty: difficulty,
           status: status,
+          yearMin: yearMin,
+          yearMax: yearMax,
+          marksMin: marksMin,
+          marksMax: marksMax,
+          mySubjects: subject.isEmpty ? (s.user?.subjects ?? const []) : const [],
           sort: randomize ? 'random' : 'weakest',
           page: 1,
           pageSize: 60,
@@ -742,48 +749,58 @@ class _PacksScreenState extends State<PacksScreen> {
               },
             ),
             _label(context, 'Paper'),
-            WideSegmented<String>(
-              options: const [('', 'Any'), ('Paper 1', 'P1'), ('Paper 2', 'P2'), ('Paper 3', 'P3')],
-              value: paper,
-              onChanged: (v) {
-                setState(() => paper = v);
-                _schedulePreview();
-              },
-            ),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              for (final p in const [('', 'Any'), ('Paper 1', 'P1'), ('Paper 2', 'P2'), ('Paper 3', 'P3')])
+                PPChip(p.$2, selected: p.$1.isEmpty ? paper.isEmpty : filterValues(paper).contains(p.$1), onTap: () {
+                  setState(() => paper = p.$1.isEmpty ? '' : pickToggled('paper', paper, p.$1));
+                  _schedulePreview();
+                }),
+            ]),
             if (anyRated || difficulty.isNotEmpty) ...[
               _label(context, 'Difficulty'),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 for (final d in difficultyChoices)
-                  PPChip(d.$2, selected: difficulty == d.$1, onTap: () {
-                    setState(() => difficulty = d.$1);
+                  PPChip(d.$2, selected: d.$1.isEmpty ? difficulty.isEmpty : filterValues(difficulty).contains(d.$1), onTap: () {
+                    setState(() => difficulty = d.$1.isEmpty ? '' : pickToggled('difficulty', difficulty, d.$1));
                     _schedulePreview();
                   }),
               ]),
             ],
-            _label(context, 'Year'),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final y in const [(null, 'Any'), (2020, '2020+'), (2022, '2022+'), (2024, '2024+')])
-                PPChip(y.$2, selected: yearMin == y.$1, onTap: () {
-                  setState(() => yearMin = y.$1);
-                  _schedulePreview();
-                }),
-            ]),
-            _label(context, 'Marks'),
-            Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final mk in const [(null, null, 'Any'), (1, 3, '1–3m'), (4, 8, '4–8m'), (9, null, '9+m')])
-                PPChip(mk.$3, selected: marksMin == mk.$1 && marksMax == mk.$2, onTap: () {
-                  setState(() {
-                    marksMin = mk.$1;
-                    marksMax = mk.$2;
-                  });
-                  _schedulePreview();
-                }),
-            ]),
+            const SizedBox(height: 18),
+            SpanSlider(
+              title: 'Exam years',
+              min: 1999,
+              max: DateTime.now().year,
+              from: yearMin,
+              to: yearMax,
+              onChanged: (a, b) {
+                setState(() {
+                  yearMin = a;
+                  yearMax = b;
+                });
+                _schedulePreview();
+              },
+            ),
+            SpanSlider(
+              title: 'Marks per question',
+              unit: 'mark',
+              min: 1,
+              max: 25,
+              from: marksMin,
+              to: marksMax,
+              onChanged: (a, b) {
+                setState(() {
+                  marksMin = a;
+                  marksMax = b;
+                });
+                _schedulePreview();
+              },
+            ),
             _label(context, 'Study status'),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final st in const [('', 'Any'), ('unseen', 'Unseen first'), ('mistakes', 'My mistakes'), ('correct', 'Mastered')])
-                PPChip(st.$2, selected: status == st.$1, onTap: () {
-                  setState(() => status = st.$1);
+              for (final st in const [('', 'Any'), ('unseen', 'Unseen first'), ('mistakes', 'My mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
+                PPChip(st.$2, selected: st.$1.isEmpty ? status.isEmpty : filterValues(status).contains(st.$1), onTap: () {
+                  setState(() => status = st.$1.isEmpty ? '' : pickToggled('status', status, st.$1));
                   _schedulePreview();
                 }),
             ]),

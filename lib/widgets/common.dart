@@ -731,6 +731,79 @@ class WideSegmented<T> extends StatelessWidget {
   }
 }
 
+/// Words for a from–to choice where either end may be open.
+String rangeWords(int? lo, int? hi, {String unit = ''}) {
+  final u = unit.isEmpty ? '' : ' $unit${(hi ?? lo) == 1 ? '' : 's'}';
+  if (lo == null && hi == null) return 'Any';
+  if (lo != null && hi != null) return lo == hi ? '$lo$u' : '$lo–$hi$u';
+  return lo != null ? (unit.isEmpty ? 'from $lo' : '$lo$u or more') : 'up to $hi$u';
+}
+
+/// From–to slider. An end left at its limit counts as open (null), so nothing outside the scale is cut off.
+class SpanSlider extends StatefulWidget {
+  final int min, max;
+  final int? from, to;
+  final String title, unit;
+  final void Function(int? from, int? to) onChanged;
+  const SpanSlider({super.key, required this.title, required this.min, required this.max, this.from, this.to, this.unit = '', required this.onChanged});
+  @override
+  State<SpanSlider> createState() => _SpanSliderState();
+}
+
+class _SpanSliderState extends State<SpanSlider> {
+  RangeValues? _drag;
+
+  int? _lo(RangeValues v) => v.start.round() <= widget.min ? null : v.start.round();
+  int? _hi(RangeValues v) => v.end.round() >= widget.max ? null : v.end.round();
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PPColors.of(context);
+    final w = widget;
+    final lo = (w.from ?? w.min).clamp(w.min, w.max);
+    final v = _drag ?? RangeValues(lo.toDouble(), (w.to ?? w.max).clamp(lo, w.max).toDouble());
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Wrap(alignment: WrapAlignment.spaceBetween, spacing: 8, children: [
+        Text(w.title, style: PPType.body(context, size: 14, weight: FontWeight.w600)),
+        Text(rangeWords(_lo(v), _hi(v), unit: w.unit), style: PPType.body(context, size: 14, color: c.muted)),
+      ]),
+      RangeSlider(
+        min: w.min.toDouble(),
+        max: w.max.toDouble(),
+        divisions: w.max - w.min,
+        values: v,
+        semanticFormatterCallback: (x) => '${x.round()}',
+        onChanged: (x) => setState(() => _drag = x),
+        onChangeEnd: (x) {
+          setState(() => _drag = null);
+          w.onChanged(_lo(x), _hi(x));
+        },
+      ),
+    ]);
+  }
+}
+
+/// Length of a timed paper, 5 to 120 minutes, with the marks that fit at about 1.2 minutes a mark.
+class MinutesSlider extends StatelessWidget {
+  final int value;
+  final ValueChanged<int> onChanged;
+  const MinutesSlider({super.key, required this.value, required this.onChanged});
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      Text('$value min · about ${(value / 1.2).floor()} marks', style: PPType.body(context, size: 14, weight: FontWeight.w600)),
+      Slider(
+        min: 5,
+        max: 120,
+        divisions: 23,
+        value: value.toDouble(),
+        semanticFormatterCallback: (v) => '${v.round()} minutes',
+        onChanged: (v) => onChanged(v.round()),
+      ),
+    ]);
+  }
+}
+
 /// The grey drag handle at the top of bottom sheets.
 class SheetHandle extends StatelessWidget {
   const SheetHandle({super.key});

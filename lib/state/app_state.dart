@@ -110,6 +110,9 @@ class AppState extends ChangeNotifier {
   /// How the question list shows: 'list' (compact rows) or 'feed' (full questions).
   String bankView = 'list';
 
+  /// Length of a timed paper in minutes, as last chosen on this device.
+  int timedMinutes = 25;
+
   /// Questions currently in the pack builder.
   final List<Question> packItems = [];
 
@@ -166,6 +169,7 @@ class AppState extends ChangeNotifier {
       if (v != null) _accentIds[t] = v;
     }
     bankView = _prefs!.getString('pp_bank_view') == 'feed' ? 'feed' : 'list';
+    timedMinutes = (_prefs!.getInt('pp_timed_minutes') ?? 25).clamp(5, 120);
 
     final pk = _prefs!.getString('pp_pack_items');
     if (pk != null) {
@@ -342,6 +346,14 @@ class AppState extends ChangeNotifier {
       _prefs?.setString('pp_bank_view', v);
     }
     notifyListeners();
+  }
+
+  /// No notify: the slider that sets it redraws itself.
+  void setTimedMinutes(int v) {
+    timedMinutes = v;
+    if (!tourSandboxActive) {
+      _prefs?.setInt('pp_timed_minutes', v);
+    }
   }
 
   String get _avatarKey => 'pp_avatar_${user?.id ?? user?.username ?? 'anon'}';

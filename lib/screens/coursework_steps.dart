@@ -37,7 +37,11 @@ class CWDoc {
   final List<CWStep> steps;
   /// Which exams the criteria are for, where the last exams of the course are known.
   final String exams;
-  const CWDoc(this.key, this.name, this.short, this.subject, this.facts, this.note, this.exams, this.crit, this.steps);
+  /// Where a new course is starting: the entry that remembers the student's choice, and the last year of the old course.
+  final String base;
+  final int until;
+  const CWDoc(this.key, this.name, this.short, this.subject, this.facts, this.note, this.exams, this.crit, this.steps, {this.base = '', this.until = 0});
+  bool get isNext => until > 0 && key != base;
   int get count => steps.fold(0, (a, s) => a + s.items.length);
 }
 
@@ -57,13 +61,58 @@ class CWSteps {
     ('history', 'history', 'hist'),
   ];
 
-  static CWDoc _doc(String key, String scheme, String name, String short, [String subject = '']) {
-    final d = asMap(_raw?[scheme]);
+  static CWDoc _doc(String key, String scheme, String name, String short, [String subject = '', String base = '', int until = 0, Map<String, dynamic>? data]) {
+    final d = data ?? asMap(_raw?[scheme]);
     return CWDoc(key, name, short, subject, asStr(d['facts']), asStr(d['note']), asStr(d['exams']), [for (final x in asList(d['crit'])) '${x[0]}'],
-        [for (final p in asList(d['steps'])) CWStep('${p[0]}', '${p[1]}', '${p[2]}', p[3] == null ? null : asInt(p[3]), [for (final i in asList(p[4])) '$i'])]);
+        [for (final p in asList(d['steps'])) CWStep('${p[0]}', '${p[1]}', '${p[2]}', p[3] == null ? null : asInt(p[3]), [for (final i in asList(p[4])) '$i'])],
+        base: base, until: until);
   }
 
-  static List<CWDoc> docs(String kind, List<String> mine) {
+  /// A checklist from criteria the weekly check published (the website's cwFoundSteps).
+  static Map<String, dynamic> _found(Map<String, dynamic> f) {
+    final crit = [for (final c in asList(f['crit'])) [asStr(asList(c).firstOrNull), asInt(asList(c).lastOrNull)]];
+    final words = asStr(f['words']);
+    final sites = [for (final x in asList(f['sites']).take(3)) '$x'].join(', ');
+    return {
+      'facts': '${words.isEmpty ? '' : 'Up to $words words · '}${crit.fold<int>(0, (a, c) => a + (c[1] as int))} marks',
+      'exams': 'For exams from ${asInt(f['from'])}. Criteria as given by $sites.',
+      'crit': crit,
+      'steps': [
+        for (final (i, c) in crit.indexed) ['k${i}x', c[0], '${c[1]} marks', i, ['You know what this criterion asks for', 'Your draft is checked against it']],
+        ['f', 'Before you hand it in', 'The last read', null, [words.isEmpty ? 'Within the word or page limit' : 'Within $words words', 'Every source is cited the same way']],
+      ],
+    };
+  }
+
+  /// The course this student takes (the website's cwStepCourse). The choice appears when schools start the next course, the July two
+  /// years before its first exams. Each course keeps its own ticks.
+  static ({String key, Map<String, dynamic> data, int until}) _course(
+      String id, String base, int starts, DateTime now, Map<String, dynamic> found, bool Function(String base, int from)? next) {
+    var data = asMap(_raw?[id]);
+    var key = base;
+    while (true) {
+      final f = asMap(found[id]);
+      final from = asInt(f['from']);
+      final until = asInt(data['until']) > 0 ? asInt(data['until']) : (from > 0 ? from - 1 : 0);
+      final over = until > 0 && (now.year > until || starts > until);
+      if (until == 0 || (!over && now.isBefore(DateTime(until - 1, 7)))) return (key: key, data: data, until: 0);
+      final choice = over ? 0 : until;
+      if (!over && !(next?.call(base, until + 1) ?? false)) return (key: key, data: data, until: choice);
+      key = '${base}_${until + 1}';
+      id = asStr(data['next']);
+      data = id.isNotEmpty
+          ? asMap(_raw?[id])
+          : from == until + 1
+              ? _found(f)
+              : {
+                  'exams': 'The criteria for exams from ${until + 1} are not known yet. They appear here once three teaching sites agree on them. Your teacher has them first.',
+                };
+      if (!over || id.isEmpty) return (key: key, data: data, until: choice);
+    }
+  }
+
+  /// [next]: whether the student chose the course with first exams in `from`, by the key of the present one ("ia_history").
+  static List<CWDoc> docs(String kind, List<String> mine, {bool Function(String base, int from)? next, DateTime? now, Map<String, dynamic> found = const {}}) {
     if (!ready) return const [];
     if (kind == 'EE') return [_doc('ee', 'ee', 'Extended essay', 'Extended essay')];
     if (kind == 'TOK') return [_doc('tok_essay', 'tok_essay', 'TOK essay', 'Essay'), _doc('tok_exh', 'tok_exh', 'TOK exhibition', 'Exhibition')];
@@ -71,13 +120,12 @@ class CWSteps {
     final out = <CWDoc>[];
     for (final s in pool) {
       final hit = _subjects.where((x) => s.toLowerCase().contains(x.$2)).firstOrNull;
-      if (hit == null || out.any((d) => d.key == 'ia_${hit.$1}')) continue;
-      // The next course ("First Assessment 2029"): these criteria are not its own.
+      if (hit == null || out.any((d) => d.key == 'ia_${hit.$1}' || d.key.startsWith('ia_${hit.$1}_'))) continue;
+      final base = 'ia_${hit.$1}';
       final starts = int.tryParse(RegExp(r'\(First Assessment (\d{4})\)', caseSensitive: false).firstMatch(s)?.group(1) ?? '') ?? 0;
-      final until = asInt(asMap(_raw?[hit.$3])['until']);
-      if (until > 0 && starts > until) continue;
+      final course = _course(hit.$3, base, starts, now ?? DateTime.now(), found, next);
       final short = shortSubject(s);
-      out.add(_doc('ia_${hit.$1}', hit.$3, hit.$1 == 'maths' ? 'Maths exploration' : '$short IA', short, s));
+      out.add(_doc(course.key, '', hit.$1 == 'maths' ? 'Maths exploration' : '$short IA', short, s, base, course.until, course.data));
     }
     return out;
   }
@@ -94,6 +142,7 @@ class CourseworkChecklist extends StatefulWidget {
 class _CourseworkChecklistState extends State<CourseworkChecklist> {
   String _piece = '';
 
+
   @override
   void initState() {
     super.initState();
@@ -109,8 +158,14 @@ class _CourseworkChecklistState extends State<CourseworkChecklist> {
     if (!CWSteps.ready) return const SizedBox(height: 120);
     final c = PPColors.of(context);
     final mine = context.select<AppState, String>((s) => (s.user?.subjects ?? []).map((p) => p.subject).join('\n'));
-    final docs = CWSteps.docs(widget.kind, mine.isEmpty ? const [] : mine.split('\n'));
-    final doc = docs.where((d) => d.key == _piece).firstOrNull ?? docs.firstOrNull;
+    final chosen = context.select<AppState, String>((s) => [
+          for (final e in s.coursework.entries)
+            for (final t in asList(asMap(e.value)['done']))
+              if (RegExp(r'^n\d{4}$').hasMatch('$t')) '${e.key}:$t'
+        ].join(' ')).split(' ');
+    final docs = CWSteps.docs(widget.kind, mine.isEmpty ? const [] : mine.split('\n'),
+        next: (base, from) => chosen.contains('$base:n$from'), found: CourseworkStore.instance.nextCourses);
+    final doc = docs.where((d) => d.key == _piece || (d.base.isNotEmpty && d.base == _piece)).firstOrNull ?? docs.firstOrNull;
     if (doc == null) {
       return PPCard(
         padding: const EdgeInsets.all(18),
@@ -129,7 +184,7 @@ class _CourseworkChecklistState extends State<CourseworkChecklist> {
           child: Row(children: [
             for (final (i, d) in docs.indexed) ...[
               if (i > 0) const SizedBox(width: 8),
-              SubjectChip(d.short, subject: d.subject, selected: d.key == doc.key, onTap: () => setState(() => _piece = d.key)),
+              SubjectChip(d.short, subject: d.subject, selected: d.key == doc.key, onTap: () => setState(() => _piece = d.base.isEmpty ? d.key : d.base)),
             ],
           ]),
         ),
@@ -170,13 +225,24 @@ class _CourseworkStepCardState extends State<CourseworkStepCard> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Semantics(header: true, child: Text(doc.name, style: PPType.display(context, size: 22, weight: FontWeight.w600))),
             const SizedBox(height: 5),
-            Text(doc.facts, style: PPType.body(context, size: 14, color: c.muted, height: 1.4)),
-            if (doc.exams.isNotEmpty) ...[const SizedBox(height: 4), Text(doc.exams, style: PPType.body(context, size: 14, color: c.muted, height: 1.4))],
+            if (doc.facts.isNotEmpty) Text(doc.facts, style: PPType.body(context, size: 14, color: c.muted, height: 1.4)),
+            if (doc.exams.isNotEmpty && (doc.until == 0 || doc.steps.isEmpty || doc.exams.contains('given by')))
+              Padding(padding: const EdgeInsets.only(top: 4), child: Text(doc.exams, style: PPType.body(context, size: 14, color: c.muted, height: 1.4))),
+            if (doc.until > 0) ...[
+              const SizedBox(height: 10),
+              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                Text('Your exams', style: PPType.body(context, size: 14.5, height: 1.2)),
+                for (final (later, label) in [(false, 'Up to ${doc.until}'), (true, '${doc.until + 1} or later')])
+                  SubjectChip(label, selected: doc.isNext == later, onTap: () {
+                    if (doc.isNext != later) app.saveCoursework(doc.base, tick: 'n${doc.until + 1}', on: later);
+                  }),
+              ]),
+            ],
             if (doc.note.isNotEmpty) ...[const SizedBox(height: 4), Text(doc.note, style: PPType.body(context, size: 13, color: c.muted, height: 1.4))],
             const SizedBox(height: 12),
             _due(context, c, app, DateTime.tryParse(asStr(saved['due']))),
             const SizedBox(height: 14),
-            Semantics(
+            if (doc.count > 0) Semantics(
               label: 'Steps done: $total of ${doc.count}',
               excludeSemantics: true,
               child: Row(children: [

@@ -231,6 +231,10 @@ class CourseworkStore extends ChangeNotifier {
   static const String bundledAssetPath = 'assets/coursework_samples.json';
 
   CWData? data;
+
+  /// Criteria of new courses the website's weekly check published, by checklist ("math"). Not private: the last copy is kept for offline.
+  Map<String, dynamic> nextCourses = const {};
+  static const String _nextKey = 'pp_cw_next_v1';
   bool refreshing = false;
   DateTime _fetchedAt = DateTime.fromMillisecondsSinceEpoch(0);
   final Map<int, Set<String>> _memChecks = {};
@@ -261,10 +265,21 @@ class CourseworkStore extends ChangeNotifier {
     }
     refreshing = true;
     notifyListeners();
+    if (nextCourses.isEmpty) {
+      try {
+        nextCourses = asMap(jsonDecode((await SharedPreferences.getInstance()).getString(_nextKey) ?? '{}'));
+      } catch (_) {}
+    }
     try {
       const path = '/api/coursework/samples';
       assert(Api.isSecretPath(path));
       final json = await api.get(path);
+      if (asMap(json)['next_courses'] is Map) {
+        nextCourses = asMap(asMap(json)['next_courses']);
+        try {
+          await (await SharedPreferences.getInstance()).setString(_nextKey, jsonEncode(nextCourses));
+        } catch (_) {}
+      }
       final fresh = CWData.tryParse(asMap(json));
       if (fresh != null) {
         _fetchedAt = DateTime.now();
