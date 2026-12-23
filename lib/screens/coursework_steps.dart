@@ -35,7 +35,9 @@ class CWDoc {
   final String note;
   final List<String> crit;
   final List<CWStep> steps;
-  const CWDoc(this.key, this.name, this.short, this.subject, this.facts, this.note, this.crit, this.steps);
+  /// Which exams the criteria are for, where the last exams of the course are known.
+  final String exams;
+  const CWDoc(this.key, this.name, this.short, this.subject, this.facts, this.note, this.exams, this.crit, this.steps);
   int get count => steps.fold(0, (a, s) => a + s.items.length);
 }
 
@@ -57,7 +59,7 @@ class CWSteps {
 
   static CWDoc _doc(String key, String scheme, String name, String short, [String subject = '']) {
     final d = asMap(_raw?[scheme]);
-    return CWDoc(key, name, short, subject, asStr(d['facts']), asStr(d['note']), [for (final x in asList(d['crit'])) '${x[0]}'],
+    return CWDoc(key, name, short, subject, asStr(d['facts']), asStr(d['note']), asStr(d['exams']), [for (final x in asList(d['crit'])) '${x[0]}'],
         [for (final p in asList(d['steps'])) CWStep('${p[0]}', '${p[1]}', '${p[2]}', p[3] == null ? null : asInt(p[3]), [for (final i in asList(p[4])) '$i'])]);
   }
 
@@ -70,6 +72,10 @@ class CWSteps {
     for (final s in pool) {
       final hit = _subjects.where((x) => s.toLowerCase().contains(x.$2)).firstOrNull;
       if (hit == null || out.any((d) => d.key == 'ia_${hit.$1}')) continue;
+      // The next course ("First Assessment 2029"): these criteria are not its own.
+      final starts = int.tryParse(RegExp(r'\(First Assessment (\d{4})\)', caseSensitive: false).firstMatch(s)?.group(1) ?? '') ?? 0;
+      final until = asInt(asMap(_raw?[hit.$3])['until']);
+      if (until > 0 && starts > until) continue;
       final short = shortSubject(s);
       out.add(_doc('ia_${hit.$1}', hit.$3, hit.$1 == 'maths' ? 'Maths exploration' : '$short IA', short, s));
     }
@@ -165,6 +171,7 @@ class _CourseworkStepCardState extends State<CourseworkStepCard> {
             Semantics(header: true, child: Text(doc.name, style: PPType.display(context, size: 22, weight: FontWeight.w600))),
             const SizedBox(height: 5),
             Text(doc.facts, style: PPType.body(context, size: 14, color: c.muted, height: 1.4)),
+            if (doc.exams.isNotEmpty) ...[const SizedBox(height: 4), Text(doc.exams, style: PPType.body(context, size: 14, color: c.muted, height: 1.4))],
             if (doc.note.isNotEmpty) ...[const SizedBox(height: 4), Text(doc.note, style: PPType.body(context, size: 13, color: c.muted, height: 1.4))],
             const SizedBox(height: 12),
             _due(context, c, app, DateTime.tryParse(asStr(saved['due']))),

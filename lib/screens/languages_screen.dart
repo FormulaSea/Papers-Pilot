@@ -198,6 +198,11 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
           PPIconButton('pen', tooltip: 'Change your language courses', onPressed: () => showSubjectsEditor(context)),
         ]),
       ),
+      if (!k.isA) ...[
+        const SizedBox(height: 10),
+        Text('For exams up to November 2028. From May 2029 this is a new course, and its papers may change.',
+            style: PPType.body(context, size: 13.5, color: c.muted, height: 1.4)),
+      ],
       gap,
       _next(context, k, data, store),
       gap,
