@@ -11,6 +11,7 @@ import 'day_query.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'offline_store.dart';
+import '../widgets/common.dart' show canonicalNoteSubjectName;
 
 String _sha256HexBytes(Uint8List bytes) => sha256.convert(bytes).toString();
 
@@ -28,6 +29,13 @@ class BankPages {
 /// or leaving the app triggers a temporarily persistent animated progress
 /// notification without interrupting or crashing the download.
 class OfflineVaultSync extends ChangeNotifier {
+  /// The notes of these subjects, under whatever name the library keeps them (all Mathematics notes are "IB Mathematics").
+  @visibleForTesting
+  static List<Map<String, dynamic>> notesOf(List<Map<String, dynamic>> notes, Iterable<String> subjects) {
+    final want = subjects.map(canonicalNoteSubjectName).toSet();
+    return notes.where((m) => want.contains(canonicalNoteSubjectName('${m['subject_name'] ?? ''}'))).toList();
+  }
+
   OfflineVaultSync._() {
     if (!kIsWeb && Platform.isAndroid) {
       _fgChannel.setMethodCallHandler((call) async {
@@ -430,7 +438,7 @@ class OfflineVaultSync extends ChangeNotifier {
       if (aborted()) return _abort();
       await store.writeJson('notes_library', nRes);
       final rawNotes = asList(nRes['notes']).map((e) => asMap(e)).toList();
-      final subjNotes = rawNotes.where((m) => '${m['subject_name'] ?? ''}'.trim().toLowerCase() == targetLow).toList();
+      final subjNotes = notesOf(rawNotes, [subjectName]);
       final docs = await getApplicationDocumentsDirectory();
       unawaited(_cleanOrphanTempPdfs(docs));
 
@@ -741,10 +749,7 @@ class OfflineVaultSync extends ChangeNotifier {
         final nRes = await _retryOp(() async => asMap(await api.get('/api/notes', query: {'source': 'library'})), aborted);
         if (!aborted()) await store.writeJson('notes_library', nRes);
         final rawNotes = asList(nRes['notes']).map((e) => asMap(e)).toList();
-        final mySubjSet = subjectNames.map((s) => s.toLowerCase()).toSet();
-        allNotes = myOnly && mySubjSet.isNotEmpty
-            ? rawNotes.where((m) => mySubjSet.contains('${m['subject_name'] ?? ''}'.trim().toLowerCase())).toList()
-            : rawNotes;
+        allNotes = myOnly && subjectNames.isNotEmpty ? notesOf(rawNotes, subjectNames) : rawNotes;
         if (!aborted()) await store.writeVaultNotes(allNotes);
 
         final docs = await getApplicationDocumentsDirectory();

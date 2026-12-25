@@ -13,6 +13,7 @@ import 'package:workmanager/workmanager.dart';
 
 import 'api.dart';
 import 'day_query.dart';
+import 'exam_cards.dart';
 import 'local_analytics.dart';
 import 'models.dart';
 import 'offline_store.dart';
@@ -238,10 +239,13 @@ class NotificationService extends ChangeNotifier {
     _aiMorningSlots = [];
     lastCloudCoachData = null;
     if (next != null) {
-      unawaited(reloadScopedPrefs(userId: next));
+      _prefsLoad = reloadScopedPrefs(userId: next).catchError((_) {});
     }
     notifyListeners();
   }
+
+  /// This student's own settings are still being read: until then [prefs] holds the defaults, with reminders on.
+  Future<void> _prefsLoad = Future.value();
 
   /// Reloads preferences and cached AI slots for the active user scope from disk.
   Future<void> reloadScopedPrefs({int? userId, bool reloadFromDisk = false}) async {
@@ -924,6 +928,7 @@ class NotificationService extends ChangeNotifier {
     try {
       do {
         _rescheduleAgain = false;
+        await _prefsLoad;
         await _rescheduleAllLocked();
       } while (_rescheduleAgain);
     } finally {
@@ -951,6 +956,7 @@ class NotificationService extends ChangeNotifier {
     int horizonDays = _kHorizonDays,
   }) {
     if (!prefs.enabled) return const [];
+    if (!prefs.aiCoachArtifacts) aiDaily = aiMorning = const []; // "Personalized copy" is off
     final out = <PlannedReminder>[];
     tz.TZDateTime at(int d, int h, int m) =>
         tz.TZDateTime(now.location, now.year, now.month, now.day + d, h.clamp(0, 23), m.clamp(0, 59));
@@ -1314,8 +1320,7 @@ class NotificationService extends ChangeNotifier {
           streak = asInt(asMap(asMap(cachedHome)['streak'])['current']);
         }
       }
-      final due = await store.queryOfflineConcepts(dueOnly: true);
-      dueCards = due.length;
+      dueCards = await ExamCards.dueOnThisPhone(store, me?.subjects ?? const []);
     } catch (_) {}
 
     return (
@@ -1343,6 +1348,7 @@ class NotificationService extends ChangeNotifier {
 
   Future<bool> _checkCloudCoachNudges(Api api, {bool force = false, bool fresh = false}) async {
     if (!_initialized) await init();
+    await _prefsLoad;
     if (!prefs.enabled || !api.hasSession) return false;
     final sp = await SharedPreferences.getInstance();
     if (sp.getBool(_kPaused) ?? false) {

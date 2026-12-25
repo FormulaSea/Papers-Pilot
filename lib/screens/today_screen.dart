@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
 import '../core/day_query.dart';
+import '../core/exam_cards.dart';
 import '../core/local_analytics.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
@@ -131,7 +132,10 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       if (!mounted || myGen != _loadGen) return;
       final totals = asMap(h['totals']);
       // Same count as the Cards screen, web and iOS: exam cards first, old concept cards as fallback.
-      final dueKey = totals.containsKey('exam_cards_due') ? 'exam_cards_due' : 'cards_due';
+      // For my subjects, unless Cards shows all of them.
+      final allCards = (await SharedPreferences.getInstance()).getString('pp_ex_all') == '1';
+      if (!mounted || myGen != _loadGen) return;
+      final dueKey = [if (!allCards) 'exam_cards_due_mine', 'exam_cards_due'].firstWhere(totals.containsKey, orElse: () => 'cards_due');
       final hasHomeDue = totals.containsKey(dueKey);
       setState(() {
         home = h;
@@ -150,7 +154,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
           final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: app.user, cachedHome: home);
           final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, user: app.user, cachedPlan: plan);
           final offAn = LocalAnalytics.buildOfflineAnalytics(vq, user: app.user);
-          final offDue = await app.store.queryOfflineConcepts(dueOnly: true);
+          final allCards = (await SharedPreferences.getInstance()).getString('pp_ex_all') == '1';
+          final offDue = await ExamCards.dueOnThisPhone(app.store, app.user?.subjects ?? const [], all: allCards);
           final recs = asList(offAn['recommendations']).map(asMap).toList();
           if (mounted && myGen == _loadGen) {
             setState(() {
@@ -158,7 +163,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
               plan = offPlan;
               rec = recs.isNotEmpty ? recs.first : null;
               mistakes = asInt(asMap(offAn['kpis'])['mistakes']);
-              dueCards = offDue.length;
+              dueCards = offDue;
               error = null;
             });
           }

@@ -210,7 +210,9 @@ class _PileCounts {
   int learning = 0;
   int known = 0;
 
-  int get today => due + math.min(fresh, ExamCards.newPerDay);
+  int newLeft = 0;
+
+  int get today => due + math.min(fresh, newLeft);
 }
 
 /// Exam essentials cards (same as the website and iOS Cards tab): markscheme wording
@@ -334,6 +336,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   Future<void> _load() async {
     if (!mounted) return;
     final app = context.read<AppState>();
+    unawaited(_loadBegun(app));
     // Seed immediately from offline SWR cache in parallel without blocking the live request.
     if (_subjects.isEmpty) {
       unawaited(_seedFromCache(app));
@@ -457,7 +460,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   ExamCardState _cardState(ExamCard card) => ExamCards.state(_reviews[card.id], _nowIso);
 
   _PileCounts _counts(List<ExamCard> list) {
-    final o = _PileCounts();
+    final o = _PileCounts()..newLeft = ExamCards.newLeft(list, _reviews, _begunToday);
     for (final card in list) {
       switch (_cardState(card)) {
         case ExamCardState.due:
@@ -491,7 +494,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     if (sel.today) {
       final ord = ExamCards.order(_cards, _reviews);
       final due = ord.where((c) => _cardState(c) == ExamCardState.due).toList();
-      final fresh = ord.where((c) => _cardState(c) == ExamCardState.fresh).take(ExamCards.newPerDay).toList();
+      final fresh = ord.where((c) => _cardState(c) == ExamCardState.fresh).take(ExamCards.newLeft(_cards, _reviews, _begunToday)).toList();
       return [...due, ...fresh];
     }
     if (sel.pile.isNotEmpty) {
@@ -576,11 +579,35 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
     return _newIntervals[rating] ?? '';
   }
 
+  /// The cards first answered on this phone today, and whether they were new then.
+  Map<String, bool> _begun = {};
+  String _begunDay = '';
+
+  Map<String, bool> get _begunToday => _begunDay == ExamCards.day(DateTime.now()) ? _begun : const {};
+
+  Future<void> _loadBegun(AppState app) async {
+    final raw = await app.store.readJson('exam_cards_begun');
+    if (raw is! Map || !mounted || raw['day'] != ExamCards.day(DateTime.now())) return;
+    setState(() {
+      _begunDay = '${raw['day']}';
+      _begun = {for (final e in asMap(raw['ids']).entries) e.key: e.value == true, ..._begun};
+    });
+  }
+
+  void _noteBegun(AppState app, ExamCard card) {
+    final today = ExamCards.day(DateTime.now());
+    if (_begunDay != today) _begun = {};
+    _begunDay = today;
+    _begun.putIfAbsent(card.id, () => _cardState(card) == ExamCardState.fresh);
+    unawaited(app.store.writeJson('exam_cards_begun', {'day': today, 'ids': _begun}));
+  }
+
   Future<void> _rate(ExamCard card, String rating) async {
     final s = _session;
     if (s == null || s.done || s.ids[s.i] != card.id) return;
     final app = context.read<AppState>();
     HapticFeedback.lightImpact();
+    _noteBegun(app, card);
 
     setState(() {
       s.rated[rating] = (s.rated[rating] ?? 0) + 1;
@@ -622,7 +649,9 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             _reviews[card.id] = ExamCardReview(
               dueAt: ExamCards.iso(later),
               reps: (prev?.reps ?? 0) + 1,
+              lapses: prev?.lapses ?? 0,
               lastRating: rating,
+              updatedAt: ExamCards.iso(),
               intervals: prev?.intervals ?? const {},
             );
           });
@@ -642,7 +671,9 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           _reviews[card.id] = ExamCardReview(
             dueAt: ExamCards.iso(later),
             reps: (prev?.reps ?? 0) + 1,
+            lapses: prev?.lapses ?? 0,
             lastRating: rating,
+            updatedAt: ExamCards.iso(),
             intervals: prev?.intervals ?? const {},
           );
         });
@@ -982,7 +1013,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       if (today.isNotEmpty) _topCard(context, c, today, pc.today),
       Semantics(header: true, child: Text('Today', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3))),
       const SizedBox(height: 2),
-      Text(pc.today > 0 ? '${pc.due} due · ${math.min(pc.fresh, ExamCards.newPerDay)} new' : 'All caught up',
+      Text(pc.today > 0 ? '${pc.due} due · ${math.min(pc.fresh, pc.newLeft)} new' : 'All caught up',
           style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
       const SizedBox(height: 16),
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
