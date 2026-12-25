@@ -149,9 +149,9 @@ class OutboxEntry {
         'path': path,
         'body': body,
         'dedupe_key': dedupeKey,
-        'created_at': createdAt.toIso8601String(),
+        'created_at': createdAt.toUtc().toIso8601String(),
         if (attempts > 0) 'attempts': attempts,
-        // UTC with offset so a timezone or DST change cannot shift back-off or the 24 h rule. Old values without an
+        // UTC with offset so a timezone or DST change cannot shift the age of a change, back-off or the 24 h rule. Old values without an
         // offset parse as local time, which is what they were written in.
         if (firstFailedAt != null) 'first_failed_at': firstFailedAt!.toUtc().toIso8601String(),
         if (retryAt != null) 'retry_at': retryAt!.toUtc().toIso8601String(),
@@ -382,11 +382,14 @@ class OfflineStore {
 
   Future<void> _outboxLock = Future.value();
 
-  Future<T> _withOutboxLock<T>(Future<T> Function() fn) {
+  /// Changes to the waiting list, one after another. [fn] gets the student it was asked for: by the time it runs, or
+  /// while it reads, somebody else may have signed in.
+  Future<T> _withOutboxLock<T>(Future<T> Function(String sc) fn) {
+    final asked = _scope;
     final completer = Completer<T>();
     _outboxLock = _outboxLock.then((_) async {
       try {
-        completer.complete(await fn());
+        completer.complete(await fn(asked));
       } catch (e, st) {
         completer.completeError(e, st);
       }
@@ -439,7 +442,7 @@ class OfflineStore {
     String? idempotencyKey,
   }) {
     final scope = _scope == 'anon' ? _endedScope : _scope; // whose change it is, however long the queue takes
-    return _withOutboxLock(() async {
+    return _withOutboxLock((_) async {
       if (scope == 'anon') return 0;
       final list = List<OutboxEntry>.from(await readOutbox(scope: scope));
       final key = dedupeKey ?? '$method:$path';
@@ -491,11 +494,15 @@ class OfflineStore {
   /// to be sent, which would bring the old ones back. Returns how many other changes are waiting.
   Future<int> forgetProgress() async {
     if (_scope == 'anon') return 0;
-    final left = await _withOutboxLock(() async {
-      final list = List<OutboxEntry>.from(await readOutbox());
+    final left = await _withOutboxLock((mine) async {
+      final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
       final before = list.length;
-      list.removeWhere((e) => RegExp(r'/attempt$|^/api/sessions$|^/api/(exam-cards|concepts|flashcards)/.*review').hasMatch(e.path));
-      if (list.length != before) await _saveOutbox(list);
+      bool progress(OutboxEntry e) =>
+          RegExp(r'/attempt$|^/api/sessions$|^/api/(exam-cards|concept-cards|concepts|flashcards)/.*review').hasMatch(e.path);
+      list.removeWhere(progress);
+      final refused = await readDeadLetters(scope: mine);
+      if (refused.any(progress)) await _saveDeadLetters([for (final e in refused) if (!progress(e)) e], scope: mine);
+      if (list.length != before) await _saveOutbox(list, scope: mine);
       return list.length;
     });
     _memLocalAttempts = [];
@@ -515,12 +522,18 @@ class OfflineStore {
     return left;
   }
 
-  Future<int> removeOutboxByKey(String dedupeKey) => _withOutboxLock(() async {
-        if (_scope == 'anon' || dedupeKey.isEmpty) return 0;
-        final list = List<OutboxEntry>.from(await readOutbox());
+  Future<int> removeOutboxByKey(String dedupeKey) => _withOutboxLock((mine) async {
+        if (mine == 'anon' || dedupeKey.isEmpty) return 0;
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         final before = list.length;
         list.removeWhere((e) => e.dedupeKey == dedupeKey);
-        if (list.length != before) await _saveOutbox(list);
+        if (list.length != before) await _saveOutbox(list, scope: mine);
+        // An older version that was refused is out of date now: "Retry" would bring it back over the new one
+        final refused = await readDeadLetters(scope: mine);
+        final old = [for (final e in refused) if (e.dedupeKey == dedupeKey) e];
+        if (old.isNotEmpty && await _keepAside(old, mine)) {
+          await _saveDeadLetters([for (final e in refused) if (e.dedupeKey != dedupeKey) e], scope: mine);
+        }
         return list.length;
       });
 
@@ -529,8 +542,8 @@ class OfflineStore {
   /// was in flight: then the fresh attempt exists server-side, so the stored entry becomes an `update_latest`
   /// write carrying the merged fields (same position, fresh counters). Returns the new outbox size.
   /// Never creates a file: after a purge the entry is simply gone.
-  Future<int> completeOutboxEntry(String id, int sentRev, {String? scope}) => _withOutboxLock(() async {
-        final sc = scope ?? _scope;
+  Future<int> completeOutboxEntry(String id, int sentRev, {String? scope}) => _withOutboxLock((mine) async {
+        final sc = scope ?? mine;
         if (sc == 'anon') return 0;
         final list = List<OutboxEntry>.from(await readOutbox(scope: sc));
         final i = list.indexWhere((e) => e.id == id);
@@ -554,12 +567,12 @@ class OfflineStore {
       });
 
   /// Removes one entry whose target is gone (404/410), keeping entries enqueued meanwhile.
-  Future<int> removeOutboxById(String id) => _withOutboxLock(() async {
-        if (_scope == 'anon') return 0;
-        final list = List<OutboxEntry>.from(await readOutbox());
+  Future<int> removeOutboxById(String id) => _withOutboxLock((mine) async {
+        if (mine == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         final before = list.length;
         list.removeWhere((e) => e.id == id);
-        if (list.length != before) await _saveOutbox(list);
+        if (list.length != before) await _saveOutbox(list, scope: mine);
         return list.length;
       });
 
@@ -575,10 +588,10 @@ class OfflineStore {
 
   /// Counts a server-side failure on one entry. Returns true when it moved to the dead-letter list:
   /// at once when [permanent], otherwise only after [outboxMaxAttempts] failures AND 24 h since the first.
-  Future<bool> recordOutboxFailure(String id, {bool permanent = false, DateTime? now}) => _withOutboxLock(() async {
-        if (_scope == 'anon') return false;
+  Future<bool> recordOutboxFailure(String id, {bool permanent = false, DateTime? now}) => _withOutboxLock((mine) async {
+        if (mine == 'anon') return false;
         final at = now ?? DateTime.now();
-        final list = List<OutboxEntry>.from(await readOutbox());
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         final i = list.indexWhere((e) => e.id == id);
         if (i < 0) return false;
         final attempts = list[i].attempts + 1;
@@ -586,7 +599,7 @@ class OfflineStore {
         final dead = permanent || (attempts >= outboxMaxAttempts && at.difference(first) >= outboxDeadAfter);
         if (dead) {
           final entry = list.removeAt(i).copyWith(attempts: attempts, firstFailedAt: first);
-          final deadList = List<OutboxEntry>.from(await readDeadLetters())..add(entry);
+          final deadList = List<OutboxEntry>.from(await readDeadLetters(scope: mine))..add(entry);
           if (_isAttemptPath(entry.path) && entry.body?['update_latest'] != true) {
             // Later re-marks/tags for this attempt would rewrite the previous pass's attempt: dead-letter them too.
             final dependents = list.where((e) => e.dedupeKey == entry.dedupeKey && _isAttemptPath(e.path) && e.body?['update_latest'] == true).toList();
@@ -596,33 +609,33 @@ class OfflineStore {
             }
           }
           // Write the dead-letter list first so a crash in between duplicates rather than loses the change.
-          if (await _saveDeadLetters(deadList)) {
-            await _saveOutbox(list);
+          if (await _saveDeadLetters(deadList, scope: mine)) {
+            await _saveOutbox(list, scope: mine);
             return true;
           }
           // No room for the refused list: the change stays in the outbox and is tried again later.
-          await _saveOutbox(await readOutbox().then((l) => [
+          await _saveOutbox(await readOutbox(scope: mine).then((l) => [
                 for (final e in l)
                   e.id == id ? e.copyWith(attempts: attempts, firstFailedAt: first, retryAt: at.add(outboxBackoff(attempts))) : e,
-              ]));
+              ]), scope: mine);
           return false;
         }
         list[i] = list[i].copyWith(attempts: attempts, firstFailedAt: first, retryAt: at.add(outboxBackoff(attempts)));
-        await _saveOutbox(list);
+        await _saveOutbox(list, scope: mine);
         return false;
       });
 
   // ---------- Dead letters (changes the server refused; kept until retried) ----------
-  Future<File> _deadFile() async {
+  Future<File> _deadFile([String? scope]) async {
     final dir = Directory('${(await _support()).path}/pp_outbox');
     if (!await dir.exists()) await dir.create(recursive: true);
-    return File('${dir.path}/$_scope.dead.json');
+    return File('${dir.path}/${scope ?? _scope}.dead.json');
   }
 
-  Future<List<OutboxEntry>> readDeadLetters() async {
-    if (_scope == 'anon') return const [];
+  Future<List<OutboxEntry>> readDeadLetters({String? scope}) async {
+    if ((scope ?? _scope) == 'anon') return const [];
     try {
-      final f = await _deadFile();
+      final f = await _deadFile(scope);
       if (!await f.exists()) return const [];
       final raw = await _decodeJsonOffMain(await f.readAsString());
       if (raw is! List) return const [];
@@ -633,16 +646,16 @@ class OfflineStore {
   }
 
   // ---------- Superseded (a newer version is already in the account; kept aside, never retried or nagged) ----------
-  Future<File> _supersededFile() async {
+  Future<File> _supersededFile([String? scope]) async {
     final dir = Directory('${(await _support()).path}/pp_outbox');
     if (!await dir.exists()) await dir.create(recursive: true);
-    return File('${dir.path}/$_scope.superseded.json');
+    return File('${dir.path}/${scope ?? _scope}.superseded.json');
   }
 
-  Future<List<OutboxEntry>> readSuperseded() async {
-    if (_scope == 'anon') return const [];
+  Future<List<OutboxEntry>> readSuperseded({String? scope}) async {
+    if ((scope ?? _scope) == 'anon') return const [];
     try {
-      final f = await _supersededFile();
+      final f = await _supersededFile(scope);
       if (!await f.exists()) return const [];
       final raw = await _decodeJsonOffMain(await f.readAsString());
       if (raw is! List) return const [];
@@ -654,26 +667,31 @@ class OfflineStore {
 
   /// Moves entry [id] out of the outbox into the superseded list (written first, so a crash duplicates, never loses).
   /// Returns the new outbox size.
-  Future<int> setAsideSuperseded(String id) => _withOutboxLock(() async {
-        if (_scope == 'anon') return 0;
-        final list = List<OutboxEntry>.from(await readOutbox());
+  Future<int> setAsideSuperseded(String id) => _withOutboxLock((mine) async {
+        if (mine == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         final i = list.indexWhere((e) => e.id == id);
         if (i < 0) return list.length;
-        final kept = List<OutboxEntry>.from(await readSuperseded())..add(list[i]);
-        try {
-          await _atomicWriteString(await _supersededFile(), jsonEncode(kept.map((e) => e.toJson()).toList()));
-        } catch (_) {
-          return list.length; // no room to keep it aside: it stays where it is
-        }
+        if (!await _keepAside([list[i]], mine)) return list.length; // no room to keep it aside: it stays where it is
         list.removeAt(i);
-        await _saveOutbox(list);
+        await _saveOutbox(list, scope: mine);
         return list.length;
       });
 
-  Future<bool> _saveDeadLetters(List<OutboxEntry> entries) async {
-    if (_scope == 'anon') return true;
+  Future<bool> _keepAside(List<OutboxEntry> entries, String scope) async {
+    final kept = [...await readSuperseded(scope: scope), ...entries];
     try {
-      final f = await _deadFile();
+      await _atomicWriteString(await _supersededFile(scope), jsonEncode(kept.map((e) => e.toJson()).toList()));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _saveDeadLetters(List<OutboxEntry> entries, {String? scope}) async {
+    if ((scope ?? _scope) == 'anon') return true;
+    try {
+      final f = await _deadFile(scope);
       await _atomicWriteString(f, jsonEncode(entries.map((e) => e.toJson()).toList()));
       return true;
     } catch (_) {
@@ -682,23 +700,23 @@ class OfflineStore {
   }
 
   /// Puts every dead-lettered change back in the outbox with fresh counters. Returns the new outbox size.
-  Future<int> retryDeadLetters() => _withOutboxLock(() async {
-        if (_scope == 'anon') return 0;
-        final dead = await readDeadLetters();
-        final list = List<OutboxEntry>.from(await readOutbox());
+  Future<int> retryDeadLetters() => _withOutboxLock((mine) async {
+        if (mine == 'anon') return 0;
+        final dead = await readDeadLetters(scope: mine);
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         if (dead.isEmpty) return list.length;
         final before = List<OutboxEntry>.of(list);
         list.addAll(dead.map((e) => e.resetCounters()));
-        if (!await _saveOutbox(list)) {
+        if (!await _saveOutbox(list, scope: mine)) {
           // No room: leave them in the refused list, which is stored, instead of only in memory
-          await _saveOutbox(before);
+          await _saveOutbox(before, scope: mine);
           return before.length;
         }
-        await _saveDeadLetters(const []);
+        await _saveDeadLetters(const [], scope: mine);
         return list.length;
       });
 
-  Future<void> replaceOutbox(List<OutboxEntry> remaining) => _withOutboxLock(() => _saveOutbox(remaining));
+  Future<void> replaceOutbox(List<OutboxEntry> remaining) => _withOutboxLock((mine) => _saveOutbox(remaining, scope: mine));
 
   // ---------- Per-user On-Device Generated Pack PDFs ----------
   Future<Directory> _packsDir() async {
@@ -1522,10 +1540,13 @@ class OfflineStore {
       }
       final box = Directory('${sup.path}/pp_outbox');
       if (!keepUnsent && mine != 'anon' && await box.exists()) {
-        _unstoredOutbox.remove(mine);
-        await for (final e in box.list()) {
-          if (e.uri.pathSegments.last.startsWith('$mine.')) await e.delete(recursive: true);
-        }
+        // In turn, so that a change just being written does not bring the file back
+        await _withOutboxLock((_) async {
+          _unstoredOutbox.remove(mine);
+          await for (final e in box.list()) {
+            if (e.uri.pathSegments.last.startsWith('$mine.')) await e.delete(recursive: true);
+          }
+        });
       }
     } catch (_) {}
     try {

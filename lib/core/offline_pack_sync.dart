@@ -628,7 +628,9 @@ class OfflineVaultSync extends ChangeNotifier {
       await Future.wait([
         () async {
           try {
-            await store.writeJson('home', await api.get('/api/home', query: await dayQuery()));
+            final home = await api.get('/api/home', query: await dayQuery());
+            if (aborted()) return; // another student may be signed in by now
+            await store.writeJson('home', home);
             _addBytes(16 * 1024, notify: false);
           } on ApiException catch (e) {
             if (e.offline) {
@@ -639,7 +641,9 @@ class OfflineVaultSync extends ChangeNotifier {
         }(),
         () async {
           try {
-            await store.writeJson('study_plan', await api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
+            final plan = await api.get('/api/study-plan', query: {'tz_offset': '$tz'});
+            if (aborted()) return;
+            await store.writeJson('study_plan', plan);
             _addBytes(16 * 1024, notify: false);
           } on ApiException catch (e) {
             if (e.offline) {
@@ -650,7 +654,9 @@ class OfflineVaultSync extends ChangeNotifier {
         }(),
         () async {
           try {
-            await store.writeJson('analytics', await api.get('/api/analytics'));
+            final numbers = await api.get('/api/analytics');
+            if (aborted()) return;
+            await store.writeJson('analytics', numbers);
             _addBytes(24 * 1024, notify: false);
           } on ApiException catch (e) {
             if (e.offline) {
@@ -922,6 +928,7 @@ class OfflineVaultSync extends ChangeNotifier {
     required List<Map<String, dynamic>> allConcepts,
     required bool isFull,
   }) async {
+    final scope = store.userScope;
     final finalSubjects = List<String>.from(
       subjectNames.isNotEmpty
           ? subjectNames
@@ -933,6 +940,7 @@ class OfflineVaultSync extends ChangeNotifier {
     )..sort();
     final totalPdfsOnDisk = await store.computeVaultPdfCount();
     final totalMediaOnDisk = await store.computeVaultMediaCount();
+    if (store.userScope != scope) return;
 
     meta = OfflineVaultMeta(
       downloadedAt: DateTime.now(),
@@ -986,6 +994,7 @@ class OfflineVaultSync extends ChangeNotifier {
                 withAuth: api.isSameOrigin(u),
                 onProgress: (chunk, _) => _addBytes(chunk),
               );
+              if (startScope != null && store.userScope != startScope) return;
               if (bytes.isNotEmpty) {
                 await store.writeVaultMedia(u, bytes);
                 savedMedia++;

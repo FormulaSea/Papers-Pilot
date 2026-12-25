@@ -392,6 +392,8 @@ class AppState extends ChangeNotifier {
     _noteReadTimer?.cancel();
     _noteReadTimer = null;
     _noteReadSend = null;
+    _packDraftSyncTimer?.cancel();
+    _packDraftSyncTimer = null;
     _lastNoteSyncTimer?.cancel();
     _lastNoteSyncTimer = null;
     NetImage.clearCache();
@@ -451,7 +453,7 @@ class AppState extends ChangeNotifier {
       // An older offline change of the same tick must not undo this one.
       await removeOutboxKey(dedupe);
     } on ApiException catch (e) {
-      if (e.offline || e.status >= 500) await queueOfflineWrite(method: 'PATCH', path: '/api/auth/profile', body: body, dedupeKey: dedupe);
+      if (e.shouldQueue) await queueOfflineWrite(method: 'PATCH', path: '/api/auth/profile', body: body, dedupeKey: dedupe);
     } catch (_) {}
   }
 
@@ -574,7 +576,7 @@ class AppState extends ChangeNotifier {
         auth = AuthStatus.signedOut;
         user = null;
         _localAvatar = null;
-        store.setUserScope(null);
+        store.sessionEnded();
         unawaited(NotificationService.instance.cancelAll());
         NotificationService.instance.setUserScope(null);
         packItems.clear();
@@ -582,6 +584,7 @@ class AppState extends ChangeNotifier {
         localPdfs = const [];
         outboxCount = 0;
         deadLetterCount = 0;
+        unawaited(api.clearSession()); // the server no longer knows it
         _cacheUser(null);
         FcmService.instance.clearRegistrationCache();
       }
@@ -593,7 +596,7 @@ class AppState extends ChangeNotifier {
         auth = AuthStatus.signedOut;
         user = null;
         _localAvatar = null;
-        store.setUserScope(null);
+        store.sessionEnded();
         unawaited(NotificationService.instance.cancelAll());
         NotificationService.instance.setUserScope(null);
         packItems.clear();
@@ -601,6 +604,7 @@ class AppState extends ChangeNotifier {
         localPdfs = const [];
         outboxCount = 0;
         deadLetterCount = 0;
+        unawaited(api.clearSession()); // the server no longer knows it
         unawaited(NotificationService.instance.cancelAll());
       } else {
         auth = user == null ? AuthStatus.signedOut : AuthStatus.signedIn;
@@ -815,6 +819,7 @@ class AppState extends ChangeNotifier {
   /// The phone's part of "Reset study stats".
   Future<void> forgetProgress() async {
     outboxCount = await store.forgetProgress();
+    await refreshDeadLetters();
     await NotificationService.instance.forgetStreakDay();
     notifyListeners();
   }
@@ -825,6 +830,7 @@ class AppState extends ChangeNotifier {
       outboxCount = next;
       notifyListeners();
     }
+    if (deadLetterCount > 0) await refreshDeadLetters();
   }
 
   /// Changes the server refused for good (kept on the phone until the user retries them).
@@ -917,6 +923,8 @@ class AppState extends ChangeNotifier {
           break;
         }
         if (blocked.contains(e.target) || blocked.contains('key:${e.dedupeKey}')) continue;
+        // A margin note that has not arrived yet cannot be deleted yet
+        if (e.dedupeKey.startsWith('note_ann_del:') && blocked.contains(e.dedupeKey.replaceFirst('note_ann_del:', 'key:note_ann:'))) continue;
         if (!force && !e.isDue(clock())) {
           blocked..add(e.target)..add('key:${e.dedupeKey}');
           continue;
@@ -1046,7 +1054,9 @@ class AppState extends ChangeNotifier {
     if (auth == AuthStatus.signedIn) {
       _packDraftSyncTimer?.cancel();
       final ids = packItems.map((q) => q.id).where((id) => id > 0).toList();
+      final uid = user?.id;
       _packDraftSyncTimer = Timer(const Duration(milliseconds: 900), () {
+        if (uid != user?.id) return; // somebody else signed in meanwhile
         unawaited(api.put('/api/packs/draft', {'question_ids': ids}).catchError((_) => null));
       });
     }
