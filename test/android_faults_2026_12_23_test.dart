@@ -182,12 +182,16 @@ void main() {
       return '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
     }
 
-    Map<String, dynamic> streak(List<Map<String, dynamic>> attempts, {String paper = 'Paper 2', Map<String, dynamic>? home}) =>
-        asMap(LocalAnalytics.buildOfflineHome([for (var i = 1; i < 9; i++) {'id': i, 'paper': paper}], attempts, cachedHome: home)['streak']);
+    Map<String, dynamic> streak(List<Map<String, dynamic>> attempts, {String paper = 'Paper 2', String subject = '', Map<String, dynamic>? home}) =>
+        asMap(LocalAnalytics.buildOfflineHome([for (var i = 1; i < 9; i++) {'id': i, 'paper': paper, 'subject_name': subject}], attempts, cachedHome: home)['streak']);
     List<Map<String, dynamic>> today(int n) => [for (var i = 1; i <= n; i++) {'qid': i, 'at': DateTime.now().toIso8601String()}];
 
     test('counts Paper 1 as the server does', () {
-      expect(streak(today(3), paper: 'Paper 1B')['today_done'], isFalse);
+      // written questions are 3 points, multiple choice 1; a day needs 3 questions and 5 points
+      expect(streak(today(3), paper: 'Paper 1B', subject: 'IB Physics')['today_done'], isTrue);
+      expect(streak(today(3), paper: 'Paper 1', subject: 'IB Mathematics AA')['today_done'], isTrue);
+      expect(streak(today(3), paper: 'Paper 1', subject: 'IB Physics')['today_done'], isFalse);
+      expect(streak(today(2), paper: 'Paper 1', subject: 'IB Mathematics AA')['today_done'], isFalse);
       expect(streak(today(3), paper: '1a')['today_done'], isFalse);
       expect(streak(today(3))['today_done'], isTrue);
     });
