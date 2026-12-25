@@ -367,7 +367,11 @@ class PackPdfEngine {
     }
 
     onProgress?.call(0.72, 'Typesetting A4 PDF…');
+    // An estimate is never printed as a question's marks; a total that contains one says "about"
+    bool known(Map q) => q['marks_known'] != false && q['marks_verified'] != false;
+    String marksOf(Map q) => known(q) ? '${asInt(q['marks'])} mark${asInt(q['marks']) == 1 ? '' : 's'}' : '';
     final totalMarks = questions.fold<int>(0, (sum, q) => sum + asInt(q['marks']));
+    final marksEstimated = !questions.every(known);
     final topics = <String>[];
     for (final q in questions) {
       final t = asStr(q['topic']);
@@ -399,6 +403,7 @@ class PackPdfEngine {
           studentName: studentName,
           questionCount: questions.length,
           totalMarks: totalMarks,
+          marksEstimated: marksEstimated,
           topics: topics,
         ),
       ),
@@ -424,7 +429,7 @@ class PackPdfEngine {
               p: normalizedPalette,
               qNum: qi + 1,
               title: asStr(questions[qi]['title']),
-              meta: asStr(questions[qi]['toc_meta'], '${asStr(questions[qi]['topic'])} · ${asInt(questions[qi]['marks'])}m'),
+              meta: asStr(questions[qi]['toc_meta'], '${asStr(questions[qi]['topic'])}${known(questions[qi]) ? ' · ${asInt(questions[qi]['marks'])}m' : ''}'),
               includeLinks: includeLinks,
             ),
         ],
@@ -450,7 +455,7 @@ class PackPdfEngine {
                   p: normalizedPalette,
                   bg: normalizedPalette.qBanner,
                   left: 'Question $qNum',
-                  right: '${asInt(q['marks'])} marks',
+                  right: marksOf(q),
                 ),
               ),
               pw.SizedBox(height: 6),
@@ -564,7 +569,7 @@ class PackPdfEngine {
                   p: normalizedPalette,
                   bg: normalizedPalette.msBanner,
                   left: 'Markscheme · Question $qNum',
-                  right: '${asInt(q['marks'])} marks',
+                  right: marksOf(q),
                 ),
               ),
               pw.SizedBox(height: 6),
@@ -689,6 +694,7 @@ class PackPdfEngine {
     required String studentName,
     required int questionCount,
     required int totalMarks,
+    bool marksEstimated = false,
     required List<String> topics,
   }) {
     const lightText = PdfColors.white;
@@ -733,7 +739,7 @@ class PackPdfEngine {
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
                 _coverStat('QUESTIONS', '$questionCount', lightText, mutedText),
-                _coverStat('TOTAL MARKS', '$totalMarks', lightText, mutedText),
+                _coverStat('TOTAL MARKS', '${marksEstimated ? 'about ' : ''}$totalMarks', lightText, mutedText),
                 _coverStat('EST. TIME', totalMarks > 0 ? '${math.max(1, (totalMarks * 1.2).round())} min' : '—', lightText, mutedText),
                 _coverStat('PAPER', p.label, lightText, mutedText),
               ],

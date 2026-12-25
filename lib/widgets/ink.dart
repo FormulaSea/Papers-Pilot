@@ -478,14 +478,34 @@ class InkDoc extends ChangeNotifier {
         .toList();
     if (extra.isEmpty) return 0;
     objects = [...extra, ...objects];
-    // The undo steps were taken without these strokes; undoing would otherwise count as erasing them.
+    _addToSteps(extra);
+    version++;
+    notifyListeners();
+    return extra.length;
+  }
+
+  /// The undo steps were taken without these strokes; undoing would otherwise count as erasing them.
+  void _addToSteps(List<Map<String, dynamic>> extra) {
     for (final step in [..._undo, ..._redo]) {
       final known = step.map((o) => '${o['id']}').toSet();
       step.insertAll(0, InkDoc(objects: extra)._copy().where((o) => !known.contains('${o['id']}')));
     }
-    version++;
-    notifyListeners();
-    return extra.length;
+  }
+
+  /// The page as it is now, to be sent after a save the server answered with [saved]: with the strokes of other devices
+  /// that the server kept, so that this save does not erase them. Also works when the page is already closed.
+  Map<String, dynamic> payloadAfter(Map<String, dynamic> saved) {
+    final body = payload();
+    if (saved['updated_at'] != null) body['base_updated_at'] = '${saved['updated_at']}';
+    if (saved['merged'] == true && saved['objects'] is List) {
+      final have = objects.map((o) => '${o['id']}').toSet();
+      body['objects'] = [
+        for (final o in (saved['objects'] as List).whereType<Map>())
+          if (!have.contains('${o['id']}') && !deletedIds.contains('${o['id']}')) Map<String, dynamic>.from(o),
+        ...objects,
+      ];
+    }
+    return body;
   }
 
   /// The server copy arrived after local edits began. The server only merges when the base is empty or older,
@@ -497,6 +517,8 @@ class InkDoc extends ChangeNotifier {
   }
 
   void replaceFromCloud(List<Map<String, dynamic>> next, String updatedAt) {
+    final had = objects.map((o) => '${o['id']}').toSet();
+    _addToSteps([for (final o in next) if (!had.contains('${o['id']}')) o]);
     objects = next.map((e) => Map<String, dynamic>.from(e)).toList();
     baseUpdatedAt = updatedAt;
     deletedIds.clear();

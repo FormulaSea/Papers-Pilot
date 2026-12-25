@@ -647,9 +647,11 @@ class _QuestionCardState extends State<QuestionCard> {
     final stableK = q.stableKey;
     final appRef = s;
     var hadConflict = false;
+    var kept = <String, dynamic>{};
     Map<String, dynamic>? pendingConflictBody;
     try {
       final r = asMap(await appRef.api.put('/api/bank/question/$qId/scratchpad', body));
+      kept = r;
       final serverUpd = asStr(r['updated_at'], doc.baseUpdatedAt);
       doc.baseUpdatedAt = serverUpd;
       unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
@@ -681,7 +683,8 @@ class _QuestionCardState extends State<QuestionCard> {
       }
     } on ApiException catch (e) {
       if (_disposed) {
-        if (e.shouldQueue) {
+        // 409 and 401 too: the sheet is closed, nobody can answer a question any more, and the queue merges
+        if (e.shouldQueue || e.status == 409 || e.status == 401) {
           unawaited(appRef.queueOfflineWrite(
             method: 'PUT',
             path: '/api/bank/question/$qId/scratchpad',
@@ -717,7 +720,7 @@ class _QuestionCardState extends State<QuestionCard> {
       _spSaveQueued = false;
       if (_disposed) {
         // Flush final post-dispose snapshot once with the fresh baseUpdatedAt
-        final finalBody = doc.payload()..['clear_all'] = doc.sendClearAll;
+        final finalBody = doc.payloadAfter(kept)..['clear_all'] = doc.sendClearAll;
         unawaited(
           appRef.api.put('/api/bank/question/$qId/scratchpad', finalBody).then((r) {
             final res = asMap(r);

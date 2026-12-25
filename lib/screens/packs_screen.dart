@@ -937,7 +937,7 @@ class _PacksScreenState extends State<PacksScreen> {
 
   List<Widget> _step2(BuildContext context, PPColors c, AppState s) {
     final items = s.packItems;
-    final marks = items.fold<int>(0, (a, q) => a + q.marks);
+    final marks = '${items.every((q) => q.marksVerified) ? '' : 'about '}${items.fold<int>(0, (a, q) => a + q.marks)}';
     return [
       Row(children: [
         Expanded(child: Text('${items.length} questions · $marks marks', style: PPType.display(context, size: 18, weight: FontWeight.w600))),
