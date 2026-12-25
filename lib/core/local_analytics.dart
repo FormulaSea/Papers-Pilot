@@ -15,6 +15,19 @@ class LocalAnalytics {
     return '${l.year.toString().padLeft(4, '0')}-${l.month.toString().padLeft(2, '0')}-${l.day.toString().padLeft(2, '0')}';
   }
 
+  /// What one question is worth for the day's streak, by the server's rule: a multiple-choice Paper 1 question is 1 point,
+  /// a written one (Paper 2 and 3, Paper 1B, Paper 1 of Maths, Economics and so on) is 3. A Paper 1 question of an unknown
+  /// subject counts 1, so a day is never called done too early.
+  static int streakPoints({required String paper, String subject = '', bool isMcq = false}) {
+    final p = paper.trim().toLowerCase();
+    if (p.contains('paper 1b') || RegExp(r'\b1b\d*\b').hasMatch(p) || p == 'p1b') return 3;
+    if (p.contains('paper 2') || p.contains('paper 3') || const {'2', '3', 'p2', 'p3', 'paper2', 'paper3'}.contains(p)) return 3;
+    if (isMcq) return 1;
+    if (!p.contains('paper 1') && !const {'1', 'p1', '1a', 'p1a', 'paper1', 'paper1a', 'mcq'}.contains(p)) return 3;
+    final s = subject.trim().toLowerCase();
+    return s.isEmpty || const ['biology', 'chemistry', 'physics', 'environmental systems', 'sports, exercise'].any(s.contains) ? 1 : 3;
+  }
+
   static String _canonSubject(String raw) {
     var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
     s = s.replaceAll(RegExp(r'\s+and\s+', caseSensitive: false), ' & ');
@@ -235,10 +248,10 @@ class LocalAnalytics {
       if (d.isNotEmpty && asBool(entry['pack_completed'])) packDays.add(d);
     }
 
-    final paperByQid = <int, String>{};
+    final savedByQid = <int, Map<String, dynamic>>{};
     for (final m in vaultQuestions) {
       final id = asInt(m['id'], asInt(m['db_id']));
-      if (id > 0) paperByQid[id] = asStr(m['paper']).toLowerCase();
+      if (id > 0) savedByQid[id] = m;
     }
 
     final distinctByDay = <String, Set<int>>{};
@@ -253,9 +266,13 @@ class LocalAnalytics {
       if (qid <= 0) continue;
       final qset = distinctByDay.putIfAbsent(dk, () => <int>{});
       if (qset.add(qid)) {
-        final pap = paperByQid[qid] ?? asStr(a['paper']).toLowerCase();
-        final isP1 = pap.contains('paper 1') || const {'1', 'p1', '1a', '1b', 'paper1', 'mcq'}.contains(pap.trim());
-        weightedByDay[dk] = (weightedByDay[dk] ?? 0) + (isP1 ? 1 : 3);
+        final m = savedByQid[qid];
+        weightedByDay[dk] = (weightedByDay[dk] ?? 0) +
+            streakPoints(
+              paper: m == null ? asStr(a['paper']) : asStr(m['paper']),
+              subject: asStr(m?['subject_name'], asStr(a['subject'])),
+              isMcq: asBool(m?['is_mcq']),
+            );
       }
     }
     for (final e in distinctByDay.entries) {

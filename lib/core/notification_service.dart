@@ -1023,7 +1023,7 @@ class NotificationService extends ChangeNotifier {
   /// Whether today's streak is locked, from what this device knows: a freshly fetched /api/home
   /// (`streak.today_done`; a cached one may be yesterday's, so only when [homeFresh]) or the questions
   /// answered on this device today, by the server's rule as the offline Today screen applies it: at least
-  /// 3 different questions worth 5 points (Paper 1 counts 1, others 3), or the daily goal (5) of any kind.
+  /// 3 different questions worth 5 points ([LocalAnalytics.streakPoints]), or the daily goal (5) of any kind.
   @visibleForTesting
   static bool streakDoneToday({
     required Map<String, dynamic> home,
@@ -1038,18 +1038,18 @@ class NotificationService extends ChangeNotifier {
     final qids = todayQuestionIds(localAttempts, now);
     if (qids.length >= goal) return true;
     if (qids.length < 3) return false;
-    final paper = <int, String>{
+    final known = <int, (String, String, bool)>{
       for (final a in localAttempts)
-        if (asInt(a['qid']) > 0 && asStr(a['paper']).isNotEmpty) asInt(a['qid']): asStr(a['paper']).toLowerCase(),
+        if (asInt(a['qid']) > 0 && asStr(a['paper']).isNotEmpty) asInt(a['qid']): (asStr(a['paper']), asStr(a['subject']), false),
       for (final q in vaultQuestions)
-        if (asStr(q['paper']).isNotEmpty) asInt(q['id'], asInt(q['db_id'])): asStr(q['paper']).toLowerCase(),
+        if (asStr(q['paper']).isNotEmpty) asInt(q['id'], asInt(q['db_id'])): (asStr(q['paper']), asStr(q['subject_name']), asBool(q['is_mcq'])),
     };
     var points = 0;
     for (final id in qids) {
-      final pap = paper[id] ?? '';
+      final k = known[id];
       // Conservative when paper is unknown (no offline vault): count as 1 pt so 3 Paper 1 MCQs never
       // prematurely cancel tonight's streak alerts; online onStudyProgress still confirms via /api/home.
-      points += (pap.isEmpty || (pap.contains('paper 1') && !pap.contains('1b'))) ? 1 : 3;
+      points += k == null ? 1 : LocalAnalytics.streakPoints(paper: k.$1, subject: k.$2, isMcq: k.$3);
     }
     return points >= 5;
   }
