@@ -406,8 +406,9 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
     final st = ctl.currentStep;
     final screen = MediaQuery.sizeOf(context);
     Rect? next = _rectOf(st.targetKey, screen);
-    if (next == null && st.navTab >= 0 && st.navTab < widget.tabKeys.length) {
-      next = _rectOf(widget.tabKeys[st.navTab], screen);
+    final button = st.practiceSubtab == 2 ? NavController.packsButton : st.navTab;
+    if (next == null && button >= 0 && button < widget.tabKeys.length) {
+      next = _rectOf(widget.tabKeys[button], screen);
     }
     if (next == _targetRect) return;
     final reduce = PPMotion.reduced(context);
