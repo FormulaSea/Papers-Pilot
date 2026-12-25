@@ -221,6 +221,9 @@ class InkTools extends ChangeNotifier {
   static const _kPenWidthPref = 'pp_pen_width';
   static const _kStylusOnlyPref = 'pp_stylus_only';
 
+  /// Two fingers are zooming the page, perhaps each on another page: no page takes them for a pen.
+  final ValueNotifier<bool> pinching = ValueNotifier(false);
+
   InkTool tool = InkTool.read;
   InkTool lastShape = InkTool.rect;
   Color color = const Color(0xFF2563EB);
@@ -769,7 +772,22 @@ class _InkLayerState extends State<InkLayer> {
   String? _lastTapObjId;
 
   @override
+  void initState() {
+    super.initState();
+    widget.tools.pinching.addListener(_onPinch);
+  }
+
+  @override
+  void didUpdateWidget(covariant InkLayer old) {
+    super.didUpdateWidget(old);
+    if (old.tools == widget.tools) return;
+    old.tools.pinching.removeListener(_onPinch);
+    widget.tools.pinching.addListener(_onPinch);
+  }
+
+  @override
   void dispose() {
+    widget.tools.pinching.removeListener(_onPinch);
     _snapTimer?.cancel();
     super.dispose();
   }
@@ -921,12 +939,15 @@ class _InkLayerState extends State<InkLayer> {
   bool _hit(Map<String, dynamic> o, Offset p, double r) {
     final t = o['type'];
     if (t == 'pen' || t == 'highlighter') {
-      final pts = (o['points'] as List?) ?? const [];
-      for (final q in pts) {
-        if (q is List && q.length >= 2) {
-          final dx = _numD(q[0]) - p.dx, dy = _numD(q[1]) - p.dy;
-          if (dx * dx + dy * dy < r * r * 2.2) return true;
-        }
+      final pts = [
+        for (final q in (o['points'] as List?) ?? const [])
+          if (q is List && q.length >= 2) Offset(_numD(q[0]), _numD(q[1])),
+      ];
+      // The line between two points counts too: a straightened highlight has only its two ends
+      for (var i = 0; i < pts.length; i++) {
+        final a = pts[i], ab = (i + 1 < pts.length ? pts[i + 1] : a) - a;
+        final t = ab.distanceSquared == 0 ? 0.0 : (((p - a).dx * ab.dx + (p - a).dy * ab.dy) / ab.distanceSquared).clamp(0.0, 1.0);
+        if ((p - a - ab * t).distanceSquared < r * r * 2.2) return true;
       }
       return false;
     }
@@ -1036,6 +1057,10 @@ class _InkLayerState extends State<InkLayer> {
     });
   }
 
+  void _onPinch() {
+    if (widget.tools.pinching.value && _pointer != _stylusPointer) _abortActiveForMultiTouch();
+  }
+
   void _abortActiveForMultiTouch() {
     _snapTimer?.cancel();
     if (_pointer == null) return;
@@ -1101,7 +1126,7 @@ class _InkLayerState extends State<InkLayer> {
                 _stylusPointer = e.pointer;
               }
               _downPointers.add(e.pointer);
-              if (_downPointers.length > 1 && e.kind == PointerDeviceKind.touch) {
+              if ((_downPointers.length > 1 || widget.tools.pinching.value) && e.kind == PointerDeviceKind.touch) {
                 _abortActiveForMultiTouch();
                 _multiTouchCooldownUntil = DateTime.now().add(const Duration(milliseconds: 160));
                 return;
@@ -1258,7 +1283,7 @@ class _InkLayerState extends State<InkLayer> {
             },
             onPointerMove: (e) {
               if (_isPalm(e)) return;
-              if (_downPointers.length > 1 && e.kind == PointerDeviceKind.touch) {
+              if ((_downPointers.length > 1 || widget.tools.pinching.value) && e.kind == PointerDeviceKind.touch) {
                 _abortActiveForMultiTouch();
                 if (e.delta.dy != 0) {
                   widget.onTwoFingerScroll?.call(e.delta.dy / _downPointers.length);

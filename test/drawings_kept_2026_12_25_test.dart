@@ -152,6 +152,25 @@ void main() {
       });
     }
 
+    testWidgets('Undo works on the page drawn on last', (t) async {
+      final first = await open(t);
+      final second = (t.state(find.byType(NoteReader)) as dynamic).pageForTest(2) as InkDoc;
+      InkDoc? bar() => (t.state(find.byType(NoteReader)) as dynamic).toolbarPageForTest as InkDoc?;
+      draw(first, 's2');
+      await t.pump();
+      expect(bar(), first);
+      draw(second, 'p2'); // within the time the first page is saving
+      expect(bar(), second);
+      draw(first, 's3');
+      second.select('p2');
+      expect(bar(), second);
+      await close(t);
+      for (var i = 0; i < answers.length; i++) {
+        answers[i].complete(json({'updated_at': 'T${i + 2}'}));
+        await settle(t); // each answer may send what was drawn meanwhile
+      }
+    });
+
     testWidgets('a conflict while drawing on does not drop the other device\'s stroke later', (t) async {
       final d = await open(t);
       draw(d, 's2');

@@ -155,7 +155,10 @@ class _NoteReaderState extends State<NoteReader> {
     }
     page = page.clamp(1, _pages.length).toInt();
     if (page != currentPage) {
-      setState(() => currentPage = page);
+      setState(() {
+        currentPage = page;
+        _lastDoc = null; // Undo and the selection are about the page being read
+      });
       _remember();
     }
   }
@@ -174,12 +177,16 @@ class _NoteReaderState extends State<NoteReader> {
     );
   }
 
+  /// Where the page stood before the zoom steps of this frame; the fingers may send several.
+  ({double zoom, double v, double h})? _zoomFrom;
+
   void _setZoom(double targetZoom, {Offset? focalViewport}) {
     final next = targetZoom.clamp(_kMinZoom, _kMaxZoom).toDouble();
     if ((next - zoom).abs() < 0.004) return;
-    final ratio = next / zoom;
-    final prevV = _scroll.hasClients ? _scroll.offset : 0.0;
-    final prevH = _hScroll.hasClients ? _hScroll.offset : 0.0;
+    final from = _zoomFrom ??= (zoom: zoom, v: _scroll.hasClients ? _scroll.offset : 0.0, h: _hScroll.hasClients ? _hScroll.offset : 0.0);
+    final ratio = next / from.zoom;
+    final prevV = from.v;
+    final prevH = from.h;
     final contentPadLeft = _viewportW > _pageW ? (_viewportW - _pageW) * 0.5 : 0.0;
     final fx = ((focalViewport?.dx ?? (_viewportW > 0 ? _viewportW * 0.5 : _basePageW * 0.5)) - contentPadLeft).clamp(0.0, math.max(1.0, _pageW));
     final fy = focalViewport?.dy ?? 200.0;
@@ -187,6 +194,7 @@ class _NoteReaderState extends State<NoteReader> {
     setState(() => zoom = next);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _zoomFrom = null;
       if (_disposed) return;
       if (_scroll.hasClients) {
         final nextV = ((prevV + fy) * ratio - fy).clamp(0.0, _scroll.position.maxScrollExtent);
@@ -221,6 +229,7 @@ class _NoteReaderState extends State<NoteReader> {
       _pinchStartZoom = zoom;
       _pinchLastMid = (pts[0] + pts[1]) * 0.5;
       _pinching = true;
+      tools.pinching.value = true;
     }
   }
 
@@ -255,6 +264,7 @@ class _NoteReaderState extends State<NoteReader> {
     _touchPoints.remove(e.pointer);
     if (_touchPoints.length < 2) {
       _pinching = false;
+      tools.pinching.value = false;
     }
   }
 
@@ -486,7 +496,12 @@ class _NoteReaderState extends State<NoteReader> {
     if (existing != null) return existing;
     final d = InkDoc(objects: objs, baseUpdatedAt: stamp);
     d.addListener(() {
-      if (_disposed || !d.dirty) return;
+      if (_disposed) return;
+      if ((d.dirty || d.selectedId != null) && _activeToolbarDoc != d) {
+        _lastDoc = d;
+        if (mounted) setState(() {}); // the toolbar works on this page from now on
+      }
+      if (!d.dirty) return;
       _lastDoc = d;
       _saveTimers[page]?.cancel();
       _saveTimers[page] = Timer(const Duration(milliseconds: 1400), () => _savePage(page));
@@ -495,6 +510,9 @@ class _NoteReaderState extends State<NoteReader> {
     _docs[page] = d;
     return d;
   }
+
+  @visibleForTesting
+  InkDoc? get toolbarPageForTest => _activeToolbarDoc;
 
   @visibleForTesting
   InkDoc pageForTest(int page) => _docFor(page);

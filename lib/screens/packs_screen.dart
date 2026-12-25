@@ -41,7 +41,7 @@ class _PacksScreenState extends State<PacksScreen> {
   String paper = '';
   String difficulty = '';
   bool anyRated = false;
-  String status = 'unseen';
+  String status = ''; // like the website: nothing is left out unless it is chosen
   int? yearMin;
   int? yearMax;
   int? marksMin;
@@ -181,7 +181,7 @@ class _PacksScreenState extends State<PacksScreen> {
         }
       }
       setState(() {
-        previewTotal = asInt(r['matched_count'], asInt(r['total_matching']));
+        previewTotal = asInt(excludeCurrent ? r['new_matching'] : null, asInt(r['matched_count'], asInt(r['total_matching'])));
         previewTopicCounts = tc;
       });
     } catch (_) {
@@ -198,20 +198,21 @@ class _PacksScreenState extends State<PacksScreen> {
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       if (!mounted) return;
       if (qs.isEmpty) {
-        toast(context, 'No questions match. Clear some filters.');
+        toast(context, asBool(r['all_already_in_pack']) ? 'All of these are in your pack already.' : 'No questions match. Clear some filters.');
       } else {
-        s.setPack(qs);
-        _goStep(2);
+        _addToPack(s, qs);
       }
     } on ApiException catch (e) {
       if (e.offline) {
+        final statusOnly = filterValues(status).where((v) => v != 'bookmarked').join(',');
         final local = await s.store.queryOfflineBank(
           subject: subject,
           topics: topics.toList(),
           level: level,
           paper: paper,
           difficulty: difficulty,
-          status: status,
+          status: statusOnly,
+          bookmarked: filterValues(status).contains('bookmarked'),
           yearMin: yearMin,
           yearMax: yearMax,
           marksMin: marksMin,
@@ -219,11 +220,11 @@ class _PacksScreenState extends State<PacksScreen> {
           mySubjects: s.user?.subjects ?? const [],
           sort: randomize ? 'random' : 'weakest',
           page: 1,
-          pageSize: 60,
+          pageSize: 2000,
         );
         final pool = asList(local['questions']).map((x) => Question(asMap(x))).toList();
         final picked = <Question>[];
-        final cap = fillAll ? 60 : count.clamp(1, 50);
+        final cap = fillAll ? 2000 : count.clamp(1, 50);
         for (final q in pool) {
           if (excludeCurrent && s.inPack(q.id)) continue;
           picked.add(q);
@@ -233,9 +234,7 @@ class _PacksScreenState extends State<PacksScreen> {
           if (picked.isEmpty) {
             toast(context, 'No downloaded questions match. Check Offline downloads in Settings.');
           } else {
-            s.setPack(picked);
-            _goStep(2);
-            toast(context, 'Added ${picked.length} offline questions');
+            _addToPack(s, picked);
           }
         }
       } else if (mounted) {
@@ -246,12 +245,27 @@ class _PacksScreenState extends State<PacksScreen> {
     }
   }
 
+  /// Like the website: what is found goes behind what is there, each question once. "Clear" empties the pack.
+  void _addToPack(AppState s, List<Question> found) {
+    final fresh = found.where((q) => !s.inPack(q.id)).toList();
+    if (fresh.isEmpty) {
+      toast(context, 'All of these are in your pack already.');
+    } else {
+      s.setPack([...s.packItems, ...fresh]);
+      toast(context, 'Added ${fresh.length} question${fresh.length == 1 ? '' : 's'}');
+    }
+    _goStep(2);
+  }
+
+  String _packSubject(List<Question> items) {
+    final all = {for (final q in items) canonicalSubjectName(q.subject)}..remove('');
+    return all.length == 1 ? items.first.subject : 'IB Diploma';
+  }
+
   Map<String, dynamic> _meta() => {
         'pack_title': _title.text.trim().isEmpty ? 'IB Practice Pack' : _title.text.trim(),
         'pack_subtitle': _subtitle.text.trim().isEmpty ? 'Past-Paper Practice Pack' : _subtitle.text.trim(),
-        'subject_header': subject.isNotEmpty
-            ? subject
-            : (context.read<AppState>().packItems.isNotEmpty ? context.read<AppState>().packItems.first.subject : 'IB Practice Pack'),
+        'subject_header': _packSubject(context.read<AppState>().packItems),
         'student_name': _student.text.trim(),
         'theme': palette,
         'dot_style': dotStyle,
@@ -262,12 +276,31 @@ class _PacksScreenState extends State<PacksScreen> {
   Future<void> _buildPdf() async {
     final s = context.read<AppState>();
     if (s.packItems.isEmpty || building) return;
+    final n = s.packItems.length;
+    if (n > 120) {
+      // As on the website
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          backgroundColor: PPColors.of(ctx).bg,
+          surfaceTintColor: Colors.transparent,
+          title: Text('$n questions in one PDF?'),
+          content: const Text('That takes a while and a lot of memory on a phone. Smaller packs are safer.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Build it')),
+          ],
+        ),
+      );
+      if (go != true || !mounted) return;
+    }
     setState(() {
       building = true;
       buildProgress = 0.02;
       buildStage = 'Starting on-device build…';
     });
     s.setPdfBuilding(true);
+    var missing = const <int>[];
     try {
       final savedPdf = await PackPdfEngine.buildAndSave(
         api: s.api,
@@ -275,6 +308,7 @@ class _PacksScreenState extends State<PacksScreen> {
         questionIds: s.packItems.map((q) => q.id).toList(),
         meta: _meta(),
         fallbackQuestions: s.packItems.map((q) => q.raw).toList(),
+        onMissing: (qs) => missing = qs,
         onProgress: (p, st) {
           if (!mounted) return;
           setState(() {
@@ -286,7 +320,22 @@ class _PacksScreenState extends State<PacksScreen> {
       await s.refreshLocalPdfs();
       s.setOnboarding({'pack': true});
       if (!mounted) return;
-      toast(context, 'Built "${savedPdf.title}" on-device');
+      if (missing.isEmpty) {
+        toast(context, 'Built "${savedPdf.title}" on-device');
+      } else {
+        await showDialog<void>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            backgroundColor: PPColors.of(ctx).bg,
+            surfaceTintColor: Colors.transparent,
+            title: const Text('Pictures are missing'),
+            content: Text('Question ${missing.join(', ')} ${missing.length == 1 ? 'has' : 'have'} a picture that did not load. '
+                'Do not hand this pack out. Build it again with a good connection.'),
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+          ),
+        );
+        if (!mounted) return;
+      }
       await _openLocalPdf(savedPdf);
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
@@ -348,6 +397,9 @@ class _PacksScreenState extends State<PacksScreen> {
     }
   }
 
+  @visibleForTesting
+  Future<void> saveForTest() => _savePack();
+
   Future<void> _openSaved(Pack p) async {
     final s = context.read<AppState>();
     if (s.packUnsaved) {
@@ -370,7 +422,7 @@ class _PacksScreenState extends State<PacksScreen> {
     try {
       final r = asMap(await s.api.get('/api/packs/${p.id}'));
       final qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
-      final meta = asMap(r['meta'] ?? r['pack']);
+      final meta = asMap(r['meta'] ?? r['pack'] ?? r); // the server sends the pack itself
       s.setPack(qs);
       s.savedPackIds = s.packIds;
       if (!mounted) return;
@@ -380,7 +432,7 @@ class _PacksScreenState extends State<PacksScreen> {
         _student.text = asStr(meta['student_name'], p.studentName);
         palette = pdfPaletteById(asStr(meta['theme'], p.theme)).id;
         final ds = asStr(meta['dot_style'], p.dotStyle);
-        if (ds.isNotEmpty) dotStyle = ds == 'lined' ? 'lined_7mm' : ds;
+        dotStyle = const {'lined': 'lined_7mm', 'lined_7mm': 'lined_7mm', 'squared': 'squared_5mm', 'squared_5mm': 'squared_5mm', 'blank': 'blank'}[ds] ?? 'grid_5mm';
         if (meta['include_working_space'] != null) workingSpace = asBool(meta['include_working_space']);
         if (meta['link_continuation_pages'] != null) links = asBool(meta['link_continuation_pages']);
         _prevStep = step;
@@ -798,7 +850,7 @@ class _PacksScreenState extends State<PacksScreen> {
             ),
             _label(context, 'Study status'),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              for (final st in const [('', 'Any'), ('unseen', 'Unseen first'), ('mistakes', 'My mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
+              for (final st in const [('', 'Any'), ('unseen', 'Unseen'), ('mistakes', 'My mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
                 PPChip(st.$2, selected: st.$1.isEmpty ? status.isEmpty : filterValues(status).contains(st.$1), onTap: () {
                   setState(() => status = st.$1.isEmpty ? '' : pickToggled('status', status, st.$1));
                   _schedulePreview();
