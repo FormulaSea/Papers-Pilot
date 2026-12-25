@@ -441,6 +441,15 @@ void main() {
 
       await _tapText(tester, 'Questions');
       await _shot(tester, '${t}_04_questions');
+      await tester.tap(find.text('Filters').first);
+      await _shot(tester, '${t}_04b_filters');
+      for (var i = 0; i < 3; i++) {
+        await tester.drag(find.byType(ListView).last, const Offset(0, -1200));
+        await _settle(tester);
+      }
+      await _shot(tester, '${t}_04c_filters_end');
+      await tester.tap(find.text('Show questions'));
+      await _settle(tester);
       await _tapTooltip(tester, 'Pack builder');
       await _shot(tester, '${t}_06_packs');
       await _tapText(tester, 'Cards');
