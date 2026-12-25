@@ -87,13 +87,14 @@ class BankFilters {
     myOnly = true;
   }
 
-  Map<String, String> query(int page, int pageSize, bool hasMySubjects) {
+  Map<String, String> query(int page, int pageSize, bool hasMySubjects, {String myLevel = ''}) {
     final q = <String, String>{};
     if (subject.isNotEmpty) q['subject'] = subject;
     if (myOnly && hasMySubjects && subject.isEmpty) q['my_subjects_only'] = 'true';
     if (topics.length > 1) q['topics'] = topics.join('||');
     if (topics.length == 1) q['topic'] = topics.first;
-    if (level.isNotEmpty) q['level'] = level;
+    final lvl = level.isEmpty && myOnly && subject.isNotEmpty ? myLevel : level;
+    if (lvl.isNotEmpty) q['level'] = lvl;
     if (paper.isNotEmpty) q['paper'] = paper;
     if (difficulty.isNotEmpty) q['difficulty'] = difficulty;
     if (statusValues.isNotEmpty) q['status'] = statusValues.join(',');
@@ -252,6 +253,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         'page': '1',
         'page_size': '10',
         if (subject.isNotEmpty) 'subject': subject else if (f.myOnly && mine.isNotEmpty) 'my_subjects_only': 'true',
+        if (levelTaken(mine, subject).isNotEmpty) 'level': levelTaken(mine, subject),
       }));
       set = asList(r['questions']).map((e) => Question(asMap(e))).take(10).toList();
     } on ApiException catch (e) {
@@ -261,7 +263,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         sort: sort,
         page: 1,
         pageSize: 10,
-        mySubjects: subject.isEmpty && f.myOnly ? mine : const [],
+        mySubjects: subject.isNotEmpty || f.myOnly ? mine : const [],
       );
       set = asList(local['questions']).map((e) => Question(asMap(e))).toList();
       if (set.isEmpty && mounted) toast(context, e.message);
@@ -318,7 +320,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     _warmTimer?.cancel();
     final s = context.read<AppState>();
     final hasMine = (s.user?.subjects ?? []).isNotEmpty;
-    final query = f.query(1, pageSize, hasMine);
+    final query = f.query(1, pageSize, hasMine, myLevel: _levelFor(s, f.subject));
     final cacheKey = 'bank:${query.entries.map((e) => '${e.key}=${e.value}').join('&')}';
 
     // Seed from user-scoped SWR cache when empty so Question Bank works offline.
@@ -439,6 +441,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     }
   }
 
+  Set<int> get _shownIds => {for (final q in questions) q.id};
+
+  List<Question> _notShown(dynamic page) {
+    final shown = _shownIds;
+    return asList(page).map((e) => Question(asMap(e))).where((q) => shown.add(q.id)).toList();
+  }
+
   /// Appends the next page; also used by the one-at-a-time view.
   Future<List<Question>> _loadNextPage() async {
     if (loadingMore || loading || page >= totalPages) return const [];
@@ -465,8 +474,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           page: page + 1,
           pageSize: pageSize,
           mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
+          seen: _shownIds,
         );
-        final more = asList(local['questions']).map((e) => Question(asMap(e))).toList();
+        final more = _notShown(local['questions']);
         if (mounted && myGen == _loadGen) {
           setState(() {
             page++;
@@ -477,8 +487,12 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         return more;
       }
       final hasMine = (s.user?.subjects ?? []).isNotEmpty;
-      final r = asMap(await s.api.get('/api/bank', query: f.query(page + 1, pageSize, hasMine)));
-      final more = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+      final r = asMap(await s.api.get('/api/bank', query: {
+        ...f.query(page + 1, pageSize, hasMine, myLevel: _levelFor(s, f.subject)),
+        // A question marked or unsaved meanwhile has left the list, and the next page would start too far on
+        if (f.statusValues.isNotEmpty || f.saved) 'seen': _shownIds.join(','),
+      }));
+      final more = _notShown(r['questions']);
       if (mounted && myGen == _loadGen) {
         setState(() {
           page++;
@@ -631,7 +645,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       }));
     }
     if (f.level.isNotEmpty) {
-      out.add((f.level, () {
+      out.add((f.level == 'ALL' ? 'HL and SL' : f.level, () {
         f.level = '';
         reload();
       }));
@@ -1144,13 +1158,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     return byName.values.where((e) => e.count > 0).toList();
   }
 
-  String _levelFor(AppState s, String subject) {
-    final canon = canonicalSubjectName(subject).toLowerCase();
-    for (final p in s.user?.subjects ?? const []) {
-      if (canonicalSubjectName(p.subject).toLowerCase() == canon) return p.level;
-    }
-    return '';
-  }
+  String _levelFor(AppState s, String subject) => levelTaken(s.user?.subjects ?? const <SubjectPref>[], subject);
 
   /// Back to the front page, then what this list is; on one subject its banner goes behind it.
   Widget _bankHeader(BuildContext context, PPColors c, AppState s) {
@@ -1879,7 +1887,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   ],
                 ],
                 label('Level'),
-                WideSegmented<String>(options: const [('', 'Both'), ('HL', 'HL'), ('SL', 'SL')], value: f.level, onChanged: (v) => setSt(() => f.level = v)),
+                WideSegmented<String>(
+                    options: levelChoices(f.myOnly ? (ctx.read<AppState>().user?.subjects ?? const <SubjectPref>[]) : const <SubjectPref>[], f.subject),
+                    value: f.level, onChanged: (v) => setSt(() => f.level = v)),
                 label('Paper'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   PPChip('All', selected: f.paper.isEmpty, onTap: () => setSt(() => f.paper = '')),

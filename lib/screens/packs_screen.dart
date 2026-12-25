@@ -142,7 +142,7 @@ class _PacksScreenState extends State<PacksScreen> {
       'topic': topics.length == 1 ? topics.first : '',
       'topics': topics.toList(),
       'paper': paper,
-      'level': level,
+      'level': level.isEmpty ? levelTaken(s.user?.subjects ?? const <SubjectPref>[], subject) : level,
       'difficulty': difficulty,
       'year_min': yearMin,
       'year_max': yearMax,
@@ -216,7 +216,7 @@ class _PacksScreenState extends State<PacksScreen> {
           yearMax: yearMax,
           marksMin: marksMin,
           marksMax: marksMax,
-          mySubjects: subject.isEmpty ? (s.user?.subjects ?? const []) : const [],
+          mySubjects: s.user?.subjects ?? const [],
           sort: randomize ? 'random' : 'weakest',
           page: 1,
           pageSize: 60,
@@ -741,7 +741,7 @@ class _PacksScreenState extends State<PacksScreen> {
           if (moreFilters) ...[
             _label(context, 'Level'),
             WideSegmented<String>(
-              options: const [('', 'HL + SL'), ('HL', 'HL'), ('SL', 'SL')],
+              options: levelChoices(s.user?.subjects ?? const <SubjectPref>[], subject),
               value: level,
               onChanged: (v) {
                 setState(() => level = v);

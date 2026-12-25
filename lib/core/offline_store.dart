@@ -1019,6 +1019,7 @@ class OfflineStore {
     int page = 1,
     int pageSize = 25,
     List<SubjectPref> mySubjects = const [],
+    Set<int> seen = const {}, // ids of the pages before: some may have left this list since (now marked, unsaved)
   }) async {
     // Paper, difficulty and status may each name several values; a question needs one of them.
     final statusPicks = filterValues(status.toLowerCase());
@@ -1043,7 +1044,7 @@ class OfflineStore {
     }
 
     final subjLow = subject.trim().toLowerCase();
-    final lvlUp = level.trim().toUpperCase();
+    final picked = level.trim().toUpperCase();
     final papers = filterValues(paper.toLowerCase());
     final diffs = filterValues(difficulty.toLowerCase()).toSet();
     final tzUp = tz.trim().toUpperCase();
@@ -1057,6 +1058,28 @@ class OfflineStore {
     final subjectCounts = <String, int>{};
     var ratedCount = 0;
 
+    String canonSubj(String raw) {
+      var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+      s = s.replaceFirst(RegExp(r'\s*\(First Assessment (?:20[01]\d|202[0-5])\)\s*$', caseSensitive: false), '').trim();
+      s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
+      final l = s.toLowerCase();
+      if (l == 'ib mathematics' || l == 'mathematics' || l == 'ib mathematics aa' || l == 'ib math aa') {
+        return 'ib mathematics: analysis & approaches';
+      }
+      if (l == 'ib mathematics ai' || l == 'ib math ai') {
+        return 'ib mathematics: applications & interpretation';
+      }
+      return l;
+    }
+
+    // Like the server: with one subject open and no level picked, the level the student takes it at
+    var lvlUp = picked == 'ALL' ? '' : picked;
+    if (picked.isEmpty && subjLow.isNotEmpty) {
+      for (final p in mySubjects) {
+        if (canonSubj(p.subject) == canonSubj(subjLow)) lvlUp = p.level.trim().toUpperCase();
+      }
+    }
+
     final filtered = <Map<String, dynamic>>[];
     for (final m in all) {
       final mSubj = '${m['subject_name'] ?? ''}'.trim();
@@ -1069,20 +1092,11 @@ class OfflineStore {
       final mMarks = (m['marks'] as num?)?.toInt() ?? 0;
       final mTz = '${m['tz'] ?? ''}'.trim().toUpperCase();
       final mBm = m['is_bookmarked'] == true || m['is_bookmarked'] == 1;
-
-      String canonSubj(String raw) {
-        var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-        s = s.replaceFirst(RegExp(r'\s*\(First Assessment (?:20[01]\d|202[0-5])\)\s*$', caseSensitive: false), '').trim();
-        s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
-        final l = s.toLowerCase();
-        if (l == 'ib mathematics' || l == 'mathematics' || l == 'ib mathematics aa' || l == 'ib math aa') {
-          return 'ib mathematics: analysis & approaches';
-        }
-        if (l == 'ib mathematics ai' || l == 'ib math ai') {
-          return 'ib mathematics: applications & interpretation';
-        }
-        return l;
-      }
+      // Every topic the question belongs to, each once
+      final mTopics = <String>{
+        if (mTopic.isNotEmpty) mTopic,
+        if (m['topics'] is List) for (final t in m['topics'] as List) if ('$t'.trim().isNotEmpty) '$t'.trim(),
+      };
 
       if (mSubj.isNotEmpty) {
         subjectCounts[mSubj] = (subjectCounts[mSubj] ?? 0) + 1;
@@ -1093,24 +1107,28 @@ class OfflineStore {
         final cs = canonSubj(mSubj);
         final ok = mySubjects.any((p) =>
             canonSubj(p.subject) == cs &&
-            (lvlUp.isNotEmpty || p.level.isEmpty || mLevel.isEmpty || mLevel.contains(p.level.toUpperCase())));
+            (picked.isNotEmpty || p.level.isEmpty || mLevel.isEmpty || mLevel.contains(p.level.toUpperCase())));
         if (!ok) continue;
       }
 
-      if (mTopic.isNotEmpty) topicCounts[mTopic] = (topicCounts[mTopic] ?? 0) + 1;
+      for (final t in mTopics) {
+        topicCounts[t] = (topicCounts[t] ?? 0) + 1;
+      }
       statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] = (statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] ?? 0) + 1;
       if (mPaper.isNotEmpty) paperSet.add(mPaper);
       if (mDiff.isNotEmpty) ratedCount++;
 
-      if (topicSet.isNotEmpty && !topicSet.contains(mTopic.toLowerCase())) continue;
+      if (topicSet.isNotEmpty && !mTopics.any((t) => topicSet.contains(t.toLowerCase()))) continue;
       if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp && !mLevel.contains(lvlUp)) continue;
       if (papers.isNotEmpty && !papers.any(mPaper.toLowerCase().contains)) continue;
       if (diffs.isNotEmpty && !diffs.contains(mDiff.isEmpty ? 'unrated' : mDiff)) continue;
       if (statuses.isNotEmpty && !statuses.contains(mStatus)) continue;
       if (yearMin != null && mYear > 0 && mYear < yearMin) continue;
       if (yearMax != null && mYear > yearMax) continue;
-      if (marksMin != null && mMarks < marksMin) continue;
-      if (marksMax != null && mMarks > marksMax) continue;
+      // Marks that are only a guess hide nothing, as on the server
+      final marksKnown = m['marks_verified'] != false && mMarks > 0;
+      if (marksKnown && marksMin != null && mMarks < marksMin) continue;
+      if (marksKnown && marksMax != null && mMarks > marksMax) continue;
       if (tzUp.isNotEmpty && !mTz.contains(tzUp)) continue;
       if (bookmarked && !mBm) continue;
       if (qSearch.isNotEmpty) {
@@ -1152,7 +1170,9 @@ class OfflineStore {
 
     final total = filtered.length;
     final totalPages = total == 0 ? 1 : ((total + pageSize - 1) ~/ pageSize);
-    final start = ((page - 1) * pageSize).clamp(0, total);
+    final still = seen.isEmpty ? 0 : filtered.where((m) => seen.contains(((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0)).length;
+    final gone = page > 1 ? seen.length - still : 0;
+    final start = ((page - 1) * pageSize - gone).clamp(0, total);
     final end = (start + pageSize).clamp(start, total);
     final slice = filtered.sublist(start, end);
 
