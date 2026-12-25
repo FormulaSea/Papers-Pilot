@@ -226,6 +226,9 @@ List<img.Image> _slices(img.Image im) {
 
 /// Runs in a background isolate: decodes, caps width to 1200px, and applies dark-palette LUT
 /// inversion for crisp scanned exam diagrams on Night / Dusk Plum paper.
+@visibleForTesting
+List<Uint8List>? preparedForTest(Uint8List bytes, {List<int>? bg, List<int>? fg}) => _prepImageIsolate(_ImagePrepArgs(bytes, bg, fg))?.parts;
+
 _PreparedImage? _prepImageIsolate(_ImagePrepArgs args) {
   try {
     var decoded = img.decodeImage(args.bytes);
@@ -250,10 +253,29 @@ _PreparedImage? _prepImageIsolate(_ImagePrepArgs args) {
     if (args.lutBg != null && args.lutFg != null) {
       final bg = args.lutBg!;
       final fg = args.lutFg!;
-      for (final p in parts.expand((e) => e)) {
+      // As on the website: a figure that is dark already stays as it is, and colours keep their hue.
+      var lum = 0.0, seen = 0, colours = false;
+      final step = math.max(1, rgba.width * rgba.height ~/ 4096);
+      for (var i = 0; i < rgba.width * rgba.height; i += step, seen++) {
+        final p = rgba.getPixel(i % rgba.width, i ~/ rgba.width);
+        lum += 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
+        colours = colours || (p.r - p.g).abs() > 18 || (p.g - p.b).abs() > 18 || (p.r - p.b).abs() > 18;
+      }
+      final dark = lum / math.max(1, seen) < 145;
+      for (final p in dark ? const <img.Pixel>[] : parts.expand((e) => e)) {
         final r = p.r.toInt();
         final g = p.g.toInt();
         final b = p.b.toInt();
+        if (colours) {
+          final lo = math.min(r, math.min(g, b)), hi = math.max(r, math.max(g, b));
+          int on(int i, int v) => (bg[i] + (fg[i] - bg[i]) * math.min(255, 255 - hi + v - lo) / 255).round().clamp(0, 255);
+          p
+            ..r = on(0, r)
+            ..g = on(1, g)
+            ..b = on(2, b)
+            ..a = 255;
+          continue;
+        }
         final luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
         final inv = (1.0 - luma).clamp(0.0, 1.0);
         final t = math.pow(inv, 0.85).toDouble();

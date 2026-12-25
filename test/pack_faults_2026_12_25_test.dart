@@ -72,6 +72,24 @@ void main() {
     await settle(t);
   }
 
+  test('dark paper keeps the colours of a diagram and leaves dark figures alone', () {
+    img.Pixel mid(int page, List<int> line) {
+      final im = img.Image(width: 200, height: 100);
+      img.fill(im, color: img.ColorRgb8(page, page, page));
+      img.fillRect(im, x1: 50, y1: 20, x2: 150, y2: 80, color: img.ColorRgb8(line[0], line[1], line[2]));
+      final out = preparedForTest(img.encodePng(im), bg: const [30, 37, 51], fg: const [238, 243, 250])!;
+      return img.decodeImage(out.first)!.getPixel(100, 50);
+    }
+
+    final red = mid(255, [210, 30, 30]), green = mid(255, [20, 130, 20]);
+    expect(red.r - red.g, greaterThan(60));
+    expect(green.g - green.r, greaterThan(40));
+    final black = mid(255, [0, 0, 0]);
+    expect(black.r, greaterThan(200)); // text turns light
+    final photo = mid(20, [90, 90, 90]);
+    expect(photo.r, closeTo(90, 6));
+  });
+
   testWidgets('filling a pack adds to what is in it and leaves nothing out by itself', (t) async {
     answer = (r) => r.url.path == '/api/packs/autofill' ? json({'questions': [q(2), q(3)]}) : null;
     final s = state()..setPack([Question(q(1)), Question(q(2))]);
