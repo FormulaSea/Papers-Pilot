@@ -152,6 +152,28 @@ void main() {
       });
     }
 
+    testWidgets('a sign-in that ends while a page is saved keeps the drawing for the next sign-in', (t) async {
+      await t.runAsync(app.init);
+      app
+        ..auth = AuthStatus.signedIn
+        ..user = User.fromJson({'id': 7, 'username': 'u'});
+      OfflineStore.instance.setUserScope(7);
+      final d = await open(t);
+      draw(d, 's2');
+      await close(t);
+      answers[0].complete(json({'detail': 'Sign in'}, 401));
+      await settle(t);
+      await settle(t);
+      expect(app.auth, AuthStatus.signedOut);
+      expect(app.outboxCount, 0); // nobody is signed in: nothing to show
+      OfflineStore.instance.setUserScope(8);
+      expect(await waiting(t), isEmpty); // not another student's
+      OfflineStore.instance.setUserScope(7);
+      final left = await waiting(t);
+      expect(left, hasLength(1));
+      expect(ids((left.single as Map)['objects']), ['s1', 's2']);
+    });
+
     testWidgets('Undo works on the page drawn on last', (t) async {
       final first = await open(t);
       final second = (t.state(find.byType(NoteReader)) as dynamic).pageForTest(2) as InkDoc;

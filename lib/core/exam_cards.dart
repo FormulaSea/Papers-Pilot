@@ -244,7 +244,7 @@ class ExamCards {
     final today = day(now ?? DateTime.now());
     final used = cards.where((c) {
       final here = begun[c.id], r = reviews[c.id];
-      if (here != null) return here;
+      if (here != null) return here && r != null; // without a review it was reset since
       final at = DateTime.tryParse(r?.updatedAt ?? '');
       return r != null && r.reps + r.lapses == 1 && at != null && day(at.toLocal()) == today;
     }).length;

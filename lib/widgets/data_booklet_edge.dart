@@ -379,7 +379,16 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
         await opened.close();
         return;
       }
-      if (oldDoc != null) await _serializedPdf(() => oldDoc.close());
+      if (oldDoc != null) {
+        // From here on the old booklet is gone: going back to it opens it again
+        _doc = null;
+        _loadedKey = '';
+        await _serializedPdf(() => oldDoc.close());
+        if (!mounted || myGen != _openGen) {
+          await opened.close();
+          return;
+        }
+      }
       _doc = opened;
       _loadedKey = key;
       _pageCache.clear();

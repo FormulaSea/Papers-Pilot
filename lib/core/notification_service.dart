@@ -238,9 +238,7 @@ class NotificationService extends ChangeNotifier {
     _aiDailySlots = [];
     _aiMorningSlots = [];
     lastCloudCoachData = null;
-    if (next != null) {
-      _prefsLoad = reloadScopedPrefs(userId: next).catchError((_) {});
-    }
+    _prefsLoad = next == null ? Future.value() : reloadScopedPrefs(userId: next).catchError((_) {});
     notifyListeners();
   }
 
@@ -249,13 +247,15 @@ class NotificationService extends ChangeNotifier {
 
   /// Reloads preferences and cached AI slots for the active user scope from disk.
   Future<void> reloadScopedPrefs({int? userId, bool reloadFromDisk = false}) async {
+    final uid = userId ?? _userId;
     final sp = await SharedPreferences.getInstance();
     if (reloadFromDisk) {
       try {
         await sp.reload();
       } catch (_) {}
     }
-    await _loadScopedPrefs(sp, userId: userId ?? _userId);
+    if (uid != _userId) return; // someone else has signed in or out meanwhile
+    await _loadScopedPrefs(sp, userId: uid);
     notifyListeners();
   }
 
@@ -272,6 +272,7 @@ class NotificationService extends ChangeNotifier {
           await sp.setString(prefsKey, legacy);
           await sp.remove(_kPrefsKey);
         } catch (_) {}
+        if (uid != _userId) return;
       }
     }
     if (raw != null && raw.isNotEmpty) {

@@ -999,6 +999,9 @@ List<(String, String)> levelChoices(Iterable<SubjectPref> mine, String subject) 
       : const [('', 'Both'), ('HL', 'HL'), ('SL', 'SL')];
 }
 
+/// The picked level where it is on offer: "both" exists only beside "my level", elsewhere nothing picked means both.
+String levelIn(Iterable<SubjectPref> mine, String subject, String level) =>
+    levelChoices(mine, subject).any((c) => c.$1 == level) ? level : '';
 
 /// Maps any IB subject name to its Revision Notes shelf family (e.g. Math AA/AI -> IB Mathematics).
 String canonicalNoteSubjectName(String raw) {

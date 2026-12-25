@@ -35,6 +35,9 @@ void main() {
     final facets = (await store.queryOfflineBank())['facets'] as Map;
     expect({for (final t in facets['topics'] as List) (t as Map)['name']: t['count']}, {'A': 5, 'B': 1});
     expect(ids(await store.queryOfflineBank(marksMin: 3)), [1, 2, 3, 4]); // 4 is only a guess
+    // the numbers beside the topics belong to the level shown
+    final own = (await store.queryOfflineBank(subject: 'IB Physics', mySubjects: mine))['facets'] as Map;
+    expect({for (final t in own['topics'] as List) (t as Map)['name']: t['count']}, {'A': 4, 'B': 1});
   });
 
   test('marking a page of unseen questions skips none of the next', () async {

@@ -52,6 +52,34 @@ void main() {
     expect(ExamCards.newLeft(cards, {for (final c in cards) c.id: rev(const Duration(days: 2), at: DateTime.now().subtract(const Duration(days: 2)))}, const {}), 10);
   });
 
+  test('after a reset the ten new cards of the day are back', () async {
+    final dir = await Directory.systemTemp.createTemp('pp_cards');
+    addTearDown(() => dir.delete(recursive: true));
+    final store = OfflineStore.instance
+      ..configureTestDirectories(dir)
+      ..setUserScope(7);
+    final cards = [for (var i = 0; i < 25; i++) ExamCard.fromJson({'id': 'phy-$i', 'q': 'Q'}, subjectKey: 'physics')];
+    final begun = {for (final c in cards.take(10)) c.id: true};
+    await store.writeJson('exam_cards_begun', {'day': ExamCards.day(DateTime.now()), 'ids': begun});
+    expect(ExamCards.newLeft(cards, const {}, begun), 10); // an open Cards page still remembers them
+    await store.forgetProgress();
+    expect(await store.readJson('exam_cards_begun'), isNull);
+  });
+
+  test('settings that arrive after the student left are not used', () async {
+    SharedPreferences.setMockInitialValues({'u_7_pp_notif_prefs_v1': '{"enabled":false}', 'u_8_pp_notif_prefs_v1': '{"enabled":true}'});
+    final ns = NotificationService.instance..setUserScope(null);
+    addTearDown(() => ns.setUserScope(null));
+    ns
+      ..setUserScope(7)
+      ..setUserScope(null);
+    await pumpEventQueue();
+    expect(ns.prefs.enabled, const NotificationPrefs().enabled);
+    ns.setUserScope(7);
+    await pumpEventQueue();
+    expect(ns.prefs.enabled, isFalse); // the check above would see it
+  });
+
   test('due cards offline are the rated ones of my subjects', () async {
     final dir = await Directory.systemTemp.createTemp('pp_cards');
     addTearDown(() => dir.delete(recursive: true));

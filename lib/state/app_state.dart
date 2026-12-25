@@ -199,7 +199,7 @@ class AppState extends ChangeNotifier {
         auth = AuthStatus.signedOut;
         user = null;
         _localAvatar = null;
-        store.setUserScope(null);
+        store.sessionEnded();
         unawaited(NotificationService.instance.cancelAll());
         NotificationService.instance.setUserScope(null);
         packItems.clear();

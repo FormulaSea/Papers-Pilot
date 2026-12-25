@@ -96,6 +96,8 @@ class _QuestionCardState extends State<QuestionCard> {
       'app-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-$qid';
 
   InkDoc? _sp;
+  @visibleForTesting
+  InkDoc? get scratchpadForTest => _sp;
   final InkTools _spTools = InkTools()..tool = InkTool.pen;
   final InkTools _readOnlyTools = InkTools()..tool = InkTool.read;
   Timer? _spTimer;
@@ -181,6 +183,13 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   void didUpdateWidget(covariant QuestionCard oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (oldWidget.q.id == widget.q.id && !identical(oldWidget.pass, widget.pass)) {
+      // The list was read again: a new sitting
+      _startPass();
+      _dragMarks = null;
+      msOpen = false;
+      _shownAt = DateTime.now();
+    }
     if (oldWidget.q.id != widget.q.id) {
       _startPass();
       _dragMarks = null;
@@ -239,7 +248,8 @@ class _QuestionCardState extends State<QuestionCard> {
             final upd = asStr(res['updated_at'], doc.baseUpdatedAt);
             unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': body['objects'], 'updated_at': upd}));
             unawaited(appRef.removeOutboxKey('sp2:$stableK'));
-          }).catchError((_) async {
+          }).catchError((err) async {
+            if (err is ApiException && err.status != 409 && (err.isDefinitiveRejection || err.isPageFull)) return;
             await appRef.queueOfflineWrite(
               method: 'PUT',
               path: '/api/bank/question/$qId/scratchpad',
@@ -686,7 +696,9 @@ class _QuestionCardState extends State<QuestionCard> {
       doc.baseUpdatedAt = serverUpd;
       unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
       if (_disposed) {
-        if (doc.version == sentVersion && !_spSaveQueued) {
+        doc.deletedIds.removeAll(sentDeletedIds);
+        if (doc.version == sentVersion) {
+          doc.dirty = false; // nothing was drawn since
           unawaited(appRef.removeOutboxKey('sp2:$stableK'));
         }
       } else if (doc.version == sentVersion) {
@@ -713,12 +725,14 @@ class _QuestionCardState extends State<QuestionCard> {
       }
     } on ApiException catch (e) {
       if (_disposed) {
-        // 409 and 401 too: the sheet is closed, nobody can answer a question any more, and the queue merges
-        if (e.shouldQueue || e.status == 409 || e.status == 401) {
+        // A 409 too: the sheet is closed, nobody can answer a question any more, and the queue merges.
+        // With what was drawn since, so nothing is left to send after it.
+        _spSaveQueued = false;
+        if (e.shouldQueue || e.status == 409) {
           unawaited(appRef.queueOfflineWrite(
             method: 'PUT',
             path: '/api/bank/question/$qId/scratchpad',
-            body: body,
+            body: doc.payload()..['clear_all'] = doc.sendClearAll,
             dedupeKey: 'sp2:$stableK',
           ));
         }
@@ -757,7 +771,8 @@ class _QuestionCardState extends State<QuestionCard> {
             final upd = asStr(res['updated_at'], doc.baseUpdatedAt);
             unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': finalBody['objects'], 'updated_at': upd}));
             unawaited(appRef.removeOutboxKey('sp2:$stableK'));
-          }).catchError((_) async {
+          }).catchError((err) async {
+            if (err is ApiException && err.status != 409 && (err.isDefinitiveRejection || err.isPageFull)) return;
             await appRef.queueOfflineWrite(
               method: 'PUT',
               path: '/api/bank/question/$qId/scratchpad',

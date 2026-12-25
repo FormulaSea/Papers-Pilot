@@ -340,8 +340,12 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     _load();
   }
 
+  /// The student's subjects as far as the level filter goes: "All IB" knows no own level.
+  Iterable<SubjectPref> get _levelSubjects => f.myOnly ? context.read<AppState>().user?.subjects ?? const <SubjectPref>[] : const <SubjectPref>[];
+
   Future<void> _load() async {
     _passes.clear();
+    f.level = levelIn(_levelSubjects, f.subject, f.level);
     final myGen = ++_loadGen;
     _warmTimer?.cancel();
     final s = context.read<AppState>();
@@ -1950,8 +1954,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 ],
                 label('Level'),
                 WideSegmented<String>(
-                    options: levelChoices(f.myOnly ? (ctx.read<AppState>().user?.subjects ?? const <SubjectPref>[]) : const <SubjectPref>[], f.subject),
-                    value: f.level, onChanged: (v) => setSt(() => f.level = v)),
+                    options: levelChoices(_levelSubjects, f.subject),
+                    value: levelIn(_levelSubjects, f.subject, f.level), onChanged: (v) => setSt(() => f.level = v)),
                 label('Paper'),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   PPChip('All', selected: f.paper.isEmpty, onTap: () => setSt(() => f.paper = '')),

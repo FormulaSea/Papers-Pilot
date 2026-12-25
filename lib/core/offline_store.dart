@@ -291,7 +291,18 @@ class OfflineStore {
     return ids;
   }
 
+  /// The student whose sign-in just ended by itself. What they were still doing is kept for their next sign-in.
+  String _endedScope = 'anon';
+
+  void sessionEnded() {
+    if (_scope == 'anon') return; // said once already
+    final last = _scope;
+    setUserScope(null);
+    _endedScope = last;
+  }
+
   void setUserScope(int? userId) {
+    _endedScope = 'anon';
     final next = (userId != null && userId > 0) ? 'u_$userId' : 'anon';
     if (_scope != next) {
       _scope = next;
@@ -426,53 +437,55 @@ class OfflineStore {
     Map<String, dynamic>? body,
     String? dedupeKey,
     String? idempotencyKey,
-  }) =>
-      _withOutboxLock(() async {
-        if (_scope == 'anon') return 0;
-        final list = List<OutboxEntry>.from(await readOutbox());
-        final key = dedupeKey ?? '$method:$path';
-        if (_isAttemptPath(path)) {
-          final isUpdate = body?['update_latest'] == true;
-          if (isUpdate) {
-            // A re-mark / error-tag on an attempt that is still queued belongs to that attempt: fold it in
-            // and keep it a fresh attempt. (The server's update_latest rewrites the user's LATEST attempt,
-            // which would be the previous pass's, and the new attempt would never be recorded.)
-            // Not into an entry with an idempotency key: it may already have reached the server (reply lost), and
-            // its replay returns the first stored answer, so a change folded into it would be lost. The re-mark is
-            // queued after it instead; the drain blocks it while the attempt has not gone through.
-            final i = list.lastIndexWhere((e) =>
-                e.dedupeKey == key && _isAttemptPath(e.path) && e.body?['update_latest'] != true && e.idempotencyKey == null);
-            if (i >= 0) {
-              final merged = Map<String, dynamic>.from(list[i].body ?? const {});
-              body!.forEach((k, v) {
-                // A tag tap sends duration 0; keep the time the real attempt recorded.
-                if (k == 'duration_sec' && (v == null || v == 0) && merged[k] != null) return;
-                merged[k] = v;
-              });
-              merged['update_latest'] = false;
-              list[i] = list[i].copyWith(body: merged, rev: list[i].rev + 1);
-              await _saveOutbox(list);
-              return list.length;
-            }
+  }) {
+    final scope = _scope == 'anon' ? _endedScope : _scope; // whose change it is, however long the queue takes
+    return _withOutboxLock(() async {
+      if (scope == 'anon') return 0;
+      final list = List<OutboxEntry>.from(await readOutbox(scope: scope));
+      final key = dedupeKey ?? '$method:$path';
+      if (_isAttemptPath(path)) {
+        final isUpdate = body?['update_latest'] == true;
+        if (isUpdate) {
+          // A re-mark / error-tag on an attempt that is still queued belongs to that attempt: fold it in
+          // and keep it a fresh attempt. (The server's update_latest rewrites the user's LATEST attempt,
+          // which would be the previous pass's, and the new attempt would never be recorded.)
+          // Not into an entry with an idempotency key: it may already have reached the server (reply lost), and
+          // its replay returns the first stored answer, so a change folded into it would be lost. The re-mark is
+          // queued after it instead; the drain blocks it while the attempt has not gone through.
+          final i = list.lastIndexWhere((e) =>
+              e.dedupeKey == key && _isAttemptPath(e.path) && e.body?['update_latest'] != true && e.idempotencyKey == null);
+          if (i >= 0) {
+            final merged = Map<String, dynamic>.from(list[i].body ?? const {});
+            body!.forEach((k, v) {
+              // A tag tap sends duration 0; keep the time the real attempt recorded.
+              if (k == 'duration_sec' && (v == null || v == 0) && merged[k] != null) return;
+              merged[k] = v;
+            });
+            merged['update_latest'] = false;
+            list[i] = list[i].copyWith(body: merged, rev: list[i].rev + 1);
+            await _saveOutbox(list, scope: scope);
+            return scope == _scope ? list.length : 0;
           }
-          // Otherwise append in order; never collapse attempt writes.
-        } else if (idempotencyKey == null) {
-          // Unkeyed writes are state (the latest one wins). A keyed write is its own action (a card review, a
-          // session): it never replaces, and is never replaced by, another queued write.
-          list.removeWhere((e) => e.dedupeKey == key && e.idempotencyKey == null);
         }
-        list.add(OutboxEntry(
-          id: '${DateTime.now().microsecondsSinceEpoch}',
-          method: method,
-          path: path,
-          body: body,
-          dedupeKey: key,
-          createdAt: DateTime.now(),
-          idempotencyKey: idempotencyKey,
-        ));
-        await _saveOutbox(list);
-        return list.length;
-      });
+        // Otherwise append in order; never collapse attempt writes.
+      } else if (idempotencyKey == null) {
+        // Unkeyed writes are state (the latest one wins). A keyed write is its own action (a card review, a
+        // session): it never replaces, and is never replaced by, another queued write.
+        list.removeWhere((e) => e.dedupeKey == key && e.idempotencyKey == null);
+      }
+      list.add(OutboxEntry(
+        id: '${DateTime.now().microsecondsSinceEpoch}',
+        method: method,
+        path: path,
+        body: body,
+        dedupeKey: key,
+        createdAt: DateTime.now(),
+        idempotencyKey: idempotencyKey,
+      ));
+      await _saveOutbox(list, scope: scope);
+      return scope == _scope ? list.length : 0;
+    });
+  }
 
   /// After "Reset study stats": the attempts, marks and copies kept on this phone go too, and answers that still wait
   /// to be sent, which would bring the old ones back. Returns how many other changes are waiting.
@@ -495,7 +508,7 @@ class OfflineStore {
         for (final m in all) {...m, 'mastery_status': '', 'error_tags': const [], 'attempts_count': 0, 'wrong_count': 0},
       ]);
     }
-    for (final k in const ['home', 'analytics', 'analytics_my', 'study_plan', 'exam_cards_reviews']) {
+    for (final k in const ['home', 'analytics', 'analytics_my', 'study_plan', 'exam_cards_reviews', 'exam_cards_begun']) {
       await writeJson(k, null);
     }
     _progress.add('attempt');
@@ -1144,6 +1157,8 @@ class OfflineStore {
         if (!ok) continue;
       }
 
+      if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp && !mLevel.contains(lvlUp)) continue;
+
       for (final t in mTopics) {
         topicCounts[t] = (topicCounts[t] ?? 0) + 1;
       }
@@ -1152,7 +1167,6 @@ class OfflineStore {
       if (mDiff.isNotEmpty) ratedCount++;
 
       if (topicSet.isNotEmpty && !mTopics.any((t) => topicSet.contains(t.toLowerCase()))) continue;
-      if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp && !mLevel.contains(lvlUp)) continue;
       if (papers.isNotEmpty && !papers.any(mPaper.toLowerCase().contains)) continue;
       if (diffs.isNotEmpty && !diffs.contains(mDiff.isEmpty ? 'unrated' : mDiff)) continue;
       if (statuses.isNotEmpty && !statuses.contains(mStatus)) continue;
@@ -1499,6 +1513,7 @@ class OfflineStore {
     _memLocalAttempts = null;
     _memVaultMeta = null;
     _scope = 'anon';
+    _endedScope = 'anon';
     try {
       final sup = await _support();
       for (final sub in ['pp_cache', 'pp_vault']) {

@@ -116,6 +116,7 @@ class _PacksScreenState extends State<PacksScreen> {
   int _previewGen = 0;
 
   Future<void> _loadTopics() async {
+    level = levelIn(context.read<AppState>().user?.subjects ?? const <SubjectPref>[], subject, level);
     final myGen = ++_topicsGen;
     final s = context.read<AppState>();
     topicOptions = [];
@@ -794,7 +795,7 @@ class _PacksScreenState extends State<PacksScreen> {
             _label(context, 'Level'),
             WideSegmented<String>(
               options: levelChoices(s.user?.subjects ?? const <SubjectPref>[], subject),
-              value: level,
+              value: levelIn(s.user?.subjects ?? const <SubjectPref>[], subject, level),
               onChanged: (v) {
                 setState(() => level = v);
                 _schedulePreview();
