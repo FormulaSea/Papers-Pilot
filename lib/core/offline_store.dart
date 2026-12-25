@@ -474,6 +474,34 @@ class OfflineStore {
         return list.length;
       });
 
+  /// After "Reset study stats": the attempts, marks and copies kept on this phone go too, and answers that still wait
+  /// to be sent, which would bring the old ones back. Returns how many other changes are waiting.
+  Future<int> forgetProgress() async {
+    if (_scope == 'anon') return 0;
+    final left = await _withOutboxLock(() async {
+      final list = List<OutboxEntry>.from(await readOutbox());
+      final before = list.length;
+      list.removeWhere((e) => RegExp(r'/attempt$|^/api/sessions$|^/api/(exam-cards|concepts|flashcards)/.*review').hasMatch(e.path));
+      if (list.length != before) await _saveOutbox(list);
+      return list.length;
+    });
+    _memLocalAttempts = [];
+    try {
+      await _atomicWriteString(File('${(await _vaultDir()).path}/attempts_log.json'), '[]');
+    } catch (_) {}
+    final all = await readVaultQuestions();
+    if (all.isNotEmpty) {
+      await writeVaultQuestions([
+        for (final m in all) {...m, 'mastery_status': '', 'error_tags': const [], 'attempts_count': 0, 'wrong_count': 0},
+      ]);
+    }
+    for (final k in const ['home', 'analytics', 'analytics_my', 'study_plan', 'exam_cards_reviews']) {
+      await writeJson(k, null);
+    }
+    _progress.add('attempt');
+    return left;
+  }
+
   Future<int> removeOutboxByKey(String dedupeKey) => _withOutboxLock(() async {
         if (_scope == 'anon' || dedupeKey.isEmpty) return 0;
         final list = List<OutboxEntry>.from(await readOutbox());
@@ -1056,6 +1084,7 @@ class OfflineStore {
     final statusCounts = <String, int>{};
     final paperSet = <String>{};
     final subjectCounts = <String, int>{};
+    final subjectTopics = <String, Map<String, int>>{};
     var ratedCount = 0;
 
     String canonSubj(String raw) {
@@ -1100,6 +1129,10 @@ class OfflineStore {
 
       if (mSubj.isNotEmpty) {
         subjectCounts[mSubj] = (subjectCounts[mSubj] ?? 0) + 1;
+        final own = subjectTopics.putIfAbsent(mSubj, () => {});
+        for (final t in mTopics) {
+          own[t] = (own[t] ?? 0) + 1;
+        }
       }
 
       if (subjLow.isNotEmpty && canonSubj(mSubj) != canonSubj(subjLow)) continue;
@@ -1190,10 +1223,17 @@ class OfflineStore {
       'offline': true,
       'facets': {
         'rated_questions': ratedCount,
-        'topics': sortedTopics.map((e) => {'topic': e.key, 'count': e.value}).toList(),
+        'topics': sortedTopics.map((e) => {'name': e.key, 'count': e.value}).toList(),
         'statuses': statusCounts,
-        'papers': sortedPapers,
-        'subjects': subjectCounts,
+        'papers': [for (final p in sortedPapers) {'name': p}],
+        'subjects': [
+          for (final e in subjectCounts.entries)
+            {
+              'name': e.key,
+              'count': e.value,
+              'topics': [for (final t in subjectTopics[e.key]!.entries) {'name': t.key, 'count': t.value}],
+            },
+        ],
       },
     };
   }

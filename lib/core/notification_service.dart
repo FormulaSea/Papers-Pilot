@@ -14,6 +14,7 @@ import 'package:workmanager/workmanager.dart';
 import 'api.dart';
 import 'day_query.dart';
 import 'local_analytics.dart';
+import 'models.dart';
 import 'offline_store.dart';
 
 /// WorkManager task that runs shortly before each evening streak alert (see [NotificationService.checkStreakFromServer]).
@@ -714,6 +715,14 @@ class NotificationService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Today's work was reset: tonight's streak reminder may come again.
+  Future<void> forgetStreakDay() async {
+    try {
+      await (await SharedPreferences.getInstance()).remove(_scopedKey(_kStreakDoneDay));
+      if (_initialized && prefs.enabled) await rescheduleAll();
+    } catch (_) {}
+  }
+
   /// Handles a silent or display FCM data payload from the PaperPilot backend.
   /// Returns true when the payload caused a state/notification update, false if ignored.
   Future<bool> handleRemotePushData(
@@ -1268,10 +1277,12 @@ class NotificationService extends ChangeNotifier {
       _readLocalStudentContext() async {
     final sp = await SharedPreferences.getInstance();
     var firstName = '';
+    User? me;
     try {
       final rawU = sp.getString('pp_cached_user');
       if (rawU != null && rawU.isNotEmpty) {
         final u = asMap(jsonDecode(rawU));
+        me = User.fromJson(u);
         final full = asStr(u['display_name'], asStr(u['username'])).trim();
         if (full.isNotEmpty) firstName = full.split(RegExp(r'\s+')).first;
       }
@@ -1287,7 +1298,7 @@ class NotificationService extends ChangeNotifier {
       final vq = await store.readVaultQuestions();
       final la = await store.readLocalAttempts();
       if (vq.isNotEmpty) {
-        final an = LocalAnalytics.buildOfflineAnalytics(vq);
+        final an = LocalAnalytics.buildOfflineAnalytics(vq, user: me);
         final recs = asList(an['recommendations']).map(asMap).toList();
         if (recs.isNotEmpty) {
           weakTopic = asStr(recs.first['topic']);

@@ -148,8 +148,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         if (!mounted || myGen != _loadGen) return;
         if (vq.isNotEmpty) {
           final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: app.user, cachedHome: home);
-          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
-          final offAn = LocalAnalytics.buildOfflineAnalytics(vq);
+          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, user: app.user, cachedPlan: plan);
+          final offAn = LocalAnalytics.buildOfflineAnalytics(vq, user: app.user);
           final offDue = await app.store.queryOfflineConcepts(dueOnly: true);
           final recs = asList(offAn['recommendations']).map(asMap).toList();
           if (mounted && myGen == _loadGen) {

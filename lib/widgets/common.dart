@@ -1351,3 +1351,9 @@ Color syncColor(PPColors c, int state) {
       return c.ok;
   }
 }
+
+/// Last day a date picker offers: five years ahead, as the server allows, or the saved date if that is later.
+DateTime lastPickable(DateTime saved) {
+  final last = DateTime(DateTime.now().year + 5, 12, 31);
+  return saved.isAfter(last) ? saved : last;
+}

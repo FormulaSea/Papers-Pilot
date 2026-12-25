@@ -62,6 +62,10 @@ class QuestionPagerState extends State<QuestionPager> {
   Timer? _ticker;
   bool _sessionLogged = false;
   final Set<int> _sessionGradedIds = <int>{};
+  final Map<int, PassState> _passes = {}; // answers given in this sitting: going back shows them, and they still count once
+  bool get _timed => widget.timedMinutes != null;
+  int _timerFrom = 0; // the stopwatch and the countdown start when they are switched on, not when the page was opened
+  int get _shownSec => _timed ? _elapsedSec : _elapsedSec - _timerFrom;
   late final DateTime _startedAt = DateTime.now();
   AppState? _app;
 
@@ -86,7 +90,7 @@ class QuestionPagerState extends State<QuestionPager> {
       final now = (_app?.clock ?? DateTime.now)();
       final gap = _lastTick == null ? 1 : now.difference(_lastTick!).inSeconds;
       _lastTick = now;
-      _elapsedSec += _timerMode == 2 && gap > 1 ? gap : 1;
+      _elapsedSec += (_timed || _timerMode == 2) && gap > 1 ? gap : 1;
       if (_timerMode != 0) setState(() {});
     });
   }
@@ -99,7 +103,7 @@ class QuestionPagerState extends State<QuestionPager> {
   }
 
   void _logSessionIfMeaningful() {
-    if (_sessionLogged || _elapsedSec < 15 || _qs.isEmpty || _sessionGradedIds.isEmpty) return;
+    if (_sessionLogged || (_elapsedSec < 15 && !_timed) || _qs.isEmpty || _sessionGradedIds.isEmpty) return;
     _sessionLogged = true;
     final attempted = _qs.where((q) => _sessionGradedIds.contains(q.id) && q.status.isNotEmpty).toList();
     if (attempted.isEmpty) return;
@@ -111,12 +115,13 @@ class QuestionPagerState extends State<QuestionPager> {
       0,
       (a, q) => a + (q.status == 'correct' ? math.max(1, q.marks) : (q.status == 'partial' ? q.partMarks ?? (math.max(1, q.marks) / 2).ceil() : 0)),
     );
+    final timed = _timed || _timerMode == 2;
     final payload = {
       'title': widget.title.isNotEmpty ? widget.title : _qs.first.subject,
       'subject_name': _qs.first.subject,
-      'mode': _timerMode == 2 ? 'timed' : 'practice',
-      'duration_sec': _timerMode == 2 ? math.min(_elapsedSec, _budgetSec * 2) : _elapsedSec, // not the hours it was left open
-      'target_sec': _timerMode == 2 ? _budgetSec : 0,
+      'mode': timed ? 'timed' : 'practice',
+      'duration_sec': timed ? math.min(_elapsedSec, _budgetSec * 2) : _elapsedSec, // not the hours it was left open
+      'target_sec': timed ? _budgetSec : 0,
       'question_count': attempted.length,
       'correct_count': correct,
       'partial_count': partial,
@@ -129,7 +134,7 @@ class QuestionPagerState extends State<QuestionPager> {
     try {
       final app = _app;
       if (app == null) return;
-      if (_timerMode == 2) unawaited(app.store.recordLocalSet(attempted.length));
+      if (timed) unawaited(app.store.recordLocalSet(attempted.length));
       final idemKey = Api.newIdempotencyKey();
       unawaited(app.api.post('/api/sessions', payload, const Duration(seconds: 75), idemKey).catchError((_) async {
         await app.queueOfflineWrite(
@@ -225,7 +230,12 @@ class QuestionPagerState extends State<QuestionPager> {
                   ),
                   // Tap to cycle timer: Off -> Stopwatch -> Exam Countdown
                   GestureDetector(
-                    onTap: () => setState(() => _timerMode = (_timerMode + 1) % 3),
+                    onTap: _timed
+                        ? null // the paper has its own time
+                        : () => setState(() {
+                              if (_timerMode == 0) _timerFrom = _elapsedSec;
+                              _timerMode = (_timerMode + 1) % 3;
+                            }),
                     behavior: HitTestBehavior.opaque,
                     child: Container(
                       constraints: const BoxConstraints(minHeight: 36, minWidth: 48),
@@ -233,19 +243,19 @@ class QuestionPagerState extends State<QuestionPager> {
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
                       margin: const EdgeInsets.only(right: 6),
                       decoration: BoxDecoration(
-                        color: _timerMode == 0 ? c.paper.withValues(alpha: 0.85) : (_timerMode == 2 && _elapsedSec > _budgetSec ? c.badSoft : c.surface2),
+                        color: _timerMode == 0 ? c.paper.withValues(alpha: 0.85) : (_timerMode == 2 && _shownSec > _budgetSec ? c.badSoft : c.surface2),
                         borderRadius: BorderRadius.circular(8),
                         border: Border.all(color: _timerMode == 0 ? c.line2 : Colors.transparent),
                       ),
                       child: Text(
                         _timerMode == 0
                             ? 'Timer'
-                            : (_timerMode == 1 ? _fmtSec(_elapsedSec) : _fmtSec(_budgetSec - _elapsedSec)),
+                            : (_timerMode == 1 ? _fmtSec(_shownSec) : _fmtSec(_budgetSec - _shownSec)),
                         textScaler: TextScaler.linear(MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.35)),
                         style: PPType.mono(
                           context,
                           size: 11,
-                          color: _timerMode == 2 && _elapsedSec > _budgetSec ? c.bad : (_timerMode == 0 ? c.ink2 : c.ink),
+                          color: _timerMode == 2 && _shownSec > _budgetSec ? c.bad : (_timerMode == 0 ? c.ink2 : c.ink),
                           weight: FontWeight.w600,
                         ),
                       ),
@@ -298,6 +308,7 @@ class QuestionPagerState extends State<QuestionPager> {
           child: QuestionCard(
             key: ValueKey('pq${q.id}'),
             q: q,
+            pass: _passes.putIfAbsent(q.id, PassState.new),
             number: index + 1,
             paged: true,
             onChanged: () => _sessionGradedIds.add(q.id),

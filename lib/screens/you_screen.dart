@@ -82,7 +82,7 @@ class _YouScreenState extends State<YouScreen> {
             cachedAnalytics: data,
           );
           final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: s.user, cachedHome: home);
-          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
+          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, user: s.user, cachedPlan: plan);
           setState(() {
             data = offAn;
             home = offHome;

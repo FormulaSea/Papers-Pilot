@@ -30,6 +30,18 @@ class LocalAnalytics {
     return s;
   }
 
+  /// The student's subjects and the level of each.
+  static Map<String, String> _levels(User? user) => {
+        for (final sp in user?.subjects ?? const <SubjectPref>[])
+          if (_canonSubject(sp.subject).isNotEmpty) _canonSubject(sp.subject).toLowerCase(): sp.level.trim().toUpperCase(),
+      };
+
+  /// As on the server: an SL student's numbers leave out questions that are only HL. No level on either side hides nothing.
+  static bool _atLevel(Map<String, dynamic> m, String? level) {
+    final own = '${m['level'] ?? ''}'.trim().toUpperCase();
+    return level == null || level.isEmpty || own.isEmpty || own.contains(level);
+  }
+
   /// Builds a deterministic `/api/analytics`-compatible report from local vault questions.
   static Map<String, dynamic> buildOfflineAnalytics(
     List<Map<String, dynamic>> vaultQuestions, {
@@ -39,15 +51,11 @@ class LocalAnalytics {
     Map<String, dynamic>? cachedAnalytics,
   }) {
     final subjCanon = subjectFilter.trim().isEmpty ? '' : _canonSubject(subjectFilter).toLowerCase();
-    final enrolled = <String>{};
-    if (mySubjectsOnly && user != null) {
-      for (final sp in user.subjects) {
-        final cs = _canonSubject(sp.subject).toLowerCase();
-        if (cs.isNotEmpty) enrolled.add(cs);
-      }
-    }
+    final levels = _levels(user);
+    final enrolled = mySubjectsOnly ? levels.keys.toSet() : const <String>{};
     final scoped = vaultQuestions.where((m) {
       final cs = _canonSubject('${m['subject_name'] ?? ''}').toLowerCase();
+      if (!_atLevel(m, levels[cs])) return false;
       if (subjCanon.isNotEmpty) return cs == subjCanon;
       if (enrolled.isNotEmpty) return enrolled.contains(cs);
       return true;
@@ -245,7 +253,7 @@ class LocalAnalytics {
       if (qid <= 0) continue;
       final qset = distinctByDay.putIfAbsent(dk, () => <int>{});
       if (qset.add(qid)) {
-        final pap = paperByQid[qid] ?? '';
+        final pap = paperByQid[qid] ?? asStr(a['paper']).toLowerCase();
         final isP1 = pap.contains('paper 1') || const {'1', 'p1', '1a', '1b', 'paper1', 'mcq'}.contains(pap.trim());
         weightedByDay[dk] = (weightedByDay[dk] ?? 0) + (isP1 ? 1 : 3);
       }
@@ -262,7 +270,7 @@ class LocalAnalytics {
     // Build last 28 days calendar.
     final cal = <Map<String, dynamic>>[];
     for (var i = 27; i >= 0; i--) {
-      final d = now.subtract(Duration(days: i));
+      final d = DateTime(now.year, now.month, now.day - i); // days, not 24 hours: the clock change has a longer one
       final dk = _dayKey(d);
       cal.add({'date': dk, 'count': countsByDay[dk] ?? 0, 'pack_completed': packDays.contains(dk), 'is_today': i == 0});
     }
@@ -278,12 +286,12 @@ class LocalAnalytics {
 
     // Count consecutive qualifying days ending today or yesterday (mirrors backend >=3 distinct & >=5 weighted).
     var computedStreak = 0;
-    var cursor = todayDone ? now : now.subtract(const Duration(days: 1));
+    var cursor = DateTime(now.year, now.month, now.day - (todayDone ? 0 : 1));
     for (var i = 0; i < 400; i++) {
       final dk = _dayKey(cursor);
       if (packDays.contains(dk)) {
         computedStreak++;
-        cursor = cursor.subtract(const Duration(days: 1));
+        cursor = DateTime(cursor.year, cursor.month, cursor.day - 1);
       } else {
         break;
       }
@@ -295,24 +303,13 @@ class LocalAnalytics {
     if (todayDone && currentStreak == 0) currentStreak = 1;
     final bestStreak = math.max(asInt(cachedStreak['best']), currentStreak);
 
-    String canonSubj(String raw) {
-      var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-      s = s.replaceFirst(RegExp(r'\s*\(First Assessment (?:20[01]\d|202[0-5])\)\s*$', caseSensitive: false), '').trim();
-      s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
-      final l = s.toLowerCase();
-      if (l == 'ib mathematics' || l == 'mathematics' || l == 'ib mathematics aa' || l == 'ib math aa') {
-        return 'IB Mathematics: Analysis & Approaches';
-      }
-      if (l == 'ib mathematics ai' || l == 'ib math ai') {
-        return 'IB Mathematics: Applications & Interpretation';
-      }
-      return s;
-    }
+    const canonSubj = _canonSubject;
 
     // Subject mastery cards from local vault (canonicalized & scoped to enrolled subjects when set).
     final bySubj = <String, _TopicAgg>{};
     final levelBySubj = <String, String>{};
     final enrolled = <String>{};
+    final levels = _levels(user);
     for (final sp in user?.subjects ?? const <SubjectPref>[]) {
       final cs = canonSubj(sp.subject);
       if (cs.isEmpty) continue;
@@ -325,6 +322,7 @@ class LocalAnalytics {
       final subj = canonSubj(rawSubj);
       if (subj.isEmpty) continue;
       if (enrolled.isNotEmpty && !enrolled.contains(subj)) continue;
+      if (!_atLevel(m, levels[subj.toLowerCase()])) continue;
       final agg = bySubj.putIfAbsent(subj, () => _TopicAgg(subject: subj, topic: ''));
       agg.total++;
       final st = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
@@ -362,7 +360,7 @@ class LocalAnalytics {
         'best': bestStreak,
         'today_done': todayDone,
         'today_distinct_questions': todayQ,
-        'today_attempts': math.max(asInt(cachedStreak['today_attempts']), todayLocalAttempts),
+        'today_attempts': math.max(cacheIsToday ? asInt(cachedStreak['today_attempts']) : 0, todayLocalAttempts),
         'daily_goal_questions': goal,
         'flame_state': todayDone ? 'active' : 'warning',
       },
@@ -383,9 +381,10 @@ class LocalAnalytics {
   static Map<String, dynamic> buildOfflineStudyPlan(
     List<Map<String, dynamic>> vaultQuestions,
     List<Map<String, dynamic>> localAttempts, {
+    User? user,
     Map<String, dynamic>? cachedPlan,
   }) {
-    final analytics = buildOfflineAnalytics(vaultQuestions);
+    final analytics = buildOfflineAnalytics(vaultQuestions, user: user);
     final recs = asList(analytics['recommendations']).map(asMap).toList();
     final todayStr = _dayKey(DateTime.now());
 

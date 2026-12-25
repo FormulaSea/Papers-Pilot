@@ -33,7 +33,7 @@ void main() {
     expect(ids(await store.queryOfflineBank(subject: 'IB Physics')), [1, 2, 3, 4, 5]);
     expect(ids(await store.queryOfflineBank(topics: ['B'])), [3]);
     final facets = (await store.queryOfflineBank())['facets'] as Map;
-    expect({for (final t in facets['topics'] as List) (t as Map)['topic']: t['count']}, {'A': 5, 'B': 1});
+    expect({for (final t in facets['topics'] as List) (t as Map)['name']: t['count']}, {'A': 5, 'B': 1});
     expect(ids(await store.queryOfflineBank(marksMin: 3)), [1, 2, 3, 4]); // 4 is only a guess
   });
 

@@ -113,6 +113,30 @@ class BankFilters {
   }
 }
 
+/// The bank's filter lists in one shape. The server keeps the topics of a subject under `subject_groups` and sends papers as
+/// [name, count]; lists kept on the phone by an older version have a map of subjects and topics under another name.
+Map<String, dynamic> readFacets(dynamic raw) {
+  final f = Map<String, dynamic>.from(asMap(raw));
+  Map<String, dynamic> named(dynamic e) => switch (e) {
+        Map() => {...asMap(e), 'name': asStr(e['name'] ?? e['topic'])},
+        List() => {'name': e.isEmpty ? '' : asStr(e.first), 'count': e.length > 1 ? asInt(e[1]) : 0},
+        _ => {'name': asStr(e)},
+      };
+  final topicsOf = {
+    for (final g in asList(f['subject_groups']))
+      for (final sj in asList(asMap(g)['subjects']).map(asMap)) asStr(sj['name']): asList(sj['topics']),
+  };
+  final subjects = f['subjects'] is Map
+      ? [for (final e in (f['subjects'] as Map).entries) {'name': '${e.key}', 'count': asInt(e.value)}]
+      : asList(f['subjects']).map(named).toList();
+  f['subjects'] = [
+    for (final sj in subjects) {...sj, if (asList(sj['topics']).isEmpty) 'topics': topicsOf[sj['name']] ?? const []},
+  ];
+  f['topics'] = asList(f['topics']).map(named).toList();
+  f['papers'] = asList(f['papers']).map(named).toList();
+  return f;
+}
+
 class QuestionsScreen extends StatefulWidget {
   const QuestionsScreen({super.key});
   @override
@@ -121,6 +145,7 @@ class QuestionsScreen extends StatefulWidget {
 
 class _QuestionsScreenState extends State<QuestionsScreen> {
   final f = BankFilters();
+  final Map<int, PassState> _passes = {}; // answers given in this list, so scrolling away and back does not forget them
   int page = 1;
   int totalPages = 1;
   int total = 0;
@@ -316,6 +341,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   }
 
   Future<void> _load() async {
+    _passes.clear();
     final myGen = ++_loadGen;
     _warmTimer?.cancel();
     final s = context.read<AppState>();
@@ -334,7 +360,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             questions = qs;
             total = asInt(r['total_matching'], asInt(r['total'], qs.length));
             totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
-            if (r['facets'] != null) facets = asMap(r['facets']);
+            if (r['facets'] != null) facets = readFacets(r['facets']);
           });
         }
       }
@@ -352,7 +378,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       if (!mounted || myGen != _loadGen) return;
       final loadedQs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
       final totalMatch = asInt(r['total_matching'], asInt(r['total'], loadedQs.length));
-      final rFacets = r['facets'] != null ? asMap(r['facets']) : null;
+      final rFacets = r['facets'] != null ? readFacets(r['facets']) : null;
       final totalGlobal = asInt(rFacets?['total_global_questions'], asInt(rFacets?['total_questions'], totalMatch));
       final warmingUp = asBool(r['warming_up']) || (totalGlobal == 0 && f.search.isEmpty && f.count == 0 && !f.myOnly);
 
@@ -422,7 +448,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             questions = localQs;
             total = asInt(local['total_matching'], localQs.length);
             totalPages = asInt(local['total_pages'], 1).clamp(1, 100000).toInt();
-            if (local['facets'] != null) facets = asMap(local['facets']);
+            if (local['facets'] != null) facets = readFacets(local['facets']);
             servingOfflineVault = true;
             error = null;
           } else if (questions.isEmpty) {
@@ -448,6 +474,27 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     return asList(page).map((e) => Question(asMap(e))).where((q) => shown.add(q.id)).toList();
   }
 
+  Future<Map<String, dynamic>> _offlinePage(AppState s, int page, int pageSize, {Set<int> seen = const {}}) => s.store.queryOfflineBank(
+        subject: f.subject,
+        topics: f.topics.toList(),
+        level: f.level,
+        paper: f.paper,
+        difficulty: f.difficulty,
+        status: f.status,
+        yearMin: f.yearMin,
+        yearMax: f.yearMax,
+        marksMin: f.marksMin,
+        marksMax: f.marksMax,
+        tz: f.tz,
+        bookmarked: f.bookmarked,
+        search: f.search,
+        sort: f.sort,
+        page: page,
+        pageSize: pageSize,
+        mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
+        seen: seen,
+      );
+
   /// Appends the next page; also used by the one-at-a-time view.
   Future<List<Question>> _loadNextPage() async {
     if (loadingMore || loading || page >= totalPages) return const [];
@@ -456,26 +503,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     setState(() => loadingMore = true);
     try {
       if (servingOfflineVault) {
-        final local = await s.store.queryOfflineBank(
-          subject: f.subject,
-          topics: f.topics.toList(),
-          level: f.level,
-          paper: f.paper,
-          difficulty: f.difficulty,
-          status: f.status,
-          yearMin: f.yearMin,
-          yearMax: f.yearMax,
-          marksMin: f.marksMin,
-          marksMax: f.marksMax,
-          tz: f.tz,
-          bookmarked: f.bookmarked,
-          search: f.search,
-          sort: f.sort,
-          page: page + 1,
-          pageSize: pageSize,
-          mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
-          seen: _shownIds,
-        );
+        final local = await _offlinePage(s, page + 1, pageSize, seen: _shownIds);
         final more = _notShown(local['questions']);
         if (mounted && myGen == _loadGen) {
           setState(() {
@@ -528,11 +556,33 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     return _load();
   }
 
-  List<Question> _pickTimedQuestions(int minutes) {
+  /// Up to 100 questions of the current list, for a timed paper: the page on the screen holds only 15.
+  Future<List<Question>> _timedPool() async {
+    if (questions.length >= total) return List.of(questions);
+    final s = context.read<AppState>();
+    final shown = List.of(questions);
+    try {
+      dynamic r;
+      if (servingOfflineVault) {
+        r = await _offlinePage(s, 1, 100);
+      } else {
+        r = asMap(await s.api.get('/api/bank', query: {
+          ...f.query(1, 100, (s.user?.subjects ?? []).isNotEmpty, myLevel: _levelFor(s, f.subject)),
+          'include_facets': '0',
+        }));
+      }
+      final got = asList(asMap(r)['questions']).map((e) => Question(asMap(e))).toList();
+      return got.length > shown.length ? got : shown;
+    } catch (_) {
+      return shown; // no connection: what is here
+    }
+  }
+
+  List<Question> _pickTimedQuestions(int minutes, List<Question> from) {
     final budget = (minutes / 1.2).floor();
     final pick = <Question>[];
     var marks = 0;
-    for (final q in questions) {
+    for (final q in from) {
       final m = q.marks < 1 ? 1 : q.marks;
       if (marks + m > budget && pick.isNotEmpty) continue;
       pick.add(q);
@@ -544,9 +594,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   /// Timed practice like the website: questions from the current list that fit
   /// the time at exam pace (about 1.2 minutes a mark).
-  void _startTimed(int minutes) {
-    if (questions.isEmpty) return;
-    final pick = _pickTimedQuestions(minutes);
+  void _startTimed(int minutes, List<Question> from) {
+    final pick = _pickTimedQuestions(minutes, from);
     if (pick.isEmpty) return;
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => PracticeSession(title: '$minutes-minute paper', questions: pick, timedMinutes: minutes),
@@ -557,6 +606,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     if (questions.isEmpty) return;
     final c = PPColors.of(context);
     final scope = f.subject.isNotEmpty ? shortSubject(f.subject) : (f.myOnly ? 'My subjects' : 'All IB');
+    final pool = _timedPool();
     showModalBottomSheet<void>(
       context: context,
       sheetAnimationStyle: PPMotion.sheetStyle(context),
@@ -579,21 +629,25 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               const SizedBox(height: 4),
               Text('$scope · exam pace (~1.2 min / mark)', style: PPType.body(ctx, size: 13, color: cc.muted)),
               const SizedBox(height: 14),
-              StatefulBuilder(builder: (_, setSt) {
+              FutureBuilder<List<Question>>(future: pool, builder: (_, got) => StatefulBuilder(builder: (_, setSt) {
                 final m = _setMinutes;
-                final pick = _pickTimedQuestions(m);
+                final from = got.data;
+                final pick = _pickTimedQuestions(m, from ?? questions);
                 final totalM = pick.fold<int>(0, (sum, q) => sum + (q.marks < 1 ? 1 : q.marks));
                 return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   MinutesSlider(value: m, onChanged: (v) => setSt(() => context.read<AppState>().setTimedMinutes(v))),
-                  Text('${pick.length} question${pick.length == 1 ? '' : 's'} · $totalM mark${totalM == 1 ? '' : 's'}',
+                  Text(
+                      from == null
+                          ? 'Choosing questions…'
+                          : '${pick.length} question${pick.length == 1 ? '' : 's'} · ${pick.every((q) => q.marksVerified) ? '' : 'about '}$totalM mark${totalM == 1 ? '' : 's'}',
                       style: PPType.body(ctx, size: 13, color: cc.muted)),
                   const SizedBox(height: 12),
-                  PPButton('Start', kind: BtnKind.primary, expand: true, height: 52, onPressed: () {
+                  PPButton('Start', kind: BtnKind.primary, expand: true, height: 52, onPressed: from == null ? null : () {
                     Navigator.pop(ctx);
-                    _startTimed(m);
+                    _startTimed(m, from);
                   }),
                 ]);
-              }),
+              })),
             ]),
           ),
         );
@@ -1018,6 +1072,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                 ? QuestionCard(
                     key: ValueKey('feed${qItem.id}'),
                     q: qItem,
+                    pass: _passes.putIfAbsent(qItem.id, PassState.new),
                     onDrawingActiveChanged: (active) => _onFeedDrawToggle(qItem.id, active),
                     onParentTwoFingerScroll: _scrollFeedBy,
                   )
@@ -1377,13 +1432,17 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               busy: _startingSet,
               onPressed: !can
                   ? null
-                  : () {
+                  : () async {
                       if (_setKind != 'timed') {
                         _startSet(_setKind);
                       } else if (questions.isEmpty) {
                         toast(context, 'Load some questions first.');
                       } else {
-                        _startTimed(_setMinutes);
+                        setState(() => _startingSet = true);
+                        final from = await _timedPool();
+                        if (!mounted) return;
+                        setState(() => _startingSet = false);
+                        _startTimed(_setMinutes, from);
                       }
                     }),
         ]),

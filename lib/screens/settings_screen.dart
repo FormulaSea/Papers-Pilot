@@ -258,6 +258,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (ok != true) return;
     try {
       await s.write(() => s.api.post('/api/account/reset-stats', {'confirm': true, 'scopes': ['progress']}));
+      await s.forgetProgress();
       if (mounted) toast(context, 'Study stats reset');
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
@@ -938,7 +939,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       context: context,
       initialDate: init.isBefore(now) ? now : init,
       firstDate: now,
-      lastDate: DateTime(now.year + 3),
+      lastDate: lastPickable(init),
       helpText: 'Exam date for ${shortSubject(subject)}',
     );
     if (d == null) return;

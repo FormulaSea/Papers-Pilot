@@ -431,6 +431,8 @@ class AppState extends ChangeNotifier {
       entry['due'] = due;
       patch['due'] = due.isEmpty ? null : due;
     }
+    // When it was set: a change made offline and sent late must not undo a later one from the website
+    patch['at'] = {tick ?? 'due': clock().millisecondsSinceEpoch ~/ 1000};
     user = user!.copyWith(uiPrefs: {...user!.uiPrefs, 'coursework': {...coursework, key: entry}});
     _cacheUser(user);
     notifyListeners();
@@ -808,6 +810,13 @@ class AppState extends ChangeNotifier {
       outboxCount = entries.length;
       notifyListeners();
     }
+  }
+
+  /// The phone's part of "Reset study stats".
+  Future<void> forgetProgress() async {
+    outboxCount = await store.forgetProgress();
+    await NotificationService.instance.forgetStreakDay();
+    notifyListeners();
   }
 
   Future<void> removeOutboxKey(String dedupeKey) async {

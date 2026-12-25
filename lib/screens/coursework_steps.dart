@@ -271,7 +271,7 @@ class _CourseworkStepCardState extends State<CourseworkStepCard> {
         context: context,
         initialDate: init,
         firstDate: init.isBefore(today) ? init : today,
-        lastDate: DateTime(today.year + 3, 12, 31),
+        lastDate: lastPickable(init),
         helpText: 'Draft due',
       );
       if (d != null) app.saveCoursework(key, due: '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}');
