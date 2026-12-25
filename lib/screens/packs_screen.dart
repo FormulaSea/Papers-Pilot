@@ -6,6 +6,7 @@ import 'package:pdfx/pdfx.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/bank_filters.dart';
 import '../core/models.dart';
 import '../core/offline_store.dart';
 import '../core/pack_pdf_engine.dart';
@@ -15,10 +16,12 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
+import '../widgets/bank_filter_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/lanterns.dart';
 import 'practice_session.dart';
+import 'questions_screen.dart' show readFacets;
 
 /// Practice pack in three steps: choose questions -> review -> build 100% on-device PDF.
 class PacksScreen extends StatefulWidget {
@@ -32,30 +35,62 @@ class _PacksScreenState extends State<PacksScreen> {
   int _prevStep = 1;
   int _seenVisit = -1;
 
-  // Step 1: Smart Auto-Fill + live preview
-  String subject = '';
+  // Step 1: Auto-Fill + live preview (same BankFilters model as Questions)
+  final BankFilters f = BankFilters();
   List<String> subjects = [];
   List<String> topicOptions = [];
-  final Set<String> topics = {};
-  String level = '';
-  String paper = '';
-  String difficulty = '';
+  Map<String, dynamic> _facets = {};
   bool anyRated = false;
-  String status = ''; // like the website: nothing is left out unless it is chosen
-  int? yearMin;
-  int? yearMax;
-  int? marksMin;
-  int? marksMax;
   int count = 10;
   bool fillAll = false;
   bool excludeCurrent = false;
-  bool randomize = true;
   bool moreFilters = false;
   bool filling = false;
+  bool _filtersLoaded = false;
 
   int? previewTotal;
   Map<String, int> previewTopicCounts = {};
   Timer? _previewDebounce;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _restoreSavedFilters();
+    });
+    f.setSort('random');
+  }
+
+  /// The order of the question list, which is remembered with the choices. A pack is mixed unless another order is
+  /// picked here, and that stays here.
+  String _listSort = 'year_desc';
+  int? _listSeed;
+
+  BankFilters get _kept => BankFilters()
+    ..copyFrom(f)
+    ..sort = _listSort
+    ..seed = _listSeed;
+
+  void _saveFilters() => unawaited(_kept.saveForUser(context.read<AppState>().user?.id));
+
+  Future<void> _restoreSavedFilters() async {
+    if (_filtersLoaded) return;
+    _filtersLoaded = true;
+    final uid = context.read<AppState>().user?.id;
+    final savedFilters = await BankFilters.loadForUser(uid);
+    if (savedFilters != null && mounted) {
+      _listSort = savedFilters.sort;
+      _listSeed = savedFilters.seed;
+      setState(() => f
+        ..copyFrom(savedFilters)
+        ..setSort('random'));
+      if (f.subject.isNotEmpty) {
+        await _loadTopics();
+      } else {
+        _schedulePreview();
+      }
+    }
+  }
 
   // Step 3: On-device PDF options (6 palettes)
   final _title = TextEditingController(text: 'Practice pack');
@@ -82,18 +117,29 @@ class _PacksScreenState extends State<PacksScreen> {
   }
 
   Future<void> _loadBasics() async {
+    await _restoreSavedFilters();
+    if (!mounted) return;
     final s = context.read<AppState>();
     unawaited(s.refreshLocalPdfs());
     try {
       final b = asMap(await s.api.get('/api/bootstrap'));
       if (!mounted) return;
+      final parsedFacets = readFacets(b['facets']);
       setState(() {
-        anyRated = asInt(asMap(b['facets'])['rated_questions']) > 0;
-        subjects = asList(asMap(b['facets'])['subjects']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
+        _facets = parsedFacets;
+        anyRated = asInt(parsedFacets['rated_questions']) > 0;
+        subjects = asList(parsedFacets['subjects']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
         if (subjects.isEmpty) subjects = asList(b['subject_choices']).map((e) => '$e').toList();
         saved = asList(b['packs']).map((e) => Pack(asMap(e))).toList();
+        if (f.subject.isEmpty && topicOptions.isEmpty) {
+          topicOptions = asList(parsedFacets['topics']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
+        }
       });
-      _schedulePreview();
+      if (f.subject.isNotEmpty) {
+        unawaited(_loadTopics());
+      } else {
+        _schedulePreview();
+      }
       // Hydrate cached pack items so status/marks stay fresh.
       if (s.packItems.isNotEmpty) {
         unawaited(_hydratePackItems());
@@ -115,49 +161,54 @@ class _PacksScreenState extends State<PacksScreen> {
   int _topicsGen = 0;
   int _previewGen = 0;
 
+  Iterable<SubjectPref> get _levelSubjects =>
+      f.myOnly ? context.read<AppState>().user?.subjects ?? const <SubjectPref>[] : const <SubjectPref>[];
+
+  List<String> _facetTopicsFor(String subj) {
+    final canon = canonicalSubjectName(subj).toLowerCase();
+    if (canon.isNotEmpty) {
+      final out = <String>{};
+      for (final sj in asList(_facets['subjects']).map(asMap)) {
+        if (canonicalSubjectName(asStr(sj['name'])).toLowerCase() != canon) continue;
+        for (final t in asList(sj['topics']).map(asMap)) {
+          final tn = asStr(t['name']);
+          if (tn.isNotEmpty) out.add(tn);
+        }
+      }
+      if (out.isNotEmpty) return out.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    }
+    return asList(_facets['topics']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
+  }
+
   Future<void> _loadTopics() async {
-    level = levelIn(context.read<AppState>().user?.subjects ?? const <SubjectPref>[], subject, level);
+    f.level = levelIn(_levelSubjects, f.subject, f.level);
     final myGen = ++_topicsGen;
     final s = context.read<AppState>();
-    topicOptions = [];
-    if (subject.isEmpty) {
+    if (f.subject.isEmpty) {
+      topicOptions = _facetTopicsFor('');
       setState(() {});
       _schedulePreview();
       return;
     }
+    topicOptions = _facetTopicsFor(f.subject);
     try {
-      final r = asMap(await s.api.get('/api/topics', query: {'subject': subject}));
+      final r = asMap(await s.api.get('/api/topics', query: {'subject': f.subject}));
       if (mounted && myGen == _topicsGen) {
-        setState(() => topicOptions =
-            asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList());
+        final remote = asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList();
+        setState(() => topicOptions = remote.isNotEmpty ? remote : _facetTopicsFor(f.subject));
       }
-    } catch (_) {}
+    } catch (_) {
+      if (mounted && myGen == _topicsGen) setState(() {});
+    }
     if (mounted && myGen == _topicsGen) _schedulePreview();
   }
 
-  Map<String, dynamic> _autofillBody(AppState s) {
-    final useMy = subject.isEmpty && (s.user?.subjects ?? []).isNotEmpty;
-    return {
-      'subject': useMy ? '' : subject,
-      'my_subjects_only': useMy,
-      'topic': topics.length == 1 ? topics.first : '',
-      'topics': topics.toList(),
-      'paper': paper,
-      'level': level.isEmpty ? levelTaken(s.user?.subjects ?? const <SubjectPref>[], subject) : level,
-      'difficulty': difficulty,
-      'year_min': yearMin,
-      'year_max': yearMax,
-      'marks_min': marksMin,
-      'marks_max': marksMax,
-      'status': status,
-      'extension_filter': '',
-      'max_marks': 0,
-      'max_questions': fillAll ? 0 : count,
-      'fill_all': fillAll,
-      'exclude_ids': excludeCurrent ? s.packItems.map((q) => q.id).toList() : const [],
-      'randomize': randomize,
-    };
-  }
+  Map<String, dynamic> _autofillBody(AppState s) => f.packBody(
+        mySubjects: s.user?.subjects ?? const <SubjectPref>[],
+        maxQuestions: count,
+        fillAll: fillAll,
+        excludeIds: excludeCurrent ? s.packItems.map((q) => q.id).toList() : const [],
+      );
 
   void _schedulePreview() {
     _previewDebounce?.cancel();
@@ -205,23 +256,12 @@ class _PacksScreenState extends State<PacksScreen> {
       }
     } on ApiException catch (e) {
       if (e.offline) {
-        final statusOnly = filterValues(status).where((v) => v != 'bookmarked').join(',');
-        final local = await s.store.queryOfflineBank(
-          subject: subject,
-          topics: topics.toList(),
-          level: level,
-          paper: paper,
-          difficulty: difficulty,
-          status: statusOnly,
-          bookmarked: filterValues(status).contains('bookmarked'),
-          yearMin: yearMin,
-          yearMax: yearMax,
-          marksMin: marksMin,
-          marksMax: marksMax,
-          mySubjects: s.user?.subjects ?? const [],
-          sort: randomize ? 'random' : 'weakest',
+        if (f.sort == 'random') f.setSort('random'); // other questions than last time
+        final local = await f.queryOffline(
+          s.store,
           page: 1,
           pageSize: 2000,
+          mySubjects: s.user?.subjects ?? const [],
         );
         final pool = asList(local['questions']).map((x) => Question(asMap(x))).toList();
         final picked = <Question>[];
@@ -667,7 +707,7 @@ class _PacksScreenState extends State<PacksScreen> {
   List<Widget> _step1(BuildContext context, PPColors c, AppState s) {
     final mine = (s.user?.subjects ?? []).map((e) => canonicalSubjectName(e.subject)).where((e) => e.isNotEmpty).toList();
     final subjOptions = dedupeCanonicalSubjects(subjects, preferred: mine);
-    final activeSubjCanon = canonicalSubjectName(subject);
+    final activeSubjCanon = canonicalSubjectName(f.subject);
     final inlineSubjs = (mine.isNotEmpty ? mine.where(subjOptions.contains).toList() : subjOptions.take(5).toList());
     if (inlineSubjs.isEmpty) inlineSubjs.addAll(subjOptions.take(5));
     if (activeSubjCanon.isNotEmpty && !inlineSubjs.contains(activeSubjCanon)) {
@@ -675,6 +715,8 @@ class _PacksScreenState extends State<PacksScreen> {
     }
     final hasOtherSubjs = subjOptions.length > inlineSubjs.length;
     final ready = s.localPdfs;
+    final currentYear = DateTime.now().year;
+    final levelSubjects = _levelSubjects;
     return [
       PPCard(
         radius: 20,
@@ -694,19 +736,22 @@ class _PacksScreenState extends State<PacksScreen> {
           ]),
           _label(context, 'Subject'),
           Wrap(spacing: 8, runSpacing: 8, children: [
-            PPChip('My subjects', selected: activeSubjCanon.isEmpty, onTap: () {
+            PPChip('My subjects', selected: activeSubjCanon.isEmpty && f.myOnly, onTap: () {
               setState(() {
-                subject = '';
-                topics.clear();
+                f.myOnly = true;
+                f.subject = '';
+                f.topics.clear();
               });
+              _saveFilters();
               _loadTopics();
             }),
             for (final sj in inlineSubjs)
               PPChip(shortSubject(sj), icon: subjectIconKey(sj), selected: activeSubjCanon == sj, onTap: () {
                 setState(() {
-                  subject = sj;
-                  topics.clear();
+                  f.subject = sj;
+                  f.topics.clear();
                 });
+                _saveFilters();
                 _loadTopics();
               }),
             if (hasOtherSubjs)
@@ -725,9 +770,11 @@ class _PacksScreenState extends State<PacksScreen> {
                 );
                 if (picked != null && mounted) {
                   setState(() {
-                    subject = picked.isEmpty ? '' : picked.first;
-                    topics.clear();
+                    f.subject = picked.isEmpty ? '' : picked.first;
+                    if (f.subject.isEmpty) f.myOnly = true;
+                    f.topics.clear();
                   });
+                  _saveFilters();
                   _loadTopics();
                 }
               }),
@@ -735,13 +782,14 @@ class _PacksScreenState extends State<PacksScreen> {
           if (topicOptions.isNotEmpty) ...[
             _label(context, 'Topics'),
             PPPickerField(
-              label: topics.length == 1 ? topics.first : '${topics.length} topics selected',
+              label: f.topics.length == 1 ? f.topics.first : '${f.topics.length} topics selected',
               placeholder: 'All topics (${topicOptions.length}) · tap to choose',
-              selectedCount: topics.length,
-              onClear: topics.isEmpty
+              selectedCount: f.topics.length,
+              onClear: f.topics.isEmpty
                   ? null
                   : () {
-                      setState(() => topics.clear());
+                      setState(() => f.topics.clear());
+                      _saveFilters();
                       _schedulePreview();
                     },
               onTap: () async {
@@ -750,7 +798,7 @@ class _PacksScreenState extends State<PacksScreen> {
                   title: activeSubjCanon.isEmpty ? 'Topics' : '${shortSubject(activeSubjCanon)} topics',
                   searchHint: 'Search topics…',
                   multiSelect: true,
-                  initialSelected: topics,
+                  initialSelected: f.topics,
                   options: [
                     for (final t in topicOptions)
                       PPPickerOption(id: t, label: t, count: previewTopicCounts[t]),
@@ -758,23 +806,25 @@ class _PacksScreenState extends State<PacksScreen> {
                 );
                 if (picked != null && mounted) {
                   setState(() {
-                    topics
+                    f.topics
                       ..clear()
                       ..addAll(picked);
                   });
+                  _saveFilters();
                   _schedulePreview();
                 }
               },
             ),
-            if (topics.isNotEmpty) ...[
+            if (f.topics.isNotEmpty) ...[
               const SizedBox(height: 8),
               Wrap(spacing: 6, runSpacing: 6, children: [
-                for (final t in topics)
+                for (final t in f.topics)
                   PPChip(
                     '${previewTopicCounts.containsKey(t) ? '$t (${previewTopicCounts[t]})' : t} ×',
                     selected: true,
                     onTap: () {
-                      setState(() => topics.remove(t));
+                      setState(() => f.topics.remove(t));
+                      _saveFilters();
                       _schedulePreview();
                     },
                   ),
@@ -794,69 +844,118 @@ class _PacksScreenState extends State<PacksScreen> {
           if (moreFilters) ...[
             _label(context, 'Level'),
             WideSegmented<String>(
-              options: levelChoices(s.user?.subjects ?? const <SubjectPref>[], subject),
-              value: levelIn(s.user?.subjects ?? const <SubjectPref>[], subject, level),
+              options: levelChoices(levelSubjects, f.subject),
+              value: levelIn(levelSubjects, f.subject, f.level),
               onChanged: (v) {
-                setState(() => level = v);
+                setState(() => f.level = v);
+                _saveFilters();
                 _schedulePreview();
               },
             ),
             _label(context, 'Paper'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final p in const [('', 'Any'), ('Paper 1', 'P1'), ('Paper 2', 'P2'), ('Paper 3', 'P3')])
-                PPChip(p.$2, selected: p.$1.isEmpty ? paper.isEmpty : filterValues(paper).contains(p.$1), onTap: () {
-                  setState(() => paper = p.$1.isEmpty ? '' : pickToggled('paper', paper, p.$1));
+                PPChip(p.$2, selected: p.$1.isEmpty ? f.paper.isEmpty : filterValues(f.paper).contains(p.$1), onTap: () {
+                  setState(() => f.paper = p.$1.isEmpty ? '' : pickToggled('paper', f.paper, p.$1));
+                  _saveFilters();
                   _schedulePreview();
                 }),
             ]),
-            if (anyRated || difficulty.isNotEmpty) ...[
+            if (anyRated || f.difficulty.isNotEmpty) ...[
               _label(context, 'Difficulty'),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 for (final d in difficultyChoices)
-                  PPChip(d.$2, selected: d.$1.isEmpty ? difficulty.isEmpty : filterValues(difficulty).contains(d.$1), onTap: () {
-                    setState(() => difficulty = d.$1.isEmpty ? '' : pickToggled('difficulty', difficulty, d.$1));
+                  PPChip(d.$2, selected: d.$1.isEmpty ? f.difficulty.isEmpty : filterValues(f.difficulty).contains(d.$1), onTap: () {
+                    setState(() => f.difficulty = d.$1.isEmpty ? '' : pickToggled('difficulty', f.difficulty, d.$1));
+                    _saveFilters();
                     _schedulePreview();
                   }),
               ]),
             ],
+            _label(context, 'Season'),
+            SeasonChips(
+              selected: f.seasons,
+              onToggle: (v) {
+                setState(() => f.toggleSeason(v));
+                _saveFilters();
+                _schedulePreview();
+              },
+            ),
+            _label(context, 'Time zone'),
+            ZoneChips(
+              selected: f.zones,
+              onToggle: (v) {
+                setState(() => f.toggleZone(v));
+                _saveFilters();
+                _schedulePreview();
+              },
+            ),
             const SizedBox(height: 18),
             SpanSlider(
               title: 'Exam years',
               min: 1999,
-              max: DateTime.now().year,
-              from: yearMin,
-              to: yearMax,
+              max: currentYear,
+              from: f.years.isNotEmpty ? null : f.yearMin,
+              to: f.years.isNotEmpty ? null : f.yearMax,
               onChanged: (a, b) {
-                setState(() {
-                  yearMin = a;
-                  yearMax = b;
-                });
+                setState(() => f.setYearRange(a, b));
+                _saveFilters();
                 _schedulePreview();
               },
             ),
+            YearPickerChips(
+              minYear: 1999,
+              maxYear: currentYear,
+              selected: f.years,
+              onToggle: (y) {
+                setState(() => f.toggleYear(y));
+                _saveFilters();
+                _schedulePreview();
+              },
+            ),
+            const SizedBox(height: 16),
             SpanSlider(
               title: 'Marks per question',
               unit: 'mark',
               min: 1,
               max: 25,
-              from: marksMin,
-              to: marksMax,
+              from: f.marksMin,
+              to: f.marksMax,
               onChanged: (a, b) {
                 setState(() {
-                  marksMin = a;
-                  marksMax = b;
+                  f.marksMin = a;
+                  f.marksMax = b;
                 });
+                _saveFilters();
                 _schedulePreview();
               },
             ),
             _label(context, 'Study status'),
             Wrap(spacing: 8, runSpacing: 8, children: [
               for (final st in const [('', 'Any'), ('unseen', 'Unseen'), ('mistakes', 'My mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
-                PPChip(st.$2, selected: st.$1.isEmpty ? status.isEmpty : filterValues(status).contains(st.$1), onTap: () {
-                  setState(() => status = st.$1.isEmpty ? '' : pickToggled('status', status, st.$1));
-                  _schedulePreview();
-                }),
+                PPChip(
+                  st.$2,
+                  selected: switch (st.$1) {
+                    '' => f.statusValues.isEmpty && !f.saved,
+                    'bookmarked' => f.saved,
+                    _ => f.statusValues.contains(st.$1),
+                  },
+                  onTap: () {
+                    setState(() => f.toggleStatus(st.$1));
+                    _saveFilters();
+                    _schedulePreview();
+                  },
+                ),
             ]),
+            _label(context, 'Sort'),
+            SortChips(
+              selected: f.sort,
+              onSelect: (so) {
+                setState(() => f.setSort(so));
+                _saveFilters();
+                _schedulePreview();
+              },
+            ),
             const SizedBox(height: 8),
             SwitchRow('All available matching', value: fillAll, onChanged: (v) => setState(() => fillAll = v)),
             if (s.packItems.isNotEmpty)
@@ -864,6 +963,19 @@ class _PacksScreenState extends State<PacksScreen> {
                 setState(() => excludeCurrent = v);
                 _schedulePreview();
               }),
+            if (!_kept.isDefault || f.sort != 'random')
+              Align(
+                alignment: Alignment.centerLeft,
+                child: PPButton('Reset', kind: BtnKind.ghost, onPressed: () {
+                  _listSort = 'year_desc';
+                  _listSeed = null;
+                  setState(() => f
+                    ..reset()
+                    ..setSort('random'));
+                  unawaited(BankFilters.clearForUser(s.user?.id));
+                  _loadTopics();
+                }),
+              ),
           ],
           const SizedBox(height: 14),
           Row(children: [

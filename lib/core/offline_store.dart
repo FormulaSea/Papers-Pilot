@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../config.dart';
 import 'api.dart';
+import 'bank_filters.dart';
 import 'models.dart';
 
 const int _kLargeJsonChars = 32768;
@@ -1059,6 +1060,15 @@ class OfflineStore {
     if (previousVaultFields.isNotEmpty) await updateOfflineQuestion(qid, previousVaultFields);
   }
 
+  static int _mix32(int x) {
+    var h = x & 0xFFFFFFFF;
+    h = ((h ^ (h >> 16)) * 0x85EBCA6B) & 0xFFFFFFFF;
+    h = ((h ^ (h >> 13)) * 0xC2B2AE35) & 0xFFFFFFFF;
+    return (h ^ (h >> 16)) & 0xFFFFFFFF;
+  }
+
+  static int _seededRank(int seed, int id) => _mix32(_mix32(seed) ^ ((id * 0x9E3779B1) & 0xFFFFFFFF));
+
   // ---------- Offline Local Query Engines (Same Contract as FastAPI Server) ----------
   Future<Map<String, dynamic>> queryOfflineBank({
     String subject = '',
@@ -1067,6 +1077,8 @@ class OfflineStore {
     String paper = '',
     String difficulty = '',
     String status = '',
+    String season = '',
+    List<int> years = const [],
     int? yearMin,
     int? yearMax,
     int? marksMin,
@@ -1075,6 +1087,7 @@ class OfflineStore {
     bool bookmarked = false,
     String search = '',
     String sort = 'year_desc',
+    int? seed,
     int page = 1,
     int pageSize = 25,
     List<SubjectPref> mySubjects = const [],
@@ -1106,7 +1119,18 @@ class OfflineStore {
     final picked = level.trim().toUpperCase();
     final papers = filterValues(paper.toLowerCase());
     final diffs = filterValues(difficulty.toLowerCase()).toSet();
-    final tzUp = tz.trim().toUpperCase();
+    final wantedSeasons = <String>{
+      for (final raw in filterValues(season))
+        if (normalizeSeasonToken(raw).isNotEmpty) normalizeSeasonToken(raw),
+    };
+    final wantedZones = filterValues(tz.toUpperCase()).toSet();
+    final wantedYears = <int>{};
+    for (final y in years) {
+      if (y > 0) {
+        wantedYears.add(y);
+        if (wantedYears.length >= BankFilters.maxYears) break;
+      }
+    }
     final qSearch = search.trim().toLowerCase();
     final topicSet = topics.map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet();
 
@@ -1148,8 +1172,9 @@ class OfflineStore {
       final mPaper = '${m['paper'] ?? ''}'.trim();
       final mDiff = '${m['rating'] ?? ''}'.trim().toLowerCase();
       final mStatus = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
-      final mYear = (m['year'] as num?)?.toInt() ?? 0;
+      final mYear = (m['year'] as num?)?.toInt() ?? int.tryParse('${m['year'] ?? ''}'.trim()) ?? 0;
       final mMarks = (m['marks'] as num?)?.toInt() ?? 0;
+      final mSession = '${m['session'] ?? ''}'.trim();
       final mTz = '${m['tz'] ?? ''}'.trim().toUpperCase();
       final mBm = m['is_bookmarked'] == true || m['is_bookmarked'] == 1;
       // Every topic the question belongs to, each once
@@ -1188,13 +1213,25 @@ class OfflineStore {
       if (papers.isNotEmpty && !papers.any(mPaper.toLowerCase().contains)) continue;
       if (diffs.isNotEmpty && !diffs.contains(mDiff.isEmpty ? 'unrated' : mDiff)) continue;
       if (statuses.isNotEmpty && !statuses.contains(mStatus)) continue;
-      if (yearMin != null && mYear > 0 && mYear < yearMin) continue;
-      if (yearMax != null && mYear > yearMax) continue;
+      if (wantedSeasons.isNotEmpty) {
+        final qs = questionSeason(mSession);
+        if (qs.isEmpty || !wantedSeasons.contains(qs)) continue;
+      }
+      if (wantedYears.isNotEmpty) {
+        if (mYear <= 0 || !wantedYears.contains(mYear)) continue;
+      } else {
+        if (yearMin != null && mYear > 0 && mYear < yearMin) continue;
+        if (yearMax != null && mYear > yearMax) continue;
+      }
       // Marks that are only a guess hide nothing, as on the server
       final marksKnown = m['marks_verified'] != false && mMarks > 0;
       if (marksKnown && marksMin != null && mMarks < marksMin) continue;
       if (marksKnown && marksMax != null && mMarks > marksMax) continue;
-      if (tzUp.isNotEmpty && !mTz.contains(tzUp)) continue;
+      if (wantedZones.isNotEmpty) {
+        final mTokens = mTz.isEmpty ? const <String>[] : mTz.split(RegExp(r'[/,\s]+'));
+        final ok = wantedZones.any((z) => z == 'TZ0' ? (mTz.isEmpty || mTokens.contains('TZ0')) : mTokens.contains(z));
+        if (!ok) continue;
+      }
       if (bookmarked && !mBm) continue;
       if (qSearch.isNotEmpty) {
         final hay = '${m['title'] ?? ''} ${m['question_text'] ?? ''} ${m['reconstructed_text'] ?? ''} $mTopic $mSubj ${m['source_id'] ?? ''}'.toLowerCase();
@@ -1227,7 +1264,18 @@ class OfflineStore {
           return ((b['wrong_count'] as num?)?.toInt() ?? 0).compareTo((a['wrong_count'] as num?)?.toInt() ?? 0);
         });
       case 'random':
-        filtered.shuffle();
+        if (seed != null) {
+          final clampedSeed = seed.clamp(0, BankFilters.maxSeed);
+          int qidOf(Map<String, dynamic> m) => ((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0;
+          filtered.sort((a, b) {
+            final idA = qidOf(a);
+            final idB = qidOf(b);
+            final cmp = _seededRank(clampedSeed, idA).compareTo(_seededRank(clampedSeed, idB));
+            return cmp != 0 ? cmp : idA.compareTo(idB);
+          });
+        } else {
+          filtered.sort((a, b) => ((b['year'] as num?)?.toInt() ?? 0).compareTo((a['year'] as num?)?.toInt() ?? 0));
+        }
       case 'year_desc':
       default:
         filtered.sort((a, b) => ((b['year'] as num?)?.toInt() ?? 0).compareTo((a['year'] as num?)?.toInt() ?? 0));

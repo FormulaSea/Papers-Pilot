@@ -7,6 +7,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:provider/provider.dart';
 
 import '../core/api.dart';
+import '../core/bank_filters.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
@@ -14,6 +15,7 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
+import '../widgets/bank_filter_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/icons.dart';
@@ -23,95 +25,7 @@ import '../widgets/web_ui.dart';
 import 'practice_session.dart';
 import 'question_card.dart';
 
-class BankFilters {
-  String subject = '';
-  Set<String> topics = {};
-  String level = '';
-  String paper = '';
-  String difficulty = '';
-  String status = '';
-  String tz = '';
-  int? yearMin;
-  int? yearMax;
-  int? marksMin;
-  int? marksMax;
-  bool bookmarked = false;
-  String search = '';
-  String sort = 'year_desc';
-  bool myOnly = true;
-
-  int get count =>
-      (subject.isNotEmpty ? 1 : 0) +
-      (topics.isNotEmpty ? 1 : 0) +
-      (level.isNotEmpty ? 1 : 0) +
-      filterValues(paper).length +
-      filterValues(difficulty).length +
-      statusValues.length +
-      (tz.isNotEmpty ? 1 : 0) +
-      (yearMin != null || yearMax != null ? 1 : 0) +
-      (marksMin != null || marksMax != null ? 1 : 0) +
-      (saved ? 1 : 0);
-
-  List<String> get statusValues => filterValues(status).where((v) => v != 'bookmarked').toList();
-  bool get saved => bookmarked || filterValues(status).contains('bookmarked');
-
-  /// One chip of the status row: '' is All; Saved is its own switch.
-  void toggleStatus(String v) {
-    if (v == 'bookmarked') {
-      final on = !saved;
-      status = statusValues.join(',');
-      bookmarked = on;
-    } else if (v.isEmpty) {
-      status = '';
-      bookmarked = false;
-    } else {
-      status = pickToggled('status', status, v);
-    }
-  }
-
-  void reset() {
-    subject = '';
-    topics = {};
-    level = '';
-    paper = '';
-    difficulty = '';
-    status = '';
-    tz = '';
-    yearMin = null;
-    yearMax = null;
-    marksMin = null;
-    marksMax = null;
-    bookmarked = false;
-    search = '';
-    sort = 'year_desc';
-    myOnly = true;
-  }
-
-  Map<String, String> query(int page, int pageSize, bool hasMySubjects, {String myLevel = ''}) {
-    final q = <String, String>{};
-    if (subject.isNotEmpty) q['subject'] = subject;
-    if (myOnly && hasMySubjects && subject.isEmpty) q['my_subjects_only'] = 'true';
-    if (topics.length > 1) q['topics'] = topics.join('||');
-    if (topics.length == 1) q['topic'] = topics.first;
-    final lvl = level.isEmpty && myOnly && subject.isNotEmpty ? myLevel : level;
-    if (lvl.isNotEmpty) q['level'] = lvl;
-    if (paper.isNotEmpty) q['paper'] = paper;
-    if (difficulty.isNotEmpty) q['difficulty'] = difficulty;
-    if (statusValues.isNotEmpty) q['status'] = statusValues.join(',');
-    if (tz.isNotEmpty) q['tz'] = tz;
-    if (yearMin != null) q['year_min'] = '$yearMin';
-    if (yearMax != null) q['year_max'] = '$yearMax';
-    if (marksMin != null) q['marks_min'] = '$marksMin';
-    if (marksMax != null) q['marks_max'] = '$marksMax';
-    if (saved) q['bookmarked'] = 'true';
-    if (search.isNotEmpty) q['search'] = search;
-    q['sort'] = sort;
-    q['page'] = '$page';
-    q['page_size'] = '$pageSize';
-    q['include_facets'] = '1';
-    return q;
-  }
-}
+export '../core/bank_filters.dart' show BankFilters;
 
 /// The bank's filter lists in one shape. The server keeps the topics of a subject under `subject_groups` and sends papers as
 /// [name, count]; lists kept on the phone by an older version have a map of subjects and topics under another name.
@@ -323,10 +237,26 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       ..myOnly = mine
       ..subject = subject
       ..topics = topics.toSet();
-    if (sort.isNotEmpty) f.sort = sort;
+    if (sort.isNotEmpty) f.setSort(sort);
+    if (sort.isNotEmpty) _saveFilters();
     setState(() => _browseAll = subject.isEmpty);
     if (_scroll.hasClients) _scroll.jumpTo(0);
     return _load();
+  }
+
+  void _saveFilters() => unawaited(f.saveForUser(context.read<AppState>().user?.id));
+
+  Future<void> _initLoad() async {
+    final uid = context.read<AppState>().user?.id;
+    final saved = await BankFilters.loadForUser(uid);
+    if (saved != null && mounted) {
+      f.copyFrom(saved);
+      f.search = '';
+    }
+    if (!mounted) return;
+    _load();
+    _loadMastery();
+    _loadMissed();
   }
 
   /// Back to the front page: subjects, sets and what you missed.
@@ -425,25 +355,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     } on ApiException catch (e) {
       if (!mounted || myGen != _loadGen) return;
       if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
-        final local = await s.store.queryOfflineBank(
-          subject: f.subject,
-          topics: f.topics.toList(),
-          level: f.level,
-          paper: f.paper,
-          difficulty: f.difficulty,
-          status: f.status,
-          yearMin: f.yearMin,
-          yearMax: f.yearMax,
-          marksMin: f.marksMin,
-          marksMax: f.marksMax,
-          tz: f.tz,
-          bookmarked: f.bookmarked,
-          search: f.search,
-          sort: f.sort,
-          page: 1,
-          pageSize: pageSize,
-          mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
-        );
+        final local = await _offlinePage(s, 1, pageSize);
         final localQs = asList(local['questions']).map((x) => Question(asMap(x))).toList();
         final hasVault = (await s.store.readVaultMeta()).hasData;
         if (!mounted || myGen != _loadGen) return;
@@ -478,24 +390,11 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     return asList(page).map((e) => Question(asMap(e))).where((q) => shown.add(q.id)).toList();
   }
 
-  Future<Map<String, dynamic>> _offlinePage(AppState s, int page, int pageSize, {Set<int> seen = const {}}) => s.store.queryOfflineBank(
-        subject: f.subject,
-        topics: f.topics.toList(),
-        level: f.level,
-        paper: f.paper,
-        difficulty: f.difficulty,
-        status: f.status,
-        yearMin: f.yearMin,
-        yearMax: f.yearMax,
-        marksMin: f.marksMin,
-        marksMax: f.marksMax,
-        tz: f.tz,
-        bookmarked: f.bookmarked,
-        search: f.search,
-        sort: f.sort,
+  Future<Map<String, dynamic>> _offlinePage(AppState s, int page, int pageSize, {Set<int> seen = const {}}) => f.queryOffline(
+        s.store,
         page: page,
         pageSize: pageSize,
-        mySubjects: f.myOnly ? (s.user?.subjects ?? const []) : const [],
+        mySubjects: s.user?.subjects ?? const [],
         seen: seen,
       );
 
@@ -542,21 +441,13 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   Future<void> _applyRequest(BankRequest r) {
     _search.clear();
     _browseAll = false;
+    f.reset();
     f
       ..subject = r.subject
       ..topics = r.topic.isNotEmpty ? {r.topic} : {}
       ..status = r.status
-      ..level = ''
-      ..paper = r.paper
-      ..difficulty = ''
-      ..tz = ''
-      ..yearMin = null
-      ..yearMax = null
-      ..marksMin = null
-      ..marksMax = null
-      ..search = ''
-      ..bookmarked = false;
-    if (r.sort.isNotEmpty) f.sort = r.sort;
+      ..paper = r.paper;
+    if (r.sort.isNotEmpty) f.setSort(r.sort);
     return _load();
   }
 
@@ -679,8 +570,11 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   List<(String, VoidCallback)> _activeChips() {
     final out = <(String, VoidCallback)>[];
-    void reload() => _load();
-    if (_browseAll && f.count == 0 && f.search.isEmpty) {
+    void reload() {
+      _saveFilters();
+      _load();
+    }
+    if (_browseAll && f.count == 0 && f.search.isEmpty && f.sort != 'random') {
       out.add(('All questions', () => setState(() => _browseAll = false)));
     }
     if (!f.myOnly && f.subject.isEmpty && !_browseAll) {
@@ -689,71 +583,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         reload();
       }));
     }
-    if (f.subject.isNotEmpty) {
-      out.add((shortSubject(f.subject), () {
-        f.subject = '';
-        f.topics = {};
-        reload();
-      }));
-    }
-    for (final t in f.topics) {
-      out.add((t, () {
-        f.topics.remove(t);
-        reload();
-      }));
-    }
-    if (f.level.isNotEmpty) {
-      out.add((f.level == 'ALL' ? 'HL and SL' : f.level, () {
-        f.level = '';
-        reload();
-      }));
-    }
-    for (final v in filterValues(f.paper)) {
-      out.add((v, () {
-        f.paper = pickToggled('paper', f.paper, v);
-        reload();
-      }));
-    }
-    for (final v in filterValues(f.difficulty)) {
-      out.add((capitalize(v), () {
-        f.difficulty = pickToggled('difficulty', f.difficulty, v);
-        reload();
-      }));
-    }
-    const names = {'unseen': 'Unseen', 'mistakes': 'Mistakes', 'correct': 'Mastered'};
-    for (final v in f.statusValues) {
-      out.add((names[v] ?? v, () {
-        f.toggleStatus(v);
-        reload();
-      }));
-    }
-    if (f.saved) {
-      out.add(('Saved', () {
-        f.toggleStatus('bookmarked');
-        reload();
-      }));
-    }
-    if (f.tz.isNotEmpty) {
-      out.add((f.tz, () {
-        f.tz = '';
-        reload();
-      }));
-    }
-    if (f.yearMin != null || f.yearMax != null) {
-      out.add((rangeWords(f.yearMin, f.yearMax), () {
-        f.yearMax = null;
-        f.yearMin = null;
-        reload();
-      }));
-    }
-    if (f.marksMin != null || f.marksMax != null) {
-      final lbl = rangeWords(f.marksMin, f.marksMax, unit: 'mark');
-      out.add((lbl, () {
-        f.marksMin = null;
-        f.marksMax = null;
-        reload();
-      }));
-    }
+    out.addAll(f.chips(reload));
     return out;
   }
 
@@ -792,10 +622,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       } else if (!_started) {
         _started = true;
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (!mounted) return;
-          _load();
-          _loadMastery();
-          _loadMissed();
+          if (mounted) _initLoad();
         });
       }
     }
@@ -997,23 +824,11 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         child: PPEmptyState(
           title: 'No questions match',
           body: 'Try removing a filter or switching to All IB.',
-          actionLabel: (f.count > 0 || f.search.isNotEmpty) ? 'Clear filters' : null,
+          actionLabel: (f.count > 0 || f.search.isNotEmpty || f.sort == 'random') ? 'Clear filters' : null,
           onAction: () {
             _search.clear();
-            f
-              ..topics = {}
-              ..level = ''
-              ..paper = ''
-              ..difficulty = ''
-              ..status = ''
-              ..tz = ''
-              ..yearMin = null
-              ..yearMax = null
-              ..marksMin = null
-              ..marksMax = null
-              ..search = ''
-              ..bookmarked = false
-              ..subject = '';
+            f.reset();
+            unawaited(BankFilters.clearForUser(s.user?.id));
             _load();
           },
         ),
@@ -1270,6 +1085,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   static const _orders = [
     ('year_desc', 'Newest'),
     ('year_asc', 'Oldest'),
+    ('random', 'Shuffled'),
     ('weakest', 'Weakest first'),
     ('marks_desc', 'Most marks'),
     ('marks_asc', 'Fewest marks'),
@@ -1301,6 +1117,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
               onChanged: (v) {
                 if (v == f.myOnly) return;
                 setState(() => f.myOnly = v);
+                _saveFilters();
                 _load();
               },
             ),
@@ -1764,273 +1581,20 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   }
 
   Future<void> _openFilters() async {
-    final rawSubjects = asList(facets['subjects']).map(asMap).toList();
-    final rawTopics = asList(facets['topics']).map(asMap).toList();
-    final papers = asList(facets['papers']).map((e) => asStr(asMap(e)['name'])).where((e) => e.isNotEmpty).toList();
-    final s = context.read<AppState>();
-    final myCanon = (s.user?.subjects ?? []).map((e) => canonicalSubjectName(e.subject)).where((e) => e.isNotEmpty).toList();
-
-    // Collapse duplicate subject variants (e.g. "IB Physics" + "IB Physics (First Assessment 2025)")
-    // into one clean canonical subject, merging their topic counts so selecting a subject immediately
-    // narrows the searchable topic sheet with zero extra network call!
-    final subjTopicsByCanon = <String, Map<String, int>>{};
-    final subjCountByCanon = <String, int>{};
-    final allSubjNames = <String>[];
-    for (final sj in rawSubjects) {
-      final rawName = asStr(sj['name']);
-      final canon = canonicalSubjectName(rawName);
-      if (canon.isEmpty) continue;
-      allSubjNames.add(canon);
-      subjCountByCanon[canon] = (subjCountByCanon[canon] ?? 0) + asInt(sj['count']);
-      final tMap = subjTopicsByCanon.putIfAbsent(canon, () => <String, int>{});
-      for (final t in asList(sj['topics']).map(asMap)) {
-        final tn = asStr(t['name']);
-        if (tn.isNotEmpty) tMap[tn] = (tMap[tn] ?? 0) + asInt(t['count']);
-      }
-    }
-    final dedupedSubjects = dedupeCanonicalSubjects(allSubjNames, preferred: myCanon);
-
-    List<PPPickerOption> topicOptionsFor(String selectedSubj) {
-      final canonSel = canonicalSubjectName(selectedSubj);
-      if (canonSel.isNotEmpty && (subjTopicsByCanon[canonSel]?.isNotEmpty ?? false)) {
-        final entries = subjTopicsByCanon[canonSel]!.entries.toList()
-          ..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
-        return [
-          for (final e in entries) PPPickerOption(id: e.key, label: e.key, count: e.value > 0 ? e.value : null),
-        ];
-      }
-      final merged = <String, int>{};
-      for (final t in rawTopics) {
-        final tn = asStr(t['name']);
-        if (tn.isNotEmpty) merged[tn] = (merged[tn] ?? 0) + asInt(t['count']);
-      }
-      final entries = merged.entries.toList()..sort((a, b) => a.key.toLowerCase().compareTo(b.key.toLowerCase()));
-      return [
-        for (final e in entries) PPPickerOption(id: e.key, label: e.key, count: e.value > 0 ? e.value : null),
-      ];
-    }
-
-    await PPSheet.show<bool>(
-      context,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
-        final c = PPColors.of(ctx);
-        final view = ctx.watch<AppState>().bankView;
-        Widget label(String t) => Padding(padding: const EdgeInsets.only(top: 18, bottom: 8), child: MonoLabel(t));
-        final activeSubjCanon = canonicalSubjectName(f.subject);
-        final inlineSubjs = dedupedSubjects.take(6).toList();
-        if (activeSubjCanon.isNotEmpty && !inlineSubjs.contains(activeSubjCanon) && dedupedSubjects.contains(activeSubjCanon)) {
-          inlineSubjs.add(activeSubjCanon);
-        }
-        final hasMoreSubjs = dedupedSubjects.length > inlineSubjs.length;
-        final availTopicOpts = topicOptionsFor(activeSubjCanon);
-        return DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.85,
-          maxChildSize: 0.95,
-          builder: (ctx, scroll) => Column(children: [
-            const SheetHandle(),
-            Expanded(
-              child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 20), children: [
-                Row(children: [
-                  Expanded(child: Text('Filters', style: PPType.display(ctx, size: 22, weight: FontWeight.w600))),
-                  PPButton('Reset', kind: BtnKind.ghost, onPressed: () => setSt(() {
-                        f
-                          ..subject = ''
-                          ..topics = {}
-                          ..level = ''
-                          ..paper = ''
-                          ..difficulty = ''
-                          ..status = ''
-                          ..tz = ''
-                          ..yearMin = null
-                          ..yearMax = null
-                          ..marksMin = null
-                          ..marksMax = null
-                          ..bookmarked = false
-                          ..myOnly = true
-                          ..sort = 'year_desc';
-                      })),
-                ]),
-                label('Show'),
-                WideSegmented<bool>(
-                  options: const [(true, 'My subjects'), (false, 'All IB')],
-                  value: f.myOnly,
-                  onChanged: (v) => setSt(() {
-                    f.myOnly = v;
-                    f.subject = '';
-                    f.topics = {};
-                  }),
-                ),
-                label('View'),
-                WideSegmented<String>(
-                  options: const [('list', 'List'), ('feed', 'Scroll')],
-                  value: view,
-                  onChanged: (v) => s.setBankView(v),
-                ),
-                label('Status'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final st in const [('', 'All'), ('unseen', 'Unseen'), ('mistakes', 'Mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
-                    PPChip(st.$2,
-                        selected: switch (st.$1) { '' => f.statusValues.isEmpty && !f.saved, 'bookmarked' => f.saved, _ => f.statusValues.contains(st.$1) },
-                        onTap: () => setSt(() => f.toggleStatus(st.$1))),
-                ]),
-                label('Subject'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  PPChip('Any', selected: activeSubjCanon.isEmpty, onTap: () => setSt(() {
-                        f.subject = '';
-                        f.topics = {};
-                      })),
-                  for (final sj in inlineSubjs)
-                    PPChip(
-                      shortSubject(sj),
-                      icon: subjectIconKey(sj),
-                      selected: activeSubjCanon == sj,
-                      onTap: () => setSt(() {
-                        f.subject = sj;
-                        f.topics = {};
-                      }),
-                    ),
-                  if (hasMoreSubjs)
-                    PPChip('More…', onTap: () async {
-                      final picked = await showSearchablePickerSheet(
-                        context: ctx,
-                        title: 'Subject',
-                        searchHint: 'Search subjects…',
-                        multiSelect: false,
-                        allOptionLabel: 'Any subject',
-                        initialSelected: activeSubjCanon.isEmpty ? {} : {activeSubjCanon},
-                        options: [
-                          for (final sj in dedupedSubjects)
-                            PPPickerOption(
-                              id: sj,
-                              label: shortSubject(sj),
-                              icon: subjectIconKey(sj),
-                              count: (subjCountByCanon[sj] ?? 0) > 0 ? subjCountByCanon[sj] : null,
-                            ),
-                        ],
-                      );
-                      if (picked != null && ctx.mounted) {
-                        setSt(() {
-                          f.subject = picked.isEmpty ? '' : picked.first;
-                          f.topics = {};
-                        });
-                      }
-                    }),
-                ]),
-                if (availTopicOpts.isNotEmpty) ...[
-                  label('Syllabus topics'),
-                  PPPickerField(
-                    label: f.topics.length == 1 ? f.topics.first : '${f.topics.length} topics selected',
-                    placeholder: activeSubjCanon.isEmpty
-                        ? 'All topics (${availTopicOpts.length}) · tap to search'
-                        : 'All ${shortSubject(activeSubjCanon)} topics (${availTopicOpts.length})',
-                    selectedCount: f.topics.length,
-                    onClear: f.topics.isEmpty ? null : () => setSt(() => f.topics = {}),
-                    onTap: () async {
-                      final picked = await showSearchablePickerSheet(
-                        context: ctx,
-                        title: activeSubjCanon.isEmpty ? 'Syllabus topics' : '${shortSubject(activeSubjCanon)} topics',
-                        searchHint: 'Search topics…',
-                        multiSelect: true,
-                        initialSelected: f.topics,
-                        options: availTopicOpts,
-                      );
-                      if (picked != null && ctx.mounted) {
-                        setSt(() => f.topics = picked);
-                      }
-                    },
-                  ),
-                  if (f.topics.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    Wrap(spacing: 6, runSpacing: 6, children: [
-                      for (final tn in f.topics)
-                        PPChip(
-                          '$tn ×',
-                          selected: true,
-                          onTap: () => setSt(() => f.topics.remove(tn)),
-                        ),
-                    ]),
-                  ],
-                ],
-                label('Level'),
-                WideSegmented<String>(
-                    options: levelChoices(_levelSubjects, f.subject),
-                    value: levelIn(_levelSubjects, f.subject, f.level), onChanged: (v) => setSt(() => f.level = v)),
-                label('Paper'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  PPChip('All', selected: f.paper.isEmpty, onTap: () => setSt(() => f.paper = '')),
-                  for (final p in (papers.isEmpty ? const ['Paper 1', 'Paper 2', 'Paper 3'] : papers))
-                    PPChip(p, selected: filterValues(f.paper).contains(p), onTap: () => setSt(() => f.paper = pickToggled('paper', f.paper, p))),
-                ]),
-                // Offered once something here is rated, or to undo a choice already made.
-                if (asInt(facets['rated_questions']) > 0 || f.difficulty.isNotEmpty) ...[
-                  label('Difficulty'),
-                  Wrap(spacing: 8, runSpacing: 8, children: [
-                    for (final d in difficultyChoices)
-                      PPChip(d.$2,
-                          selected: d.$1.isEmpty ? f.difficulty.isEmpty : filterValues(f.difficulty).contains(d.$1),
-                          onTap: () => setSt(() => f.difficulty = d.$1.isEmpty ? '' : pickToggled('difficulty', f.difficulty, d.$1))),
-                  ]),
-                ],
-                const SizedBox(height: 18),
-                SpanSlider(
-                  title: 'Exam years',
-                  min: 1999,
-                  max: DateTime.now().year,
-                  from: f.yearMin,
-                  to: f.yearMax,
-                  onChanged: (a, b) => setSt(() => f
-                    ..yearMin = a
-                    ..yearMax = b),
-                ),
-                SpanSlider(
-                  title: 'Marks per question',
-                  unit: 'mark',
-                  min: 1,
-                  max: 25,
-                  from: f.marksMin,
-                  to: f.marksMax,
-                  onChanged: (a, b) => setSt(() => f
-                    ..marksMin = a
-                    ..marksMax = b),
-                ),
-                label('Time zone'),
-                WideSegmented<String>(
-                  options: const [('', 'Any'), ('TZ0', 'TZ0'), ('TZ1', 'TZ1'), ('TZ2', 'TZ2')],
-                  value: f.tz,
-                  onChanged: (v) => setSt(() => f.tz = v),
-                ),
-                label('Sort'),
-                Wrap(spacing: 8, runSpacing: 8, children: [
-                  for (final so in const [
-                    ('year_desc', 'Newest paper'),
-                    ('year_asc', 'Oldest paper'),
-                    ('difficulty_desc', 'Hardest → Easiest'),
-                    ('difficulty_asc', 'Easiest → Hardest'),
-                    ('weakest', 'Weakest first'),
-                    ('marks_desc', 'Most marks'),
-                    ('marks_asc', 'Fewest marks'),
-                    ('topic', 'Topic'),
-                    ('newest', 'Recently added'),
-                  ])
-                    PPChip(so.$2, selected: f.sort == so.$1, onTap: () => setSt(() => f.sort = so.$1)),
-                ]),
-              ]),
-            ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
-              decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
-              child: SafeArea(
-                top: false,
-                child: PPButton('Show questions', kind: BtnKind.primary, expand: true, height: 52, onPressed: () => Navigator.pop(ctx, true)),
-              ),
-            ),
-          ]),
-        );
-      }),
+    final uid = context.read<AppState>().user?.id;
+    final confirmed = await showBankFiltersSheet(
+      context: context,
+      filters: f,
+      facets: facets,
+      onReset: () => unawaited(BankFilters.clearForUser(uid)),
     );
+    if (!mounted) return;
+    if (confirmed == true && f.sort == 'random') {
+      setState(() => _browseAll = true);
+    }
+    _saveFilters();
     // Filters apply whether the sheet was confirmed or swiped away.
-    if (mounted) _load();
+    _load();
   }
 
   /// Strips raw LaTeX commands into clean readable Unicode for compact question list previews.

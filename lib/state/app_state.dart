@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/bank_filters.dart';
 import '../core/coursework.dart';
 import '../core/fcm_service.dart';
 import '../core/models.dart';
@@ -77,6 +78,7 @@ class AppState extends ChangeNotifier {
     for (final k in const ['pp_pack_items', 'pp_pack_saved_ids', 'pp_last_note', 'pp_dismissed_ann']) {
       await p.remove(k);
     }
+    await BankFilters.clearAllFromPrefs(p);
     return false;
   }
 
@@ -90,6 +92,7 @@ class AppState extends ChangeNotifier {
     _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
+    await BankFilters.clearAllFromPrefs(p);
     packItems.clear();
     _clearNoteState();
     localPdfs = const [];
@@ -716,6 +719,7 @@ class AppState extends ChangeNotifier {
     _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
+    await BankFilters.clearAllFromPrefs(p);
 
     packItems.clear();
     _clearNoteState();
