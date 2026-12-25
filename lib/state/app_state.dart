@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/bank_filters.dart';
 import '../core/coursework.dart';
 import '../core/fcm_service.dart';
 import '../core/models.dart';
@@ -77,6 +78,7 @@ class AppState extends ChangeNotifier {
     for (final k in const ['pp_pack_items', 'pp_pack_saved_ids', 'pp_last_note', 'pp_dismissed_ann']) {
       await p.remove(k);
     }
+    await BankFilters.clearAllFromPrefs(p);
     return false;
   }
 
@@ -90,6 +92,7 @@ class AppState extends ChangeNotifier {
     _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
+    await BankFilters.clearAllFromPrefs(p);
     packItems.clear();
     _clearNoteState();
     localPdfs = const [];
@@ -199,7 +202,7 @@ class AppState extends ChangeNotifier {
         auth = AuthStatus.signedOut;
         user = null;
         _localAvatar = null;
-        store.setUserScope(null);
+        store.sessionEnded();
         unawaited(NotificationService.instance.cancelAll());
         NotificationService.instance.setUserScope(null);
         packItems.clear();
@@ -392,6 +395,8 @@ class AppState extends ChangeNotifier {
     _noteReadTimer?.cancel();
     _noteReadTimer = null;
     _noteReadSend = null;
+    _packDraftSyncTimer?.cancel();
+    _packDraftSyncTimer = null;
     _lastNoteSyncTimer?.cancel();
     _lastNoteSyncTimer = null;
     NetImage.clearCache();
@@ -431,6 +436,8 @@ class AppState extends ChangeNotifier {
       entry['due'] = due;
       patch['due'] = due.isEmpty ? null : due;
     }
+    // When it was set: a change made offline and sent late must not undo a later one from the website
+    patch['at'] = {tick ?? 'due': clock().millisecondsSinceEpoch ~/ 1000};
     user = user!.copyWith(uiPrefs: {...user!.uiPrefs, 'coursework': {...coursework, key: entry}});
     _cacheUser(user);
     notifyListeners();
@@ -449,7 +456,7 @@ class AppState extends ChangeNotifier {
       // An older offline change of the same tick must not undo this one.
       await removeOutboxKey(dedupe);
     } on ApiException catch (e) {
-      if (e.offline || e.status >= 500) await queueOfflineWrite(method: 'PATCH', path: '/api/auth/profile', body: body, dedupeKey: dedupe);
+      if (e.shouldQueue) await queueOfflineWrite(method: 'PATCH', path: '/api/auth/profile', body: body, dedupeKey: dedupe);
     } catch (_) {}
   }
 
@@ -572,7 +579,7 @@ class AppState extends ChangeNotifier {
         auth = AuthStatus.signedOut;
         user = null;
         _localAvatar = null;
-        store.setUserScope(null);
+        store.sessionEnded();
         unawaited(NotificationService.instance.cancelAll());
         NotificationService.instance.setUserScope(null);
         packItems.clear();
@@ -580,6 +587,7 @@ class AppState extends ChangeNotifier {
         localPdfs = const [];
         outboxCount = 0;
         deadLetterCount = 0;
+        unawaited(api.clearSession()); // the server no longer knows it
         _cacheUser(null);
         FcmService.instance.clearRegistrationCache();
       }
@@ -591,7 +599,7 @@ class AppState extends ChangeNotifier {
         auth = AuthStatus.signedOut;
         user = null;
         _localAvatar = null;
-        store.setUserScope(null);
+        store.sessionEnded();
         unawaited(NotificationService.instance.cancelAll());
         NotificationService.instance.setUserScope(null);
         packItems.clear();
@@ -599,6 +607,7 @@ class AppState extends ChangeNotifier {
         localPdfs = const [];
         outboxCount = 0;
         deadLetterCount = 0;
+        unawaited(api.clearSession()); // the server no longer knows it
         unawaited(NotificationService.instance.cancelAll());
       } else {
         auth = user == null ? AuthStatus.signedOut : AuthStatus.signedIn;
@@ -710,6 +719,7 @@ class AppState extends ChangeNotifier {
     _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
+    await BankFilters.clearAllFromPrefs(p);
 
     packItems.clear();
     _clearNoteState();
@@ -810,12 +820,21 @@ class AppState extends ChangeNotifier {
     }
   }
 
+  /// The phone's part of "Reset study stats".
+  Future<void> forgetProgress() async {
+    outboxCount = await store.forgetProgress();
+    await refreshDeadLetters();
+    await NotificationService.instance.forgetStreakDay();
+    notifyListeners();
+  }
+
   Future<void> removeOutboxKey(String dedupeKey) async {
     final next = await store.removeOutboxByKey(dedupeKey);
     if (outboxCount != next) {
       outboxCount = next;
       notifyListeners();
     }
+    if (deadLetterCount > 0) await refreshDeadLetters();
   }
 
   /// Changes the server refused for good (kept on the phone until the user retries them).
@@ -908,6 +927,8 @@ class AppState extends ChangeNotifier {
           break;
         }
         if (blocked.contains(e.target) || blocked.contains('key:${e.dedupeKey}')) continue;
+        // A margin note that has not arrived yet cannot be deleted yet
+        if (e.dedupeKey.startsWith('note_ann_del:') && blocked.contains(e.dedupeKey.replaceFirst('note_ann_del:', 'key:note_ann:'))) continue;
         if (!force && !e.isDue(clock())) {
           blocked..add(e.target)..add('key:${e.dedupeKey}');
           continue;
@@ -1037,7 +1058,9 @@ class AppState extends ChangeNotifier {
     if (auth == AuthStatus.signedIn) {
       _packDraftSyncTimer?.cancel();
       final ids = packItems.map((q) => q.id).where((id) => id > 0).toList();
+      final uid = user?.id;
       _packDraftSyncTimer = Timer(const Duration(milliseconds: 900), () {
+        if (uid != user?.id) return; // somebody else signed in meanwhile
         unawaited(api.put('/api/packs/draft', {'question_ids': ids}).catchError((_) => null));
       });
     }

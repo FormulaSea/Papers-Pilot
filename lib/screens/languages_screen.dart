@@ -992,7 +992,7 @@ class _LanguagePageState extends State<LanguagePage> {
     final today = DateUtils.dateOnly(DateTime.now());
     final saved = DateTime.tryParse(asStr(store.oral['date']));
     final init = saved == null || saved.isBefore(today) ? today.add(const Duration(days: 30)) : saved;
-    final d = await showDatePicker(context: context, initialDate: init, firstDate: today, lastDate: DateTime(today.year + 3, 12, 31), helpText: 'Oral date');
+    final d = await showDatePicker(context: context, initialDate: init, firstDate: today, lastDate: lastPickable(init), helpText: 'Oral date');
     if (d != null) store.setOral('date', _iso(d));
   }
 

@@ -66,6 +66,7 @@ class PPType {
       fontSize: size < minSize ? minSize : size,
       fontWeight: weight,
       fontStyle: fontStyle,
+      letterSpacing: 0, // else the text takes over Android's wide spacing and no longer fits like on the website
       color: color ?? cs.ink,
       height: height,
     );
@@ -100,6 +101,7 @@ class PPType {
       fontFamilyFallback: fallbackSans,
       fontSize: size,
       height: 1.6,
+      letterSpacing: 0,
       fontWeight: weight,
       fontStyle: fontStyle,
       color: color ?? cs.ink,
@@ -150,10 +152,21 @@ ThemeData buildTheme(PPTheme theme, AccentOption accent) {
 
   final c = PPColors.build(theme, accent);
   final base = c.dark ? ThemeData.dark(useMaterial3: true) : ThemeData.light(useMaterial3: true);
-  final text = base.textTheme.apply(
+  final inter = base.textTheme.apply(
     fontFamily: 'Inter',
     bodyColor: c.ink,
     displayColor: c.ink,
+  );
+  // Android's wide spacing makes every line longer than on the website
+  final text = inter.copyWith(
+    bodyLarge: inter.bodyLarge?.copyWith(letterSpacing: 0),
+    bodyMedium: inter.bodyMedium?.copyWith(letterSpacing: 0),
+    bodySmall: inter.bodySmall?.copyWith(letterSpacing: 0),
+    titleMedium: inter.titleMedium?.copyWith(letterSpacing: 0),
+    titleSmall: inter.titleSmall?.copyWith(letterSpacing: 0),
+    labelLarge: inter.labelLarge?.copyWith(letterSpacing: 0),
+    labelMedium: inter.labelMedium?.copyWith(letterSpacing: 0),
+    labelSmall: inter.labelSmall?.copyWith(letterSpacing: 0),
   );
   final scheme = ColorScheme(
     brightness: c.dark ? Brightness.dark : Brightness.light,

@@ -201,6 +201,7 @@ void main() {
     await tapOn(t, find.text('More options'));
     await tapOn(t, find.widgetWithText(PPChip, 'P1'));
     await tapOn(t, find.widgetWithText(PPChip, 'P2'));
+    await tapOn(t, find.widgetWithText(PPChip, 'Unseen'));
     await tapOn(t, find.widgetWithText(PPChip, 'Saved'));
     await settle(t, 8);
     expect(bodies.last['paper'], 'Paper 1,Paper 2');

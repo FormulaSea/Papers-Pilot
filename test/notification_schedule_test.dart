@@ -160,6 +160,15 @@ void main() {
       final p2NoVault = [for (var i = 0; i < 3; i++) {'qid': 300 + i, 'paper': 'Paper 2', 'at': '2026-12-11T1$i:00:00.000'}];
       expect(done(p2NoVault), isTrue, reason: '3 Paper 2 attempts carry paper metadata = 9 pts without vault');
     });
+    test('a written Paper 1 question counts 3, as on the server', () {
+      int pts(String paper, String subject, [bool mcq = false]) => LocalAnalytics.streakPoints(paper: paper, subject: subject, isMcq: mcq);
+      expect([pts('Paper 1', 'IB Physics'), pts('Paper 1A', 'IB Biology'), pts('1', 'IB Chemistry'), pts('Paper 1', ''), pts('Paper 1', 'IB Economics', true)], everyElement(1));
+      expect([pts('Paper 1', 'IB Mathematics: Analysis and Approaches'), pts('Paper 1', 'IB Economics'), pts('Paper 1B', 'IB Physics'), pts('Paper 2', 'IB Physics', true), pts('Paper 3', '')], everyElement(3));
+      final maths = [for (var i = 0; i < 3; i++) {'qid': 100 + i, 'paper': 'Paper 1', 'subject': 'IB Mathematics: Analysis and Approaches', 'at': '2026-12-11T1$i:00:00.000'}];
+      expect(done(maths), isTrue, reason: '3 long questions, 9 points');
+      final home2 = LocalAnalytics.buildOfflineHome(const [], [for (final a in maths) {...a, 'at': DateTime.now().toIso8601String()}]);
+      expect(asBool(asMap(home2['streak'])['today_done']), isTrue, reason: 'Today without a connection');
+    });
     test('repeats and other days do not count', () {
       final dup = [...answered(2), {'qid': 100, 'at': '2026-12-11T19:00:00.000'}];
       expect(done(dup), isFalse, reason: 'the same question twice counts once');

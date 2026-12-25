@@ -155,7 +155,10 @@ class _NoteReaderState extends State<NoteReader> {
     }
     page = page.clamp(1, _pages.length).toInt();
     if (page != currentPage) {
-      setState(() => currentPage = page);
+      setState(() {
+        currentPage = page;
+        _lastDoc = null; // Undo and the selection are about the page being read
+      });
       _remember();
     }
   }
@@ -174,12 +177,16 @@ class _NoteReaderState extends State<NoteReader> {
     );
   }
 
+  /// Where the page stood before the zoom steps of this frame; the fingers may send several.
+  ({double zoom, double v, double h})? _zoomFrom;
+
   void _setZoom(double targetZoom, {Offset? focalViewport}) {
     final next = targetZoom.clamp(_kMinZoom, _kMaxZoom).toDouble();
     if ((next - zoom).abs() < 0.004) return;
-    final ratio = next / zoom;
-    final prevV = _scroll.hasClients ? _scroll.offset : 0.0;
-    final prevH = _hScroll.hasClients ? _hScroll.offset : 0.0;
+    final from = _zoomFrom ??= (zoom: zoom, v: _scroll.hasClients ? _scroll.offset : 0.0, h: _hScroll.hasClients ? _hScroll.offset : 0.0);
+    final ratio = next / from.zoom;
+    final prevV = from.v;
+    final prevH = from.h;
     final contentPadLeft = _viewportW > _pageW ? (_viewportW - _pageW) * 0.5 : 0.0;
     final fx = ((focalViewport?.dx ?? (_viewportW > 0 ? _viewportW * 0.5 : _basePageW * 0.5)) - contentPadLeft).clamp(0.0, math.max(1.0, _pageW));
     final fy = focalViewport?.dy ?? 200.0;
@@ -187,6 +194,7 @@ class _NoteReaderState extends State<NoteReader> {
     setState(() => zoom = next);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _zoomFrom = null;
       if (_disposed) return;
       if (_scroll.hasClients) {
         final nextV = ((prevV + fy) * ratio - fy).clamp(0.0, _scroll.position.maxScrollExtent);
@@ -221,6 +229,7 @@ class _NoteReaderState extends State<NoteReader> {
       _pinchStartZoom = zoom;
       _pinchLastMid = (pts[0] + pts[1]) * 0.5;
       _pinching = true;
+      tools.pinching.value = true;
     }
   }
 
@@ -255,6 +264,7 @@ class _NoteReaderState extends State<NoteReader> {
     _touchPoints.remove(e.pointer);
     if (_touchPoints.length < 2) {
       _pinching = false;
+      tools.pinching.value = false;
     }
   }
 
@@ -290,7 +300,8 @@ class _NoteReaderState extends State<NoteReader> {
     for (final e in _docs.entries) {
       final page = e.key;
       final d = e.value;
-      if (d.dirty && (!_savingPages.contains(page) || _queuedSavePages.contains(page))) {
+      // A page that is being saved right now sends what was drawn since when that save is answered (_savePage)
+      if (d.dirty && !_savingPages.contains(page)) {
         d.dirty = false;
         pendingFlushes[page] = d.payload();
       }
@@ -485,7 +496,12 @@ class _NoteReaderState extends State<NoteReader> {
     if (existing != null) return existing;
     final d = InkDoc(objects: objs, baseUpdatedAt: stamp);
     d.addListener(() {
-      if (_disposed || !d.dirty) return;
+      if (_disposed) return;
+      if ((d.dirty || d.selectedId != null) && _activeToolbarDoc != d) {
+        _lastDoc = d;
+        if (mounted) setState(() {}); // the toolbar works on this page from now on
+      }
+      if (!d.dirty) return;
       _lastDoc = d;
       _saveTimers[page]?.cancel();
       _saveTimers[page] = Timer(const Duration(milliseconds: 1400), () => _savePage(page));
@@ -494,6 +510,12 @@ class _NoteReaderState extends State<NoteReader> {
     _docs[page] = d;
     return d;
   }
+
+  @visibleForTesting
+  InkDoc? get toolbarPageForTest => _activeToolbarDoc;
+
+  @visibleForTesting
+  InkDoc pageForTest(int page) => _docFor(page);
 
   InkDoc? get _activeToolbarDoc => _lastDoc ?? (_pages.isNotEmpty ? _docFor(currentPage) : null);
 
@@ -529,7 +551,14 @@ class _NoteReaderState extends State<NoteReader> {
     unawaited(_persistLocalCanvasSnapshot());
     try {
       final r = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', payload));
-      if (_disposed) return;
+      if (_disposed) {
+        if (d.version != sentVersion) {
+          await flushDisposeCanvasPage(_app, note.id, page, d.payloadAfter(r));
+        } else {
+          unawaited(_app.removeOutboxKey('note_canvas:${note.id}:$page'));
+        }
+        return;
+      }
       final serverUpd = asStr(r['updated_at'], d.baseUpdatedAt);
       d.baseUpdatedAt = serverUpd;
       if (d.version == sentVersion) {
@@ -558,7 +587,16 @@ class _NoteReaderState extends State<NoteReader> {
         _queuedSavePages.add(page);
       }
     } on ApiException catch (e) {
-      if (e.shouldQueue) {
+      if (_disposed) {
+        // The note is closed: keep the page, with what was drawn since, as closing an unsaved page does
+        if (e.status != 409 && (e.isDefinitiveRejection || e.isPageFull)) return;
+        await _app.queueOfflineWrite(
+          method: 'PUT',
+          path: '/api/notes/${note.id}/canvas/$page',
+          body: d.payload(),
+          dedupeKey: 'note_canvas:${note.id}:$page',
+        );
+      } else if (e.shouldQueue) {
         await _app.queueOfflineWrite(
           method: 'PUT',
           path: '/api/notes/${note.id}/canvas/$page',
@@ -566,8 +604,6 @@ class _NoteReaderState extends State<NoteReader> {
           dedupeKey: 'note_canvas:${note.id}:$page',
         );
         if (!_disposed && mounted) setState(() => _saveLabel = 'Saved offline');
-      } else if (_disposed) {
-        return;
       } else if (e.isPageFull) {
         // Keep the strokes on the device (still dirty, snapshot saved) and do not retry until the user erases some.
         d.dirty = true;
@@ -595,6 +631,7 @@ class _NoteReaderState extends State<NoteReader> {
         if (d.version == sentVersion) {
           d.replaceFromCloud(merged, cloudUpdated);
         } else {
+          d.adoptServerExtras(cloudObjs); // drawn on meanwhile: the next save must carry the other device's strokes too
           d.baseUpdatedAt = cloudUpdated;
         }
         final mergeSentVersion = d.version;
@@ -607,7 +644,10 @@ class _NoteReaderState extends State<NoteReader> {
             'force_resolution': 'merge',
             'client_id': InkDoc.clientId,
           }));
-          if (_disposed) return;
+          if (_disposed) {
+            if (d.version != mergeSentVersion) await flushDisposeCanvasPage(_app, note.id, page, d.payloadAfter(retry));
+            return;
+          }
           d.baseUpdatedAt = asStr(retry['updated_at'], cloudUpdated);
           if (d.version == mergeSentVersion) {
             d.dirty = false;
@@ -619,8 +659,21 @@ class _NoteReaderState extends State<NoteReader> {
             _queuedSavePages.add(page);
           }
         } catch (_) {
+          final here = d.objects.map((o) => asStr(o['id'])).toSet();
+          d.deletedIds.addAll(pendingDeleted.where((id) => !here.contains(id))); // erased strokes stay erased in the next try
           d.dirty = true;
-          if (mounted) setState(() => _saveLabel = 'Not saved');
+          if (_disposed) {
+            await _app.queueOfflineWrite(
+              method: 'PUT',
+              path: '/api/notes/${note.id}/canvas/$page',
+              body: d.payload(),
+              dedupeKey: 'note_canvas:${note.id}:$page',
+            );
+          } else {
+            if (mounted) setState(() => _saveLabel = 'Not saved');
+            _saveTimers[page]?.cancel();
+            _saveTimers[page] = Timer(const Duration(seconds: 8), () => _savePage(page));
+          }
         }
       } else {
         d.dirty = true;

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../core/models.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
@@ -980,6 +981,28 @@ String canonicalSubjectName(String raw) {
   return bare[low] ?? s;
 }
 
+/// The level (HL or SL) the student takes [subject] at; empty when it is not one of theirs.
+String levelTaken(Iterable<SubjectPref> mine, String subject) {
+  if (subject.isEmpty) return '';
+  final canon = canonicalSubjectName(subject).toLowerCase();
+  for (final p in mine) {
+    if (canonicalSubjectName(p.subject).toLowerCase() == canon) return p.level;
+  }
+  return '';
+}
+
+/// What a level filter offers. Nothing picked means the level the student takes each subject at, everywhere.
+List<(String, String)> levelChoices(Iterable<SubjectPref> mine, String subject) {
+  final own = subject.isEmpty ? mine.isNotEmpty : levelTaken(mine, subject).isNotEmpty;
+  return own
+      ? const [('', 'My level'), ('ALL', 'Both'), ('HL', 'HL'), ('SL', 'SL')]
+      : const [('', 'Both'), ('HL', 'HL'), ('SL', 'SL')];
+}
+
+/// The picked level where it is on offer: "both" exists only beside "my level", elsewhere nothing picked means both.
+String levelIn(Iterable<SubjectPref> mine, String subject, String level) =>
+    levelChoices(mine, subject).any((c) => c.$1 == level) ? level : '';
+
 /// Maps any IB subject name to its Revision Notes shelf family (e.g. Math AA/AI -> IB Mathematics).
 String canonicalNoteSubjectName(String raw) {
   final c = canonicalSubjectName(raw);
@@ -1330,4 +1353,10 @@ Color syncColor(PPColors c, int state) {
     default:
       return c.ok;
   }
+}
+
+/// Last day a date picker offers: five years ahead, as the server allows, or the saved date if that is later.
+DateTime lastPickable(DateTime saved) {
+  final last = DateTime(DateTime.now().year + 5, 12, 31);
+  return saved.isAfter(last) ? saved : last;
 }

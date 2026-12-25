@@ -229,7 +229,22 @@ class ZkVaultSession {
   }
   int get keyEpoch => _keyEpoch;
 
+  /// Raised by [lock]: a key worked out for an earlier sign-in is not kept once that student left.
+  int _signIn = 0;
+
+  bool _keep(int signIn, Uint8List vmk, int epoch, String uname) {
+    if (signIn != _signIn) {
+      vmk.fillRange(0, vmk.length, 0);
+      return false;
+    }
+    _vmk = vmk;
+    _keyEpoch = epoch;
+    _username = uname;
+    return true;
+  }
+
   void lock() {
+    _signIn++;
     if (_vmk != null) {
       _vmk!.fillRange(0, _vmk!.length, 0);
       _vmk = null;
@@ -246,7 +261,8 @@ class ZkVaultSession {
     required String username,
     required String currentPassword,
   }) async {
-    final uname = username.trim().toLowerCase();
+    final uname = username.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase(); // as the server reads it
+    final signIn = _signIn;
     if (uname.isEmpty) throw ApiException(400, 'Could not tell which account you are signed in as.');
     // An enrolled account must keep its existing VMK: every container is encrypted under keys derived
     // from it. A fresh VMK would make saved data permanently unreadable (mirrors web enrollNewVault).
@@ -289,10 +305,7 @@ class ZkVaultSession {
       'e2ee_enabled': true,
     }));
     final vault = asMap(res['vault']);
-    _vmk = vmk;
-    _keyEpoch = asInt(vault['key_epoch'], 1);
-    _username = uname;
-    enrolled = true;
+    if (_keep(signIn, vmk, asInt(vault['key_epoch'], 1), uname)) enrolled = true;
     return (recoveryKey: ZkCrypto.formatRecoveryKey(recSeed), vault: vault);
   }
 
@@ -302,19 +315,18 @@ class ZkVaultSession {
     required String username,
     required String password,
   }) async {
-    final uname = username.trim().toLowerCase();
+    final uname = username.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase(); // as the server reads it
+    final signIn = _signIn;
     final res = asMap(await api.get('/api/auth/zk/status'));
     if (!asBool(res['enrolled'])) {
-      lock();
+      if (signIn == _signIn) lock();
       return false;
     }
     final v = asMap(res['vault']);
     final salt = base64Decode(asStr(v['kdf_salt_b64']));
     final kekPw = await ZkCrypto.derivePasswordKek(password, salt, asMap(v['kdf_params']));
-    _vmk = await ZkCrypto.aeadDecrypt(kekPw, asMap(v['wrapped_vmk_pw']), 'pp-vmk-pw-v1|$uname');
-    _keyEpoch = asInt(v['key_epoch'], 1);
-    _username = uname;
-    return true;
+    final vmk = await ZkCrypto.aeadDecrypt(kekPw, asMap(v['wrapped_vmk_pw']), 'pp-vmk-pw-v1|$uname');
+    return _keep(signIn, vmk, asInt(v['key_epoch'], 1), uname);
   }
 
   /// Re-wraps the enrolled Vault Master Key under [newPassword] for `POST /api/auth/password`.
@@ -324,7 +336,8 @@ class ZkVaultSession {
     required String currentPassword,
     required String newPassword,
   }) async {
-    final uname = username.trim().toLowerCase();
+    final uname = username.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase(); // as the server reads it
+    final signIn = _signIn;
     final res = asMap(await api.get('/api/auth/zk/status'));
     if (!asBool(res['enrolled'])) return null;
     final v = asMap(res['vault']);
@@ -341,9 +354,7 @@ class ZkVaultSession {
     final newKek = await ZkCrypto.derivePasswordKek(newPassword, newSalt, ZkCrypto.defaultKdfParams);
     final epoch = asInt(v['key_epoch'], 1);
     final newWrappedPw = await ZkCrypto.aeadEncrypt(newKek, vmk, 'pp-vmk-pw-v1|$uname', keyEpoch: epoch);
-    _vmk = vmk;
-    _keyEpoch = epoch;
-    _username = uname;
+    _keep(signIn, vmk, epoch, uname);
     return {
       'kdf_salt_b64': base64Encode(newSalt),
       'kdf_params': ZkCrypto.defaultKdfParams,
@@ -358,7 +369,8 @@ class ZkVaultSession {
     required String recoveryKey,
     required String newPassword,
   }) async {
-    final uname = username.trim().toLowerCase();
+    final uname = username.trim().replaceFirst(RegExp(r'^@+'), '').toLowerCase(); // as the server reads it
+    final signIn = _signIn;
     final recSeed = ZkCrypto.parseRecoveryKey(recoveryKey);
     final ch = asMap(await api.post('/api/auth/recovery/challenge', {'username': uname}));
     final nonce = asStr(ch['nonce']);
@@ -394,9 +406,7 @@ class ZkVaultSession {
       'new_wrapped_vmk_pw': newWrappedPw,
       'sig_b64': sigB64,
     }));
-    _vmk = vmk;
-    _keyEpoch = asInt(done['key_epoch'], epoch + 1);
-    _username = uname;
+    _keep(signIn, vmk, asInt(done['key_epoch'], epoch + 1), uname);
     return done;
   }
 

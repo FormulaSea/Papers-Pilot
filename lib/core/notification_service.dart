@@ -13,7 +13,9 @@ import 'package:workmanager/workmanager.dart';
 
 import 'api.dart';
 import 'day_query.dart';
+import 'exam_cards.dart';
 import 'local_analytics.dart';
+import 'models.dart';
 import 'offline_store.dart';
 
 /// WorkManager task that runs shortly before each evening streak alert (see [NotificationService.checkStreakFromServer]).
@@ -236,21 +238,24 @@ class NotificationService extends ChangeNotifier {
     _aiDailySlots = [];
     _aiMorningSlots = [];
     lastCloudCoachData = null;
-    if (next != null) {
-      unawaited(reloadScopedPrefs(userId: next));
-    }
+    _prefsLoad = next == null ? Future.value() : reloadScopedPrefs(userId: next).catchError((_) {});
     notifyListeners();
   }
 
+  /// This student's own settings are still being read: until then [prefs] holds the defaults, with reminders on.
+  Future<void> _prefsLoad = Future.value();
+
   /// Reloads preferences and cached AI slots for the active user scope from disk.
   Future<void> reloadScopedPrefs({int? userId, bool reloadFromDisk = false}) async {
+    final uid = userId ?? _userId;
     final sp = await SharedPreferences.getInstance();
     if (reloadFromDisk) {
       try {
         await sp.reload();
       } catch (_) {}
     }
-    await _loadScopedPrefs(sp, userId: userId ?? _userId);
+    if (uid != _userId) return; // someone else has signed in or out meanwhile
+    await _loadScopedPrefs(sp, userId: uid);
     notifyListeners();
   }
 
@@ -267,6 +272,7 @@ class NotificationService extends ChangeNotifier {
           await sp.setString(prefsKey, legacy);
           await sp.remove(_kPrefsKey);
         } catch (_) {}
+        if (uid != _userId) return;
       }
     }
     if (raw != null && raw.isNotEmpty) {
@@ -714,6 +720,14 @@ class NotificationService extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Today's work was reset: tonight's streak reminder may come again.
+  Future<void> forgetStreakDay() async {
+    try {
+      await (await SharedPreferences.getInstance()).remove(_scopedKey(_kStreakDoneDay));
+      if (_initialized && prefs.enabled) await rescheduleAll();
+    } catch (_) {}
+  }
+
   /// Handles a silent or display FCM data payload from the PaperPilot backend.
   /// Returns true when the payload caused a state/notification update, false if ignored.
   Future<bool> handleRemotePushData(
@@ -915,6 +929,7 @@ class NotificationService extends ChangeNotifier {
     try {
       do {
         _rescheduleAgain = false;
+        await _prefsLoad;
         await _rescheduleAllLocked();
       } while (_rescheduleAgain);
     } finally {
@@ -942,6 +957,7 @@ class NotificationService extends ChangeNotifier {
     int horizonDays = _kHorizonDays,
   }) {
     if (!prefs.enabled) return const [];
+    if (!prefs.aiCoachArtifacts) aiDaily = aiMorning = const []; // "Personalized copy" is off
     final out = <PlannedReminder>[];
     tz.TZDateTime at(int d, int h, int m) =>
         tz.TZDateTime(now.location, now.year, now.month, now.day + d, h.clamp(0, 23), m.clamp(0, 59));
@@ -1007,7 +1023,7 @@ class NotificationService extends ChangeNotifier {
   /// Whether today's streak is locked, from what this device knows: a freshly fetched /api/home
   /// (`streak.today_done`; a cached one may be yesterday's, so only when [homeFresh]) or the questions
   /// answered on this device today, by the server's rule as the offline Today screen applies it: at least
-  /// 3 different questions worth 5 points (Paper 1 counts 1, others 3), or the daily goal (5) of any kind.
+  /// 3 different questions worth 5 points ([LocalAnalytics.streakPoints]), or the daily goal (5) of any kind.
   @visibleForTesting
   static bool streakDoneToday({
     required Map<String, dynamic> home,
@@ -1022,18 +1038,18 @@ class NotificationService extends ChangeNotifier {
     final qids = todayQuestionIds(localAttempts, now);
     if (qids.length >= goal) return true;
     if (qids.length < 3) return false;
-    final paper = <int, String>{
+    final known = <int, (String, String, bool)>{
       for (final a in localAttempts)
-        if (asInt(a['qid']) > 0 && asStr(a['paper']).isNotEmpty) asInt(a['qid']): asStr(a['paper']).toLowerCase(),
+        if (asInt(a['qid']) > 0 && asStr(a['paper']).isNotEmpty) asInt(a['qid']): (asStr(a['paper']), asStr(a['subject']), false),
       for (final q in vaultQuestions)
-        if (asStr(q['paper']).isNotEmpty) asInt(q['id'], asInt(q['db_id'])): asStr(q['paper']).toLowerCase(),
+        if (asStr(q['paper']).isNotEmpty) asInt(q['id'], asInt(q['db_id'])): (asStr(q['paper']), asStr(q['subject_name']), asBool(q['is_mcq'])),
     };
     var points = 0;
     for (final id in qids) {
-      final pap = paper[id] ?? '';
+      final k = known[id];
       // Conservative when paper is unknown (no offline vault): count as 1 pt so 3 Paper 1 MCQs never
       // prematurely cancel tonight's streak alerts; online onStudyProgress still confirms via /api/home.
-      points += (pap.isEmpty || (pap.contains('paper 1') && !pap.contains('1b'))) ? 1 : 3;
+      points += k == null ? 1 : LocalAnalytics.streakPoints(paper: k.$1, subject: k.$2, isMcq: k.$3);
     }
     return points >= 5;
   }
@@ -1268,10 +1284,12 @@ class NotificationService extends ChangeNotifier {
       _readLocalStudentContext() async {
     final sp = await SharedPreferences.getInstance();
     var firstName = '';
+    User? me;
     try {
       final rawU = sp.getString('pp_cached_user');
       if (rawU != null && rawU.isNotEmpty) {
         final u = asMap(jsonDecode(rawU));
+        me = User.fromJson(u);
         final full = asStr(u['display_name'], asStr(u['username'])).trim();
         if (full.isNotEmpty) firstName = full.split(RegExp(r'\s+')).first;
       }
@@ -1287,7 +1305,7 @@ class NotificationService extends ChangeNotifier {
       final vq = await store.readVaultQuestions();
       final la = await store.readLocalAttempts();
       if (vq.isNotEmpty) {
-        final an = LocalAnalytics.buildOfflineAnalytics(vq);
+        final an = LocalAnalytics.buildOfflineAnalytics(vq, user: me);
         final recs = asList(an['recommendations']).map(asMap).toList();
         if (recs.isNotEmpty) {
           weakTopic = asStr(recs.first['topic']);
@@ -1303,8 +1321,7 @@ class NotificationService extends ChangeNotifier {
           streak = asInt(asMap(asMap(cachedHome)['streak'])['current']);
         }
       }
-      final due = await store.queryOfflineConcepts(dueOnly: true);
-      dueCards = due.length;
+      dueCards = await ExamCards.dueOnThisPhone(store, me?.subjects ?? const []);
     } catch (_) {}
 
     return (
@@ -1332,6 +1349,7 @@ class NotificationService extends ChangeNotifier {
 
   Future<bool> _checkCloudCoachNudges(Api api, {bool force = false, bool fresh = false}) async {
     if (!_initialized) await init();
+    await _prefsLoad;
     if (!prefs.enabled || !api.hasSession) return false;
     final sp = await SharedPreferences.getInstance();
     if (sp.getBool(_kPaused) ?? false) {

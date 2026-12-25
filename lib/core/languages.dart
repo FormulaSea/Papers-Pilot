@@ -291,10 +291,18 @@ class LangStore extends ChangeNotifier {
     });
   }
 
-  void setOral(String field, dynamic value) {
+  /// [part]: what is dated, the field itself or one point of the outline (o0, o1, …). The website merges by these times.
+  void setOral(String field, dynamic value, [String? part]) {
+    final o = oral;
     core = {
       ...core,
-      'oral': {...oral, field: value, 'u': now()},
+      'oral': {
+        ...o,
+        field: value,
+        't': {...asMap(o['t']), part ?? field: now()},
+        if (o['t'] == null) 'tb': _u(o), // the time of everything written before there were such times
+        'u': now(),
+      },
     };
     _touch();
   }
@@ -310,7 +318,7 @@ class LangStore extends ChangeNotifier {
     while (list.isNotEmpty && list.last.trim().isEmpty) {
       list.removeLast();
     }
-    setOral('outline', list.take(10).toList());
+    setOral('outline', list.take(10).toList(), 'o$i');
   }
 
   // ---------- Saving ----------
@@ -410,6 +418,39 @@ class LangStore extends ChangeNotifier {
     return out;
   }
 
+  /// The website's mergeOral: the newer of each field and of each point, so what two devices wrote stays.
+  static Map<String, dynamic> _mergeOral(Map<String, dynamic> a, Map<String, dynamic> b) {
+    num when(Map<String, dynamic> o, String name) {
+      if (o['t'] == null) return _u(o);
+      return asDoubleOrNull(asMap(o['t']).containsKey(name) ? asMap(o['t'])[name] : o['tb']) ?? 0;
+    }
+
+    Map<String, dynamic> newer(String name) => when(b, name) > when(a, name) ? b : a;
+    final out = {...a, ...b};
+    final t = <String, dynamic>{};
+    for (final k in {...a.keys, ...b.keys}) {
+      if (const {'u', 't', 'tb', 'outline', 'runs'}.contains(k)) continue;
+      final o = newer(k);
+      t[k] = when(o, k);
+      if (o.containsKey(k)) {
+        out[k] = o[k];
+      } else {
+        out.remove(k);
+      }
+    }
+    final points = <String>[];
+    for (var i = 0; i < 10; i++) {
+      final o = newer('o$i');
+      final list = asList(o['outline']);
+      points.add(i < list.length ? asStr(list[i]) : '');
+      t['o$i'] = when(o, 'o$i');
+    }
+    while (points.isNotEmpty && points.last.trim().isEmpty) {
+      points.removeLast();
+    }
+    return {...out, 'outline': points, 't': t, 'tb': 0, 'u': math.max(_u(a), _u(b))};
+  }
+
   @visibleForTesting
   static Map<String, dynamic> merge(Map<String, dynamic> a, Map<String, dynamic> b) {
     final works = _mergeItems(a['works'], b['works']);
@@ -430,7 +471,7 @@ class LangStore extends ChangeNotifier {
       'vocab': _mergeItems(a['vocab'], b['vocab']),
       'reads': _mergeItems(a['reads'], b['reads']),
       'oral': {
-        ...asMap(_u(b['oral']) > _u(a['oral']) ? b['oral'] : a['oral']),
+        ..._mergeOral(asMap(a['oral']), asMap(b['oral'])),
         'runs': [for (final t in at.skip(math.max(0, at.length - 30))) runs[t]],
       },
     };

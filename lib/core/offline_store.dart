@@ -9,6 +9,7 @@ import 'package:path_provider/path_provider.dart';
 
 import '../config.dart';
 import 'api.dart';
+import 'bank_filters.dart';
 import 'models.dart';
 
 const int _kLargeJsonChars = 32768;
@@ -149,9 +150,9 @@ class OutboxEntry {
         'path': path,
         'body': body,
         'dedupe_key': dedupeKey,
-        'created_at': createdAt.toIso8601String(),
+        'created_at': createdAt.toUtc().toIso8601String(),
         if (attempts > 0) 'attempts': attempts,
-        // UTC with offset so a timezone or DST change cannot shift back-off or the 24 h rule. Old values without an
+        // UTC with offset so a timezone or DST change cannot shift the age of a change, back-off or the 24 h rule. Old values without an
         // offset parse as local time, which is what they were written in.
         if (firstFailedAt != null) 'first_failed_at': firstFailedAt!.toUtc().toIso8601String(),
         if (retryAt != null) 'retry_at': retryAt!.toUtc().toIso8601String(),
@@ -291,7 +292,18 @@ class OfflineStore {
     return ids;
   }
 
+  /// The student whose sign-in just ended by itself. What they were still doing is kept for their next sign-in.
+  String _endedScope = 'anon';
+
+  void sessionEnded() {
+    if (_scope == 'anon') return; // said once already
+    final last = _scope;
+    setUserScope(null);
+    _endedScope = last;
+  }
+
   void setUserScope(int? userId) {
+    _endedScope = 'anon';
     final next = (userId != null && userId > 0) ? 'u_$userId' : 'anon';
     if (_scope != next) {
       _scope = next;
@@ -371,11 +383,14 @@ class OfflineStore {
 
   Future<void> _outboxLock = Future.value();
 
-  Future<T> _withOutboxLock<T>(Future<T> Function() fn) {
+  /// Changes to the waiting list, one after another. [fn] gets the student it was asked for: by the time it runs, or
+  /// while it reads, somebody else may have signed in.
+  Future<T> _withOutboxLock<T>(Future<T> Function(String sc) fn) {
+    final asked = _scope;
     final completer = Completer<T>();
     _outboxLock = _outboxLock.then((_) async {
       try {
-        completer.complete(await fn());
+        completer.complete(await fn(asked));
       } catch (e, st) {
         completer.completeError(e, st);
       }
@@ -426,60 +441,100 @@ class OfflineStore {
     Map<String, dynamic>? body,
     String? dedupeKey,
     String? idempotencyKey,
-  }) =>
-      _withOutboxLock(() async {
-        if (_scope == 'anon') return 0;
-        final list = List<OutboxEntry>.from(await readOutbox());
-        final key = dedupeKey ?? '$method:$path';
-        if (_isAttemptPath(path)) {
-          final isUpdate = body?['update_latest'] == true;
-          if (isUpdate) {
-            // A re-mark / error-tag on an attempt that is still queued belongs to that attempt: fold it in
-            // and keep it a fresh attempt. (The server's update_latest rewrites the user's LATEST attempt,
-            // which would be the previous pass's, and the new attempt would never be recorded.)
-            // Not into an entry with an idempotency key: it may already have reached the server (reply lost), and
-            // its replay returns the first stored answer, so a change folded into it would be lost. The re-mark is
-            // queued after it instead; the drain blocks it while the attempt has not gone through.
-            final i = list.lastIndexWhere((e) =>
-                e.dedupeKey == key && _isAttemptPath(e.path) && e.body?['update_latest'] != true && e.idempotencyKey == null);
-            if (i >= 0) {
-              final merged = Map<String, dynamic>.from(list[i].body ?? const {});
-              body!.forEach((k, v) {
-                // A tag tap sends duration 0; keep the time the real attempt recorded.
-                if (k == 'duration_sec' && (v == null || v == 0) && merged[k] != null) return;
-                merged[k] = v;
-              });
-              merged['update_latest'] = false;
-              list[i] = list[i].copyWith(body: merged, rev: list[i].rev + 1);
-              await _saveOutbox(list);
-              return list.length;
-            }
+  }) {
+    final scope = _scope == 'anon' ? _endedScope : _scope; // whose change it is, however long the queue takes
+    return _withOutboxLock((_) async {
+      if (scope == 'anon') return 0;
+      final list = List<OutboxEntry>.from(await readOutbox(scope: scope));
+      final key = dedupeKey ?? '$method:$path';
+      if (_isAttemptPath(path)) {
+        final isUpdate = body?['update_latest'] == true;
+        if (isUpdate) {
+          // A re-mark / error-tag on an attempt that is still queued belongs to that attempt: fold it in
+          // and keep it a fresh attempt. (The server's update_latest rewrites the user's LATEST attempt,
+          // which would be the previous pass's, and the new attempt would never be recorded.)
+          // Not into an entry with an idempotency key: it may already have reached the server (reply lost), and
+          // its replay returns the first stored answer, so a change folded into it would be lost. The re-mark is
+          // queued after it instead; the drain blocks it while the attempt has not gone through.
+          final i = list.lastIndexWhere((e) =>
+              e.dedupeKey == key && _isAttemptPath(e.path) && e.body?['update_latest'] != true && e.idempotencyKey == null);
+          if (i >= 0) {
+            final merged = Map<String, dynamic>.from(list[i].body ?? const {});
+            body!.forEach((k, v) {
+              // A tag tap sends duration 0; keep the time the real attempt recorded.
+              if (k == 'duration_sec' && (v == null || v == 0) && merged[k] != null) return;
+              merged[k] = v;
+            });
+            merged['update_latest'] = false;
+            list[i] = list[i].copyWith(body: merged, rev: list[i].rev + 1);
+            await _saveOutbox(list, scope: scope);
+            return scope == _scope ? list.length : 0;
           }
-          // Otherwise append in order; never collapse attempt writes.
-        } else if (idempotencyKey == null) {
-          // Unkeyed writes are state (the latest one wins). A keyed write is its own action (a card review, a
-          // session): it never replaces, and is never replaced by, another queued write.
-          list.removeWhere((e) => e.dedupeKey == key && e.idempotencyKey == null);
         }
-        list.add(OutboxEntry(
-          id: '${DateTime.now().microsecondsSinceEpoch}',
-          method: method,
-          path: path,
-          body: body,
-          dedupeKey: key,
-          createdAt: DateTime.now(),
-          idempotencyKey: idempotencyKey,
-        ));
-        await _saveOutbox(list);
-        return list.length;
-      });
+        // Otherwise append in order; never collapse attempt writes.
+      } else if (idempotencyKey == null) {
+        // Unkeyed writes are state (the latest one wins). A keyed write is its own action (a card review, a
+        // session): it never replaces, and is never replaced by, another queued write.
+        list.removeWhere((e) => e.dedupeKey == key && e.idempotencyKey == null);
+      }
+      list.add(OutboxEntry(
+        id: '${DateTime.now().microsecondsSinceEpoch}',
+        method: method,
+        path: path,
+        body: body,
+        dedupeKey: key,
+        createdAt: DateTime.now(),
+        idempotencyKey: idempotencyKey,
+      ));
+      await _saveOutbox(list, scope: scope);
+      return scope == _scope ? list.length : 0;
+    });
+  }
 
-  Future<int> removeOutboxByKey(String dedupeKey) => _withOutboxLock(() async {
-        if (_scope == 'anon' || dedupeKey.isEmpty) return 0;
-        final list = List<OutboxEntry>.from(await readOutbox());
+  /// After "Reset study stats": the attempts, marks and copies kept on this phone go too, and answers that still wait
+  /// to be sent, which would bring the old ones back. Returns how many other changes are waiting.
+  Future<int> forgetProgress() async {
+    if (_scope == 'anon') return 0;
+    final left = await _withOutboxLock((mine) async {
+      final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
+      final before = list.length;
+      bool progress(OutboxEntry e) =>
+          RegExp(r'/attempt$|^/api/sessions$|^/api/(exam-cards|concept-cards|concepts|flashcards)/.*review').hasMatch(e.path);
+      list.removeWhere(progress);
+      final refused = await readDeadLetters(scope: mine);
+      if (refused.any(progress)) await _saveDeadLetters([for (final e in refused) if (!progress(e)) e], scope: mine);
+      if (list.length != before) await _saveOutbox(list, scope: mine);
+      return list.length;
+    });
+    _memLocalAttempts = [];
+    try {
+      await _atomicWriteString(File('${(await _vaultDir()).path}/attempts_log.json'), '[]');
+    } catch (_) {}
+    final all = await readVaultQuestions();
+    if (all.isNotEmpty) {
+      await writeVaultQuestions([
+        for (final m in all) {...m, 'mastery_status': '', 'error_tags': const [], 'attempts_count': 0, 'wrong_count': 0},
+      ]);
+    }
+    for (final k in const ['home', 'analytics', 'analytics_my', 'study_plan', 'exam_cards_reviews', 'exam_cards_begun']) {
+      await writeJson(k, null);
+    }
+    _progress.add('attempt');
+    return left;
+  }
+
+  Future<int> removeOutboxByKey(String dedupeKey) => _withOutboxLock((mine) async {
+        if (mine == 'anon' || dedupeKey.isEmpty) return 0;
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         final before = list.length;
         list.removeWhere((e) => e.dedupeKey == dedupeKey);
-        if (list.length != before) await _saveOutbox(list);
+        if (list.length != before) await _saveOutbox(list, scope: mine);
+        // An older version that was refused is out of date now: "Retry" would bring it back over the new one
+        final refused = await readDeadLetters(scope: mine);
+        final old = [for (final e in refused) if (e.dedupeKey == dedupeKey) e];
+        if (old.isNotEmpty && await _keepAside(old, mine)) {
+          await _saveDeadLetters([for (final e in refused) if (e.dedupeKey != dedupeKey) e], scope: mine);
+        }
         return list.length;
       });
 
@@ -488,8 +543,8 @@ class OfflineStore {
   /// was in flight: then the fresh attempt exists server-side, so the stored entry becomes an `update_latest`
   /// write carrying the merged fields (same position, fresh counters). Returns the new outbox size.
   /// Never creates a file: after a purge the entry is simply gone.
-  Future<int> completeOutboxEntry(String id, int sentRev, {String? scope}) => _withOutboxLock(() async {
-        final sc = scope ?? _scope;
+  Future<int> completeOutboxEntry(String id, int sentRev, {String? scope}) => _withOutboxLock((mine) async {
+        final sc = scope ?? mine;
         if (sc == 'anon') return 0;
         final list = List<OutboxEntry>.from(await readOutbox(scope: sc));
         final i = list.indexWhere((e) => e.id == id);
@@ -513,12 +568,12 @@ class OfflineStore {
       });
 
   /// Removes one entry whose target is gone (404/410), keeping entries enqueued meanwhile.
-  Future<int> removeOutboxById(String id) => _withOutboxLock(() async {
-        if (_scope == 'anon') return 0;
-        final list = List<OutboxEntry>.from(await readOutbox());
+  Future<int> removeOutboxById(String id) => _withOutboxLock((mine) async {
+        if (mine == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         final before = list.length;
         list.removeWhere((e) => e.id == id);
-        if (list.length != before) await _saveOutbox(list);
+        if (list.length != before) await _saveOutbox(list, scope: mine);
         return list.length;
       });
 
@@ -534,10 +589,10 @@ class OfflineStore {
 
   /// Counts a server-side failure on one entry. Returns true when it moved to the dead-letter list:
   /// at once when [permanent], otherwise only after [outboxMaxAttempts] failures AND 24 h since the first.
-  Future<bool> recordOutboxFailure(String id, {bool permanent = false, DateTime? now}) => _withOutboxLock(() async {
-        if (_scope == 'anon') return false;
+  Future<bool> recordOutboxFailure(String id, {bool permanent = false, DateTime? now}) => _withOutboxLock((mine) async {
+        if (mine == 'anon') return false;
         final at = now ?? DateTime.now();
-        final list = List<OutboxEntry>.from(await readOutbox());
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         final i = list.indexWhere((e) => e.id == id);
         if (i < 0) return false;
         final attempts = list[i].attempts + 1;
@@ -545,7 +600,7 @@ class OfflineStore {
         final dead = permanent || (attempts >= outboxMaxAttempts && at.difference(first) >= outboxDeadAfter);
         if (dead) {
           final entry = list.removeAt(i).copyWith(attempts: attempts, firstFailedAt: first);
-          final deadList = List<OutboxEntry>.from(await readDeadLetters())..add(entry);
+          final deadList = List<OutboxEntry>.from(await readDeadLetters(scope: mine))..add(entry);
           if (_isAttemptPath(entry.path) && entry.body?['update_latest'] != true) {
             // Later re-marks/tags for this attempt would rewrite the previous pass's attempt: dead-letter them too.
             final dependents = list.where((e) => e.dedupeKey == entry.dedupeKey && _isAttemptPath(e.path) && e.body?['update_latest'] == true).toList();
@@ -555,33 +610,33 @@ class OfflineStore {
             }
           }
           // Write the dead-letter list first so a crash in between duplicates rather than loses the change.
-          if (await _saveDeadLetters(deadList)) {
-            await _saveOutbox(list);
+          if (await _saveDeadLetters(deadList, scope: mine)) {
+            await _saveOutbox(list, scope: mine);
             return true;
           }
           // No room for the refused list: the change stays in the outbox and is tried again later.
-          await _saveOutbox(await readOutbox().then((l) => [
+          await _saveOutbox(await readOutbox(scope: mine).then((l) => [
                 for (final e in l)
                   e.id == id ? e.copyWith(attempts: attempts, firstFailedAt: first, retryAt: at.add(outboxBackoff(attempts))) : e,
-              ]));
+              ]), scope: mine);
           return false;
         }
         list[i] = list[i].copyWith(attempts: attempts, firstFailedAt: first, retryAt: at.add(outboxBackoff(attempts)));
-        await _saveOutbox(list);
+        await _saveOutbox(list, scope: mine);
         return false;
       });
 
   // ---------- Dead letters (changes the server refused; kept until retried) ----------
-  Future<File> _deadFile() async {
+  Future<File> _deadFile([String? scope]) async {
     final dir = Directory('${(await _support()).path}/pp_outbox');
     if (!await dir.exists()) await dir.create(recursive: true);
-    return File('${dir.path}/$_scope.dead.json');
+    return File('${dir.path}/${scope ?? _scope}.dead.json');
   }
 
-  Future<List<OutboxEntry>> readDeadLetters() async {
-    if (_scope == 'anon') return const [];
+  Future<List<OutboxEntry>> readDeadLetters({String? scope}) async {
+    if ((scope ?? _scope) == 'anon') return const [];
     try {
-      final f = await _deadFile();
+      final f = await _deadFile(scope);
       if (!await f.exists()) return const [];
       final raw = await _decodeJsonOffMain(await f.readAsString());
       if (raw is! List) return const [];
@@ -592,16 +647,16 @@ class OfflineStore {
   }
 
   // ---------- Superseded (a newer version is already in the account; kept aside, never retried or nagged) ----------
-  Future<File> _supersededFile() async {
+  Future<File> _supersededFile([String? scope]) async {
     final dir = Directory('${(await _support()).path}/pp_outbox');
     if (!await dir.exists()) await dir.create(recursive: true);
-    return File('${dir.path}/$_scope.superseded.json');
+    return File('${dir.path}/${scope ?? _scope}.superseded.json');
   }
 
-  Future<List<OutboxEntry>> readSuperseded() async {
-    if (_scope == 'anon') return const [];
+  Future<List<OutboxEntry>> readSuperseded({String? scope}) async {
+    if ((scope ?? _scope) == 'anon') return const [];
     try {
-      final f = await _supersededFile();
+      final f = await _supersededFile(scope);
       if (!await f.exists()) return const [];
       final raw = await _decodeJsonOffMain(await f.readAsString());
       if (raw is! List) return const [];
@@ -613,26 +668,31 @@ class OfflineStore {
 
   /// Moves entry [id] out of the outbox into the superseded list (written first, so a crash duplicates, never loses).
   /// Returns the new outbox size.
-  Future<int> setAsideSuperseded(String id) => _withOutboxLock(() async {
-        if (_scope == 'anon') return 0;
-        final list = List<OutboxEntry>.from(await readOutbox());
+  Future<int> setAsideSuperseded(String id) => _withOutboxLock((mine) async {
+        if (mine == 'anon') return 0;
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         final i = list.indexWhere((e) => e.id == id);
         if (i < 0) return list.length;
-        final kept = List<OutboxEntry>.from(await readSuperseded())..add(list[i]);
-        try {
-          await _atomicWriteString(await _supersededFile(), jsonEncode(kept.map((e) => e.toJson()).toList()));
-        } catch (_) {
-          return list.length; // no room to keep it aside: it stays where it is
-        }
+        if (!await _keepAside([list[i]], mine)) return list.length; // no room to keep it aside: it stays where it is
         list.removeAt(i);
-        await _saveOutbox(list);
+        await _saveOutbox(list, scope: mine);
         return list.length;
       });
 
-  Future<bool> _saveDeadLetters(List<OutboxEntry> entries) async {
-    if (_scope == 'anon') return true;
+  Future<bool> _keepAside(List<OutboxEntry> entries, String scope) async {
+    final kept = [...await readSuperseded(scope: scope), ...entries];
     try {
-      final f = await _deadFile();
+      await _atomicWriteString(await _supersededFile(scope), jsonEncode(kept.map((e) => e.toJson()).toList()));
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _saveDeadLetters(List<OutboxEntry> entries, {String? scope}) async {
+    if ((scope ?? _scope) == 'anon') return true;
+    try {
+      final f = await _deadFile(scope);
       await _atomicWriteString(f, jsonEncode(entries.map((e) => e.toJson()).toList()));
       return true;
     } catch (_) {
@@ -641,23 +701,23 @@ class OfflineStore {
   }
 
   /// Puts every dead-lettered change back in the outbox with fresh counters. Returns the new outbox size.
-  Future<int> retryDeadLetters() => _withOutboxLock(() async {
-        if (_scope == 'anon') return 0;
-        final dead = await readDeadLetters();
-        final list = List<OutboxEntry>.from(await readOutbox());
+  Future<int> retryDeadLetters() => _withOutboxLock((mine) async {
+        if (mine == 'anon') return 0;
+        final dead = await readDeadLetters(scope: mine);
+        final list = List<OutboxEntry>.from(await readOutbox(scope: mine));
         if (dead.isEmpty) return list.length;
         final before = List<OutboxEntry>.of(list);
         list.addAll(dead.map((e) => e.resetCounters()));
-        if (!await _saveOutbox(list)) {
+        if (!await _saveOutbox(list, scope: mine)) {
           // No room: leave them in the refused list, which is stored, instead of only in memory
-          await _saveOutbox(before);
+          await _saveOutbox(before, scope: mine);
           return before.length;
         }
-        await _saveDeadLetters(const []);
+        await _saveDeadLetters(const [], scope: mine);
         return list.length;
       });
 
-  Future<void> replaceOutbox(List<OutboxEntry> remaining) => _withOutboxLock(() => _saveOutbox(remaining));
+  Future<void> replaceOutbox(List<OutboxEntry> remaining) => _withOutboxLock((mine) => _saveOutbox(remaining, scope: mine));
 
   // ---------- Per-user On-Device Generated Pack PDFs ----------
   Future<Directory> _packsDir() async {
@@ -1000,6 +1060,15 @@ class OfflineStore {
     if (previousVaultFields.isNotEmpty) await updateOfflineQuestion(qid, previousVaultFields);
   }
 
+  static int _mix32(int x) {
+    var h = x & 0xFFFFFFFF;
+    h = ((h ^ (h >> 16)) * 0x85EBCA6B) & 0xFFFFFFFF;
+    h = ((h ^ (h >> 13)) * 0xC2B2AE35) & 0xFFFFFFFF;
+    return (h ^ (h >> 16)) & 0xFFFFFFFF;
+  }
+
+  static int _seededRank(int seed, int id) => _mix32(_mix32(seed) ^ ((id * 0x9E3779B1) & 0xFFFFFFFF));
+
   // ---------- Offline Local Query Engines (Same Contract as FastAPI Server) ----------
   Future<Map<String, dynamic>> queryOfflineBank({
     String subject = '',
@@ -1008,6 +1077,8 @@ class OfflineStore {
     String paper = '',
     String difficulty = '',
     String status = '',
+    String season = '',
+    List<int> years = const [],
     int? yearMin,
     int? yearMax,
     int? marksMin,
@@ -1016,9 +1087,11 @@ class OfflineStore {
     bool bookmarked = false,
     String search = '',
     String sort = 'year_desc',
+    int? seed,
     int page = 1,
     int pageSize = 25,
     List<SubjectPref> mySubjects = const [],
+    Set<int> seen = const {}, // ids of the pages before: some may have left this list since (now marked, unsaved)
   }) async {
     // Paper, difficulty and status may each name several values; a question needs one of them.
     final statusPicks = filterValues(status.toLowerCase());
@@ -1043,10 +1116,21 @@ class OfflineStore {
     }
 
     final subjLow = subject.trim().toLowerCase();
-    final lvlUp = level.trim().toUpperCase();
+    final picked = level.trim().toUpperCase();
     final papers = filterValues(paper.toLowerCase());
     final diffs = filterValues(difficulty.toLowerCase()).toSet();
-    final tzUp = tz.trim().toUpperCase();
+    final wantedSeasons = <String>{
+      for (final raw in filterValues(season))
+        if (normalizeSeasonToken(raw).isNotEmpty) normalizeSeasonToken(raw),
+    };
+    final wantedZones = filterValues(tz.toUpperCase()).toSet();
+    final wantedYears = <int>{};
+    for (final y in years) {
+      if (y > 0) {
+        wantedYears.add(y);
+        if (wantedYears.length >= BankFilters.maxYears) break;
+      }
+    }
     final qSearch = search.trim().toLowerCase();
     final topicSet = topics.map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet();
 
@@ -1055,7 +1139,30 @@ class OfflineStore {
     final statusCounts = <String, int>{};
     final paperSet = <String>{};
     final subjectCounts = <String, int>{};
+    final subjectTopics = <String, Map<String, int>>{};
     var ratedCount = 0;
+
+    String canonSubj(String raw) {
+      var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
+      s = s.replaceFirst(RegExp(r'\s*\(First Assessment (?:20[01]\d|202[0-5])\)\s*$', caseSensitive: false), '').trim();
+      s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
+      final l = s.toLowerCase();
+      if (l == 'ib mathematics' || l == 'mathematics' || l == 'ib mathematics aa' || l == 'ib math aa') {
+        return 'ib mathematics: analysis & approaches';
+      }
+      if (l == 'ib mathematics ai' || l == 'ib math ai') {
+        return 'ib mathematics: applications & interpretation';
+      }
+      return l;
+    }
+
+    // Like the server: with one subject open and no level picked, the level the student takes it at
+    var lvlUp = picked == 'ALL' ? '' : picked;
+    if (picked.isEmpty && subjLow.isNotEmpty) {
+      for (final p in mySubjects) {
+        if (canonSubj(p.subject) == canonSubj(subjLow)) lvlUp = p.level.trim().toUpperCase();
+      }
+    }
 
     final filtered = <Map<String, dynamic>>[];
     for (final m in all) {
@@ -1065,27 +1172,23 @@ class OfflineStore {
       final mPaper = '${m['paper'] ?? ''}'.trim();
       final mDiff = '${m['rating'] ?? ''}'.trim().toLowerCase();
       final mStatus = '${m['mastery_status'] ?? 'unseen'}'.trim().toLowerCase();
-      final mYear = (m['year'] as num?)?.toInt() ?? 0;
+      final mYear = (m['year'] as num?)?.toInt() ?? int.tryParse('${m['year'] ?? ''}'.trim()) ?? 0;
       final mMarks = (m['marks'] as num?)?.toInt() ?? 0;
+      final mSession = '${m['session'] ?? ''}'.trim();
       final mTz = '${m['tz'] ?? ''}'.trim().toUpperCase();
       final mBm = m['is_bookmarked'] == true || m['is_bookmarked'] == 1;
-
-      String canonSubj(String raw) {
-        var s = raw.trim().replaceAll(RegExp(r'\s+'), ' ');
-        s = s.replaceFirst(RegExp(r'\s*\(First Assessment (?:20[01]\d|202[0-5])\)\s*$', caseSensitive: false), '').trim();
-        s = s.replaceFirst(RegExp(r'\s+(?:HL|SL|SL/HL)\s*$', caseSensitive: false), '').trim();
-        final l = s.toLowerCase();
-        if (l == 'ib mathematics' || l == 'mathematics' || l == 'ib mathematics aa' || l == 'ib math aa') {
-          return 'ib mathematics: analysis & approaches';
-        }
-        if (l == 'ib mathematics ai' || l == 'ib math ai') {
-          return 'ib mathematics: applications & interpretation';
-        }
-        return l;
-      }
+      // Every topic the question belongs to, each once
+      final mTopics = <String>{
+        if (mTopic.isNotEmpty) mTopic,
+        if (m['topics'] is List) for (final t in m['topics'] as List) if ('$t'.trim().isNotEmpty) '$t'.trim(),
+      };
 
       if (mSubj.isNotEmpty) {
         subjectCounts[mSubj] = (subjectCounts[mSubj] ?? 0) + 1;
+        final own = subjectTopics.putIfAbsent(mSubj, () => {});
+        for (final t in mTopics) {
+          own[t] = (own[t] ?? 0) + 1;
+        }
       }
 
       if (subjLow.isNotEmpty && canonSubj(mSubj) != canonSubj(subjLow)) continue;
@@ -1093,25 +1196,42 @@ class OfflineStore {
         final cs = canonSubj(mSubj);
         final ok = mySubjects.any((p) =>
             canonSubj(p.subject) == cs &&
-            (lvlUp.isNotEmpty || p.level.isEmpty || mLevel.isEmpty || mLevel.contains(p.level.toUpperCase())));
+            (picked.isNotEmpty || p.level.isEmpty || mLevel.isEmpty || mLevel.contains(p.level.toUpperCase())));
         if (!ok) continue;
       }
 
-      if (mTopic.isNotEmpty) topicCounts[mTopic] = (topicCounts[mTopic] ?? 0) + 1;
+      if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp && !mLevel.contains(lvlUp)) continue;
+
+      for (final t in mTopics) {
+        topicCounts[t] = (topicCounts[t] ?? 0) + 1;
+      }
       statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] = (statusCounts[mStatus.isEmpty ? 'unseen' : mStatus] ?? 0) + 1;
       if (mPaper.isNotEmpty) paperSet.add(mPaper);
       if (mDiff.isNotEmpty) ratedCount++;
 
-      if (topicSet.isNotEmpty && !topicSet.contains(mTopic.toLowerCase())) continue;
-      if (lvlUp.isNotEmpty && mLevel.isNotEmpty && mLevel != lvlUp && !mLevel.contains(lvlUp)) continue;
+      if (topicSet.isNotEmpty && !mTopics.any((t) => topicSet.contains(t.toLowerCase()))) continue;
       if (papers.isNotEmpty && !papers.any(mPaper.toLowerCase().contains)) continue;
       if (diffs.isNotEmpty && !diffs.contains(mDiff.isEmpty ? 'unrated' : mDiff)) continue;
       if (statuses.isNotEmpty && !statuses.contains(mStatus)) continue;
-      if (yearMin != null && mYear > 0 && mYear < yearMin) continue;
-      if (yearMax != null && mYear > yearMax) continue;
-      if (marksMin != null && mMarks < marksMin) continue;
-      if (marksMax != null && mMarks > marksMax) continue;
-      if (tzUp.isNotEmpty && !mTz.contains(tzUp)) continue;
+      if (wantedSeasons.isNotEmpty) {
+        final qs = questionSeason(mSession);
+        if (qs.isEmpty || !wantedSeasons.contains(qs)) continue;
+      }
+      if (wantedYears.isNotEmpty) {
+        if (mYear <= 0 || !wantedYears.contains(mYear)) continue;
+      } else {
+        if (yearMin != null && mYear > 0 && mYear < yearMin) continue;
+        if (yearMax != null && mYear > yearMax) continue;
+      }
+      // Marks that are only a guess hide nothing, as on the server
+      final marksKnown = m['marks_verified'] != false && mMarks > 0;
+      if (marksKnown && marksMin != null && mMarks < marksMin) continue;
+      if (marksKnown && marksMax != null && mMarks > marksMax) continue;
+      if (wantedZones.isNotEmpty) {
+        final mTokens = mTz.isEmpty ? const <String>[] : mTz.split(RegExp(r'[/,\s]+'));
+        final ok = wantedZones.any((z) => z == 'TZ0' ? (mTz.isEmpty || mTokens.contains('TZ0')) : mTokens.contains(z));
+        if (!ok) continue;
+      }
       if (bookmarked && !mBm) continue;
       if (qSearch.isNotEmpty) {
         final hay = '${m['title'] ?? ''} ${m['question_text'] ?? ''} ${m['reconstructed_text'] ?? ''} $mTopic $mSubj ${m['source_id'] ?? ''}'.toLowerCase();
@@ -1144,7 +1264,18 @@ class OfflineStore {
           return ((b['wrong_count'] as num?)?.toInt() ?? 0).compareTo((a['wrong_count'] as num?)?.toInt() ?? 0);
         });
       case 'random':
-        filtered.shuffle();
+        if (seed != null) {
+          final clampedSeed = seed.clamp(0, BankFilters.maxSeed);
+          int qidOf(Map<String, dynamic> m) => ((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0;
+          filtered.sort((a, b) {
+            final idA = qidOf(a);
+            final idB = qidOf(b);
+            final cmp = _seededRank(clampedSeed, idA).compareTo(_seededRank(clampedSeed, idB));
+            return cmp != 0 ? cmp : idA.compareTo(idB);
+          });
+        } else {
+          filtered.sort((a, b) => ((b['year'] as num?)?.toInt() ?? 0).compareTo((a['year'] as num?)?.toInt() ?? 0));
+        }
       case 'year_desc':
       default:
         filtered.sort((a, b) => ((b['year'] as num?)?.toInt() ?? 0).compareTo((a['year'] as num?)?.toInt() ?? 0));
@@ -1152,7 +1283,9 @@ class OfflineStore {
 
     final total = filtered.length;
     final totalPages = total == 0 ? 1 : ((total + pageSize - 1) ~/ pageSize);
-    final start = ((page - 1) * pageSize).clamp(0, total);
+    final still = seen.isEmpty ? 0 : filtered.where((m) => seen.contains(((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0)).length;
+    final gone = page > 1 ? seen.length - still : 0;
+    final start = ((page - 1) * pageSize - gone).clamp(0, total);
     final end = (start + pageSize).clamp(start, total);
     final slice = filtered.sublist(start, end);
 
@@ -1170,10 +1303,17 @@ class OfflineStore {
       'offline': true,
       'facets': {
         'rated_questions': ratedCount,
-        'topics': sortedTopics.map((e) => {'topic': e.key, 'count': e.value}).toList(),
+        'topics': sortedTopics.map((e) => {'name': e.key, 'count': e.value}).toList(),
         'statuses': statusCounts,
-        'papers': sortedPapers,
-        'subjects': subjectCounts,
+        'papers': [for (final p in sortedPapers) {'name': p}],
+        'subjects': [
+          for (final e in subjectCounts.entries)
+            {
+              'name': e.key,
+              'count': e.value,
+              'topics': [for (final t in subjectTopics[e.key]!.entries) {'name': t.key, 'count': t.value}],
+            },
+        ],
       },
     };
   }
@@ -1439,6 +1579,7 @@ class OfflineStore {
     _memLocalAttempts = null;
     _memVaultMeta = null;
     _scope = 'anon';
+    _endedScope = 'anon';
     try {
       final sup = await _support();
       for (final sub in ['pp_cache', 'pp_vault']) {
@@ -1447,10 +1588,13 @@ class OfflineStore {
       }
       final box = Directory('${sup.path}/pp_outbox');
       if (!keepUnsent && mine != 'anon' && await box.exists()) {
-        _unstoredOutbox.remove(mine);
-        await for (final e in box.list()) {
-          if (e.uri.pathSegments.last.startsWith('$mine.')) await e.delete(recursive: true);
-        }
+        // In turn, so that a change just being written does not bring the file back
+        await _withOutboxLock((_) async {
+          _unstoredOutbox.remove(mine);
+          await for (final e in box.list()) {
+            if (e.uri.pathSegments.last.startsWith('$mine.')) await e.delete(recursive: true);
+          }
+        });
       }
     } catch (_) {}
     try {

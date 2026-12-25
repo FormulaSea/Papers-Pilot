@@ -11,7 +11,7 @@ class BankRequest {
 }
 
 /// Tabs: 0 Today, 1 Practice, 2 Notes (shelf 0 = Notes, 1 = IA & EE, 2 = Languages), 3 You, 4 Cards.
-/// The bar shows them as Today, Practice, Cards, Notes, You (Cards was a Practice sub-tab before 1.9.0,
+/// The bar shows them as Today, Questions, Packs, Cards, Notes, Progress (Cards was a Practice sub-tab before 1.9.0,
 /// so it got the next free number and every older number keeps its meaning).
 /// Practice shows Questions (0) or the pack builder (2); 1 (the old Cards sub-tab) opens the Cards tab.
 class NavController extends ChangeNotifier {
@@ -35,6 +35,12 @@ class NavController extends ChangeNotifier {
 
   /// The Cards tab.
   static const int cardsTab = 4;
+
+  /// The Packs button in the bar and the rail. Not a tab of its own: it opens Practice on the pack builder.
+  static const int packsButton = 5;
+
+  /// Which button of the bar is lit.
+  int get barIndex => index == 1 && practiceTab == 2 ? packsButton : index;
 
   void goPractice(int tab) {
     if (tab == 1) {

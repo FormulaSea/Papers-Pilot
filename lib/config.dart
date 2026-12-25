@@ -18,8 +18,8 @@ const String kFallbackServer = String.fromEnvironment(
 const String kAppName = 'Studylantern';
 
 /// Set by the Release workflow (--dart-define); local builds use these defaults.
-const String kAppVersion = String.fromEnvironment('PP_VERSION', defaultValue: '1.10.0');
-const int kAppBuild = int.fromEnvironment('PP_BUILD', defaultValue: 11000);
+const String kAppVersion = String.fromEnvironment('PP_VERSION', defaultValue: '1.11.0');
+const int kAppBuild = int.fromEnvironment('PP_BUILD', defaultValue: 11100);
 
 /// "owner/repo" of the GitHub repository whose Releases the app updates from.
 /// Filled in automatically by the workflows.

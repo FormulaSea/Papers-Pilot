@@ -129,8 +129,12 @@ class UpdateGate extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final u = context.watch<Updater>();
-    if (!u.showCard) return child;
-    return UpdateScreen(onClose: u.required ? null : u.dismiss);
+    final show = u.showCard;
+    // The app stays as it is underneath: the notice may arrive while something is being typed.
+    return Stack(fit: StackFit.expand, children: [
+      ExcludeFocus(excluding: show, child: TickerMode(enabled: !show, child: Offstage(offstage: show, child: child))),
+      if (show) UpdateScreen(onClose: u.required ? null : u.dismiss),
+    ]);
   }
 }
 

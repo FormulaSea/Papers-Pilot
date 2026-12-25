@@ -3,6 +3,8 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'api.dart';
+import 'models.dart';
+import 'offline_store.dart';
 
 /// Exam essentials cards (same as the website and iOS Cards tab).
 ///
@@ -120,13 +122,17 @@ class ExamCardSubject {
 class ExamCardReview {
   final String dueAt;
   final int reps;
+  final int lapses;
   final String lastRating;
+  final String updatedAt;
   final Map<String, String> intervals;
 
   const ExamCardReview({
     required this.dueAt,
     required this.reps,
+    this.lapses = 0,
     required this.lastRating,
+    this.updatedAt = '',
     required this.intervals,
   });
 
@@ -139,7 +145,9 @@ class ExamCardReview {
     return ExamCardReview(
       dueAt: asStr(j['due_at']),
       reps: asInt(j['reps']),
+      lapses: asInt(j['lapses']),
       lastRating: asStr(j['last_rating']),
+      updatedAt: asStr(j['updated_at']),
       intervals: iv,
     );
   }
@@ -147,7 +155,9 @@ class ExamCardReview {
   Map<String, dynamic> toJson() => {
         'due_at': dueAt,
         'reps': reps,
+        'lapses': lapses,
         'last_rating': lastRating,
+        'updated_at': updatedAt,
         'next_intervals': intervals,
       };
 }
@@ -221,7 +231,40 @@ class ExamCards {
   static ExamCardState state(ExamCardReview? r, String nowIso) {
     if (r == null || (r.reps <= 0 && r.lastRating.isEmpty)) return ExamCardState.fresh;
     if (r.dueAt.isNotEmpty && r.dueAt.compareTo(nowIso) <= 0) return ExamCardState.due;
-    return (r.lastRating == 'good' || r.lastRating == 'easy') ? ExamCardState.known : ExamCardState.learning;
+    // known = not back for three weeks or more, as in the piles and on the website
+    final due = DateTime.tryParse(r.dueAt), now = DateTime.tryParse(nowIso);
+    return due != null && now != null && due.difference(now).inDays >= 21 ? ExamCardState.known : ExamCardState.learning;
+  }
+
+  static String day(DateTime t) => '${t.year}-${t.month}-${t.day}';
+
+  /// New cards still to come today: the ones first answered today have used up their part of the day's ten.
+  /// [begun] is what this phone saw today (card -> was it new); the rest is told from the review.
+  static int newLeft(Iterable<ExamCard> cards, Map<String, ExamCardReview> reviews, Map<String, bool> begun, {DateTime? now}) {
+    final today = day(now ?? DateTime.now());
+    final used = cards.where((c) {
+      final here = begun[c.id], r = reviews[c.id];
+      if (here != null) return here && r != null; // without a review it was reset since
+      final at = DateTime.tryParse(r?.updatedAt ?? '');
+      return r != null && r.reps + r.lapses == 1 && at != null && day(at.toLocal()) == today;
+    }).length;
+    return used >= newPerDay ? 0 : newPerDay - used;
+  }
+
+  /// Cards due now by what this phone knows, for these subjects or for all: the number the Cards tab shows.
+  static Future<int> dueOnThisPhone(OfflineStore store, List<SubjectPref> mine, {bool all = false}) async {
+    final cards = await store.readJson('exam_cards'), revs = await store.readJson('exam_cards_reviews');
+    if (cards is! Map || revs is! Map) return 0;
+    final reviews = asMap(asMap(revs)['reviews']);
+    final keys = mine.map((s) => keyForSubject(s.subject)).whereType<String>().toSet();
+    final decks = parse(asMap(cards));
+    final own = decks.where((s) => keys.contains(s.key)).toList();
+    final nowIso = iso();
+    return {
+      for (final s in all || own.isEmpty ? decks : own)
+        for (final c in s.cards)
+          if (reviews[c.id] is Map && state(ExamCardReview.fromJson(asMap(reviews[c.id])), nowIso) == ExamCardState.due) c.id,
+    }.length;
   }
 
   /// Which pile a card is in: `today` (due or new), `learning`, `known` (three weeks or more away).

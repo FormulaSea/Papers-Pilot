@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/bank_filters.dart';
 import '../core/day_query.dart';
+import '../core/exam_cards.dart';
 import '../core/local_analytics.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
@@ -11,6 +15,7 @@ import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
+import '../widgets/bank_filter_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/atmosphere.dart';
@@ -24,6 +29,7 @@ import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
 import 'plan_calendar_screen.dart';
 import 'practice_session.dart';
+import 'questions_screen.dart' show readFacets;
 import 'settings_screen.dart';
 import 'subjects_editor.dart';
 
@@ -131,7 +137,10 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       if (!mounted || myGen != _loadGen) return;
       final totals = asMap(h['totals']);
       // Same count as the Cards screen, web and iOS: exam cards first, old concept cards as fallback.
-      final dueKey = totals.containsKey('exam_cards_due') ? 'exam_cards_due' : 'cards_due';
+      // For my subjects, unless Cards shows all of them.
+      final allCards = (await SharedPreferences.getInstance()).getString('pp_ex_all') == '1';
+      if (!mounted || myGen != _loadGen) return;
+      final dueKey = [if (!allCards) 'exam_cards_due_mine', 'exam_cards_due'].firstWhere(totals.containsKey, orElse: () => 'cards_due');
       final hasHomeDue = totals.containsKey(dueKey);
       setState(() {
         home = h;
@@ -148,9 +157,10 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         if (!mounted || myGen != _loadGen) return;
         if (vq.isNotEmpty) {
           final offHome = LocalAnalytics.buildOfflineHome(vq, la, user: app.user, cachedHome: home);
-          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, cachedPlan: plan);
-          final offAn = LocalAnalytics.buildOfflineAnalytics(vq);
-          final offDue = await app.store.queryOfflineConcepts(dueOnly: true);
+          final offPlan = LocalAnalytics.buildOfflineStudyPlan(vq, la, user: app.user, cachedPlan: plan);
+          final offAn = LocalAnalytics.buildOfflineAnalytics(vq, user: app.user);
+          final allCards = (await SharedPreferences.getInstance()).getString('pp_ex_all') == '1';
+          final offDue = await ExamCards.dueOnThisPhone(app.store, app.user?.subjects ?? const [], all: allCards);
           final recs = asList(offAn['recommendations']).map(asMap).toList();
           if (mounted && myGen == _loadGen) {
             setState(() {
@@ -158,7 +168,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
               plan = offPlan;
               rec = recs.isNotEmpty ? recs.first : null;
               mistakes = asInt(asMap(offAn['kpis'])['mistakes']);
-              dueCards = offDue.length;
+              dueCards = offDue;
               error = null;
             });
           }
@@ -250,6 +260,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         final local = await s.store.queryOfflineBank(
           status: kind == 'mistakes' ? 'mistakes' : 'unseen',
           sort: kind == 'mistakes' ? 'weakest' : 'random',
+          seed: kind == 'mistakes' ? null : BankFilters.newSeed(),
           page: 1,
           pageSize: 10,
         );
@@ -270,6 +281,122 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       }
       if (mounted) toast(context, e.message);
     }
+  }
+
+  Map<String, dynamic> _initialBankFacets(AppState s) {
+    final subjMap = <String, int>{};
+    for (final card in asList(home?['subject_cards']).map(asMap)) {
+      final name = asStr(card['subject'], asStr(card['subject_name']));
+      if (name.isNotEmpty) subjMap[name] = asInt(card['total_questions']);
+    }
+    for (final pref in s.user?.subjects ?? const <SubjectPref>[]) {
+      if (pref.subject.isNotEmpty) subjMap.putIfAbsent(pref.subject, () => 0);
+    }
+    return readFacets({
+      'subjects': [
+        for (final e in subjMap.entries) {'name': e.key, 'count': e.value},
+      ],
+    });
+  }
+
+  Future<Map<String, dynamic>?> _loadBankFacets(AppState s) async {
+    final hasMine = (s.user?.subjects ?? []).isNotEmpty;
+    try {
+      final r = asMap(await s.api.get('/api/bank', query: {
+        'page': '1',
+        'page_size': '1',
+        'include_facets': '1',
+        if (hasMine) 'my_subjects_only': 'true',
+      }));
+      if (r['facets'] != null) return readFacets(r['facets']);
+    } catch (_) {
+      final local = await s.store.queryOfflineBank(page: 1, pageSize: 1, mySubjects: s.user?.subjects ?? const []);
+      if (local['facets'] != null) return readFacets(local['facets']);
+    }
+    return null;
+  }
+
+  Future<void> _chooseOwnSet() async {
+    final s = context.read<AppState>();
+    final uid = s.user?.id;
+    final chosen = (await BankFilters.loadForUser(uid)) ?? BankFilters();
+    chosen.search = '';
+    if (!mounted) return;
+    final confirmed = await showBankFiltersSheet(
+      context: context,
+      filters: chosen,
+      facets: _initialBankFacets(s),
+      loadFacets: _loadBankFacets(s),
+      confirmLabel: 'Start set',
+      showViewToggle: false,
+      onReset: () => unawaited(BankFilters.clearForUser(uid)),
+    );
+    if (confirmed != true || !mounted) return;
+    final mine = s.user?.subjects ?? const <SubjectPref>[];
+    final levelSubjects = chosen.myOnly ? mine : const <SubjectPref>[];
+    chosen.level = levelIn(levelSubjects, chosen.subject, chosen.level);
+    unawaited(chosen.saveForUser(uid));
+
+    const pageSize = 15;
+    var qs = <Question>[];
+    var total = 0;
+    var totalPages = 1;
+    var usedOffline = false;
+    try {
+      final r = asMap(await s.api.get(
+        '/api/bank',
+        query: chosen.query(1, pageSize, mine.isNotEmpty, myLevel: levelTaken(mine, chosen.subject)),
+      ));
+      qs = asList(r['questions']).map((e) => Question(asMap(e))).toList();
+      total = asInt(r['total_matching'], asInt(r['total'], qs.length));
+      totalPages = asInt(r['total_pages'], 1).clamp(1, 100000).toInt();
+    } on ApiException catch (e) {
+      if (e.offline || e.status == 502 || e.status == 503 || e.status == 504) {
+        final local = await chosen.queryOffline(s.store, page: 1, pageSize: pageSize, mySubjects: mine);
+        qs = asList(local['questions']).map((e) => Question(asMap(e))).toList();
+        total = asInt(local['total_matching'], qs.length);
+        totalPages = asInt(local['total_pages'], 1).clamp(1, 100000).toInt();
+        usedOffline = true;
+      } else {
+        if (mounted) toast(context, e.message);
+        return;
+      }
+    }
+    if (!mounted) return;
+    if (qs.isEmpty) {
+      toast(context, 'No questions match those filters.');
+      return;
+    }
+
+    var currentPage = 1;
+    final shownIds = <int>{for (final q in qs) q.id};
+    Future<List<Question>> loadMore() async {
+      if (currentPage >= totalPages) return const [];
+      try {
+        final nextPage = currentPage + 1;
+        final Map<String, dynamic> r;
+        if (usedOffline) {
+          r = await chosen.queryOffline(s.store, page: nextPage, pageSize: pageSize, mySubjects: mine, seen: {...shownIds});
+        } else {
+          r = asMap(await s.api.get('/api/bank', query: {
+            ...chosen.query(nextPage, pageSize, mine.isNotEmpty, myLevel: levelTaken(mine, chosen.subject)),
+            if (chosen.statusValues.isNotEmpty || chosen.saved) 'seen': shownIds.join(','),
+          }));
+        }
+        currentPage = nextPage;
+        return asList(r['questions']).map((e) => Question(asMap(e))).where((q) => shownIds.add(q.id)).toList();
+      } catch (_) {
+        return const [];
+      }
+    }
+
+    final title = chosen.topics.length == 1
+        ? chosen.topics.first
+        : (chosen.subject.isNotEmpty ? shortSubject(chosen.subject) : 'Custom set');
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => PracticeSession(title: title, questions: qs, total: total, loadMore: loadMore),
+    ));
+    if (mounted) _refreshToday();
   }
 
   List<Map<String, dynamic>> get _blocks {
@@ -730,7 +857,10 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
           PPButton('Start', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 48, onPressed: launch),
           LinkText(hasTopic ? 'Read the note first' : 'Browse revision notes', onTap: () => hasTopic ? nav.openNote(subject: n.subject, topic: n.topic) : nav.go(2)),
         ]),
-        LinkText('Pick something else', strong: false, onTap: () => nav.openBank(const BankRequest())),
+        Wrap(spacing: 18, runSpacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          LinkText('Pick something else', strong: false, onTap: () => nav.openBank(const BankRequest())),
+          LinkText('Choose your own', strong: false, onTap: _chooseOwnSet),
+        ]),
       ]),
     );
     return Material(

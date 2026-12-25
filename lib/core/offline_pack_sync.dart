@@ -11,6 +11,7 @@ import 'day_query.dart';
 import 'models.dart';
 import 'notification_service.dart';
 import 'offline_store.dart';
+import '../widgets/common.dart' show canonicalNoteSubjectName;
 
 String _sha256HexBytes(Uint8List bytes) => sha256.convert(bytes).toString();
 
@@ -28,6 +29,13 @@ class BankPages {
 /// or leaving the app triggers a temporarily persistent animated progress
 /// notification without interrupting or crashing the download.
 class OfflineVaultSync extends ChangeNotifier {
+  /// The notes of these subjects, under whatever name the library keeps them (all Mathematics notes are "IB Mathematics").
+  @visibleForTesting
+  static List<Map<String, dynamic>> notesOf(List<Map<String, dynamic>> notes, Iterable<String> subjects) {
+    final want = subjects.map(canonicalNoteSubjectName).toSet();
+    return notes.where((m) => want.contains(canonicalNoteSubjectName('${m['subject_name'] ?? ''}'))).toList();
+  }
+
   OfflineVaultSync._() {
     if (!kIsWeb && Platform.isAndroid) {
       _fgChannel.setMethodCallHandler((call) async {
@@ -430,7 +438,7 @@ class OfflineVaultSync extends ChangeNotifier {
       if (aborted()) return _abort();
       await store.writeJson('notes_library', nRes);
       final rawNotes = asList(nRes['notes']).map((e) => asMap(e)).toList();
-      final subjNotes = rawNotes.where((m) => '${m['subject_name'] ?? ''}'.trim().toLowerCase() == targetLow).toList();
+      final subjNotes = notesOf(rawNotes, [subjectName]);
       final docs = await getApplicationDocumentsDirectory();
       unawaited(_cleanOrphanTempPdfs(docs));
 
@@ -620,7 +628,9 @@ class OfflineVaultSync extends ChangeNotifier {
       await Future.wait([
         () async {
           try {
-            await store.writeJson('home', await api.get('/api/home', query: await dayQuery()));
+            final home = await api.get('/api/home', query: await dayQuery());
+            if (aborted()) return; // another student may be signed in by now
+            await store.writeJson('home', home);
             _addBytes(16 * 1024, notify: false);
           } on ApiException catch (e) {
             if (e.offline) {
@@ -631,7 +641,9 @@ class OfflineVaultSync extends ChangeNotifier {
         }(),
         () async {
           try {
-            await store.writeJson('study_plan', await api.get('/api/study-plan', query: {'tz_offset': '$tz'}));
+            final plan = await api.get('/api/study-plan', query: {'tz_offset': '$tz'});
+            if (aborted()) return;
+            await store.writeJson('study_plan', plan);
             _addBytes(16 * 1024, notify: false);
           } on ApiException catch (e) {
             if (e.offline) {
@@ -642,7 +654,9 @@ class OfflineVaultSync extends ChangeNotifier {
         }(),
         () async {
           try {
-            await store.writeJson('analytics', await api.get('/api/analytics'));
+            final numbers = await api.get('/api/analytics');
+            if (aborted()) return;
+            await store.writeJson('analytics', numbers);
             _addBytes(24 * 1024, notify: false);
           } on ApiException catch (e) {
             if (e.offline) {
@@ -741,10 +755,7 @@ class OfflineVaultSync extends ChangeNotifier {
         final nRes = await _retryOp(() async => asMap(await api.get('/api/notes', query: {'source': 'library'})), aborted);
         if (!aborted()) await store.writeJson('notes_library', nRes);
         final rawNotes = asList(nRes['notes']).map((e) => asMap(e)).toList();
-        final mySubjSet = subjectNames.map((s) => s.toLowerCase()).toSet();
-        allNotes = myOnly && mySubjSet.isNotEmpty
-            ? rawNotes.where((m) => mySubjSet.contains('${m['subject_name'] ?? ''}'.trim().toLowerCase())).toList()
-            : rawNotes;
+        allNotes = myOnly && subjectNames.isNotEmpty ? notesOf(rawNotes, subjectNames) : rawNotes;
         if (!aborted()) await store.writeVaultNotes(allNotes);
 
         final docs = await getApplicationDocumentsDirectory();
@@ -917,6 +928,7 @@ class OfflineVaultSync extends ChangeNotifier {
     required List<Map<String, dynamic>> allConcepts,
     required bool isFull,
   }) async {
+    final scope = store.userScope;
     final finalSubjects = List<String>.from(
       subjectNames.isNotEmpty
           ? subjectNames
@@ -928,6 +940,7 @@ class OfflineVaultSync extends ChangeNotifier {
     )..sort();
     final totalPdfsOnDisk = await store.computeVaultPdfCount();
     final totalMediaOnDisk = await store.computeVaultMediaCount();
+    if (store.userScope != scope) return;
 
     meta = OfflineVaultMeta(
       downloadedAt: DateTime.now(),
@@ -981,6 +994,7 @@ class OfflineVaultSync extends ChangeNotifier {
                 withAuth: api.isSameOrigin(u),
                 onProgress: (chunk, _) => _addBytes(chunk),
               );
+              if (startScope != null && store.userScope != startScope) return;
               if (bytes.isNotEmpty) {
                 await store.writeVaultMedia(u, bytes);
                 savedMedia++;

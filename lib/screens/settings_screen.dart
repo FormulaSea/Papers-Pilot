@@ -258,6 +258,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (ok != true) return;
     try {
       await s.write(() => s.api.post('/api/account/reset-stats', {'confirm': true, 'scopes': ['progress']}));
+      await s.forgetProgress();
       if (mounted) toast(context, 'Study stats reset');
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
@@ -938,7 +939,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       context: context,
       initialDate: init.isBefore(now) ? now : init,
       firstDate: now,
-      lastDate: DateTime(now.year + 3),
+      lastDate: lastPickable(init),
       helpText: 'Exam date for ${shortSubject(subject)}',
     );
     if (d == null) return;
@@ -959,8 +960,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
   Future<void> _openSubjectPlanSheetBody(Map<String, dynamic> entry) async {
     final subject = asStr(entry['subject']);
     final iso = asStr(entry['exam_date']);
-    final respMap = asMap(plan?['responsible_topics']);
-    final currentSel = asList(respMap[subject]).map((e) => '$e').where((e) => e.isNotEmpty).toSet();
+    final currentSel = asList(entry['responsible_topics']).map((e) => '$e').where((e) => e.isNotEmpty).toSet();
     List<String> availTopics = [];
     try {
       final r = asMap(await context.read<AppState>().api.get('/api/topics', query: {'subject': subject}));
@@ -1049,9 +1049,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                 expand: true,
                 onPressed: () async {
                   Navigator.pop(ctx);
-                  final next = Map<String, dynamic>.from(respMap);
-                  next[subject] = selected.toList();
-                  await _save({'responsible_topics': next});
+                  await _save({'responsible_topics': {subject: selected.toList()}}); // the server keeps the other subjects
                 },
               ),
             ),
@@ -1144,7 +1142,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                 Builder(builder: (_) {
                   final subj = asStr(e['subject']);
                   final dt = asStr(e['exam_date']);
-                  final rt = asList(asMap(p['responsible_topics'])[subj]);
+                  final rt = asList(e['responsible_topics']);
                   final valParts = <String>[
                     dt.isEmpty ? 'Set date' : dmy(dt),
                     if (rt.isNotEmpty) '${rt.length} topics',

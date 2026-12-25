@@ -500,7 +500,7 @@ class NixieDays extends StatelessWidget {
 }
 
 /// What today still needs for the streak, by the website's rule: 3 different questions worth 5 points,
-/// where a Paper 1 question is 1 point and a Paper 2 or 3 question is 3.
+/// where a multiple-choice Paper 1 question is 1 point and a written question is 3.
 class StreakRule {
   final int questions;
   final double value; // 0..1 of today's goal
@@ -518,7 +518,7 @@ class StreakRule {
     final needP = math.max(0, minP - points);
     final p2 = math.max(needQ, (needP + 2) ~/ 3);
     final p1 = math.max(needQ, needP);
-    return StreakRule._(q, value, p2 == p1 ? '$p2 more question${p2 == 1 ? '' : 's'} today' : '$p2 more Paper 2 question${p2 == 1 ? '' : 's'} or $p1 Paper 1 MCQs');
+    return StreakRule._(q, value, p2 == p1 ? '$p2 more question${p2 == 1 ? '' : 's'} today' : '$p2 more written question${p2 == 1 ? '' : 's'} or $p1 Paper 1 MCQs');
   }
 }
 

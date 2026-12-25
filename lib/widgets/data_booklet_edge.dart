@@ -346,6 +346,13 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
     final myGen = ++_openGen;
     final key = '${meta.id}:${meta.version}';
     if (_loadedKey == key && _doc != null) {
+      if (_loadingDoc || _failed) {
+        // Back before the other booklet was open: that one no longer ends the waiting
+        setState(() {
+          _loadingDoc = false;
+          _failed = false;
+        });
+      }
       if (_frontBytes == null) {
         final b = await _renderPage(_page);
         if (mounted && myGen == _openGen) setState(() => _frontBytes = b);
@@ -372,7 +379,16 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
         await opened.close();
         return;
       }
-      await oldDoc?.close();
+      if (oldDoc != null) {
+        // From here on the old booklet is gone: going back to it opens it again
+        _doc = null;
+        _loadedKey = '';
+        await _serializedPdf(() => oldDoc.close());
+        if (!mounted || myGen != _openGen) {
+          await opened.close();
+          return;
+        }
+      }
       _doc = opened;
       _loadedKey = key;
       _pageCache.clear();
@@ -406,11 +422,12 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
     }
     final dpr = mounted ? (MediaQuery.maybeDevicePixelRatioOf(context) ?? 2.0) : 2.0;
     return _serializedPdf(() async {
-      if (_disposed || _doc == null) return null;
+      final doc = _doc;
+      if (_disposed || doc == null) return null;
       if (_pageCache.containsKey(pageNum)) return _pageCache[pageNum];
       PdfPage? p;
       try {
-        p = await _doc!.getPage(pageNum);
+        p = await doc.getPage(pageNum);
         if (_disposed) return null;
         final targetW = (520 * dpr.clamp(1.75, 3.0)).clamp(980.0, 1650.0);
         final targetH = targetW * (p.height / math.max(1.0, p.width));
@@ -421,6 +438,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
           backgroundColor: '#FFFFFF',
         );
         final bytes = img?.bytes;
+        if (!identical(doc, _doc)) return null; // another booklet was opened meanwhile
         if (bytes != null && !_disposed) {
           _pageCache[pageNum] = bytes;
           while (_pageCache.length > 6) {
@@ -470,9 +488,21 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
   Future<void> _animateToPage(int nextPage, int dir) async {
     if (_turning || _doc == null) return;
     _turning = true;
+    final key = _loadedKey;
+    // The subject changed during the turn: the new booklet's page stays
+    bool changed() {
+      if (_loadedKey == key) return false;
+      setState(() {
+        _underBytes = null;
+        _turnDir = 0;
+      });
+      _turnCtl.value = 0;
+      return true;
+    }
+
     try {
       final nextBytes = await _renderPage(nextPage);
-      if (!mounted || nextBytes == null) return;
+      if (!mounted || nextBytes == null || changed()) return;
 
       final reduceMotion = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
       if (reduceMotion) {
@@ -491,7 +521,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
           _underBytes = nextBytes;
         });
         await _turnCtl.forward(from: 0);
-        if (!mounted) return;
+        if (!mounted || changed()) return;
         setState(() {
           _page = nextPage;
           _frontBytes = nextBytes;
@@ -507,7 +537,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
           _frontBytes = nextBytes;
         });
         await _turnCtl.forward(from: 0);
-        if (!mounted) return;
+        if (!mounted || changed()) return;
         setState(() {
           _page = nextPage;
           _underBytes = null;
@@ -820,7 +850,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                                                           minScale: 1.0,
                                                           maxScale: 3.2,
                                                           panEnabled: isZoomed,
-                                                          child: GestureDetector(
+                                                          child: Builder(builder: (tapCtx) => GestureDetector(
                                                             behavior: HitTestBehavior.opaque,
                                                             onTapUp: isZoomed
                                                                 ? null
@@ -829,7 +859,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                                                                       setState(() => _tocOpen = false);
                                                                       return;
                                                                     }
-                                                                    final nx = details.localPosition.dx / math.max(1.0, box.maxWidth);
+                                                                    final nx = details.localPosition.dx / math.max(1.0, tapCtx.size?.width ?? box.maxWidth);
                                                                     _turnPage(nx >= 0.50 ? 1 : -1);
                                                                   },
                                                             onHorizontalDragEnd: isZoomed
@@ -888,7 +918,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                                                                 },
                                                               ),
                                                             ),
-                                                          ),
+                                                          )),
                                                         ),
                                                       ),
                                                       if (isZoomed)

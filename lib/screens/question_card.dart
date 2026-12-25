@@ -18,10 +18,20 @@ import '../widgets/net_image.dart';
 import '../widgets/rich_question.dart';
 import '../widgets/subject_art.dart';
 
+/// One question's answer in one sitting. The id makes the server count it once, however often the card is built again.
+class PassState {
+  String id = '';
+  String? pick;
+  String grade = '';
+}
+
 /// One question: paper sheet (with optional direct drawing overlay), answer options,
 /// markscheme, expandable scratchpad, notes, 409 sync conflict handling, and self-marking.
 class QuestionCard extends StatefulWidget {
   final Question q;
+
+  /// What was answered in this sitting, kept by the page that shows the card, so that it is still there on the way back.
+  final PassState? pass;
   final VoidCallback? onChanged;
 
   /// Full-screen mode: the card scrolls and keeps its actions in a bottom bar.
@@ -39,6 +49,7 @@ class QuestionCard extends StatefulWidget {
   const QuestionCard({
     super.key,
     required this.q,
+    this.pass,
     this.onChanged,
     this.paged = false,
     this.onNext,
@@ -66,7 +77,18 @@ class _QuestionCardState extends State<QuestionCard> {
   double? _dragMarks; // the Partly slider while it is being moved
   bool _disposed = false;
   DateTime _shownAt = DateTime.now();
-  late String _passId = _mintPassId(widget.q.id);
+  String _passId = '';
+  PassState _pass = PassState();
+
+  void _startPass() {
+    _pass = widget.pass ?? PassState();
+    if (_pass.id.isEmpty) _pass.id = _mintPassId(widget.q.id);
+    _passId = _pass.id;
+    pick = _pass.pick;
+    _sessionGrade = _pass.grade;
+    _markedHere = _sessionGrade.isNotEmpty;
+  }
+
   final ScrollController _listScroll = ScrollController();
   bool _lastReportedLock = false;
 
@@ -74,6 +96,8 @@ class _QuestionCardState extends State<QuestionCard> {
       'app-${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-$qid';
 
   InkDoc? _sp;
+  @visibleForTesting
+  InkDoc? get scratchpadForTest => _sp;
   final InkTools _spTools = InkTools()..tool = InkTool.pen;
   final InkTools _readOnlyTools = InkTools()..tool = InkTool.read;
   Timer? _spTimer;
@@ -121,6 +145,7 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   void initState() {
     super.initState();
+    _startPass();
     _serverNote = widget.q.userNotes;
     _spTools.addListener(_onToolsChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -158,14 +183,18 @@ class _QuestionCardState extends State<QuestionCard> {
   @override
   void didUpdateWidget(covariant QuestionCard oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.q.id != widget.q.id) {
-      pick = null;
-      _markedHere = false;
-      _sessionGrade = '';
+    if (oldWidget.q.id == widget.q.id && !identical(oldWidget.pass, widget.pass)) {
+      // The list was read again: a new sitting
+      _startPass();
       _dragMarks = null;
       msOpen = false;
       _shownAt = DateTime.now();
-      _passId = _mintPassId(widget.q.id);
+    }
+    if (oldWidget.q.id != widget.q.id) {
+      _startPass();
+      _dragMarks = null;
+      msOpen = false;
+      _shownAt = DateTime.now();
       _notes.text = widget.q.userNotes;
       _notesDirty = false;
       _serverNote = widget.q.userNotes;
@@ -219,7 +248,8 @@ class _QuestionCardState extends State<QuestionCard> {
             final upd = asStr(res['updated_at'], doc.baseUpdatedAt);
             unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': body['objects'], 'updated_at': upd}));
             unawaited(appRef.removeOutboxKey('sp2:$stableK'));
-          }).catchError((_) async {
+          }).catchError((err) async {
+            if (err is ApiException && err.status != 409 && (err.isDefinitiveRejection || err.isPageFull)) return;
             await appRef.queueOfflineWrite(
               method: 'PUT',
               path: '/api/bank/question/$qId/scratchpad',
@@ -353,6 +383,7 @@ class _QuestionCardState extends State<QuestionCard> {
 
   Future<void> _pickMcq(String letter) async {
     if (busy || _markedHere || pick != null) return;
+    final pass = _pass;
     setState(() {
       pick = letter;
       busy = true;
@@ -379,6 +410,12 @@ class _QuestionCardState extends State<QuestionCard> {
         'notes': 'MCQ:$letter',
         'pass_id': _passId,
       }, newStatus: nextSt);
+      if (saved) {
+        // also when the student went on before the answer was saved
+        pass
+          ..pick = letter
+          ..grade = nextSt;
+      }
       if (saved && mounted) {
         setState(() {
           _markedHere = true;
@@ -404,6 +441,7 @@ class _QuestionCardState extends State<QuestionCard> {
       if (_sessionGrade == 'correct') return;
     }
     final isFreshPass = !_markedHere;
+    final pass = _pass;
     if (isFreshPass) q.partMarks = null;
     final earned = status == 'correct' ? q.marks : status == 'partial' ? _partly : 0;
     final tag = _markedHere && q.errorTags.isNotEmpty ? q.errorTags.first : '';
@@ -417,6 +455,7 @@ class _QuestionCardState extends State<QuestionCard> {
         'pass_id': _passId,
         'update_latest': !isFreshPass,
       }, newStatus: status);
+      if (saved) pass.grade = status;
       if (saved && mounted) {
         if (status == 'partial') q.partMarks = earned;
         setState(() {
@@ -469,6 +508,7 @@ class _QuestionCardState extends State<QuestionCard> {
     final saved = await _attempt({
       'status': q.status,
       'error_tag': next.isEmpty ? '' : tag,
+      if (next.isEmpty) 'clear_error_tag': true, // without it the server keeps the tag it has
       'marks_earned': q.status == 'partial' ? _partly : 0,
       'duration_sec': 0,
       'pass_id': _passId,
@@ -647,14 +687,18 @@ class _QuestionCardState extends State<QuestionCard> {
     final stableK = q.stableKey;
     final appRef = s;
     var hadConflict = false;
+    var kept = <String, dynamic>{};
     Map<String, dynamic>? pendingConflictBody;
     try {
       final r = asMap(await appRef.api.put('/api/bank/question/$qId/scratchpad', body));
+      kept = r;
       final serverUpd = asStr(r['updated_at'], doc.baseUpdatedAt);
       doc.baseUpdatedAt = serverUpd;
       unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt}));
       if (_disposed) {
-        if (doc.version == sentVersion && !_spSaveQueued) {
+        doc.deletedIds.removeAll(sentDeletedIds);
+        if (doc.version == sentVersion) {
+          doc.dirty = false; // nothing was drawn since
           unawaited(appRef.removeOutboxKey('sp2:$stableK'));
         }
       } else if (doc.version == sentVersion) {
@@ -681,11 +725,14 @@ class _QuestionCardState extends State<QuestionCard> {
       }
     } on ApiException catch (e) {
       if (_disposed) {
-        if (e.shouldQueue) {
+        // A 409 too: the sheet is closed, nobody can answer a question any more, and the queue merges.
+        // With what was drawn since, so nothing is left to send after it.
+        _spSaveQueued = false;
+        if (e.shouldQueue || e.status == 409) {
           unawaited(appRef.queueOfflineWrite(
             method: 'PUT',
             path: '/api/bank/question/$qId/scratchpad',
-            body: body,
+            body: doc.payload()..['clear_all'] = doc.sendClearAll,
             dedupeKey: 'sp2:$stableK',
           ));
         }
@@ -717,14 +764,15 @@ class _QuestionCardState extends State<QuestionCard> {
       _spSaveQueued = false;
       if (_disposed) {
         // Flush final post-dispose snapshot once with the fresh baseUpdatedAt
-        final finalBody = doc.payload()..['clear_all'] = doc.sendClearAll;
+        final finalBody = doc.payloadAfter(kept)..['clear_all'] = doc.sendClearAll;
         unawaited(
           appRef.api.put('/api/bank/question/$qId/scratchpad', finalBody).then((r) {
             final res = asMap(r);
             final upd = asStr(res['updated_at'], doc.baseUpdatedAt);
             unawaited(appRef.store.writeJson('sp2:$stableK', {'objects': finalBody['objects'], 'updated_at': upd}));
             unawaited(appRef.removeOutboxKey('sp2:$stableK'));
-          }).catchError((_) async {
+          }).catchError((err) async {
+            if (err is ApiException && err.status != 409 && (err.isDefinitiveRejection || err.isPageFull)) return;
             await appRef.queueOfflineWrite(
               method: 'PUT',
               path: '/api/bank/question/$qId/scratchpad',

@@ -485,8 +485,8 @@ void main() {
       final today = tester.getRect(find.textContaining(', Kerem').first);
       expect(today.left, inInclusiveRange(12, 24), reason: 'Today title');
       expect(today.top, inInclusiveRange(4, 60), reason: 'Today title');
-      // Bottom bar (1.9.0: five tabs). All labels sit on one line, in order, equally spaced, inside the screen.
-      final navLabels = ['Today', 'Questions', 'Cards', 'Notes', 'Progress'];
+      // Bottom bar (Packs has its own button since 1.10.1). All labels sit on one line, in order, equally spaced, inside the screen.
+      final navLabels = ['Today', 'Questions', 'Packs', 'Cards', 'Notes', 'Progress'];
       final navRects = [for (final l in navLabels) tester.getRect(find.text(l).last)];
       for (var i = 0; i < navRects.length; i++) {
         expect(navRects[i].center.dy, closeTo(navRects[0].center.dy, 1.5), reason: 'Nav ${navLabels[i]} on the bar line');
