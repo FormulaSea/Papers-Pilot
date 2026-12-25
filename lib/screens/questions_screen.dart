@@ -1387,7 +1387,10 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         Container(
           padding: const EdgeInsets.all(4),
           decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(12)),
-          child: Row(children: [
+          child: LayoutBuilder(builder: (context, box) {
+            // All three without a picture when one of them has no room for it, so the words keep one size
+            final pictures = box.maxWidth / 3 >= 40 + MediaQuery.textScalerOf(context).scale(14) * 4.6;
+            return Row(children: [
             for (final (id, label) in const [('unseen', 'Unseen'), ('mistakes', 'Mistakes'), ('timed', 'Timed')])
               Expanded(
                 child: Semantics(
@@ -1406,8 +1409,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
                         child: Row(mainAxisSize: MainAxisSize.min, children: [
-                          WebPicture('set_$id', width: 24, height: 22),
-                          const SizedBox(width: 6),
+                          if (pictures) ...[WebPicture('set_$id', width: 24, height: 22), const SizedBox(width: 6)],
                           Text(label,
                               style: PPType.body(context,
                                   size: 14, weight: _setKind == id ? FontWeight.w600 : FontWeight.w500, color: _setKind == id ? c.ink : c.muted, height: 1.2)),
@@ -1417,7 +1419,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   ),
                 ),
               ),
-          ]),
+            ]);
+          }),
         ),
         if (_setKind == 'timed') ...[
           const SizedBox(height: 10),

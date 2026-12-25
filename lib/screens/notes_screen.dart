@@ -778,7 +778,7 @@ class _NotesScreenState extends State<NotesScreen> {
                     const SizedBox(width: 8),
                     Flexible(child: Text(shortSubject(subj), maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 20, weight: FontWeight.w700))),
                     if (level.isNotEmpty) ...[const SizedBox(width: 8), LevelBadge(level)],
-                    const Spacer(),
+                    if (drawn) const Spacer(),
                     if (drawn)
                       Container(
                         padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
@@ -1245,10 +1245,17 @@ class _SubjectBook extends StatelessWidget {
                           if (level.isNotEmpty) LevelBadge(level),
                         ]),
                         const SizedBox(height: 6),
-                        Text(shortSubject(subject),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: PPType.display(context, size: 17, weight: FontWeight.w700).copyWith(height: 1.15)),
+                        // a name of one word gets smaller rather than broken in two
+                        if (shortSubject(subject).contains(' '))
+                          Text(shortSubject(subject),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: PPType.display(context, size: 17, weight: FontWeight.w700).copyWith(height: 1.15))
+                        else
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(shortSubject(subject), style: PPType.display(context, size: 17, weight: FontWeight.w700).copyWith(height: 1.15)),
+                          ),
                         const SizedBox(height: 2),
                         Text('${shelf.length} note${shelf.length == 1 ? '' : 's'}', style: PPType.body(context, size: 12, color: c.muted)),
                         const SizedBox(height: 10),
@@ -1385,11 +1392,11 @@ class _PickupCard extends StatelessWidget {
                 Row(children: [
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      MonoLabel('Continue · p.$lp/$pc · ~${left}m left', color: c.accent, size: 10, maxLines: 1, overflow: TextOverflow.ellipsis),
+                      MonoLabel('Page $lp of $pc · ${left}m left', color: c.accent, size: 10, maxLines: 1, overflow: TextOverflow.ellipsis),
                       const SizedBox(height: 3),
                       Text(
                         [info.code, info.title].where((e) => e.isNotEmpty).join(' '),
-                        maxLines: 1,
+                        maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.25),
                       ),

@@ -287,10 +287,49 @@ Future<void> _settle(WidgetTester tester) async {
   }
 }
 
+/// Prints what does not fit on this screen: cut text, words broken in the middle, targets too small for a finger.
+void _fitAudit(WidgetTester tester, String name) {
+  final screen = Offset.zero & (tester.view.physicalSize / tester.view.devicePixelRatio);
+  final seen = <String>{};
+  void say(String what) {
+    if (seen.add(what)) debugPrint('FIT $name: $what');
+  }
+
+  void text(RenderObject o) {
+    if (o is RenderParagraph && o.attached && o.hasSize) {
+      final r = MatrixUtils.transformRect(o.getTransformTo(null), Offset.zero & o.size);
+      final t = o.text.toPlainText(includePlaceholders: false).trim();
+      if (t.length > 1 && r.overlaps(screen) && t.codeUnits.any((c) => c > 32 && c < 0xE000)) {
+        final short = t.length > 46 ? '${t.substring(0, 46)}…' : t;
+        if (o.didExceedMaxLines) say('cut "$short" (${r.width.round()} wide)');
+        if (o.getMinIntrinsicWidth(double.infinity) > o.size.width + 1) say('broken word "$short" (${r.width.round()} wide)');
+      }
+    }
+    o.visitChildren(text);
+  }
+
+  text(tester.binding.rootElement!.findRenderObject()!);
+  for (final e in find.byWidgetPredicate((w) => (w is GestureDetector && w.onTap != null) || (w is InkResponse && w.onTap != null)).hitTestable().evaluate()) {
+    final box = e.renderObject;
+    if (box is! RenderBox || !box.hasSize) continue;
+    final r = MatrixUtils.transformRect(box.getTransformTo(null), Offset.zero & box.size);
+    if (!r.overlaps(screen) || (r.width >= 43.5 && r.height >= 39.5)) continue;
+    var label = '';
+    void firstText(RenderObject o) {
+      if (label.isEmpty && o is RenderParagraph) label = o.text.toPlainText(includePlaceholders: false);
+      o.visitChildren(firstText);
+    }
+
+    firstText(box);
+    say('small target ${r.width.round()}x${r.height.round()} "${label.trim()}" at ${r.left.round()},${r.top.round()}');
+  }
+}
+
 Future<void> _shot(WidgetTester tester, String name) async {
   await _settle(tester);
+  _fitAudit(tester, name);
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('shots/$name.png'));
-  await _scrollAudit(tester, name);
+  if (Platform.environment['PP_SHOTS_FAST'] != '1') await _scrollAudit(tester, name);
 }
 
 /// Drags the main vertical list from several points and reports any spot where
@@ -369,11 +408,22 @@ void main() {
       ..testClient = _mock();
   });
 
-  for (final (theme, scale) in [(PPTheme.light, 1.0), (PPTheme.plum, 1.0), (PPTheme.light, 1.3)]) {
-    final t = scale == 1.0 ? theme.name : '${theme.name}-big';
+  const phone = Size(412, 915);
+  for (final (theme, scale, size) in [
+    (PPTheme.light, 1.0, phone),
+    (PPTheme.plum, 1.0, phone),
+    (PPTheme.light, 1.3, phone),
+    (PPTheme.light, 1.0, const Size(320, 640)),
+    (PPTheme.light, 1.0, const Size(360, 740)),
+    (PPTheme.light, 1.3, const Size(360, 740)),
+    (PPTheme.light, 1.0, const Size(430, 932)),
+    (PPTheme.light, 1.0, const Size(844, 390)),
+    (PPTheme.light, 1.0, const Size(800, 1280)),
+  ]) {
+    final t = '${theme.name}${size == phone ? '' : '-${size.width.round()}'}${scale == 1.0 ? '' : '-big'}';
     testWidgets('screens · $t', (tester) async {
       debugDisableShadows = false;
-      tester.view.physicalSize = Size(412 * 2.0, (scale == 1.0 ? 915 : 915) * 2.0);
+      tester.view.physicalSize = size * 2.0;
       tester.view.devicePixelRatio = 2.0;
       tester.platformDispatcher.textScaleFactorTestValue = scale;
       addTearDown(tester.view.reset);
@@ -411,6 +461,7 @@ void main() {
         await tester.tap(cell.first, warnIfMissed: false);
         await _shot(tester, '${t}_09c_topic_sheet');
       }
+      await tester.pumpWidget(const SizedBox()); // the sheet would stay open over the next screens
 
       await tester.pumpWidget(_wrap(const SettingsScreen(), s, theme));
       await _shot(tester, '${t}_10_settings');

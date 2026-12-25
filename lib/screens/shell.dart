@@ -319,7 +319,7 @@ class _ShellBottomBar extends StatelessWidget {
     return PPGlass(
       padding: const EdgeInsets.all(4),
       child: LayoutBuilder(builder: (context, box) {
-        final size = labelSize(box.maxWidth / order.length - 1);
+        final size = labelSize(box.maxWidth / order.length - 5);
         return Row(children: [for (final i in order) Expanded(child: item(i, size))]);
       }),
     );
