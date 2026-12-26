@@ -272,7 +272,7 @@ Future<bool?> showBankFiltersSheet({
               if (availTopicOpts.isNotEmpty) ...[
                 label('Syllabus topics'),
                 PPPickerField(
-                  label: filters.topics.length == 1 ? filters.topics.first : '${filters.topics.length} topics selected',
+                  label: filters.topics.length == 1 ? filters.topicLabel(filters.topics.first) : '${filters.topics.length} topics selected',
                   placeholder: activeSubjCanon.isEmpty
                       ? 'All topics (${availTopicOpts.length}) · tap to search'
                       : 'All ${shortSubject(activeSubjCanon)} topics (${availTopicOpts.length})',
@@ -297,12 +297,20 @@ Future<bool?> showBankFiltersSheet({
                   Wrap(spacing: 6, runSpacing: 6, children: [
                     for (final tn in filters.topics)
                       PPChip(
-                        '$tn ×',
+                        '${filters.topicLabel(tn)} ×',
                         selected: true,
                         onTap: () => setSt(() => filters.topics.remove(tn)),
                       ),
                   ]),
                 ],
+              ],
+              if (filters.previous || (asInt(liveFacets['previous_syllabus_total']) > 0 && filters.asksPrevious)) ...[
+                const SizedBox(height: 14),
+                SwitchRow(
+                  'Include previous syllabus${asInt(liveFacets['previous_syllabus_total']) > 0 ? ' (${asInt(liveFacets['previous_syllabus_total'])})' : ''}',
+                  value: filters.previous,
+                  onChanged: (v) => setSt(() => filters.previous = v),
+                ),
               ],
               label('Level'),
               WideSegmented<String>(

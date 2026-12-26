@@ -11,6 +11,7 @@ import '../core/day_query.dart';
 import '../core/exam_cards.dart';
 import '../core/local_analytics.dart';
 import '../core/models.dart';
+import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
@@ -245,7 +246,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     }
     try {
       final r = asMap(await s.api.post('/api/packs/autofill',
-          {'status': kind == 'mistakes' ? 'mistakes' : 'unseen', 'max_marks': 25, 'my_subjects_only': true}));
+          {'status': kind == 'mistakes' ? 'mistakes' : 'unseen', 'max_marks': 25, 'my_subjects_only': true, if (kind != 'mistakes') 'syllabus': 'current'}));
       final qs = asList(r['questions']).take(10).map((e) => Question(asMap(e))).toList();
       if (!mounted) return;
       if (qs.isEmpty) {
@@ -307,6 +308,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         'page': '1',
         'page_size': '1',
         'include_facets': '1',
+        'syllabus': 'current',
         if (hasMine) 'my_subjects_only': 'true',
       }));
       if (r['facets'] != null) return readFacets(r['facets']);
@@ -392,7 +394,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     }
 
     final title = chosen.topics.length == 1
-        ? chosen.topics.first
+        ? chosen.topicLabel(chosen.topics.first)
         : (chosen.subject.isNotEmpty ? shortSubject(chosen.subject) : 'Custom set');
     await Navigator.of(context).push(MaterialPageRoute<void>(
       builder: (_) => PracticeSession(title: title, questions: qs, total: total, loadMore: loadMore),
@@ -421,20 +423,43 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       asBool(b['done']) || asBool(b['completed']) || asStr(b['status']) == 'done' || asStr(b['status']) == 'completed';
 
   /// The nearest exam in the plan: days left, subject and date.
-  ({int days, String subject, DateTime date})? get _nextExam {
+  /// A day the website only worked out counts when no known one is ahead. [guessed] says how many of those there are.
+  ({int days, String subject, DateTime date, bool estimate, int guessed, int ahead})? get _nextExam {
     final p = plan;
     if (p == null || !asBool(p['enabled'])) return null;
     final today = TodayScreen.clock();
-    ({int days, String subject, DateTime date})? best;
+    ({int days, String subject, DateTime date, bool estimate})? best;
+    var guessed = 0, ahead = 0;
     for (final e in asList(p['exam_calendar']).map(asMap)) {
       final d = DateTime.tryParse(asStr(e['exam_date']));
       if (d == null) continue;
       final n = daysBetween(today, d);
       if (n < 0) continue;
-      if (best == null || n < best.days) best = (days: n, subject: asStr(e['subject']), date: d);
+      final guess = asBool(e['is_estimate']);
+      ahead++;
+      if (guess) guessed++;
+      if (best == null || (best.estimate && !guess) || (best.estimate == guess && n < best.days)) {
+        best = (days: n, subject: asStr(e['subject']), date: d, estimate: guess);
+      }
     }
-    return best;
+    return best == null ? null : (days: best.days, subject: best.subject, date: best.date, estimate: best.estimate, guessed: guessed, ahead: ahead);
   }
+
+  /// Days to the known exam of each subject; a worked out day is left out.
+  Map<String, int> get _examDays {
+    final today = TodayScreen.clock();
+    final out = <String, int>{};
+    for (final e in asList(plan?['exam_calendar']).map(asMap)) {
+      final d = DateTime.tryParse(asStr(e['exam_date']));
+      if (d == null || asBool(e['is_estimate'])) continue;
+      final n = daysBetween(today, d);
+      if (n >= 0) out[canonicalSubjectName(asStr(e['subject'])).toLowerCase()] = n;
+    }
+    return out;
+  }
+
+  /// Every exam in the plan is behind us.
+  bool get _examsOver => asList(plan?['exam_calendar']).any((e) => asStr(asMap(e)['exam_date']).isNotEmpty) && _nextExam == null;
 
   /// Opens what a block of today's plan asks for: a note, cards, or the right set of questions.
   void _launchBlock(NavController nav, Map<String, dynamic> b) {
@@ -489,7 +514,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         s.user?.subjects.length ?? 0,
         asBool(s.onboarding['hidden']),
         asBool(s.onboarding['note']),
-        asBool(s.onboarding['pack']),
+        asBool(s.onboarding['pack']) || asBool(s.onboarding['key_later']),
         s.noteReadsVersion,
         // identity: rememberNote replaces the map, so any field the tile reads triggers a rebuild
         s.lastNote,
@@ -697,6 +722,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     final e = _nextExam;
     if (e == null) {
       if (plan == null) return null;
+      final over = asBool(plan!['enabled']) && _examsOver;
       return PPCard(
         onTap: () => openStudyPlan(context).then((_) => _load()),
         child: Row(children: [
@@ -704,9 +730,9 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
           const SizedBox(width: 14),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Plan your day', style: PPType.body(context, size: 15.5, weight: FontWeight.w600, height: 1.3)),
+              Text(over ? 'Your exam dates have passed' : 'Plan your day', style: PPType.body(context, size: 15.5, weight: FontWeight.w600, height: 1.3)),
               const SizedBox(height: 2),
-              Text(asBool(plan!['enabled']) ? 'Set your exam dates to get today\'s topics.' : 'Turn on a study plan to see today\'s topics.',
+              Text(over ? 'Set new dates to keep today\'s topics coming.' : asBool(plan!['enabled']) ? 'Set your exam dates to get today\'s topics.' : 'Turn on a study plan to see today\'s topics.',
                   style: PPType.body(context, size: 13.5, color: c.muted, height: 1.35)),
             ]),
           ),
@@ -719,7 +745,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       padding: const EdgeInsets.fromLTRB(20, 16, 20, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Wrap(spacing: 14, runSpacing: 8, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          Text(e.days == 0 ? '${mocks ? 'Mocks' : 'Exams'} start today' : '${mocks ? 'Mocks' : 'Exams'} in',
+          Text(e.days == 0 ? '${mocks ? 'Mocks' : 'Exams'} ${e.estimate ? 'may start' : 'start'} today' : '${mocks ? 'Mocks' : 'Exams'} in${e.estimate ? ' about' : ''}',
               style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: c.accent, height: 1.3)),
           if (e.days > 0) NixieDays(e.days),
         ]),
@@ -732,6 +758,11 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, color: c.muted, height: 1.3)),
           ),
         ]),
+        if (e.guessed > 0)
+          LinkText(
+              '${e.guessed == e.ahead ? 'These dates are estimates' : '${e.guessed} more ${e.guessed == 1 ? 'date is an estimate' : 'dates are estimates'}'}. Check them',
+              strong: false,
+              onTap: () => _openCalendar(nav)),
         LinkText('See the calendar', onTap: () => _openCalendar(nav)),
       ]),
     );
@@ -741,7 +772,9 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   Widget _quick(BuildContext context, PPColors c, NavController nav, AppState s) {
     final wrong = mistakes ?? 0;
     final due = dueCards ?? 0;
-    final read = s.noteReads.length;
+    final read = s.noteReads.values.where(noteFinished).length;
+    final started = s.noteReads.length - read;
+    final notesLine = read > 0 ? '$read read' : (started > 0 ? '$started started' : '');
     final last = s.lastNote;
     Widget card(String art, String label, String number, String go, VoidCallback? onTap) => PictureCard(
           label: '$label${number.isEmpty ? '' : ': $number'}. $go',
@@ -761,8 +794,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       card('quick_mistakes', 'Mistakes to redo', wrong > 0 ? '$wrong' : '', wrong > 0 ? 'Redo mistakes' : 'Nothing to redo yet', wrong > 0 ? () => _startPack('mistakes') : null),
       card('quick_cards', 'Cards to review', due > 0 ? '$due' : '', due > 0 ? 'Review cards' : 'Learn new cards', nav.openFlashcards),
       last.isEmpty
-          ? card('quick_notes', 'Revision notes', read > 0 ? '$read read' : '', 'Open notes', () => nav.go(2))
-          : card('quick_notes', 'Revision notes', read > 0 ? '$read read' : '', 'Carry on: ${asStr(last['code']).isNotEmpty ? asStr(last['code']) : asStr(last['title'], 'last note')}', () {
+          ? card('quick_notes', 'Revision notes', notesLine, 'Open notes', () => nav.go(2))
+          : card('quick_notes', 'Revision notes', notesLine, 'Carry on: ${asStr(last['code']).isNotEmpty ? asStr(last['code']) : asStr(last['title'], 'last note')}', () {
               final raw = asMap(last['raw']);
               if (raw.isEmpty) {
                 nav.openNote(id: asInt(last['id']));
@@ -798,8 +831,13 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   ({String topic, String subject, String reason, int minutes, Map<String, dynamic>? block}) _next() {
     final next = _blocks.where((b) => !blockDone(b)).toList();
     if (next.isNotEmpty) {
-      final b = next.first;
-      return (topic: asStr(b['topic']), subject: asStr(b['subject']), reason: asStr(b['recommended_action']), minutes: asInt(b['allocated_minutes']), block: b);
+      // of the subject whose exam is next; without known dates, in the plan's order
+      final days = _examDays;
+      int at(Map<String, dynamic> b) => days[canonicalSubjectName(asStr(b['subject'], asStr(b['subject_name']))).toLowerCase()] ?? 1 << 30;
+      final b = next.reduce((x, y) => at(y) < at(x) ? y : x);
+      final n = at(b);
+      final exam = n == 1 << 30 ? '' : (n == 0 ? 'exam today' : 'exam in $n day${n == 1 ? '' : 's'}');
+      return (topic: asStr(b['topic']), subject: asStr(b['subject'], asStr(b['subject_name'])), reason: [exam, asStr(b['recommended_action'])].where((x) => x.isNotEmpty).join(' · '), minutes: asInt(b['allocated_minutes']), block: b);
     }
     final r = rec ?? const <String, dynamic>{};
     if (asStr(r['topic']).isNotEmpty) {
@@ -914,19 +952,45 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     );
   }
 
-  // ---------- Getting started (first visit; same four tasks as the website) ----------
+  // ---------- Getting started (first visit; same tasks as the website) ----------
+  /// Known only from the website's answer; an older server says nothing.
+  bool get _needsKey => home?['recovery_key'] == false;
+
+  Future<void> _makeKey(AppState s) async {
+    await openRecoveryKey(context, s);
+    if (mounted && ZkVaultSession.instance.enrolled == true && _needsKey) setState(() => home = {...home!, 'recovery_key': true});
+  }
+
+  Widget _keyCard(BuildContext context, PPColors c, AppState s) => PPCard(
+        padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _cardTitle(context, 'Save a recovery key'),
+          const SizedBox(height: 6),
+          Text('If you forget your password, only this key lets you back in. Nobody can reset it for you.',
+              style: PPType.body(context, size: 14.5, color: c.muted, height: 1.4)),
+          const SizedBox(height: 12),
+          Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            PPButton('Make a key', kind: BtnKind.primary, onPressed: () => _makeKey(s)),
+            LinkText('Not now', strong: false, onTap: () => s.setOnboarding({'key_later': true})),
+          ]),
+        ]),
+      );
+
   Widget? _gettingStarted(BuildContext context, PPColors c, NavController nav, AppState s, Map<String, dynamic> h) {
     final f = s.onboarding;
-    if (asBool(f['hidden'])) return null;
+    final key = _needsKey && !asBool(f['key_later']) ? _keyCard(context, c, s) : null;
+    if (asBool(f['hidden'])) return key;
     final attempted = asInt(asMap(h['totals'])['attempted']);
     final tasks = <(String, String, bool, VoidCallback)>[
       ('Pick your subjects', '1 min', (s.user?.subjects ?? []).isNotEmpty, () => showSubjectsEditor(context)),
       ('Answer 3 questions', '10 min', attempted >= 3, () => nav.openBank(const BankRequest())),
       ('Read one note', '8 min', asBool(f['note']), () => nav.go(2)),
       ('Make your first pack', '3 min', asBool(f['pack']), () => nav.openPacks()),
+      ('Save a recovery key', '1 min', !_needsKey, () => _makeKey(s)),
     ];
     final done = tasks.where((t) => t.$3).length;
-    if (done == tasks.length) return null;
+    // somebody well into the work does not need the first steps any more
+    if (done == tasks.length || attempted >= 50) return key;
     return PPCard(
       padding: const EdgeInsets.fromLTRB(20, 12, 20, 6),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -983,8 +1047,11 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     Widget tile(Map<String, dynamic> card) {
       final subject = asStr(card['subject'], asStr(card['subject_name']));
       final level = asStr(card['level']);
-      final att = asInt(card['attempted']);
-      final tot = asInt(card['total_questions']);
+      // what Practise opens: the course as it is now
+      final att = asInt(card['current_attempted'], asInt(card['attempted']));
+      final tot = asInt(card['current_questions'], asInt(card['total_questions']));
+      final topics = asInt(card['topics_total']);
+      final seen = asInt(card['topics_practised']);
       final name = shortSubject(subject);
       void practise() => nav.openBank(BankRequest(subject: subject));
       return Material(
@@ -994,7 +1061,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Semantics(
             button: true,
-            label: '$name $level, $att of $tot attempted. Practise.',
+            label: '$name $level, ${topics > 0 ? '$seen of $topics topics practised, ' : ''}$att of $tot attempted. Practise.',
             excludeSemantics: true,
             child: InkWell(
               onTap: practise,
@@ -1010,6 +1077,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
                       if (level.isNotEmpty) ...[const SizedBox(width: 6), LevelBadge(level)],
                     ]),
                     const SizedBox(height: 6),
+                    if (topics > 0)
+                      Text('$seen of $topics topics', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: c.ink2, height: 1.4)),
                     Text('$att / $tot attempted', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12.5, color: c.muted, height: 1.3)),
                     const SizedBox(height: 8),
                     SoftBar(tot > 0 ? att / tot : 0, tint: subjectTone(subject, dark: c.dark)),

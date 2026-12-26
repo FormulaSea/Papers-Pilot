@@ -267,106 +267,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _openZkVaultSheet(AppState s) async {
-    final pwCtl = TextEditingController();
-    String? generatedKey;
-    String? err;
-    var busy = false;
-    await PPSheet.show<void>(
-      context,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
-        final c = PPColors.of(ctx);
-        return Padding(
-          padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
-          child: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Recovery key', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Text(
-                ZkVaultSession.instance.enrolled == true
-                    ? 'You already have a recovery key. Creating a new one stops your old key from working, so save the new one.'
-                    : 'Encrypts your notes so only you can read them or reset your password with your recovery key.',
-                style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
-              ),
-              const SizedBox(height: 14),
-              if (generatedKey != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: c.okSoft,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: c.ok.withValues(alpha: 0.4)),
-                  ),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('SAVE THIS KEY OFFLINE (SHOWN ONCE)', style: PPType.mono(ctx, size: 10.5, color: c.ok)),
-                    const SizedBox(height: 8),
-                    SelectableText(generatedKey!, style: PPType.mono(ctx, size: 13, color: c.ink)),
-                  ]),
-                ),
-                const SizedBox(height: 12),
-                PPButton(
-                  'Copy key',
-                  kind: BtnKind.primary,
-                  expand: true,
-                  height: 40,
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: generatedKey!));
-                    if (ctx.mounted) toast(ctx, 'Key copied — save it somewhere safe.');
-                  },
-                ),
-              ] else ...[
-                TextField(
-                  controller: pwCtl,
-                  obscureText: true,
-                  decoration: ppInput(ctx, label: 'Current password'),
-                ),
-                if (err != null) ...[
-                  const SizedBox(height: 8),
-                  Text(err!, style: PPType.body(ctx, size: 13, color: c.bad)),
-                ],
-                const SizedBox(height: 14),
-                PPButton(
-                  ZkVaultSession.instance.enrolled == true ? 'Create a new recovery key' : 'Create recovery key',
-                  kind: BtnKind.primary,
-                  expand: true,
-                  height: 40,
-                  busy: busy,
-                  onPressed: () async {
-                    if (pwCtl.text.length < 8) {
-                      setSt(() => err = 'Enter your current password (at least 8 characters).');
-                      return;
-                    }
-                    setSt(() {
-                      busy = true;
-                      err = null;
-                    });
-                    try {
-                      final out = await ZkVaultSession.instance.enrollNewVault(
-                        api: s.api,
-                        username: s.user?.username ?? '',
-                        currentPassword: pwCtl.text,
-                      );
-                      if (ctx.mounted) setSt(() => generatedKey = out.recoveryKey);
-                      if (mounted) setState(() {});
-                    } on ApiException catch (e) {
-                      if (ctx.mounted) setSt(() => err = e.message);
-                    } catch (e) {
-                      if (ctx.mounted) setSt(() => err = '$e');
-                    } finally {
-                      if (ctx.mounted) setSt(() => busy = false);
-                    }
-                  },
-                ),
-              ],
-            ]),
-          ),
-        );
-      }),
-    );
-    pwCtl.dispose();
-  }
-
   bool _loggingOut = false;
 
   Future<void> _logOut(AppState s) async {
@@ -436,9 +336,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _firstExam() {
     final p = plan;
     if (p == null) return '';
-    final dates = asList(p['exam_calendar']).map((e) => asStr(asMap(e)['exam_date'])).where((d) => d.length >= 10).toList()..sort();
-    if (dates.isEmpty) return 'Not set';
-    return dmy(dates.first);
+    final all = asList(p['exam_calendar']).map(asMap).where((e) => asStr(e['exam_date']).length >= 10).toList()
+      ..sort((a, b) => asStr(a['exam_date']).compareTo(asStr(b['exam_date'])));
+    if (all.isEmpty) return 'Not set';
+    final now = DateTime.now().toIso8601String().substring(0, 10);
+    final ahead = all.where((e) => asStr(e['exam_date']).compareTo(now) >= 0).toList();
+    if (ahead.isEmpty) return 'Dates passed';
+    final known = ahead.where((e) => !asBool(e['is_estimate'])).firstOrNull;
+    return known == null ? 'About ${dmy(asStr(ahead.first['exam_date']))}' : dmy(asStr(known['exam_date']));
   }
 
   @override
@@ -618,7 +523,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         has == true
             ? 'You have a recovery key. Creating a new one stops the old one from working.'
             : 'An offline key lets you reset your password yourself, without email or a teacher.',
-        PPButton(has == true ? 'Create a new recovery key' : 'Create recovery key', kind: BtnKind.primary, onPressed: () => _openZkVaultSheet(s)),
+        PPButton(has == true ? 'Create a new recovery key' : 'Create recovery key', kind: BtnKind.primary, onPressed: () => openRecoveryKey(context, s).then((_) => mounted ? setState(() {}) : null)),
       ),
       const SizedBox(height: 16),
       RowCard([SettingsRow('Server', value: host, chevron: false)]),
@@ -1084,7 +989,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                 child: Row(children: [
-                  Expanded(child: Text('Exam date: ${dmy(iso)}', style: PPType.body(ctx, size: 13, color: c.muted))),
+                  Expanded(child: Text('${asBool(entry['is_estimate']) ? 'Estimated date' : 'Exam date'}: ${dmy(iso)}', style: PPType.body(ctx, size: 13, color: c.muted))),
                   TextButton(
                     onPressed: () async {
                       Navigator.pop(ctx);
@@ -1236,7 +1141,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                   final dt = asStr(e['exam_date']);
                   final rt = asList(e['responsible_topics']);
                   final valParts = <String>[
-                    dt.isEmpty ? 'Set date' : dmy(dt),
+                    dt.isEmpty ? 'Set date' : '${dmy(dt)}${asBool(e['is_estimate']) ? ' (estimate)' : ''}',
                     if (rt.isNotEmpty) '${rt.length} topics',
                   ];
                   return SettingsRow(
@@ -1256,4 +1161,104 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       child: body,
     );
   }
+}
+
+/// Makes a recovery key: the only way back in after a forgotten password.
+Future<void> openRecoveryKey(BuildContext context, AppState s) async {
+  final pwCtl = TextEditingController();
+  String? generatedKey;
+  String? err;
+  var busy = false;
+  await PPSheet.show<void>(
+    context,
+    showDragHandle: true,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+      final c = PPColors.of(ctx);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Recovery key', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text(
+              ZkVaultSession.instance.enrolled == true
+                  ? 'You already have a recovery key. Creating a new one stops your old key from working, so save the new one.'
+                  : 'Encrypts your notes so only you can read them or reset your password with your recovery key.',
+              style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
+            ),
+            const SizedBox(height: 14),
+            if (generatedKey != null) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: c.okSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: c.ok.withValues(alpha: 0.4)),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('SAVE THIS KEY OFFLINE (SHOWN ONCE)', style: PPType.mono(ctx, size: 10.5, color: c.ok)),
+                  const SizedBox(height: 8),
+                  SelectableText(generatedKey!, style: PPType.mono(ctx, size: 13, color: c.ink)),
+                ]),
+              ),
+              const SizedBox(height: 12),
+              PPButton(
+                'Copy key',
+                kind: BtnKind.primary,
+                expand: true,
+                height: 40,
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: generatedKey!));
+                  if (ctx.mounted) toast(ctx, 'Key copied — save it somewhere safe.');
+                },
+              ),
+            ] else ...[
+              TextField(
+                controller: pwCtl,
+                obscureText: true,
+                decoration: ppInput(ctx, label: 'Current password'),
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(err!, style: PPType.body(ctx, size: 13, color: c.bad)),
+              ],
+              const SizedBox(height: 14),
+              PPButton(
+                ZkVaultSession.instance.enrolled == true ? 'Create a new recovery key' : 'Create recovery key',
+                kind: BtnKind.primary,
+                expand: true,
+                height: 40,
+                busy: busy,
+                onPressed: () async {
+                  if (pwCtl.text.length < 8) {
+                    setSt(() => err = 'Enter your current password (at least 8 characters).');
+                    return;
+                  }
+                  setSt(() {
+                    busy = true;
+                    err = null;
+                  });
+                  try {
+                    final out = await ZkVaultSession.instance.enrollNewVault(
+                      api: s.api,
+                      username: s.user?.username ?? '',
+                      currentPassword: pwCtl.text,
+                    );
+                    if (ctx.mounted) setSt(() => generatedKey = out.recoveryKey);
+                  } on ApiException catch (e) {
+                    if (ctx.mounted) setSt(() => err = e.message);
+                  } catch (e) {
+                    if (ctx.mounted) setSt(() => err = '$e');
+                  } finally {
+                    if (ctx.mounted) setSt(() => busy = false);
+                  }
+                },
+              ),
+            ],
+          ]),
+        ),
+      );
+    }),
+  );
+  pwCtl.dispose();
 }

@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../core/api.dart';
+import '../core/topic_units.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
@@ -633,9 +634,10 @@ class _TopicMapState extends State<TopicMap> {
       final sKey = canon.isEmpty ? rawSubj : canon;
       final tName = asStr(t['topic']).trim();
       final byTopic = map.putIfAbsent(sKey, () => <String, Map<String, dynamic>>{});
-      final prev = byTopic[tName];
+      final id = asStr(t['filter_key'], tName); // "Mixed subtopics" is there once for each heading
+      final prev = byTopic[id];
       if (prev == null) {
-        byTopic[tName] = Map<String, dynamic>.of(t);
+        byTopic[id] = Map<String, dynamic>.of(t);
       } else {
         // Merge duplicate rows from split subject variants (e.g. legacy + First Assessment 2025)
         final c = asInt(prev['correct']) + asInt(t['correct']);
@@ -671,6 +673,8 @@ class _TopicMapState extends State<TopicMap> {
           label: groups[k]!.$2,
           topics: groups[k]!.$3
             ..sort((a, b) {
+              final mixed = (asStr(a['topic']) == 'Mixed subtopics' ? 1 : 0) - (asStr(b['topic']) == 'Mixed subtopics' ? 1 : 0);
+              if (mixed != 0) return mixed;
               final cc = compareSyllabusCode(resolveTopicUnit(a).code, resolveTopicUnit(b).code);
               return cc != 0 ? cc : _natCompare(asStr(a['topic']), asStr(b['topic']));
             }),
@@ -732,8 +736,12 @@ class _TopicMapState extends State<TopicMap> {
     ]);
   }
 
-  Widget _count(BuildContext context, PPColors c, List<Map<String, dynamic>> l) =>
-      Text('${_tried(l)}/${l.length}', style: PPType.body(context, size: 13, weight: FontWeight.w500, color: c.muted, height: 1.2));
+  /// Topics practised, of the course as it is now; under a previous syllabus, of that one.
+  Widget _count(BuildContext context, PPColors c, List<Map<String, dynamic>> all) {
+    final now = all.where(isCourseTopic).toList();
+    final l = now.isEmpty ? all : now;
+    return Text('${_tried(l)}/${l.length}', style: PPType.body(context, size: 13, weight: FontWeight.w500, color: c.muted, height: 1.2));
+  }
 
   Widget _subjectBox(BuildContext context, PPColors c, String name, List<Map<String, dynamic>> topics, bool open, bool single) {
     final level = widget.levelOf?.call(name) ?? '';
@@ -995,7 +1003,7 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
             Expanded(
               child: PPButton('Practise', kind: BtnKind.primary, expand: true, height: 48, onPressed: () {
                 Navigator.pop(ctx);
-                nav.openBank(BankRequest(subject: subject, topic: topic, sort: 'weakest'));
+                nav.openBank(topicRequest(t));
               }),
             ),
           ]),

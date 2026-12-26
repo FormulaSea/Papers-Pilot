@@ -9,6 +9,7 @@ import 'package:provider/provider.dart';
 import '../core/api.dart';
 import '../core/bank_filters.dart';
 import '../core/models.dart';
+import '../core/topic_units.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
@@ -86,6 +87,12 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   Map<String, double> _topicMastery = {};
   Map<String, double> _subjectMastery = {};
   final Map<String, int> _topicTried = {};
+
+  /// The syllabus list with your marks on it; empty from an older server.
+  List<Map<String, dynamic>> _units = const [];
+
+  /// Subjects whose card shows the previous syllabus.
+  final Set<String> _older = {};
   int _mistakes = 0;
 
   // Start a set, on the front page.
@@ -150,6 +157,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       setState(() {
         _topicMastery = tm;
         _subjectMastery = sm;
+        _units = asList(a['units']).map(asMap).toList();
         _topicTried
           ..clear()
           ..addAll(tried);
@@ -191,6 +199,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         'sort': sort,
         'page': '1',
         'page_size': '10',
+        if (status == 'unseen') 'syllabus': 'current',
         if (subject.isNotEmpty) 'subject': subject else if (f.myOnly && mine.isNotEmpty) 'my_subjects_only': 'true',
         if (levelTaken(mine, subject).isNotEmpty) 'level': levelTaken(mine, subject),
       }));
@@ -229,19 +238,26 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   }
 
   /// The list for a subject, or for some of its topics.
-  Future<void> _show({String subject = '', List<String> topics = const [], String sort = ''}) {
+  Future<void> _show({String subject = '', List<String> topics = const [], Map<String, String> names = const {}, String sort = ''}) {
     _search.clear();
     final mine = f.myOnly;
     f.reset();
     f
       ..myOnly = mine
       ..subject = subject
-      ..topics = topics.toSet();
+      ..topics = topics.toSet()
+      ..topicNames = Map.of(names);
     if (sort.isNotEmpty) f.setSort(sort);
     if (sort.isNotEmpty) _saveFilters();
     setState(() => _browseAll = subject.isEmpty);
     if (_scroll.hasClients) _scroll.jumpTo(0);
     return _load();
+  }
+
+  /// Every question of the subject's previous syllabus.
+  Future<void> _showOlder(String subject, List<SyllabusUnit> units) {
+    final keys = {for (final u in units) u.key.split(':').take(2).join(':')};
+    return _show(subject: subject, topics: keys.toList(), names: {for (final k in keys) k: 'Previous syllabus'});
   }
 
   void _saveFilters() => unawaited(f.saveForUser(context.read<AppState>().user?.id));
@@ -445,6 +461,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     f
       ..subject = r.subject
       ..topics = r.topic.isNotEmpty ? {r.topic} : {}
+      ..topicNames = r.topicName.isNotEmpty ? {r.topic: r.topicName} : {}
       ..status = r.status
       ..paper = r.paper;
     if (r.sort.isNotEmpty) f.setSort(r.sort);
@@ -555,7 +572,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   void _openPager(int index) {
     if (questions.isEmpty) return;
     final title = f.topics.length == 1
-        ? f.topics.first
+        ? f.topicLabel(f.topics.first)
         : (f.subject.isNotEmpty ? shortSubject(f.subject) : 'Questions');
     Navigator.of(context).push(MaterialPageRoute(
       builder: (_) => PracticeSession(
@@ -1036,9 +1053,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
 
   /// Back to the front page, then what this list is; on one subject its banner goes behind it.
   Widget _bankHeader(BuildContext context, PPColors c, AppState s) {
-    final code = f.topics.length == 1 ? syllabusCode(f.topics.first) : '';
+    final code = f.topics.length == 1 ? syllabusCode(f.topicLabel(f.topics.first)) : '';
     final title = f.topics.length == 1
-        ? [code, topicTitle(f.topics.first, code: code)].where((x) => x.isNotEmpty).join(' ')
+        ? [code, topicTitle(f.topicLabel(f.topics.first), code: code)].where((x) => x.isNotEmpty).join(' ')
         : (f.topics.length > 1
             ? '${f.topics.length} topics'
             : (f.subject.isNotEmpty
@@ -1096,7 +1113,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
   /// The website's Questions page: search, filters and pack, a set to start, then a card for each subject.
   Widget _frontPage(BuildContext context, PPColors c, AppState s, NavController nav, List<({String name, int count, List<(String, int)> topics})> subs, bool grid) {
     final count = subs.fold<int>(0, (a, e) => a + e.count);
-    final tried = subs.fold<int>(0, (a, e) => a + e.topics.fold<int>(0, (x, t) => x + (_topicTried[t.$1] ?? 0)));
+    final tried = subs.fold<int>(0, (a, e) => a + _triedIn(e));
     final marks = asInt(facets['total_marks']);
     final facts = ['$count questions', if (marks > 0) '$marks marks', tried > 0 ? '$tried tried' : 'No attempts yet'].join(' · ');
     final cards = [for (final e in subs) _subjectCard(context, c, s, e)];
@@ -1312,12 +1329,23 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     );
   }
 
+  List<SyllabusUnit>? _unitsOf(String subject, {bool previous = false}) =>
+      servingOfflineVault ? null : syllabusUnits(_units, subject, previous: previous);
+
+  int _triedIn(({String name, int count, List<(String, int)> topics}) e) =>
+      _unitsOf(e.name)?.fold<int>(0, (a, u) => a + u.attempted) ?? e.topics.fold<int>(0, (a, t) => a + (_topicTried[t.$1] ?? 0));
+
   /// The website's subject card: banner, name, one row per unit with a ten-part mastery bar, then Start and Browse.
   Widget _subjectCard(BuildContext context, PPColors c, AppState s, ({String name, int count, List<(String, int)> topics}) e) {
     final level = _levelFor(s, e.name);
     final ring = _subjectMastery[canonicalSubjectName(e.name).toLowerCase()];
     final name = shortSubject(e.name);
-    final tried = e.topics.fold<int>(0, (a, t) => a + (_topicTried[t.$1] ?? 0));
+    final tried = _triedIn(e);
+    final now = _unitsOf(e.name);
+    final before = now == null ? null : _unitsOf(e.name, previous: true);
+    final beforeN = before?.fold<int>(0, (a, u) => a + u.count) ?? 0;
+    final old = beforeN > 0 && _older.contains(e.name);
+    final courseTopics = now?.fold<int>(0, (a, u) => a + u.topics) ?? 0;
     final units = <String, ({String label, int order, List<(String, int)> topics})>{};
     for (final t in e.topics) {
       final u = resolveTopicUnitByName(e.name, t.$1);
@@ -1325,24 +1353,14 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     }
     final rows = units.values.toList()..sort((a, b) => a.order != b.order ? a.order.compareTo(b.order) : a.label.compareTo(b.label));
 
-    Widget unitRow(({String label, int order, List<(String, int)> topics}) u) {
-      final (code, title) = splitUnit(u.label);
-      var sum = 0.0, weight = 0;
-      for (final t in u.topics) {
-        final m = _topicMastery[t.$1];
-        if (m == null) continue;
-        final n = math.max(1, _topicTried[t.$1] ?? 1);
-        sum += m * n;
-        weight += n;
-      }
-      final pct = weight == 0 ? null : sum / weight;
-      final n = u.topics.fold<int>(0, (a, t) => a + t.$2);
+    Widget row(String label, double? pct, int n, VoidCallback onTap) {
+      final (code, title) = splitUnit(label);
       return Semantics(
         button: true,
         label: '$code $title: ${masteryBandLabel(pct)}, $n questions',
         excludeSemantics: true,
         child: InkWell(
-          onTap: () => _show(subject: e.name, topics: [for (final t in u.topics) t.$1]),
+          onTap: onTap,
           child: Container(
             constraints: const BoxConstraints(minHeight: 48),
             padding: const EdgeInsets.symmetric(vertical: 4),
@@ -1365,6 +1383,22 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           ),
         ),
       );
+    }
+
+    // The heading's own filter, as on the website; stored topic names where the subject has no list
+    Widget listedRow(SyllabusUnit u) => row(u.label, u.pct, u.count, () => _show(subject: e.name, topics: [u.key], names: {u.key: u.label}));
+
+    Widget unitRow(({String label, int order, List<(String, int)> topics}) u) {
+      var sum = 0.0, weight = 0;
+      for (final t in u.topics) {
+        final m = _topicMastery[t.$1];
+        if (m == null) continue;
+        final n = math.max(1, _topicTried[t.$1] ?? 1);
+        sum += m * n;
+        weight += n;
+      }
+      final pct = weight == 0 ? null : sum / weight;
+      return row(u.label, pct, u.topics.fold<int>(0, (a, t) => a + t.$2), () => _show(subject: e.name, topics: [for (final t in u.topics) t.$1]));
     }
 
     return Material(
@@ -1402,15 +1436,31 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                           maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
                     ]),
                   ),
-                  if (ring != null) ...[const SizedBox(width: 8), PctRing(ring)],
+                  if (courseTopics > 1) ...[
+                    const SizedBox(width: 8),
+                    PctRing.topics(now!.fold<int>(0, (a, u) => a + u.seen), courseTopics, size: 50),
+                  ] else if (ring != null) ...[const SizedBox(width: 8), PctRing(ring)],
                 ]),
               ),
             ),
-            for (final u in rows) unitRow(u),
+            if (beforeN > 0)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 10),
+                child: WideSegmented<bool>(
+                  options: [(false, 'Current · ${e.count}'), (true, 'Older · $beforeN')],
+                  value: old,
+                  onChanged: (v) => setState(() => v ? _older.add(e.name) : _older.remove(e.name)),
+                ),
+              ),
+            if (now != null) for (final u in old ? before! : now) listedRow(u) else for (final u in rows) unitRow(u),
             const SizedBox(height: 14),
             Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              PPButton('Start $name', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => _startSet('unseen', subject: e.name)),
-              LinkText('Browse all ${e.count}', onTap: () => _show(subject: e.name)),
+              if (old)
+                PPButton('Browse all $beforeN', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => _showOlder(e.name, before!))
+              else ...[
+                PPButton('Start $name', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => _startSet('unseen', subject: e.name)),
+                LinkText('Browse all ${e.count}', onTap: () => _show(subject: e.name)),
+              ],
             ]),
           ]),
         ),

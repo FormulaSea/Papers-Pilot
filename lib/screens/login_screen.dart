@@ -123,6 +123,11 @@ class _LoginScreenState extends State<LoginScreen> {
                 'Enter your recovery key to set a new password and keep your saved notes.',
                 style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
               ),
+              const SizedBox(height: 10),
+              Text(
+                'No recovery key? Nobody can reset the password without it, not even an admin. Look in the passwords saved on your phone or browser first. If it is not there, ask your admin for an invite to a new account.',
+                style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
+              ),
               const SizedBox(height: 14),
               TextField(controller: uCtl, decoration: ppInput(ctx, label: 'Username')),
               const SizedBox(height: 10),

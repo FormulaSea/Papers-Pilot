@@ -250,3 +250,6 @@ const List<String> kErrorTags = [
   'Algebra / Sign',
   'Time Pressure',
 ];
+
+/// A note counts as read once its last page was reached; until then it is started.
+bool noteFinished(Map<String, dynamic> read) => asInt(read['page_count']) <= 1 || asInt(read['max_page']) >= asInt(read['page_count']);
