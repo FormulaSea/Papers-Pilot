@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -479,12 +480,12 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    context.select<AppState, (int, SyncState, String?, String?, int, bool, bool, bool, int, Map<String, dynamic>)>(
+    context.select<AppState, (int, SyncState, String?, (String?, Uint8List?), int, bool, bool, bool, int, Map<String, dynamic>)>(
       (s) => (
         s.subjectsVersion,
         s.sync,
         s.user?.name,
-        s.avatar,
+        (s.avatar, s.photo),
         s.user?.subjects.length ?? 0,
         asBool(s.onboarding['hidden']),
         asBool(s.onboarding['note']),
@@ -640,7 +641,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         child: InkWell(
           customBorder: const CircleBorder(),
           onTap: () => openSettings(context),
-          child: AvatarCircle(avatarId: s.avatar, initial: s.user?.initial ?? 'U', size: 40, dot: syncColor(c, syncIdx)),
+          child: AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: s.user?.initial ?? 'U', size: 40, dot: syncColor(c, syncIdx)),
         ),
       ),
     ]);

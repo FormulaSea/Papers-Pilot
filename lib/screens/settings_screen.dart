@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +12,7 @@ import '../core/api.dart';
 import '../core/day_query.dart';
 import '../core/notification_service.dart';
 import '../core/offline_pack_sync.dart';
+import '../core/own_photo.dart';
 import '../core/updater.dart';
 import '../core/models.dart';
 import '../core/zk_crypto.dart';
@@ -548,7 +550,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.all(16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                AvatarCircle(avatarId: s.avatar, initial: u?.initial ?? 'U', size: 56),
+                AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: u?.initial ?? 'U', size: 56),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -626,10 +628,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<Widget> _profile(BuildContext context, PPColors c, AppState s) {
     final u = s.user;
     return [
-      Text('Profile icon', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3)),
+      Text('Profile picture', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3)),
       const SizedBox(height: 4),
       Text('Shown on your profile badge on every device.', style: PPType.body(context, size: 14, color: c.muted, height: 1.4)),
       const SizedBox(height: 14),
+      _photoRow(context, c, s),
+      const SizedBox(height: 18),
+      Text('Or pick an icon.', style: PPType.body(context, size: 14.5, color: c.ink2, height: 1.4)),
+      const SizedBox(height: 10),
       _avatarGrid(context, c, s),
       const SizedBox(height: 24),
       RowCard([
@@ -697,7 +703,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (u.available && context.mounted) await UpdateScreen.open(context);
   }
 
+  bool _photoBusy = false;
+  String _photoSays = '';
+
+  Widget _photoRow(BuildContext context, PPColors c, AppState s) {
+    final has = s.user?.photo != null;
+    return Row(children: [
+      AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: s.user?.initial ?? 'U', size: 72),
+      const SizedBox(width: 16),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            PPButton(has ? 'Change photo' : 'Upload a photo', onPressed: _photoBusy ? null : () => _pickPhoto(s)),
+            if (has) PPButton('Remove', kind: BtnKind.ghost, onPressed: _photoBusy ? null : () => _removePhoto(s, keepIcon: true)),
+          ]),
+          const SizedBox(height: 6),
+          Semantics(
+            liveRegion: true,
+            child: Text(_photoSays.isEmpty ? 'JPG or PNG. It is cropped to a square and made small.' : _photoSays,
+                style: PPType.body(context, size: 13.5, color: c.muted, height: 1.4)),
+          ),
+        ]),
+      ),
+    ]);
+  }
+
+  static String _photoError(Object e) => switch (e) {
+        PhotoProblem(:final message) => message,
+        ApiException(offline: true) => "You're offline. Try again when you're connected.",
+        ApiException(:final message) when message.isNotEmpty => message,
+        _ => 'Not saved. Try again.',
+      };
+
+  void _photoNow(String says, {bool busy = false}) {
+    if (mounted) {
+      setState(() {
+        _photoSays = says;
+        _photoBusy = busy;
+      });
+    }
+  }
+
+  Future<void> _pickPhoto(AppState s) async {
+    final XFile? file;
+    try {
+      file = await ImagePicker().pickImage(source: ImageSource.gallery, requestFullMetadata: false);
+    } catch (_) {
+      return _photoNow('Your photos could not be opened. Try again.');
+    }
+    if (file == null || !mounted) return;
+    _photoNow('Checking the photo…', busy: true);
+    try {
+      final image = await OwnPhoto.prepare(File(file.path));
+      _photoNow('Saving…', busy: true);
+      await s.savePhoto(image);
+      _photoNow('Saved.');
+    } catch (e) {
+      _photoNow(_photoError(e));
+    }
+  }
+
+  /// Takes the photo away at once; Undo sends the same one again.
+  Future<void> _removePhoto(AppState s, {String? icon, bool keepIcon = false}) async {
+    if (_photoBusy) return;
+    final messages = ScaffoldMessenger.of(context);
+    _photoNow('', busy: true);
+    try {
+      final had = await s.removePhoto(icon: icon, keepIcon: keepIcon);
+      _photoNow('');
+      messages
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: const Text('Photo removed.'),
+          duration: const Duration(seconds: 6),
+          action: had == null
+              ? null
+              : SnackBarAction(
+                  label: 'Undo',
+                  onPressed: () => s.savePhoto(had).catchError((Object e) => _photoNow(_photoError(e))),
+                ),
+        ));
+    } catch (e) {
+      _photoNow(_photoError(e));
+    }
+  }
+
   Widget _avatarGrid(BuildContext context, PPColors c, AppState s) {
+    final own = s.user?.photo != null; // then no icon is the one shown
     final options = <AvatarOption?>[null, ...kAvatars];
     return LayoutBuilder(builder: (context, cons) {
       final perRow = cons.maxWidth >= 480 ? 8 : 5;
@@ -707,17 +799,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         for (final a in options)
           Semantics(
             button: true,
-            selected: (s.avatar ?? '') == (a?.id ?? ''),
+            selected: !own && (s.avatar ?? '') == (a?.id ?? ''),
             label: a?.label ?? 'Use my initial',
             child: GestureDetector(
-              onTap: () => s.setAvatar(a?.id),
+              onTap: () => own ? _removePhoto(s, icon: a?.id) : s.setAvatar(a?.id),
               child: Container(
                 width: size,
                 height: size,
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: (s.avatar ?? '') == (a?.id ?? '') ? c.primary : Colors.transparent, width: 2),
+                  border: Border.all(color: !own && (s.avatar ?? '') == (a?.id ?? '') ? c.primary : Colors.transparent, width: 2),
                 ),
                 child: a == null
                     ? Container(

@@ -158,7 +158,7 @@ class _CourseworkScreenState extends State<CourseworkScreen> {
               onTap: () => openSettings(context),
               child: Builder(builder: (context) {
                 final app = context.watch<AppState>();
-                return AvatarCircle(avatarId: app.avatar, initial: app.user?.initial ?? 'U', size: 40);
+                return AvatarCircle(avatarId: app.avatar, photo: app.photo, initial: app.user?.initial ?? 'U', size: 40);
               }),
             ),
           ),

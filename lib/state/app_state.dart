@@ -12,6 +12,7 @@ import '../core/models.dart';
 import '../core/notification_service.dart';
 import '../core/offline_pack_sync.dart';
 import '../core/offline_store.dart';
+import '../core/own_photo.dart';
 import '../core/zk_crypto.dart';
 import '../theme/tokens.dart';
 import '../widgets/ink.dart';
@@ -85,6 +86,7 @@ class AppState extends ChangeNotifier {
   Future<void> _wipeLocalUserData(SharedPreferences p) async {
     OfflineVaultSync.instance.cancel();
     ZkVaultSession.instance.lock();
+    _forgetPhoto();
     await store.purgeAllUserData(keepUnsent: true);
     await NotificationService.instance.cancelAll();
     await p.remove('pp_pack_items');
@@ -385,6 +387,98 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
   }
 
+  // ---------- The student's own photo ----------
+
+  ({int user, String version, Uint8List bytes, String image})? _photo;
+  final Map<String, DateTime> _photoAsked = {};
+
+  void _forgetPhoto() {
+    _photo = null;
+    _photoAsked.clear();
+    unawaited(OwnPhoto.forget());
+  }
+
+  /// The student's own photo, shown instead of an icon. Null while it is not on this phone yet.
+  Uint8List? get photo {
+    final u = user, v = u?.photo;
+    if (u == null || v == null || tourSandboxActive) return null;
+    final p = _photo;
+    if (p != null && p.user == u.id && p.version == v) return p.bytes;
+    final ask = '${u.id} $v', now = DateTime.now();
+    if (_photoAsked[ask]?.isAfter(now) != true) {
+      _photoAsked[ask] = now.add(const Duration(seconds: 30));
+      unawaited(_loadPhoto(u.id, v));
+    }
+    return null;
+  }
+
+  void _showPhoto(int id, String version, String image) {
+    final bytes = OwnPhoto.bytesOf(image);
+    if (bytes == null) return;
+    _photo = (user: id, version: version, bytes: bytes, image: image);
+    if (user!.photo != version) {
+      user = user!.withPhoto(version);
+      _cacheUser(user);
+    }
+    notifyListeners();
+  }
+
+  Future<void> _loadPhoto(int id, String version) async {
+    final kept = await OwnPhoto.read(id, version);
+    if (user?.id != id || user?.photo != version) return;
+    if (kept != null) return _showPhoto(id, version, kept);
+    final epoch = api.sessionEpoch;
+    try {
+      final d = asMap(await api.get('/api/auth/photo'));
+      final v = asStr(d['photo']), image = asStr(d['image']);
+      if (epoch != api.sessionEpoch || user?.id != id || user?.photo != version || v.isEmpty) return;
+      _showPhoto(id, v, image);
+      await OwnPhoto.keep(id, v, image);
+    } on ApiException catch (e) {
+      if (e.status != 404 || epoch != api.sessionEpoch || user?.id != id || user?.photo != version) return;
+      user = user!.withPhoto(null);
+      _cacheUser(user);
+      notifyListeners();
+    } catch (_) {}
+  }
+
+  /// Saves a photo made by [OwnPhoto.prepare].
+  Future<void> savePhoto(String image) async {
+    final id = user?.id, epoch = api.sessionEpoch;
+    if (id == null || tourSandboxActive) return;
+    final d = asMap(await api.post('/api/auth/photo', {'image': image}));
+    final v = asStr(d['photo']), small = asStr(d['image']);
+    if (epoch != api.sessionEpoch || user?.id != id || v.isEmpty) return;
+    _showPhoto(id, v, small);
+    await OwnPhoto.keep(id, v, small);
+  }
+
+  /// Takes the photo away, on the server too, and shows [icon] unless [keepIcon]. Returns the photo, to put it back
+  /// with [savePhoto]. When the server cannot be asked the photo stays and this throws.
+  Future<String?> removePhoto({String? icon, bool keepIcon = false}) async {
+    final u = user, had = _photo, before = _localAvatar;
+    if (u == null || u.photo == null || tourSandboxActive) return null;
+    final epoch = api.sessionEpoch;
+    if (!keepIcon) _localAvatar = icon ?? '';
+    user = (keepIcon ? u : u.copyWith(avatar: icon, clearAvatar: icon == null)).withPhoto(null);
+    notifyListeners();
+    try {
+      await api.patch('/api/auth/profile', {if (!keepIcon) 'avatar': icon, 'photo': null});
+    } catch (_) {
+      if (epoch == api.sessionEpoch && user?.id == u.id && user?.photo == null) {
+        _localAvatar = before;
+        user = user!.copyWith(avatar: u.avatar, clearAvatar: u.avatar == null).withPhoto(u.photo);
+        notifyListeners();
+      }
+      rethrow;
+    }
+    if (epoch != api.sessionEpoch || user?.id != u.id) return null;
+    if (!keepIcon) await _prefs?.setString(_avatarKey, icon ?? '');
+    _cacheUser(user);
+    _forgetPhoto();
+    return had?.image;
+  }
+
   /// Forgets everything about the signed-in student's reading: the last note, local
   /// reading progress and any pending sync, so nothing leaks into the next account.
   void _clearNoteState() {
@@ -541,6 +635,7 @@ class AppState extends ChangeNotifier {
   void _cacheUser(User? u) {
     if (u == null) {
       _prefs?.remove(_kCachedUser);
+      _forgetPhoto();
     } else {
       _prefs?.setString(_kCachedUser, jsonEncode(u.toJson()));
     }
@@ -706,6 +801,7 @@ class AppState extends ChangeNotifier {
     } catch (_) {}
     ZkVaultSession.instance.lock();
     await api.clearSession();
+    _forgetPhoto();
     await store.purgeAllUserData();
     await NotificationService.instance.cancelAll();
     NotificationService.instance.setUserScope(null);

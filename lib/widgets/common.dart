@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
@@ -373,21 +375,35 @@ class AvatarCircle extends StatelessWidget {
   final String initial;
   final double size;
   final Color? dot;
-  const AvatarCircle({super.key, required this.avatarId, required this.initial, this.size = 40, this.dot});
+
+  /// The student's own photo, shown instead of the icon.
+  final Uint8List? photo;
+  const AvatarCircle({super.key, required this.avatarId, required this.initial, this.size = 40, this.dot, this.photo});
 
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final a = avatarById(avatarId);
+    final own = photo;
+    Widget letter() => Text(initial, style: PPType.display(context, size: size * 0.4, weight: FontWeight.w600, color: own != null ? c.ink : c.bg));
     final circle = Container(
       width: size,
       height: size,
-      decoration: BoxDecoration(color: a?.bg ?? c.ink, shape: BoxShape.circle),
+      decoration: BoxDecoration(color: own != null ? c.surface2 : a?.bg ?? c.ink, shape: BoxShape.circle),
       alignment: Alignment.center,
       clipBehavior: Clip.antiAlias,
-      child: a != null
-          ? SvgPicture.string(a.art, width: size, height: size, excludeFromSemantics: true)
-          : Text(initial, style: PPType.display(context, size: size * 0.4, weight: FontWeight.w600, color: c.bg)),
+      child: own != null
+          ? Image.memory(
+              own,
+              width: size,
+              height: size,
+              fit: BoxFit.cover,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+              cacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).round(),
+              errorBuilder: (_, __, ___) => Center(child: letter()),
+            )
+          : (a != null ? SvgPicture.string(a.art, width: size, height: size, excludeFromSemantics: true) : letter()),
     );
     if (dot == null) return circle;
     return Stack(clipBehavior: Clip.none, children: [

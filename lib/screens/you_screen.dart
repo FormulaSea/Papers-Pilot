@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -120,8 +122,8 @@ class _YouScreenState extends State<YouScreen> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    context.select<AppState, (int, int?, String?, String?, SyncState, int, int, int)>(
-      (s) => (s.subjectsVersion, s.user?.id, s.user?.name, s.avatar, s.sync, s.outboxCount, s.deadLetterCount, s.noteReadsVersion),
+    context.select<AppState, (int, int?, String?, (String?, Uint8List?), SyncState, int, int, int)>(
+      (s) => (s.subjectsVersion, s.user?.id, s.user?.name, (s.avatar, s.photo), s.sync, s.outboxCount, s.deadLetterCount, s.noteReadsVersion),
     );
     final s = context.read<AppState>();
     final nav = context.watch<NavController>();
@@ -203,7 +205,7 @@ class _YouScreenState extends State<YouScreen> {
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: () => openSettings(context),
-            child: AvatarCircle(avatarId: s.avatar, initial: s.user?.initial ?? 'U', size: 40, dot: syncColor(c, _syncIndex(s.sync))),
+            child: AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: s.user?.initial ?? 'U', size: 40, dot: syncColor(c, _syncIndex(s.sync))),
           ),
         ),
       ]),

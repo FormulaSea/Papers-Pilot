@@ -145,7 +145,7 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () => openSettings(context),
-              child: AvatarCircle(avatarId: s.avatar, initial: s.user?.initial ?? 'U', size: 40),
+              child: AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: s.user?.initial ?? 'U', size: 40),
             ),
           ),
         ]),
