@@ -118,7 +118,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ]),
           actions: [
             PPButton('Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx)),
-            PPButton('Save', kind: BtnKind.primary, busy: busy, onPressed: () async {
+            PPButton('Save ${label.toLowerCase()}', kind: BtnKind.primary, busy: busy, onPressed: () async {
               setSt(() {
                 busy = true;
                 err = null;
@@ -167,7 +167,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
           actions: [
             PPButton('Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx)),
-            PPButton('Change', kind: BtnKind.primary, busy: busy, onPressed: () async {
+            PPButton('Change password', kind: BtnKind.primary, busy: busy, onPressed: () async {
               if (nw.text.length < 8) {
                 setSt(() => err = 'Password must be at least 8 characters.');
                 return;
@@ -245,20 +245,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _resetStats(AppState s) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: PPColors.of(ctx).bg,
-        surfaceTintColor: Colors.transparent,
-        title: const Text('Reset study stats?'),
-        content: const Text('This clears your attempt history and mastery counters. Your notes, bookmarks, and saved packs remain.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Reset stats')),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final ok = await _askReset(context);
+    if (!ok) return;
     try {
       await s.write(() => s.api.post('/api/account/reset-stats', {'confirm': true, 'scopes': ['progress']}));
       await s.forgetProgress();
@@ -281,20 +269,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _confirmAndLogOut(AppState s) async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: PPColors.of(ctx).bg,
-        surfaceTintColor: Colors.transparent,
-        title: const Text('Log out?'),
-        content: const Text('Synced progress stays in the cloud. Local downloads on this device will be cleared.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
+    final ok = await ppAsk(context, title: 'Log out?', text: 'Synced progress stays in the cloud. Local downloads on this device will be cleared.', yes: 'Log out');
+    if (!ok || !mounted) return;
     final waiting = s.outboxCount + s.deadLetterCount;
     if (waiting > 0) toast(context, 'Sending your last changes…');
     final left = await s.sendBeforeSignOut();
@@ -306,20 +282,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
     if (left > 0) {
       final many = left == 1 ? '1 change has' : '$left changes have';
-      final anyway = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: PPColors.of(ctx).bg,
-          surfaceTintColor: Colors.transparent,
-          title: const Text('Not everything is saved'),
-          content: Text('$many not reached your account yet. If you log out now, ${left == 1 ? 'it is' : 'they are'} deleted from this device.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Stay logged in')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out anyway')),
-          ],
-        ),
-      );
-      if (anyway != true || !mounted) return;
+      final anyway = await ppAsk(context,
+          title: 'Not everything is saved',
+          text: '$many not reached your account yet. If you log out now, ${left == 1 ? 'it is' : 'they are'} deleted from this device.',
+          yes: 'Log out anyway', no: 'Stay logged in', danger: true);
+      if (!anyway || !mounted) return;
     }
     Navigator.of(context).popUntil((r) => r.isFirst);
     await s.signOut();
@@ -622,7 +589,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Wrap(spacing: 8, runSpacing: 8, children: [
             PPButton(has ? 'Change photo' : 'Upload a photo', onPressed: _photoBusy ? null : () => _pickPhoto(s)),
-            if (has) PPButton('Remove', kind: BtnKind.ghost, onPressed: _photoBusy ? null : () => _removePhoto(s, keepIcon: true)),
+            if (has) PPButton('Remove photo', kind: BtnKind.ghost, onPressed: _photoBusy ? null : () => _removePhoto(s, keepIcon: true)),
           ]),
           const SizedBox(height: 6),
           Semantics(
@@ -1211,7 +1178,7 @@ Future<void> openRecoveryKey(BuildContext context, AppState s) async {
                 height: 40,
                 onPressed: () async {
                   await Clipboard.setData(ClipboardData(text: generatedKey!));
-                  if (ctx.mounted) toast(ctx, 'Key copied — save it somewhere safe.');
+                  if (ctx.mounted) toast(ctx, 'Key copied. Save it somewhere safe.');
                 },
               ),
             ] else ...[
@@ -1263,4 +1230,36 @@ Future<void> openRecoveryKey(BuildContext context, AppState s) async {
     }),
   );
   pwCtl.dispose();
+}
+
+/// Erasing the study history cannot be undone, so it needs the word RESET, as on the website.
+Future<bool> _askReset(BuildContext context) async {
+  var typed = '';
+  return await showDialog<bool>(
+        context: context,
+        builder: (ctx) => StatefulBuilder(
+          builder: (ctx, setSt) => AlertDialog(
+            backgroundColor: PPColors.of(ctx).bg,
+            surfaceTintColor: Colors.transparent,
+            scrollable: true,
+            title: Text('Reset study stats?', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+            content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              Text('This clears your attempt history and mastery counters for good. Your notes, bookmarks and saved packs stay.',
+                  style: PPType.body(ctx, size: 16, height: 1.45)),
+              const SizedBox(height: 14),
+              TextField(
+                autocorrect: false,
+                textCapitalization: TextCapitalization.characters,
+                decoration: ppInput(ctx, label: 'Type RESET'),
+                onChanged: (v) => setSt(() => typed = v.trim().toUpperCase()),
+              ),
+            ]),
+            actions: [
+              PPButton('Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx, false)),
+              PPButton('Reset stats', kind: BtnKind.danger, onPressed: typed == 'RESET' ? () => Navigator.pop(ctx, true) : null),
+            ],
+          ),
+        ),
+      ) ??
+      false;
 }

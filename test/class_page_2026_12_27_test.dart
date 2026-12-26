@@ -13,6 +13,7 @@ import 'package:paperpilot/core/offline_store.dart';
 import 'package:paperpilot/screens/class_screen.dart';
 import 'package:paperpilot/screens/homework_screen.dart';
 import 'package:paperpilot/state/app_state.dart';
+import 'package:paperpilot/state/nav.dart';
 import 'package:paperpilot/theme/app_theme.dart';
 import 'package:paperpilot/theme/tokens.dart';
 import 'package:provider/provider.dart';
@@ -107,6 +108,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory dir;
   late AppState app;
+  late NavController nav;
+  Widget wrap(Widget page) => MultiProvider(
+        providers: [ChangeNotifierProvider.value(value: app), ChangeNotifierProvider.value(value: nav)],
+        child: MaterialApp(theme: buildTheme(PPTheme.light, kAccents[PPTheme.light]!.first), home: page is ClassScreen ? Scaffold(body: page) : page),
+      );
 
   AppState signIn(Server server, {Map<String, Object> prefs = const {}}) {
     SharedPreferences.setMockInitialValues(prefs);
@@ -134,7 +140,8 @@ void main() {
     t.view.devicePixelRatio = 1;
     addTearDown(t.view.reset);
     await t.runAsync(() async => signIn(server, prefs: prefs));
-    await t.pumpWidget(ChangeNotifierProvider.value(value: app, child: MaterialApp(theme: buildTheme(PPTheme.light, kAccents[PPTheme.light]!.first), home: page)));
+    nav = NavController()..openClass();
+    await t.pumpWidget(wrap(page));
     await rounds(t);
   }
 
@@ -313,7 +320,8 @@ void main() {
     final server = Server('teacher');
     await show(t, server, const SizedBox());
     app.packItems.addAll([Question(q(1, mcq: true)), Question(q(2)..['marks_verified'] = false)]);
-    await t.pumpWidget(ChangeNotifierProvider.value(value: app, child: MaterialApp(theme: buildTheme(PPTheme.light, kAccents[PPTheme.light]!.first), home: const ClassScreen(setHomework: true))));
+    nav.openClass(setHomework: true);
+    await t.pumpWidget(wrap(const ClassScreen()));
     await rounds(t);
     final send = find.text('Set for DP1 Physics');
     await t.tap(send);

@@ -789,7 +789,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
             Text(label, style: PPType.body(context, size: 14, color: c.muted, height: 1.3)),
             if (number.isNotEmpty) Text(number, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.display(context, size: 24, weight: FontWeight.w500)),
             const SizedBox(height: 2),
-            Text(onTap == null ? go : '$go →',
+            Text(go,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: PPType.body(context, size: 14, weight: onTap == null ? FontWeight.w400 : FontWeight.w600, color: onTap == null ? c.muted : c.ink, height: 1.3)),
@@ -898,7 +898,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         ],
         const SizedBox(height: 16),
         Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-          PPButton('Start', kind: BtnKind.primary, trailingIcon: 'arrow-right', height: 48, onPressed: launch),
+          PPButton(!hasTopic ? 'Start the set' : code.isEmpty ? 'Practise this topic' : 'Practise $code', kind: BtnKind.primary, height: 48, onPressed: launch),
           LinkText(hasTopic ? 'Read the note first' : 'Browse revision notes', onTap: () => hasTopic ? nav.openNote(subject: n.subject, topic: n.topic) : nav.go(2)),
         ]),
         Wrap(spacing: 18, runSpacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
@@ -1127,7 +1127,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
                 excludeFromSemantics: true,
                 child: ConstrainedBox(
                   constraints: const BoxConstraints(minHeight: 44),
-                  child: Align(widthFactor: 1, child: Text('Practise →', style: PPType.body(context, size: 13.5, weight: FontWeight.w600, height: 1.2))),
+                  child: Align(widthFactor: 1, child: Text('Practise', style: PPType.body(context, size: 13.5, weight: FontWeight.w600, height: 1.2))),
                 ),
               ),
               LinkText('Notes', size: 13.5, onTap: () => nav.openNote(subject: subject)),

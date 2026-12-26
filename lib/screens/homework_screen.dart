@@ -15,7 +15,6 @@ import '../widgets/math_text.dart';
 import '../widgets/net_image.dart';
 import '../widgets/rich_question.dart';
 import '../widgets/web_ui.dart';
-import 'class_screen.dart';
 
 String questionName(Question q) {
   final u = asMap(q.raw['unit']);
@@ -172,7 +171,7 @@ class _HomeworkScreenState extends State<HomeworkScreen> with WidgetsBindingObse
   }
 
   Future<void> _choose(HomeworkWork w, Answers mine, {Answers? theirs}) async {
-    final use = await askClass(context,
+    final use = await ppAsk(context,
         title: 'This homework was changed on another device', text: 'Choose which answers to keep.', yes: 'Use what I wrote here', no: 'Use the other device', mustChoose: true);
     if (!mounted || w != _work) return;
     _clearTexts();
@@ -192,7 +191,7 @@ class _HomeworkScreenState extends State<HomeworkScreen> with WidgetsBindingObse
     final w = _work!;
     final open = _questions.length - w.answers.length;
     final over = classDue(asStr(_h!['due']));
-    if (!await askClass(context,
+    if (!await ppAsk(context,
         title: 'Hand in this homework?',
         text: '${open > 0 ? '${many(open, 'question is', 'questions are')} not answered. ' : ''}${over ? 'You cannot change it afterwards.' : 'You can still change it until it is due.'}',
         yes: 'Hand in')) {
@@ -494,8 +493,8 @@ class _HomeworkScreenState extends State<HomeworkScreen> with WidgetsBindingObse
       const SizedBox(height: 12),
       Wrap(spacing: 10, runSpacing: 8, children: [
         if (next != null && handed.isNotEmpty) PPButton('Mark answers', kind: BtnKind.primary, onPressed: () => open(next)),
-        PPButton('Change', onPressed: _edit),
-        PPButton('Delete', onPressed: _delete),
+        PPButton('Change name or date', onPressed: _edit),
+        PPButton('Delete homework', onPressed: _delete),
       ]),
       const SizedBox(height: 14),
       PPCard(
@@ -687,7 +686,7 @@ class _HomeworkScreenState extends State<HomeworkScreen> with WidgetsBindingObse
           ]),
           actions: [
             PPButton('Cancel', kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx, false)),
-            PPButton('Save', kind: BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
+            PPButton('Save changes', kind: BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
           ],
         ),
       ),
@@ -704,7 +703,7 @@ class _HomeworkScreenState extends State<HomeworkScreen> with WidgetsBindingObse
   }
 
   Future<void> _delete() async {
-    if (!await askClass(context, title: 'Delete ${asStr(_h!['title'])}?', text: 'It disappears for the whole class, with all answers and marks.', yes: 'Delete', danger: true)) return;
+    if (!await ppAsk(context, title: 'Delete ${asStr(_h!['title'])}?', text: 'It disappears for the whole class, with all answers and marks.', yes: 'Delete', danger: true)) return;
     await _run(() async {
       await api.delete(_path);
       if (!mounted) return;

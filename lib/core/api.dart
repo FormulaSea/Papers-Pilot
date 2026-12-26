@@ -411,7 +411,7 @@ class Api {
           if (i >= attempts) {
             throw ApiException(
               0,
-              e is TimeoutException ? 'The server took too long — please retry' : 'No connection — check your internet',
+              e is TimeoutException ? 'The server took too long. Try again.' : 'No connection. Check your internet.',
               offline: true,
               timedOut: e is TimeoutException,
             );

@@ -987,14 +987,14 @@ Future<void> showTopicSheet(BuildContext context, Map<String, dynamic> t, NavCon
                 const MonoLabel('Notebook'),
                 const SizedBox(width: 10),
                 Expanded(child: Text(notebookLine, style: PPType.body(ctx, size: 14))),
-                if (onContinue != null) Text('Continue', style: PPType.body(ctx, size: 14, weight: FontWeight.w600)),
+                if (onContinue != null) Text('Continue reading', style: PPType.body(ctx, size: 14, weight: FontWeight.w600)),
               ]),
             ),
           ],
           const SizedBox(height: 18),
           Row(children: [
             Expanded(
-              child: PPButton('Revise', expand: true, height: 48, onPressed: () {
+              child: PPButton('Read the note', expand: true, height: 48, onPressed: () {
                 Navigator.pop(ctx);
                 nav.openNote(subject: subject, topic: topic);
               }),

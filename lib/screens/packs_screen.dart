@@ -16,6 +16,7 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
+import '../widgets/web_ui.dart';
 import '../widgets/bank_filter_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
@@ -321,20 +322,9 @@ class _PacksScreenState extends State<PacksScreen> {
     final n = s.packItems.length;
     if (n > 120) {
       // As on the website
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: PPColors.of(ctx).bg,
-          surfaceTintColor: Colors.transparent,
-          title: Text('$n questions in one PDF?'),
-          content: const Text('That takes a while and a lot of memory on a phone. Smaller packs are safer.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Build it')),
-          ],
-        ),
-      );
-      if (go != true || !mounted) return;
+      final go = await ppAsk(context,
+          title: '$n questions in one PDF?', text: 'That takes a while and a lot of memory on a phone. Smaller packs are safer.', yes: 'Build it');
+      if (!go || !mounted) return;
     }
     setState(() {
       building = true;
@@ -373,7 +363,7 @@ class _PacksScreenState extends State<PacksScreen> {
             title: const Text('Pictures are missing'),
             content: Text('Question ${missing.join(', ')} ${missing.length == 1 ? 'has' : 'have'} a picture that did not load. '
                 'Do not hand this pack out. Build it again with a good connection.'),
-            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Open the PDF'))],
           ),
         );
         if (!mounted) return;
@@ -446,20 +436,8 @@ class _PacksScreenState extends State<PacksScreen> {
     final s = context.read<AppState>();
     if (s.packUnsaved) {
       final n = s.packItems.length;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: PPColors.of(ctx).bg,
-          surfaceTintColor: Colors.transparent,
-          title: const Text('Replace your current pack?'),
-          content: Text('Its $n question${n == 1 ? ' is' : 's are'} not saved.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Replace')),
-          ],
-        ),
-      );
-      if (ok != true) return;
+      final ok = await ppAsk(context, title: 'Replace your current pack?', text: 'Its $n question${n == 1 ? ' is' : 's are'} not saved.', yes: 'Replace pack');
+      if (!ok) return;
     }
     try {
       final r = asMap(await s.api.get('/api/packs/${p.id}'));
@@ -485,21 +463,20 @@ class _PacksScreenState extends State<PacksScreen> {
     }
   }
 
+  void _clearPack(AppState s) {
+    final had = [...s.packItems];
+    final owner = s.user?.id;
+    s.setPack([]);
+    toastUndo(context, 'Pack cleared', () {
+      // what was added meanwhile stays, after the ones that come back
+      if (s.user?.id == owner) s.setPack([...had, ...s.packItems.where((q) => !had.any((h) => h.id == q.id))]);
+    });
+  }
+
   Future<void> _deleteSaved(Pack p) async {
     final s = context.read<AppState>();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: PPColors.of(ctx).paper,
-        title: const Text('Delete saved pack?'),
-        content: Text('"${p.name}" will be removed. The questions stay in the bank.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final ok = await ppAsk(context, title: 'Delete ${p.name}?', text: 'The questions stay in the bank.', yes: 'Delete pack', danger: true);
+    if (!ok) return;
     try {
       final r = asMap(await s.api.delete('/api/packs/${p.id}'));
       if (mounted) setState(() => saved = asList(r['packs']).map((e) => Pack(asMap(e))).toList());
@@ -598,7 +575,6 @@ class _PacksScreenState extends State<PacksScreen> {
           child: PPButton(
             ctaLabel,
             kind: BtnKind.primary,
-            trailingIcon: step < 3 ? 'arrow-right' : null,
             expand: true,
             height: 44,
             busy: busy,
@@ -971,7 +947,7 @@ class _PacksScreenState extends State<PacksScreen> {
             if (!_kept.isDefault || f.sort != 'random')
               Align(
                 alignment: Alignment.centerLeft,
-                child: PPButton('Reset', kind: BtnKind.ghost, onPressed: () {
+                child: PPButton('Reset filters', kind: BtnKind.ghost, onPressed: () {
                   _listSort = 'year_desc';
                   _listSeed = null;
                   setState(() => f
@@ -1109,9 +1085,8 @@ class _PacksScreenState extends State<PacksScreen> {
     final items = s.packItems;
     final marks = '${items.every((q) => q.marksVerified) ? '' : 'about '}${items.fold<int>(0, (a, q) => a + q.marks)}';
     return [
-      Row(children: [
-        Expanded(child: Text('${items.length} questions · $marks marks', style: PPType.display(context, size: 18, weight: FontWeight.w600))),
-        if (items.isNotEmpty) PPButton('Clear', kind: BtnKind.ghost, color: c.bad, onPressed: () => s.setPack([])),
+      HeadRow(Text('${items.length} questions · $marks marks', style: PPType.display(context, size: 18, weight: FontWeight.w600)), [
+        if (items.isNotEmpty) PPButton('Clear pack', kind: BtnKind.ghost, color: c.bad, onPressed: () => _clearPack(s)),
       ]),
       if (items.isEmpty) ...[
         const SizedBox(height: 2),

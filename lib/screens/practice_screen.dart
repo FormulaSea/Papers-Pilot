@@ -8,7 +8,7 @@ import '../widgets/icons.dart';
 import 'packs_screen.dart';
 import 'questions_screen.dart';
 
-/// Practice tab: the question bank. The pack builder opens from Packs in the bar, from the Pack button in
+/// Practice tab: the question bank. The pack builder opens from the Pack button in
 /// Questions (and from "Add page to pack"), with "← Questions" to come back, like the website.
 /// Cards has its own tab since 1.9.0.
 class PracticeScreen extends StatelessWidget {

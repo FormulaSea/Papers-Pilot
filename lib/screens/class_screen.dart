@@ -11,6 +11,7 @@ import '../core/api.dart';
 import '../core/class_room.dart';
 import '../core/models.dart';
 import '../state/app_state.dart';
+import '../state/nav.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
@@ -21,30 +22,12 @@ import '../widgets/web_ui.dart';
 import 'homework_screen.dart';
 import 'packs_screen.dart' show LocalPdfViewerScreen;
 
-/// Opens the Class page; with [setHomework] on the form that makes homework of the pack.
-Future<void> openClass(BuildContext context, {bool setHomework = false}) =>
-    Navigator.of(context).push(MaterialPageRoute(builder: (_) => ClassScreen(setHomework: setHomework)));
-
-/// A yes or no question.
-Future<bool> askClass(BuildContext context, {required String title, String text = '', required String yes, String no = 'Cancel', bool danger = false, bool mustChoose = false}) async =>
-    await showDialog<bool>(
-      context: context,
-      barrierDismissible: !mustChoose,
-      builder: (ctx) => PopScope(
-        canPop: !mustChoose,
-        child: AlertDialog(
-          backgroundColor: PPColors.of(ctx).bg,
-          surfaceTintColor: Colors.transparent,
-          title: Text(title, style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
-          content: text.isEmpty ? null : Text(text, style: PPType.body(ctx, size: 15, height: 1.45)),
-          actions: [
-            PPButton(no, kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx, false)),
-            PPButton(yes, kind: danger ? BtnKind.danger : BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
-          ],
-        ),
-      ),
-    ) ??
-    false;
+/// Opens the Class tab from any page; with [setHomework] on the form that makes homework of the pack.
+void openClass(BuildContext context, {bool setHomework = false}) {
+  final nav = AppTourController.instance.nav;
+  Navigator.of(context).popUntil((r) => r.isFirst);
+  nav?.openClass(setHomework: setHomework);
+}
 
 Future<String?> askClassText(BuildContext context, {required String title, required String initial, int max = 80, String yes = 'Rename'}) async {
   var text = initial;
@@ -66,9 +49,9 @@ Future<String?> askClassText(BuildContext context, {required String title, requi
 
 enum _View { room, join, people, set }
 
+/// The Class tab: homework, files and marking.
 class ClassScreen extends StatefulWidget {
-  final bool setHomework;
-  const ClassScreen({super.key, this.setHomework = false});
+  const ClassScreen({super.key});
   @override
   State<ClassScreen> createState() => _ClassScreenState();
 }
@@ -80,6 +63,7 @@ class _ClassScreenState extends State<ClassScreen> {
   List<String> _subjects = const [];
   bool _mayMake = false;
   bool _busy = false;
+  int _seenVisit = -1;
   bool _old = false; // shown from this phone, without a connection
   String _error = '';
   _View _view = _View.room;
@@ -99,20 +83,16 @@ class _ClassScreenState extends State<ClassScreen> {
   String get _base => '/api/classes/$_cid';
   bool get _teacher => _room?['role'] == 'teacher';
 
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      if (!mounted) return;
-      await _load();
-      if (!mounted || !widget.setHomework || _room == null) return;
-      if (!_teacher) {
-        final mine = _list!.where((c) => c['role'] == 'teacher').firstOrNull;
-        if (mine == null) return;
-        await _load(asStr(mine['id']));
-      }
-      if (mounted && _teacher) setState(() => _view = _View.set);
-    });
+  /// The tab was opened: news from the class, and the homework form if a pack asked for it.
+  Future<void> _opened(bool setHomework) async {
+    await _load(_cid);
+    if (!mounted || !setHomework || _room == null) return;
+    if (!_teacher) {
+      final mine = _list!.where((c) => c['role'] == 'teacher').firstOrNull;
+      if (mine == null) return;
+      await _load(asStr(mine['id']));
+    }
+    if (mounted && _teacher) setState(() => _view = _View.set);
   }
 
   @override
@@ -189,6 +169,15 @@ class _ClassScreenState extends State<ClassScreen> {
   @override
   Widget build(BuildContext context) {
     context.select<AppState, String>((a) => a.packIds);
+    final nav = context.watch<NavController>();
+    final open = nav.index == NavController.classTab;
+    if (open && nav.visit != _seenVisit) {
+      _seenVisit = nav.visit;
+      final setHomework = nav.takeSetHomework();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _opened(setHomework);
+      });
+    }
     final name = asStr(_room?['name']);
     final body = _error.isNotEmpty
         ? [MessageView(title: "Couldn't load the class", body: _error, actionLabel: 'Try again', onAction: _load)]
@@ -203,23 +192,29 @@ class _ClassScreenState extends State<ClassScreen> {
                   };
     final inner = _room != null && _view != _View.room;
     return PopScope(
-      canPop: !inner,
+      canPop: !(open && inner), // every tab stays mounted
       onPopInvokedWithResult: (did, _) {
         if (!did) _show(_View.room);
       },
-      child: SettingsFrame(
-        back: inner ? name : 'Back',
-        child: RefreshIndicator(
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: Column(children: [
+            if (inner) Padding(padding: const EdgeInsets.fromLTRB(18, 10, 18, 4), child: BackBar(name, onBack: () => _show(_View.room))),
+            Expanded(child: RefreshIndicator(
           onRefresh: () => _load(_cid),
           child: ListView(
             key: ValueKey(_view),
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(18, 14, 18, 40),
+            padding: EdgeInsets.fromLTRB(18, 14, 18, 40 + MediaQuery.paddingOf(context).bottom),
             children: [
               if (_old) ...[Text('No connection. This is how the class was last time.', style: PPType.body(context, size: 14, color: PPColors.of(context).muted)), const SizedBox(height: 10)],
               ...body,
             ],
           ),
+            )),
+          ]),
         ),
       ),
     );
@@ -512,7 +507,7 @@ class _ClassScreenState extends State<ClassScreen> {
   }
 
   Future<void> _deleteFile(Map<String, dynamic> f) async {
-    if (!await askClass(context, title: 'Delete ${asStr(f['title'])}?', text: 'Your class can no longer open it.', yes: 'Delete', danger: true)) return;
+    if (!await ppAsk(context, title: 'Delete ${asStr(f['title'])}?', text: 'Your class can no longer open it.', yes: 'Delete', danger: true)) return;
     await _do(() async {
       final room = asMap(await api.delete('$_base/files/${f['id']}'));
       if (mounted) setState(() => _room = room);
@@ -534,7 +529,7 @@ class _ClassScreenState extends State<ClassScreen> {
   }
 
   Future<void> _leave() async {
-    if (!await askClass(context, title: 'Leave ${asStr(_room!['name'])}?', text: 'You no longer see its homework and files.', yes: 'Leave class', danger: true)) return;
+    if (!await ppAsk(context, title: 'Leave ${asStr(_room!['name'])}?', text: 'You no longer see its homework and files.', yes: 'Leave class', danger: true)) return;
     await _do(() async {
       await api.post('$_base/leave');
       if (mounted) await _after('You left the class');
@@ -570,12 +565,12 @@ class _ClassScreenState extends State<ClassScreen> {
     if (action == m['role']) return;
     final name = asStr(m['name']);
     if (action == 'remove' &&
-        !await askClass(context, title: 'Take $name out of the class?', text: 'They no longer see its homework and files, and the code does not let them in again.', yes: 'Take out', danger: true)) {
+        !await ppAsk(context, title: 'Take $name out of the class?', text: 'They no longer see its homework and files, and the code does not let them in again.', yes: 'Take out', danger: true)) {
       return;
     }
     if (!mounted) return;
     if (action == 'teacher' &&
-        !await askClass(context, title: 'Make $name a teacher here?', text: 'Teachers of a class set homework, see all answers and can take students out.', yes: 'Make teacher')) {
+        !await ppAsk(context, title: 'Make $name a teacher here?', text: 'Teachers of a class set homework, see all answers and can take students out.', yes: 'Make teacher')) {
       return;
     }
     await _changePeople(() => api.post('$_base/members/${m['id']}', {'action': action}));
@@ -627,7 +622,7 @@ class _ClassScreenState extends State<ClassScreen> {
         const SizedBox(height: 10),
         Wrap(spacing: 10, runSpacing: 8, children: [
           PPButton('New code', onPressed: () async {
-            if (await askClass(context, title: 'Make a new code?', text: 'The present code and link stop working. Students already in the class stay.', yes: 'New code')) {
+            if (await ppAsk(context, title: 'Make a new code?', text: 'The present code and link stop working. Students already in the class stay.', yes: 'New code')) {
               await _changePeople(() => api.patch(_base, {'new_code': true}));
             }
           }),
@@ -658,7 +653,7 @@ class _ClassScreenState extends State<ClassScreen> {
   }
 
   Future<void> _shut() async {
-    if (!await askClass(context,
+    if (!await ppAsk(context,
         title: 'Close ${asStr(_room!['name'])} for everyone?', text: 'Its homework, marks and files disappear for all students. This cannot be undone.', yes: 'Close class', danger: true)) {
       return;
     }
@@ -672,9 +667,7 @@ class _ClassScreenState extends State<ClassScreen> {
   int _marksOf(Question q) => knownMarks(q) > 0 ? knownMarks(q) : int.tryParse(_marks[q.id]?.text.trim() ?? '') ?? 0;
 
   void _choose() {
-    final nav = AppTourController.instance.nav;
-    Navigator.of(context).popUntil((r) => r.isFirst);
-    nav?.goPractice(0);
+    context.read<NavController>().goPractice(0);
   }
 
   List<Widget> _setView() {

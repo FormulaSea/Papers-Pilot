@@ -137,6 +137,18 @@ Object? _route(String path, Map<String, String> q) {
   }));
   final analytics = _strip(LocalAnalytics.buildOfflineAnalytics(_qs));
   switch (path) {
+    case '/api/classes':
+      return {
+        'classes': [{'id': 'abcdefabcdef', 'name': 'DP1 Physics', 'role': 'student'}],
+        'may_make': false,
+      };
+    case '/api/classes/abcdefabcdef/room':
+      final soon = DateTime.now().toUtc().add(const Duration(days: 3)).toIso8601String();
+      return {
+        'id': 'abcdefabcdef', 'name': 'DP1 Physics', 'subject': 'IB Physics', 'role': 'student', 'owner': false, 'teacher': 'Ms Kaya', 'students': 14,
+        'files': [{'id': 'f1', 'title': 'Forces summary', 'size': 2097152, 'at': DateTime.now().toUtc().toIso8601String()}],
+        'homework': [{'id': 'w1', 'title': 'Forces 1', 'due': soon, 'count': 6, 'total': 24, 'done': 2, 'handed': '', 'late': false}],
+      };
     case '/api/auth/me':
       return {'user': {'id': 42, 'username': 'kerem', 'display_name': 'Kerem', 'my_subjects': _subjects}};
     case '/api/home':
@@ -458,6 +470,8 @@ void main() {
       await _shot(tester, '${t}_07_notes');
       await _tapText(tester, 'Chemistry');
       await _shot(tester, '${t}_07b_notes_book');
+      await _tapText(tester, 'Class');
+      await _shot(tester, '${t}_07c_class');
       await _tapText(tester, 'Progress');
       await _shot(tester, '${t}_08_you');
       await tester.drag(find.byType(Scrollable).first, const Offset(0, -700), warnIfMissed: false);
@@ -560,6 +574,8 @@ void main() {
     await _shot(tester, 'tablet_05_cards');
     await _tapText(tester, 'Notes');
     await _shot(tester, 'tablet_07_notes');
+    await _tapText(tester, 'Class');
+    await _shot(tester, 'tablet_07c_class');
     await _tapText(tester, 'Progress');
     await _shot(tester, 'tablet_08_you');
     final tqs = _qs.take(5).map((e) => Question(Map<String, dynamic>.of(e))).toList();
