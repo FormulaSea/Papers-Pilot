@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -17,6 +19,7 @@ import '../widgets/subject_art.dart';
 import '../widgets/topic_map.dart';
 import '../widgets/web_ui.dart';
 import '../core/models.dart';
+import '../core/topic_units.dart';
 import 'note_reader.dart';
 import 'settings_screen.dart';
 
@@ -120,8 +123,8 @@ class _YouScreenState extends State<YouScreen> {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    context.select<AppState, (int, int?, String?, String?, SyncState, int, int, int)>(
-      (s) => (s.subjectsVersion, s.user?.id, s.user?.name, s.avatar, s.sync, s.outboxCount, s.deadLetterCount, s.noteReadsVersion),
+    context.select<AppState, (int, int?, String?, (String?, Uint8List?), SyncState, int, int, int)>(
+      (s) => (s.subjectsVersion, s.user?.id, s.user?.name, (s.avatar, s.photo), s.sync, s.outboxCount, s.deadLetterCount, s.noteReadsVersion),
     );
     final s = context.read<AppState>();
     final nav = context.watch<NavController>();
@@ -141,7 +144,7 @@ class _YouScreenState extends State<YouScreen> {
     final f = asMap(d['facets']);
     final st = asMap(f['statuses']);
     final k = asMap(d['kpis']);
-    final all = (asList(d['analytics']).isNotEmpty ? asList(d['analytics']) : asList(d['topics'])).map(asMap).where((t) => asStr(t['topic']).isNotEmpty).toList();
+    final all = syllabusTopics(d);
     final choices = <String>[];
     for (final t in all) {
       final n = _subj(t);
@@ -150,7 +153,7 @@ class _YouScreenState extends State<YouScreen> {
     // The chosen subject may be gone after switching between My subjects and All IB.
     final chosen = choices.any((x) => _same(x, subject)) ? subject : '';
     final topics = chosen.isEmpty ? all : all.where((t) => _same(_subj(t), chosen)).toList();
-    var focus = asList(d['recommendations']).map(asMap).where((t) => asStr(t['topic']).isNotEmpty).toList();
+    var focus = focusTopics(d);
     if (focus.isEmpty) {
       focus = all.where((t) => _pct(t) != null).toList()..sort((a, b) => (_pct(a) ?? 0).compareTo(_pct(b) ?? 0));
     }
@@ -203,7 +206,7 @@ class _YouScreenState extends State<YouScreen> {
           child: InkWell(
             customBorder: const CircleBorder(),
             onTap: () => openSettings(context),
-            child: AvatarCircle(avatarId: s.avatar, initial: s.user?.initial ?? 'U', size: 40, dot: syncColor(c, _syncIndex(s.sync))),
+            child: AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: s.user?.initial ?? 'U', size: 40, dot: syncColor(c, _syncIndex(s.sync))),
           ),
         ),
       ]),
@@ -252,7 +255,7 @@ class _YouScreenState extends State<YouScreen> {
               SubjectChip(shortSubject(n),
                   subject: n,
                   level: _levelOf(s, n),
-                  count: all.where((t) => _same(_subj(t), n)).fold<int>(0, (a, t) => a + _total(t)),
+                  count: all.where((t) => _same(_subj(t), n) && !asBool(t['previous'])).fold<int>(0, (a, t) => a + _total(t)),
                   selected: chosen.isNotEmpty && _same(chosen, n),
                   onTap: () => setState(() => subject = n)),
             ],
@@ -286,6 +289,8 @@ class _YouScreenState extends State<YouScreen> {
   /// The next topic, then readiness and three numbers, in one card.
   Widget _overview(BuildContext context, PPColors c, NavController nav, AppState s, String chosen, int subjects, List<Map<String, dynamic>> topics,
       List<Map<String, dynamic>> focus, double? overall, int tried, int mistakes) {
+    final full = topics.fold<int>(0, (a, t) => a + asInt(t['correct']));
+    topics = topics.where(isCourseTopic).toList();
     final seen = topics.where((t) => asInt(t['attempted']) > 0).length;
     final unseen = topics.length - seen;
     final covered = topics.isEmpty ? 0 : (100 * seen / topics.length).round();
@@ -369,7 +374,7 @@ class _YouScreenState extends State<YouScreen> {
                 style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: c.accent, height: 1.3)),
             const SizedBox(height: 12),
             Row(children: [
-              PctRing(overall, size: 78, line: 7),
+              PctRing.topics(seen, topics.length, size: 78, line: 7),
               const SizedBox(width: 18),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -379,7 +384,7 @@ class _YouScreenState extends State<YouScreen> {
                   Text(
                       overall == null
                           ? '${topics.length} syllabus topics ready'
-                          : 'Weighted accuracy across $tried attempted question${tried == 1 ? '' : 's'}',
+                          : '$full of $tried question${tried == 1 ? '' : 's'} with full marks',
                       style: PPType.body(context, size: 14, color: c.muted, height: 1.35)),
                 ]),
               ),
@@ -425,7 +430,7 @@ class _YouScreenState extends State<YouScreen> {
         const SizedBox(height: 14),
         Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           PPButton('${pct != null ? 'Practise' : 'Start'}${code.isEmpty ? '' : ' $code'}',
-              kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => nav.openBank(BankRequest(subject: subj, topic: topic, sort: 'weakest'))),
+              kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => nav.openBank(topicRequest(t))),
           LinkText('Revise topic', strong: false, onTap: () => nav.openNote(subject: subj, topic: topic)),
         ]),
       ]),
@@ -490,7 +495,7 @@ class _YouScreenState extends State<YouScreen> {
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
                     Wrap(spacing: 18, children: [
                       LinkText('Revise', onTap: () => nav.openNote(subject: subj, topic: topic)),
-                      LinkText('Practise', strong: false, onTap: () => nav.openBank(BankRequest(subject: subj, topic: topic, sort: 'weakest'))),
+                      LinkText('Practise', strong: false, onTap: () => nav.openBank(topicRequest(t))),
                     ]),
                   ]),
                 ),

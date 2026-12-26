@@ -225,12 +225,22 @@ class PctRing extends StatelessWidget {
   final double size;
   final double line;
   final Color? tint;
-  const PctRing(this.pct, {super.key, this.size = 46, this.line = 4, this.tint});
+
+  /// Other words in the ring than the percentage, and what a screen reader says for them.
+  final String? text;
+  final String? says;
+  const PctRing(this.pct, {super.key, this.size = 46, this.line = 4, this.tint, this.text, this.says});
+
+  /// How many topics of the course were practised: "2/21".
+  PctRing.topics(int seen, int total, {super.key, this.size = 46, this.line = 4, this.tint})
+      : pct = total == 0 ? null : 100 * seen / total,
+        text = total == 0 ? null : '$seen/$total',
+        says = total == 0 ? null : '$seen of $total topics practised';
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     return Semantics(
-      label: pct == null ? 'Not practised yet' : '${pct!.round()} percent',
+      label: says ?? (pct == null ? 'Not practised yet' : '${pct!.round()} percent'),
       excludeSemantics: true,
       child: SizedBox(
         width: size,
@@ -248,8 +258,8 @@ class PctRing extends StatelessWidget {
               ),
             ),
           ),
-          Text(pct == null ? '—' : '${pct!.round()}%',
-              textScaler: TextScaler.noScaling, style: PPType.body(context, size: math.max(11, size * .26), weight: FontWeight.w700, height: 1)),
+          Text(text ?? (pct == null ? '—' : '${pct!.round()}%'),
+              textScaler: TextScaler.noScaling, style: PPType.body(context, size: math.max(11, size * ((text?.length ?? 0) > 5 ? .2 : .26)), weight: FontWeight.w700, height: 1)),
         ]),
       ),
     );

@@ -4,10 +4,13 @@ import 'package:flutter/foundation.dart';
 class BankRequest {
   final String subject;
   final String topic;
+
+  /// What to call [topic] when it is a filter key of the syllabus list.
+  final String topicName;
   final String status; // '', 'unseen', 'mistakes', 'bookmarked'
   final String paper;
   final String sort;
-  const BankRequest({this.subject = '', this.topic = '', this.status = '', this.paper = '', this.sort = ''});
+  const BankRequest({this.subject = '', this.topic = '', this.topicName = '', this.status = '', this.paper = '', this.sort = ''});
 }
 
 /// Tabs: 0 Today, 1 Practice, 2 Notes (shelf 0 = Notes, 1 = IA & EE, 2 = Languages), 3 You, 4 Cards.

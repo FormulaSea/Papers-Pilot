@@ -800,7 +800,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () => openSettings(context),
-              child: AvatarCircle(avatarId: app.avatar, initial: app.user?.initial ?? 'U', size: 40),
+              child: AvatarCircle(avatarId: app.avatar, photo: app.photo, initial: app.user?.initial ?? 'U', size: 40),
             ),
           ),
         ]),

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -11,6 +12,7 @@ import '../core/api.dart';
 import '../core/day_query.dart';
 import '../core/notification_service.dart';
 import '../core/offline_pack_sync.dart';
+import '../core/own_photo.dart';
 import '../core/updater.dart';
 import '../core/models.dart';
 import '../core/zk_crypto.dart';
@@ -265,106 +267,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
     }
   }
 
-  Future<void> _openZkVaultSheet(AppState s) async {
-    final pwCtl = TextEditingController();
-    String? generatedKey;
-    String? err;
-    var busy = false;
-    await PPSheet.show<void>(
-      context,
-      showDragHandle: true,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
-        final c = PPColors.of(ctx);
-        return Padding(
-          padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
-          child: SingleChildScrollView(
-            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              Text('Recovery key', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
-              const SizedBox(height: 6),
-              Text(
-                ZkVaultSession.instance.enrolled == true
-                    ? 'You already have a recovery key. Creating a new one stops your old key from working, so save the new one.'
-                    : 'Encrypts your notes so only you can read them or reset your password with your recovery key.',
-                style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
-              ),
-              const SizedBox(height: 14),
-              if (generatedKey != null) ...[
-                Container(
-                  padding: const EdgeInsets.all(14),
-                  decoration: BoxDecoration(
-                    color: c.okSoft,
-                    borderRadius: BorderRadius.circular(12),
-                    border: Border.all(color: c.ok.withValues(alpha: 0.4)),
-                  ),
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text('SAVE THIS KEY OFFLINE (SHOWN ONCE)', style: PPType.mono(ctx, size: 10.5, color: c.ok)),
-                    const SizedBox(height: 8),
-                    SelectableText(generatedKey!, style: PPType.mono(ctx, size: 13, color: c.ink)),
-                  ]),
-                ),
-                const SizedBox(height: 12),
-                PPButton(
-                  'Copy key',
-                  kind: BtnKind.primary,
-                  expand: true,
-                  height: 40,
-                  onPressed: () async {
-                    await Clipboard.setData(ClipboardData(text: generatedKey!));
-                    if (ctx.mounted) toast(ctx, 'Key copied — save it somewhere safe.');
-                  },
-                ),
-              ] else ...[
-                TextField(
-                  controller: pwCtl,
-                  obscureText: true,
-                  decoration: ppInput(ctx, label: 'Current password'),
-                ),
-                if (err != null) ...[
-                  const SizedBox(height: 8),
-                  Text(err!, style: PPType.body(ctx, size: 13, color: c.bad)),
-                ],
-                const SizedBox(height: 14),
-                PPButton(
-                  ZkVaultSession.instance.enrolled == true ? 'Create a new recovery key' : 'Create recovery key',
-                  kind: BtnKind.primary,
-                  expand: true,
-                  height: 40,
-                  busy: busy,
-                  onPressed: () async {
-                    if (pwCtl.text.length < 8) {
-                      setSt(() => err = 'Enter your current password (at least 8 characters).');
-                      return;
-                    }
-                    setSt(() {
-                      busy = true;
-                      err = null;
-                    });
-                    try {
-                      final out = await ZkVaultSession.instance.enrollNewVault(
-                        api: s.api,
-                        username: s.user?.username ?? '',
-                        currentPassword: pwCtl.text,
-                      );
-                      if (ctx.mounted) setSt(() => generatedKey = out.recoveryKey);
-                      if (mounted) setState(() {});
-                    } on ApiException catch (e) {
-                      if (ctx.mounted) setSt(() => err = e.message);
-                    } catch (e) {
-                      if (ctx.mounted) setSt(() => err = '$e');
-                    } finally {
-                      if (ctx.mounted) setSt(() => busy = false);
-                    }
-                  },
-                ),
-              ],
-            ]),
-          ),
-        );
-      }),
-    );
-    pwCtl.dispose();
-  }
-
   bool _loggingOut = false;
 
   Future<void> _logOut(AppState s) async {
@@ -434,9 +336,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _firstExam() {
     final p = plan;
     if (p == null) return '';
-    final dates = asList(p['exam_calendar']).map((e) => asStr(asMap(e)['exam_date'])).where((d) => d.length >= 10).toList()..sort();
-    if (dates.isEmpty) return 'Not set';
-    return dmy(dates.first);
+    final all = asList(p['exam_calendar']).map(asMap).where((e) => asStr(e['exam_date']).length >= 10).toList()
+      ..sort((a, b) => asStr(a['exam_date']).compareTo(asStr(b['exam_date'])));
+    if (all.isEmpty) return 'Not set';
+    final now = DateTime.now().toIso8601String().substring(0, 10);
+    final ahead = all.where((e) => asStr(e['exam_date']).compareTo(now) >= 0).toList();
+    if (ahead.isEmpty) return 'Dates passed';
+    final known = ahead.where((e) => !asBool(e['is_estimate'])).firstOrNull;
+    return known == null ? 'About ${dmy(asStr(ahead.first['exam_date']))}' : dmy(asStr(known['exam_date']));
   }
 
   @override
@@ -548,7 +455,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             padding: const EdgeInsets.all(16),
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(children: [
-                AvatarCircle(avatarId: s.avatar, initial: u?.initial ?? 'U', size: 56),
+                AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: u?.initial ?? 'U', size: 56),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -616,7 +523,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         has == true
             ? 'You have a recovery key. Creating a new one stops the old one from working.'
             : 'An offline key lets you reset your password yourself, without email or a teacher.',
-        PPButton(has == true ? 'Create a new recovery key' : 'Create recovery key', kind: BtnKind.primary, onPressed: () => _openZkVaultSheet(s)),
+        PPButton(has == true ? 'Create a new recovery key' : 'Create recovery key', kind: BtnKind.primary, onPressed: () => openRecoveryKey(context, s).then((_) => mounted ? setState(() {}) : null)),
       ),
       const SizedBox(height: 16),
       RowCard([SettingsRow('Server', value: host, chevron: false)]),
@@ -626,10 +533,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
   List<Widget> _profile(BuildContext context, PPColors c, AppState s) {
     final u = s.user;
     return [
-      Text('Profile icon', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3)),
+      Text('Profile picture', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3)),
       const SizedBox(height: 4),
       Text('Shown on your profile badge on every device.', style: PPType.body(context, size: 14, color: c.muted, height: 1.4)),
       const SizedBox(height: 14),
+      _photoRow(context, c, s),
+      const SizedBox(height: 18),
+      Text('Or pick an icon.', style: PPType.body(context, size: 14.5, color: c.ink2, height: 1.4)),
+      const SizedBox(height: 10),
       _avatarGrid(context, c, s),
       const SizedBox(height: 24),
       RowCard([
@@ -697,7 +608,93 @@ class _SettingsScreenState extends State<SettingsScreen> {
     if (u.available && context.mounted) await UpdateScreen.open(context);
   }
 
+  bool _photoBusy = false;
+  String _photoSays = '';
+
+  Widget _photoRow(BuildContext context, PPColors c, AppState s) {
+    final has = s.user?.photo != null;
+    return Row(children: [
+      AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: s.user?.initial ?? 'U', size: 72),
+      const SizedBox(width: 16),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            PPButton(has ? 'Change photo' : 'Upload a photo', onPressed: _photoBusy ? null : () => _pickPhoto(s)),
+            if (has) PPButton('Remove', kind: BtnKind.ghost, onPressed: _photoBusy ? null : () => _removePhoto(s, keepIcon: true)),
+          ]),
+          const SizedBox(height: 6),
+          Semantics(
+            liveRegion: true,
+            child: Text(_photoSays.isEmpty ? 'JPG or PNG. It is cropped to a square and made small.' : _photoSays,
+                style: PPType.body(context, size: 13.5, color: c.muted, height: 1.4)),
+          ),
+        ]),
+      ),
+    ]);
+  }
+
+  static String _photoError(Object e) => switch (e) {
+        PhotoProblem(:final message) => message,
+        ApiException(offline: true) => "You're offline. Try again when you're connected.",
+        ApiException(:final message) when message.isNotEmpty => message,
+        _ => 'Not saved. Try again.',
+      };
+
+  void _photoNow(String says, {bool busy = false}) {
+    if (mounted) {
+      setState(() {
+        _photoSays = says;
+        _photoBusy = busy;
+      });
+    }
+  }
+
+  Future<void> _pickPhoto(AppState s) async {
+    final XFile? file;
+    try {
+      file = await ImagePicker().pickImage(source: ImageSource.gallery, requestFullMetadata: false);
+    } catch (_) {
+      return _photoNow('Your photos could not be opened. Try again.');
+    }
+    if (file == null || !mounted) return;
+    _photoNow('Checking the photo…', busy: true);
+    try {
+      final image = await OwnPhoto.prepare(File(file.path));
+      _photoNow('Saving…', busy: true);
+      await s.savePhoto(image);
+      _photoNow('Saved.');
+    } catch (e) {
+      _photoNow(_photoError(e));
+    }
+  }
+
+  /// Takes the photo away at once; Undo sends the same one again.
+  Future<void> _removePhoto(AppState s, {String? icon, bool keepIcon = false}) async {
+    if (_photoBusy) return;
+    final messages = ScaffoldMessenger.of(context);
+    _photoNow('', busy: true);
+    try {
+      final had = await s.removePhoto(icon: icon, keepIcon: keepIcon);
+      _photoNow('');
+      messages
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+          content: const Text('Photo removed.'),
+          duration: const Duration(seconds: 6),
+          action: had == null
+              ? null
+              : SnackBarAction(
+                  label: 'Undo',
+                  onPressed: () => s.savePhoto(had).catchError((Object e) => _photoNow(_photoError(e))),
+                ),
+        ));
+    } catch (e) {
+      _photoNow(_photoError(e));
+    }
+  }
+
   Widget _avatarGrid(BuildContext context, PPColors c, AppState s) {
+    final own = s.user?.photo != null; // then no icon is the one shown
     final options = <AvatarOption?>[null, ...kAvatars];
     return LayoutBuilder(builder: (context, cons) {
       final perRow = cons.maxWidth >= 480 ? 8 : 5;
@@ -707,17 +704,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
         for (final a in options)
           Semantics(
             button: true,
-            selected: (s.avatar ?? '') == (a?.id ?? ''),
+            selected: !own && (s.avatar ?? '') == (a?.id ?? ''),
             label: a?.label ?? 'Use my initial',
             child: GestureDetector(
-              onTap: () => s.setAvatar(a?.id),
+              onTap: () => own ? _removePhoto(s, icon: a?.id) : s.setAvatar(a?.id),
               child: Container(
                 width: size,
                 height: size,
                 padding: const EdgeInsets.all(3),
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
-                  border: Border.all(color: (s.avatar ?? '') == (a?.id ?? '') ? c.primary : Colors.transparent, width: 2),
+                  border: Border.all(color: !own && (s.avatar ?? '') == (a?.id ?? '') ? c.primary : Colors.transparent, width: 2),
                 ),
                 child: a == null
                     ? Container(
@@ -992,7 +989,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
               Padding(
                 padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
                 child: Row(children: [
-                  Expanded(child: Text('Exam date: ${dmy(iso)}', style: PPType.body(ctx, size: 13, color: c.muted))),
+                  Expanded(child: Text('${asBool(entry['is_estimate']) ? 'Estimated date' : 'Exam date'}: ${dmy(iso)}', style: PPType.body(ctx, size: 13, color: c.muted))),
                   TextButton(
                     onPressed: () async {
                       Navigator.pop(ctx);
@@ -1144,7 +1141,7 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
                   final dt = asStr(e['exam_date']);
                   final rt = asList(e['responsible_topics']);
                   final valParts = <String>[
-                    dt.isEmpty ? 'Set date' : dmy(dt),
+                    dt.isEmpty ? 'Set date' : '${dmy(dt)}${asBool(e['is_estimate']) ? ' (estimate)' : ''}',
                     if (rt.isNotEmpty) '${rt.length} topics',
                   ];
                   return SettingsRow(
@@ -1164,4 +1161,104 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
       child: body,
     );
   }
+}
+
+/// Makes a recovery key: the only way back in after a forgotten password.
+Future<void> openRecoveryKey(BuildContext context, AppState s) async {
+  final pwCtl = TextEditingController();
+  String? generatedKey;
+  String? err;
+  var busy = false;
+  await PPSheet.show<void>(
+    context,
+    showDragHandle: true,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+      final c = PPColors.of(ctx);
+      return Padding(
+        padding: EdgeInsets.fromLTRB(20, 4, 20, MediaQuery.viewInsetsOf(ctx).bottom + 24),
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text('Recovery key', style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Text(
+              ZkVaultSession.instance.enrolled == true
+                  ? 'You already have a recovery key. Creating a new one stops your old key from working, so save the new one.'
+                  : 'Encrypts your notes so only you can read them or reset your password with your recovery key.',
+              style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
+            ),
+            const SizedBox(height: 14),
+            if (generatedKey != null) ...[
+              Container(
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: c.okSoft,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: c.ok.withValues(alpha: 0.4)),
+                ),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('SAVE THIS KEY OFFLINE (SHOWN ONCE)', style: PPType.mono(ctx, size: 10.5, color: c.ok)),
+                  const SizedBox(height: 8),
+                  SelectableText(generatedKey!, style: PPType.mono(ctx, size: 13, color: c.ink)),
+                ]),
+              ),
+              const SizedBox(height: 12),
+              PPButton(
+                'Copy key',
+                kind: BtnKind.primary,
+                expand: true,
+                height: 40,
+                onPressed: () async {
+                  await Clipboard.setData(ClipboardData(text: generatedKey!));
+                  if (ctx.mounted) toast(ctx, 'Key copied — save it somewhere safe.');
+                },
+              ),
+            ] else ...[
+              TextField(
+                controller: pwCtl,
+                obscureText: true,
+                decoration: ppInput(ctx, label: 'Current password'),
+              ),
+              if (err != null) ...[
+                const SizedBox(height: 8),
+                Text(err!, style: PPType.body(ctx, size: 13, color: c.bad)),
+              ],
+              const SizedBox(height: 14),
+              PPButton(
+                ZkVaultSession.instance.enrolled == true ? 'Create a new recovery key' : 'Create recovery key',
+                kind: BtnKind.primary,
+                expand: true,
+                height: 40,
+                busy: busy,
+                onPressed: () async {
+                  if (pwCtl.text.length < 8) {
+                    setSt(() => err = 'Enter your current password (at least 8 characters).');
+                    return;
+                  }
+                  setSt(() {
+                    busy = true;
+                    err = null;
+                  });
+                  try {
+                    final out = await ZkVaultSession.instance.enrollNewVault(
+                      api: s.api,
+                      username: s.user?.username ?? '',
+                      currentPassword: pwCtl.text,
+                    );
+                    if (ctx.mounted) setSt(() => generatedKey = out.recoveryKey);
+                  } on ApiException catch (e) {
+                    if (ctx.mounted) setSt(() => err = e.message);
+                  } catch (e) {
+                    if (ctx.mounted) setSt(() => err = '$e');
+                  } finally {
+                    if (ctx.mounted) setSt(() => busy = false);
+                  }
+                },
+              ),
+            ],
+          ]),
+        ),
+      );
+    }),
+  );
+  pwCtl.dispose();
 }

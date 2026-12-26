@@ -637,7 +637,7 @@ class _NotesScreenState extends State<NotesScreen> {
               child: InkWell(
                 customBorder: const CircleBorder(),
                 onTap: () => openSettings(context),
-                child: AvatarCircle(avatarId: s.avatar, initial: s.user?.initial ?? 'U', size: 40),
+                child: AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: s.user?.initial ?? 'U', size: 40),
               ),
             ),
           ]),
@@ -655,7 +655,7 @@ class _NotesScreenState extends State<NotesScreen> {
           for (final i in results) _resultRow(context, c, nav, i),
         ] else if (books.isNotEmpty) ...[
           _shelfHead(context, 'Your shelf',
-              '${books.length} book${books.length == 1 ? '' : 's'} · ${all.length} notes · ${all.where((i) => i.read != null).length} read'),
+              '${books.length} book${books.length == 1 ? '' : 's'} · ${all.length} notes · ${_readLine(all, of: false)}'),
           _panel(c, Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           GridView.count(
             crossAxisCount: cols,
@@ -754,8 +754,7 @@ class _NotesScreenState extends State<NotesScreen> {
   /// The website's shelf top: the subject's banner behind a short summary, then
   /// "Continue" and "Read next" on top of it.
   Widget _shelfTop(BuildContext context, PPColors c, String subj, List<_ShelfNote> shelf, bool wide) {
-    final read = shelf.where((i) => i.read != null).length;
-    final part = shelf.where((i) => i.partial).length;
+    final read = shelf.where((i) => i.finished).length;
     final drawn = shelf.any((i) => asStr(i.n.raw['source']) == 'sketch');
     final tone = subjectTone(subj, dark: c.dark);
     final level = level0(subj);
@@ -787,7 +786,7 @@ class _NotesScreenState extends State<NotesScreen> {
                       ),
                   ]),
                   const SizedBox(height: 4),
-                  Text('$read of ${shelf.length} read${part > 0 ? ' · $part in progress' : ''}', style: PPType.body(context, size: 13, color: c.muted)),
+                  Text(_readLine(shelf), style: PPType.body(context, size: 13, color: c.muted)),
                   const SizedBox(height: 8),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(3),
@@ -993,6 +992,9 @@ class _ShelfNote {
   final int pc;
   final bool partial;
   final int marginNotes;
+
+  /// Read to its last page.
+  bool get finished => read != null && !partial;
   _ShelfNote(this.n, this.code, this.title, this.mastery, this.read, this.pc, this.partial, this.marginNotes);
 
   String get band {
@@ -1192,6 +1194,13 @@ class _Notebook extends StatelessWidget {
   }
 }
 
+/// "4 of 27 read · 6 started": a note counts as read once its last page was reached.
+String _readLine(List<_ShelfNote> list, {bool of = true}) {
+  final read = list.where((i) => i.finished).length;
+  final started = list.where((i) => i.partial).length;
+  return '$read${of ? ' of ${list.length}' : ''} read${started > 0 ? ' · $started started' : ''}';
+}
+
 /// One subject as a book in the library: the subject's drawing on the cover, its level, how much is read,
 /// and a ribbon when a note is partly read.
 class _SubjectBook extends StatelessWidget {
@@ -1205,14 +1214,14 @@ class _SubjectBook extends StatelessWidget {
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
     final tone = subjectTone(subject, dark: c.dark);
-    final read = shelf.where((i) => i.read != null).length;
+    final read = shelf.where((i) => i.finished).length;
     final partial = shelf.where((i) => i.partial).toList()
       ..sort((a, b) => asStr(b.read!['opened_at']).compareTo(asStr(a.read!['opened_at'])));
     final code = partial.isEmpty ? '' : partial.first.code;
-    final caption = RegExp(r'\d').hasMatch(code) ? 'Continue $code' : '$read of ${shelf.length} read';
+    final caption = RegExp(r'\d').hasMatch(code) ? 'Continue $code' : _readLine(shelf);
     return Semantics(
       button: true,
-      label: '${shortSubject(subject)}${level.isNotEmpty ? ' $level' : ''}, ${shelf.length} notes, $read read${partial.isNotEmpty ? ', one partly read' : ''}',
+      label: '${shortSubject(subject)}${level.isNotEmpty ? ' $level' : ''}, ${shelf.length} notes, $read read${partial.isNotEmpty ? ', ${partial.length} started' : ''}',
       excludeSemantics: true,
       child: PPPressable(
         child: GestureDetector(

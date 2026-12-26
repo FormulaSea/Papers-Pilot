@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:math' as math;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -9,6 +12,7 @@ import '../core/api.dart';
 import '../core/languages.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
@@ -141,7 +145,7 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
             child: InkWell(
               customBorder: const CircleBorder(),
               onTap: () => openSettings(context),
-              child: AvatarCircle(avatarId: s.avatar, initial: s.user?.initial ?? 'U', size: 40),
+              child: AvatarCircle(avatarId: s.avatar, photo: s.photo, initial: s.user?.initial ?? 'U', size: 40),
             ),
           ),
         ]),
@@ -240,6 +244,7 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
     final review = store.review(k).length;
     final reading = data.reading(k).where((t) => store.read(asStr(t['id'])).isEmpty).firstOrNull;
     final text = data.texts(k).firstOrNull;
+    final full = data.fullTexts(k).where((t) => store.read(t.id).isEmpty).firstOrNull;
     final days = _oralDays(store);
     final ({String title, String why, int mins, LangRoute route}) step;
     if (days != null && days <= 45 && n < plan.length) {
@@ -258,6 +263,13 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
       );
     } else if (k.isA && review >= 5) {
       step = (title: 'Review $review literary terms', why: 'Short and often: the terms you use in Paper 1 and the oral.', mins: 5, route: const LangRoute.words(null));
+    } else if (full != null) {
+      step = (
+        title: 'Read “${full.title}” with its notes',
+        why: '${full.author}. The full text, what to notice in it, and ${full.questions.length} questions to check your reading.',
+        mins: math.max(10, (full.words / 150).round() + 8),
+        route: LangRoute.full(full),
+      );
     } else if (text != null) {
       step = (title: 'Plan a Paper 1 answer: “${asStr(text['title'])}”', why: 'A thesis and three points is enough for today.', mins: 20, route: LangRoute.text(text));
     } else {
@@ -377,16 +389,18 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
 
   Widget _practice(BuildContext context, LangCourse k, LangData data, LangStore store) {
     final c = PPColors.of(context);
-    final texts = data.texts(k), questions = data.questions(k), reading = data.reading(k), prompts = data.prompts(k);
+    final texts = data.texts(k), questions = data.questions(k), reading = data.reading(k), prompts = data.prompts(k), full = data.fullTexts(k);
     final tabs = <(String, String)>[
       if (k.isA) ...[('p1', 'Paper 1 texts · ${texts.length}'), ('p2', 'Paper 2 questions · ${questions.length}')] else ...[
         if (reading.isNotEmpty) ('read', 'Reading · ${reading.length}'),
         ('write', 'Writing tasks · ${prompts.length}'),
       ],
       if (store.pieces.isNotEmpty) ('mine', 'Your writing · ${store.pieces.length}'),
+      if (full.isNotEmpty) ('full', 'Full texts · ${full.length}'),
     ];
     final cur = tabs.any((t) => t.$1 == _library) ? _library : tabs.first.$1;
     Widget none(String t) => Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text(t, style: PPType.body(context, size: 14.5, color: c.muted, height: 1.4)));
+    String scored(String id) => store.read(id).isEmpty ? 'New' : '${asInt(store.read(id)['score'])}/${asInt(store.read(id)['max'])}';
     final rows = switch (cur) {
       'p1' => texts.isEmpty
           ? [none('No Paper 1 texts in ${k.language} yet. The ones your teacher gives you work the same way.')]
@@ -400,7 +414,7 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
       'read' => [
           for (final t in reading)
             _row(context, asStr(t['title']), '${asStr(t['type'])} · ${asList(t['qs']).length} questions · ${asInt(t['mins'])} min',
-                mark: store.read(asStr(t['id'])).isEmpty ? 'New' : '${asInt(store.read(asStr(t['id']))['score'])}/${asInt(store.read(asStr(t['id']))['max'])}',
+                mark: scored(asStr(t['id'])),
                 onTap: () => _go(k, LangRoute.reading(t))),
         ],
       'write' => prompts.isEmpty
@@ -409,6 +423,17 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
               for (final p in prompts)
                 _row(context, '${asStr(data.type(asStr(p['type']))['name'])} · ${data.theme(asStr(p['theme']))}', asStr(p['text']), onTap: () => _go(k, LangRoute.prompt(p))),
             ],
+      'full' => [
+          for (final (name, own) in const [('Complete works', false), ('Written for Studylantern', true)])
+            if (full.any((t) => t.own == own)) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 6, bottom: 10),
+                child: Semantics(header: true, child: Text(name, style: PPType.body(context, size: 14, weight: FontWeight.w600, color: c.ink2, height: 1.3))),
+              ),
+              for (final t in full.where((t) => t.own == own))
+                _row(context, t.title, [if (!own) t.author, t.form, '${_thousands(t.words)} words'].join(' · '), mark: scored(t.id), onTap: () => _go(k, LangRoute.full(t))),
+            ],
+        ],
       _ => [
           for (final m in store.pieces.map((p) => asMap(p['meta'])))
             _row(context, asStr(m['title'], 'Untitled'), [if (asInt(m['words']) > 0) '${asInt(m['words'])} words', if (asStr(m['score']).isNotEmpty) asStr(m['score'])].join(' · ')),
@@ -511,7 +536,7 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
   }
 }
 
-enum LangPageKind { text, question, reading, prompt, type, words, oral }
+enum LangPageKind { text, full, question, reading, prompt, type, words, oral }
 
 /// One page inside a course.
 @immutable
@@ -520,8 +545,10 @@ class LangRoute {
   final Map<String, dynamic> item;
   final (String, String) pair;
   final String? theme;
-  const LangRoute._(this.kind, {this.item = const {}, this.pair = ('', ''), this.theme});
+  final FullText? text;
+  const LangRoute._(this.kind, {this.item = const {}, this.pair = ('', ''), this.theme, this.text});
   const LangRoute.text(Map<String, dynamic> t) : this._(LangPageKind.text, item: t);
+  const LangRoute.full(FullText t) : this._(LangPageKind.full, text: t);
   const LangRoute.reading(Map<String, dynamic> t) : this._(LangPageKind.reading, item: t);
   const LangRoute.prompt(Map<String, dynamic> t) : this._(LangPageKind.prompt, item: t);
   const LangRoute.type(Map<String, dynamic> t) : this._(LangPageKind.type, item: t);
@@ -548,8 +575,13 @@ bool langAnswerRight(Map<String, dynamic> q, String answer, String reason) {
   }
 }
 
+String _thousands(int n) => n < 1000 ? '$n' : '${n ~/ 1000},${(n % 1000).toString().padLeft(3, '0')}';
+
 String langNorm(String s) => s
     .toLowerCase()
+    // the dot a Turkish İ leaves behind, and ı: typed either way they are the same letter here
+    .replaceAll('\u0307', '')
+    .replaceAll('ı', 'i')
     .replaceAll(RegExp('[’‘]'), "'")
     .replaceAll(RegExp('[“”"]'), '')
     .replaceAll(RegExp(r"[^\p{L}\p{N}%' ]", unicode: true), ' ')
@@ -587,8 +619,18 @@ class _LanguagePageState extends State<LanguagePage> {
     for (final (i, _) in data.oralPlan(k).indexed) TextEditingController(text: i < store.outline.length ? store.outline[i] : ''),
   ];
 
+  // A full text: the part shown, whether its notes are, and the note that is open
+  int _pane = 0;
+  bool _notes = true;
+  int? _note;
+  final Map<int, TapGestureRecognizer> _marks = {};
+  final Map<int, GlobalKey> _paras = {};
+
   @override
   void dispose() {
+    for (final m in _marks.values) {
+      m.dispose();
+    }
     for (final t in _texts.values) {
       t.dispose();
     }
@@ -612,15 +654,18 @@ class _LanguagePageState extends State<LanguagePage> {
         child: ThemeBackdrop(
           child: ListenableBuilder(
             listenable: store,
-            builder: (context, _) => PageBody(
-              maxWidth: 760,
-              padding: EdgeInsets.fromLTRB(wide ? 32 : 18, 12, wide ? 32 : 18, 32),
-              children: [
-                const BackBar('Languages'),
-                const SizedBox(height: 14),
-                for (final w in _content(context)) Padding(padding: const EdgeInsets.only(bottom: 14), child: w),
-              ],
-            ),
+            builder: (context, _) => Stack(children: [
+              PageBody(
+                maxWidth: 760,
+                padding: EdgeInsets.fromLTRB(wide ? 32 : 18, 12, wide ? 32 : 18, _note == null ? 32 : 220),
+                children: [
+                  const BackBar('Languages'),
+                  const SizedBox(height: 14),
+                  for (final w in _content(context)) Padding(padding: const EdgeInsets.only(bottom: 14), child: w),
+                ],
+              ),
+              if (_note != null && _pane == 0) Positioned(left: 12, right: 12, bottom: 12 + MediaQuery.paddingOf(context).bottom, child: _noteCard(context, widget.route.text!.notes[_note!])),
+            ]),
           ),
         ),
       ),
@@ -643,6 +688,8 @@ class _LanguagePageState extends State<LanguagePage> {
             'A closing line on what the text does as a whole',
           ]),
         ];
+      case LangPageKind.full:
+        return _fullText(context, r.text!);
       case LangPageKind.question:
         return [
           _title(context, r.pair.$1, 'Paper 2 · compare two works'),
@@ -739,13 +786,21 @@ class _LanguagePageState extends State<LanguagePage> {
   List<Widget> _reading(BuildContext context, Map<String, dynamic> t) {
     final c = PPColors.of(context);
     final qs = asList(t['qs']).map(asMap).toList();
-    int score() => [for (final (i, q) in qs.indexed) if (_right(i, q)) i].length;
     return [
       _title(context, asStr(t['title']), 'Text · ${asStr(t['type'])} · ${asInt(t['mins'])} min'),
       if (asStr(t['sub']).isNotEmpty) Text(asStr(t['sub']), style: PPType.serif(context, size: 17, color: c.muted, fontStyle: FontStyle.italic)),
       _passage(context, [for (final p in asList(t['paras'])) '$p'], numbered: true),
+      ..._questions(context, asStr(t['id']), qs, 'Questions 1–${qs.length}'),
+    ];
+  }
+
+  /// The questions on a text, checked together at the end; the score is kept with the account.
+  List<Widget> _questions(BuildContext context, String id, List<Map<String, dynamic>> qs, String head) {
+    final c = PPColors.of(context);
+    int score() => [for (final (i, q) in qs.indexed) if (_right(i, q)) i].length;
+    return [
       Row(children: [
-        Expanded(child: Text('Questions 1–${qs.length}', style: PPType.display(context, size: 20, weight: FontWeight.w600))),
+        Expanded(child: Text(head, style: PPType.display(context, size: 20, weight: FontWeight.w600))),
         if (_checked) Text('${score()} / ${qs.length}', style: PPType.display(context, size: 20, weight: FontWeight.w700)),
       ]),
       for (final (i, q) in qs.indexed) _question(context, c, i, q),
@@ -763,7 +818,7 @@ class _LanguagePageState extends State<LanguagePage> {
         PPButton('Check answers', kind: BtnKind.primary, expand: true, height: 48, onPressed: () {
           FocusScope.of(context).unfocus();
           setState(() => _checked = true);
-          store.saveRead(asStr(t['id']), score(), qs.length);
+          store.saveRead(id, score(), qs.length);
         }),
         Text('Marked like the paper; a true or false needs the right words to count.', style: PPType.body(context, size: 13.5, color: c.muted, height: 1.4)),
       ],
@@ -847,6 +902,299 @@ class _LanguagePageState extends State<LanguagePage> {
         ),
       ),
     );
+  }
+
+  // ---------- Full texts: the text with its notes, the analysis, and questions ----------
+
+  static const _noteKinds = {'t': 'Technique', 'e': 'Effect', 'k': 'Key idea'};
+  Color _noteColor(PPColors c, String kind) => switch (kind) {
+        'e' => c.dark ? const Color(0xFFE6B65C) : const Color(0xFFB7791F),
+        'k' => c.dark ? const Color(0xFF5ECFAC) : const Color(0xFF0E8A69),
+        _ => c.dark ? const Color(0xFF93ABF6) : const Color(0xFF2F55C9),
+      };
+
+  /// Brings the words of a note into the part of the screen its card leaves free.
+  void _show(({int para, String quote, String kind, String name, String text}) n) => WidgetsBinding.instance.addPostFrameCallback((_) {
+        final at = _paras[n.para]?.currentContext;
+        if (at == null || !at.mounted) return;
+        final words = n.quote.split('\n').first;
+        Rect? spot;
+        void look(RenderObject o) {
+          if (spot != null) return;
+          if (o is RenderParagraph) {
+            final i = o.text.toPlainText().indexOf(words);
+            final boxes = i < 0 ? const <TextBox>[] : o.getBoxesForSelection(TextSelection(baseOffset: i, extentOffset: i + words.length));
+            if (boxes.isNotEmpty) spot = boxes.first.toRect().shift(o.localToGlobal(Offset.zero));
+          }
+          o.visitChildren(look);
+        }
+
+        look(at.findRenderObject()!);
+        final position = Scrollable.of(at).position;
+        final height = MediaQuery.sizeOf(context).height;
+        final y = spot?.center.dy;
+        if (y == null || (y > 90 && y < height * .55)) return;
+        final to = (position.pixels + y - height * .3).clamp(position.minScrollExtent, position.maxScrollExtent);
+        if (PPMotion.reduced(context)) {
+          position.jumpTo(to);
+        } else {
+          unawaited(position.animateTo(to, duration: PPMotion.medium, curve: Curves.easeOut));
+        }
+      });
+
+  List<Widget> _fullText(BuildContext context, FullText t) {
+    final c = PPColors.of(context);
+    return [
+      _title(context, t.title, t.form),
+      UnderlineTabs(labels: const ['Text', 'Analysis', 'Questions'], index: _pane, onChanged: (i) => setState(() => _pane = i)),
+      ...switch (_pane) {
+        0 => [
+            _box([
+              Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, spacing: 10, runSpacing: 8, children: [
+                Text.rich(
+                  TextSpan(text: t.by, style: PPType.body(context, size: 14, weight: FontWeight.w600, height: 1.4), children: [
+                    TextSpan(text: ' · ${t.formYear}', style: PPType.body(context, size: 14, color: c.muted, height: 1.4)),
+                  ]),
+                ),
+                PPButton(_notes ? 'Hide notes' : 'Show notes', onPressed: () => setState(() {
+                      _notes = !_notes;
+                      _note = null;
+                    })),
+              ]),
+              const SizedBox(height: 14),
+              SelectionArea(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [for (final (i, p) in t.paras.indexed) _paragraph(context, c, t, i, p)]),
+              ),
+              Text(t.source, style: PPType.body(context, size: 13, color: c.muted, height: 1.4)),
+            ]),
+          ],
+        1 => _analysis(context, c, t),
+        _ => _fullQuestions(context, c, t),
+      },
+    ];
+  }
+
+  /// One paragraph or stanza: notes become marks, and every fifth line of a poem gets its number.
+  Widget _paragraph(BuildContext context, PPColors c, FullText t, int i, String text) {
+    final style = PPType.serif(context, size: 17);
+    final found = <({int at, int end, int note})>[];
+    if (_notes) {
+      for (final (n, x) in t.notes.indexed) {
+        final at = x.para == i && x.quote.isNotEmpty ? text.indexOf(x.quote) : -1;
+        if (at >= 0) found.add((at: at, end: at + x.quote.length, note: n));
+      }
+      found.sort((a, b) => a.at.compareTo(b.at));
+    }
+    // [from, to) of this paragraph with its marks. A mark inside another keeps only the part after it.
+    TextSpan part(int from, int to) {
+      final out = <InlineSpan>[];
+      var pos = from;
+      for (final m in found) {
+        final a = math.max(m.at, pos), b = math.min(m.end, to);
+        if (a >= b) continue;
+        if (a > pos) out.add(TextSpan(text: text.substring(pos, a)));
+        final color = _noteColor(c, t.notes[m.note].kind);
+        out.add(TextSpan(
+          text: text.substring(a, b),
+          style: TextStyle(
+            backgroundColor: color.withValues(alpha: _note == m.note ? .42 : .2),
+            decoration: TextDecoration.underline,
+            decorationColor: color,
+            decorationThickness: 1.5,
+          ),
+          semanticsLabel: '${text.substring(a, b)}. Note: ${t.notes[m.note].name}',
+          recognizer: _marks.putIfAbsent(m.note, TapGestureRecognizer.new)
+            ..onTap = () {
+              setState(() => _note = _note == m.note ? null : m.note);
+              if (_note != null) _show(t.notes[m.note]);
+            },
+        ));
+        pos = b;
+      }
+      if (pos < to) out.add(TextSpan(text: text.substring(pos, to)));
+      return TextSpan(style: style, children: out);
+    }
+
+    Widget row(String number, TextSpan span) => Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          SizedBox(
+            width: 30,
+            child: SelectionContainer.disabled(
+              child: Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(number, maxLines: 1, softWrap: false, style: PPType.body(context, size: 12, color: c.muted, height: 1.2)),
+              ),
+            ),
+          ),
+          Expanded(child: Text.rich(span)),
+        ]);
+    final Widget body;
+    if (t.poem) {
+      final first = t.linesBefore(i) + 1;
+      final lines = <Widget>[];
+      var at = 0;
+      for (final (n, line) in text.split('\n').indexed) {
+        lines.add(row((first + n) % 5 == 0 ? '${first + n}' : '', part(at, at + line.length)));
+        at += line.length + 1;
+      }
+      body = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: lines);
+    } else {
+      body = row(i == 0 || (i + 1) % 5 == 0 ? '${i + 1}' : '', part(0, text.length));
+    }
+    return Padding(key: _paras.putIfAbsent(i, GlobalKey.new), padding: EdgeInsets.only(bottom: t.poem ? 20 : 12), child: body);
+  }
+
+  Widget _noteCard(BuildContext context, ({int para, String quote, String kind, String name, String text}) n) {
+    final c = PPColors.of(context);
+    return Center(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: 736, maxHeight: MediaQuery.sizeOf(context).height * .45),
+        child: Semantics(
+          liveRegion: true,
+          child: Material(
+            color: c.paper,
+            elevation: 8,
+            shadowColor: Colors.black45,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), side: BorderSide(color: c.line2)),
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 10, 10, 16),
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Container(width: 10, height: 10, decoration: BoxDecoration(color: _noteColor(c, n.kind), shape: BoxShape.circle)),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(n.name, style: PPType.body(context, size: 15.5, weight: FontWeight.w600, height: 1.3))),
+                  PPIconButton('close', tooltip: 'Close', onPressed: () => setState(() => _note = null)),
+                ]),
+                const SizedBox(height: 4),
+                Padding(padding: const EdgeInsets.only(right: 6), child: Text(n.text, style: PPType.body(context, size: 15, color: c.ink2, height: 1.5))),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _section(BuildContext context, String head, List<Widget> children) => _box([
+        Semantics(header: true, child: Text(head, style: PPType.display(context, size: 19, weight: FontWeight.w600))),
+        const SizedBox(height: 8),
+        ...children,
+      ]);
+
+  List<Widget> _analysis(BuildContext context, PPColors c, FullText t) {
+    Widget pairs(String head, String key) => _section(context, head, [
+          for (final (i, p) in t.pairs(key).indexed)
+            Container(
+              padding: const EdgeInsets.symmetric(vertical: 10),
+              decoration: BoxDecoration(border: i == 0 ? null : Border(top: BorderSide(color: c.line))),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(p.$1, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.35)),
+                const SizedBox(height: 2),
+                Text(p.$2, style: PPType.body(context, size: 14.5, color: c.ink2, height: 1.45)),
+              ]),
+            ),
+        ]);
+    return [
+      _section(context, 'About the text', [
+        for (final (i, p) in t.about.indexed) Padding(padding: EdgeInsets.only(top: i == 0 ? 0 : 10), child: Text(p, style: PPType.body(context, size: 15, color: c.ink2, height: 1.55))),
+      ]),
+      _section(context, 'Close reading', [
+        Wrap(spacing: 8, runSpacing: 8, children: [
+          for (final k in _noteKinds.entries)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              decoration: BoxDecoration(
+                color: _noteColor(c, k.key).withValues(alpha: .2),
+                border: Border.all(color: _noteColor(c, k.key).withValues(alpha: .55)),
+                borderRadius: BorderRadius.circular(99),
+              ),
+              child: Text(k.value, style: PPType.body(context, size: 13, weight: FontWeight.w500, height: 1.2)),
+            ),
+        ]),
+        const SizedBox(height: 6),
+        for (final (i, n) in t.notes.indexed)
+          Semantics(
+            button: true,
+            hint: 'Shows it in the text',
+            child: InkWell(
+              onTap: () {
+                setState(() {
+                  _pane = 0;
+                  _notes = true;
+                  _note = i;
+                });
+                _show(n);
+              },
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                decoration: BoxDecoration(border: i == 0 ? null : Border(top: BorderSide(color: c.line))),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(n.quote.replaceAll('\n', ' / '), style: PPType.serif(context, size: 16).copyWith(backgroundColor: _noteColor(c, n.kind).withValues(alpha: .2))),
+                  const SizedBox(height: 5),
+                  Text(n.name, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.35)),
+                  const SizedBox(height: 3),
+                  Text(n.text, style: PPType.body(context, size: 14.5, color: c.ink2, height: 1.5)),
+                ]),
+              ),
+            ),
+          ),
+      ]),
+      pairs('How it is built', 'structure'),
+      pairs('Themes', 'themes'),
+      if (t.pairs('words').isNotEmpty) pairs('Words', 'words'),
+    ];
+  }
+
+  List<Widget> _fullQuestions(BuildContext context, PPColors c, FullText t) {
+    Widget bullets(List<String> items) => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          for (final x in items)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(width: 5, height: 5, margin: const EdgeInsets.only(top: 9), decoration: BoxDecoration(color: c.muted, shape: BoxShape.circle)),
+                const SizedBox(width: 10),
+                Expanded(child: Text(x, style: PPType.body(context, size: 14.5, color: c.ink2, height: 1.5))),
+              ]),
+            ),
+        ]);
+    Widget fold(String head, Widget child) => Theme(
+          data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
+          child: ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 12),
+            expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+            iconColor: c.muted,
+            collapsedIconColor: c.muted,
+            title: Text(head, style: PPType.body(context, size: 14.5, weight: FontWeight.w600, color: c.ink2, height: 1.3)),
+            children: [child],
+          ),
+        );
+    return [
+      ..._questions(context, t.id, t.questions, 'Check your reading'),
+      _section(context, k.isA ? 'Paper 1 questions' : 'Analysis questions', [
+        Text(
+            'Written for Studylantern in the style of the exam. '
+            '${k.isA ? 'Write first, then compare with the plan.' : 'Answer aloud or in writing, then compare with the plan.'}',
+            style: PPType.body(context, size: 14, color: c.muted, height: 1.45)),
+        for (final g in t.guides) ...[
+          Padding(padding: const EdgeInsets.symmetric(vertical: 14), child: Divider(height: 1, color: c.line)),
+          Text(g.question, style: PPType.body(context, size: 15.5, weight: FontWeight.w600, height: 1.45)),
+          const SizedBox(height: 3),
+          Text(t.where(g.from, g.to), style: PPType.body(context, size: 13.5, color: c.muted, height: 1.35)),
+          fold('Show a plan', Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(g.thesis, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.5)),
+            bullets(g.points),
+          ])),
+          if (g.model.isNotEmpty)
+            fold('Show a model paragraph', Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(10)),
+              child: Text(g.model, style: PPType.body(context, size: 14.5, color: c.ink2, height: 1.55)),
+            )),
+        ],
+      ]),
+      if (t.talk.isNotEmpty) _section(context, 'Talk about it', [bullets(t.talk)]),
+    ];
   }
 
   // ---------- Words ----------

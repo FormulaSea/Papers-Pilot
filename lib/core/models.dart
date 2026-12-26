@@ -89,6 +89,12 @@ class User {
     );
   }
 
+  /// Which version of the student's own photo the account has; null when it has none.
+  String? get photo => asStr(raw['photo']).isEmpty ? null : asStr(raw['photo']);
+
+  /// The same student with this [photo], or none.
+  User withPhoto(String? photo) => User.fromJson({...toJson(), 'photo': photo});
+
   String get name => displayName.isNotEmpty ? displayName : username;
   String get initial => name.isEmpty ? 'U' : String.fromCharCode(name.runes.first).toUpperCase();
   bool get isAdmin => role == 'admin' || isRootOwner;
@@ -244,3 +250,6 @@ const List<String> kErrorTags = [
   'Algebra / Sign',
   'Time Pressure',
 ];
+
+/// A note counts as read once its last page was reached; until then it is started.
+bool noteFinished(Map<String, dynamic> read) => asInt(read['page_count']) <= 1 || asInt(read['max_page']) >= asInt(read['page_count']);

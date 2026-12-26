@@ -63,14 +63,80 @@ class LangWord {
   const LangWord(this.id, this.theme, this.word, this.meaning, {this.box = 0, this.due = 0, this.builtIn = true});
 }
 
+/// A complete text with its notes, questions and model answers: the website's lang_texts/<language>.json.
+@immutable
+class FullText {
+  final Map<String, dynamic> raw;
+  final int words;
+  FullText(this.raw) : words = asList(raw['paras']).fold(0, (n, p) => n + '$p'.trim().split(RegExp(r'\s+')).length);
+
+  String get id => asStr(raw['id']);
+  String get title => asStr(raw['title']);
+  String get author => asStr(raw['author']);
+  String get form => asStr(raw['form']);
+  String get kind => asStr(raw['kind']);
+  bool get own => asBool(raw['own']);
+  bool get poem => asBool(raw['poem']);
+  List<String> get paras => [for (final p in asList(raw['paras'])) '$p'];
+  List<String> get about => [for (final p in asList(raw['about'])) '$p'];
+  List<String> get talk => [for (final p in asList(raw['talk'])) '$p'];
+  List<Map<String, dynamic>> get questions => asList(raw['qs']).map(asMap).toList();
+  List<({int para, String quote, String kind, String name, String text})> get notes => [
+        for (final n in asList(raw['notes']).map(asMap)) (para: asInt(n['p']), quote: asStr(n['q']), kind: asStr(n['k']), name: asStr(n['n']), text: asStr(n['x'])),
+      ];
+  List<({String question, String thesis, List<String> points, String model, int? from, int? to})> get guides => [
+        for (final g in asList(raw['guides']).map(asMap))
+          (
+            question: asStr(g['q']),
+            thesis: asStr(g['thesis']),
+            points: [for (final p in asList(g['points'])) '$p'],
+            model: asStr(g['model']),
+            from: g['from'] == null ? null : asInt(g['from']),
+            to: g['to'] == null ? null : asInt(g['to']),
+          ),
+      ];
+
+  /// structure, themes or words: what it is, and what about it.
+  List<(String, String)> pairs(String key) => [for (final p in asList(raw[key])) ('${p[0]}', '${p[1]}')];
+
+  /// Who wrote it and when, over the text.
+  String get by => own ? 'Written for Studylantern' : [author, asStr(raw['years'])].where((x) => x.isNotEmpty).join(', ');
+  String get formYear => [form, asStr(raw['year'])].where((x) => x.isNotEmpty).join(', ');
+  String get source => own ? 'Practice text written for Studylantern.' : 'Public domain. Text from ${asStr(raw['src'])}.';
+
+  /// How many lines of a poem come before paragraph [n].
+  int linesBefore(int n) => paras.take(n).fold(0, (sum, p) => sum + '\n'.allMatches(p).length + 1);
+
+  /// The part of the text a question is about.
+  String where(int? from, int? to) {
+    if (from == null && to == null) return 'Whole text';
+    final a = from ?? 0, b = to ?? paras.length - 1;
+    return poem ? 'Lines ${linesBefore(a) + 1}–${linesBefore(b + 1)}' : 'Paragraphs ${a + 1}–${b + 1}';
+  }
+}
+
 /// Course facts and practice material, the website's own (languages.js, exported to assets/languages.json).
 class LangData {
-  LangData._(this._raw);
+  LangData._(this._raw, this._full);
   final Map<String, dynamic> _raw;
+  final Map<String, List<FullText>> _full; // by the language's slug
 
   static LangData? _loaded;
   static LangData? get loaded => _loaded;
-  static Future<LangData> load() async => _loaded ??= LangData._(asMap(jsonDecode(await rootBundle.loadString('assets/languages.json'))));
+  static Future<LangData> load() async {
+    if (_loaded != null) return _loaded!;
+    final raw = asMap(jsonDecode(await rootBundle.loadString('assets/languages.json')));
+    final full = <String, List<FullText>>{};
+    for (final lang in const ['turkish', 'english']) {
+      try {
+        final texts = asList(asMap(jsonDecode(await rootBundle.loadString('assets/lang_texts/$lang.json')))['texts']);
+        full[lang] = [for (final t in texts) FullText(asMap(t))];
+      } catch (_) {
+        // The rest of the page works without the full texts.
+      }
+    }
+    return _loaded ??= LangData._(raw, full);
+  }
 
   List<String> get names => [for (final l in asList(_raw['langs']).map(asMap)) asStr(l['name'])];
   Map<String, dynamic> _info(String language) => asList(_raw['langs']).map(asMap).firstWhere((l) => asStr(l['name']) == language, orElse: () => {});
@@ -87,6 +153,15 @@ class LangData {
   List<Map<String, dynamic>> reading(LangCourse c) => _of('reading', c);
   List<Map<String, dynamic>> prompts(LangCourse c) => _of('prompts', c);
 
+  /// Full texts for a course: the kind its Paper 1 uses first, then the rest. ab initio has none.
+  List<FullText> fullTexts(LangCourse c) {
+    if (c.course == 'abinitio') return const [];
+    final all = _full[c.slug] ?? const <FullText>[];
+    if (!c.isA) return all;
+    final first = c.course == 'lit' ? 'literary' : 'non-literary';
+    return [...all.where((t) => t.kind == first), ...all.where((t) => t.kind != first)];
+  }
+
   /// Paper 2 questions: (theme, the question).
   List<(String, String)> questions(LangCourse c) => [for (final q in asList(asMap(_raw['questions'])[c.slug])) ('${q[1]}', '${q[2]}')];
 
@@ -96,7 +171,7 @@ class LangData {
   }
 
   List<({String title, int start, String hint})> oralPlan(LangCourse c) {
-    final k = c.isA ? 'A' : (c.level == 'HL' && c.course == 'b' ? 'lit' : 'stim');
+    final k = c.isA ? 'A' : (c.course == 'abinitio' ? 'ab' : (c.level == 'HL' ? 'lit' : 'stim'));
     return [for (final p in asList(asMap(_raw['oralPlan'])[k])) (title: '${p[0]}', start: asInt(p[1]), hint: '${p[2]}')];
   }
 

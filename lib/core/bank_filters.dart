@@ -79,6 +79,17 @@ class BankFilters {
   int? seed;
   bool myOnly = true;
 
+  /// Questions of a previous syllabus too. Off, the list is for the exams ahead.
+  bool previous = false;
+
+  /// Names of the picked topics that are filter keys of the syllabus list.
+  Map<String, String> topicNames = {};
+  String topicLabel(String t) => topicNames[t] ?? t;
+
+  /// Saved and answered questions are listed from every syllabus.
+  bool get _ownWork => saved || (statusValues.isNotEmpty && !statusValues.contains('unseen'));
+  bool get asksPrevious => !_ownWork;
+
   /// Backwards-compatible comma-joined time zone view over [zones].
   String get tz => tzParam;
   set tz(String v) {
@@ -118,7 +129,8 @@ class BankFilters {
       zones.length +
       (years.isNotEmpty ? years.length : (yearMin != null || yearMax != null ? 1 : 0)) +
       (marksMin != null || marksMax != null ? 1 : 0) +
-      (saved ? 1 : 0);
+      (saved ? 1 : 0) +
+      (previous ? 1 : 0);
 
   bool get isDefault => count == 0 && myOnly && sort == 'year_desc' && seed == null;
 
@@ -208,6 +220,8 @@ class BankFilters {
     sort = 'year_desc';
     seed = null;
     myOnly = true;
+    previous = false;
+    topicNames = {};
   }
 
   BankFilters clone() => BankFilters()..copyFrom(this);
@@ -231,6 +245,8 @@ class BankFilters {
     sort = other.sort;
     seed = other.seed;
     myOnly = other.myOnly;
+    previous = other.previous;
+    topicNames = Map<String, String>.from(other.topicNames);
   }
 
   /// Query parameters for `GET /api/bank`.
@@ -257,6 +273,7 @@ class BankFilters {
     if (marksMax != null) q['marks_max'] = '$marksMax';
     if (saved) q['bookmarked'] = 'true';
     if (search.isNotEmpty) q['search'] = search;
+    if (!previous) q['syllabus'] = 'current';
     q['sort'] = sort;
     if (sort == 'random' && seed != null) q['seed'] = '${seed!.clamp(0, maxSeed)}';
     q['page'] = '$page';
@@ -301,6 +318,8 @@ class BankFilters {
     if (seasons.isNotEmpty) body['season'] = seasonParam;
     if (zones.isNotEmpty) body['tz'] = tzParam;
     if (years.isNotEmpty) body['years'] = yearsParam;
+    // a pack is for the exams ahead, unless it redoes mistakes
+    if (!previous && asksPrevious) body['syllabus'] = 'current';
     if (sort.isNotEmpty && sort != 'random') body['sort'] = sort; // a mixed pack is drawn anew each time
     return body;
   }
@@ -315,7 +334,7 @@ class BankFilters {
   }) =>
       store.queryOfflineBank(
         subject: subject,
-        topics: topics.toList(),
+        topics: [for (final t in topics) topicLabel(t)],
         level: level,
         paper: paper,
         difficulty: difficulty,
@@ -348,7 +367,7 @@ class BankFilters {
       }));
     }
     for (final t in topics.toList()) {
-      out.add((t, () {
+      out.add((topicLabel(t), () {
         topics.remove(t);
         onChanged();
       }));
@@ -417,6 +436,12 @@ class BankFilters {
         onChanged();
       }));
     }
+    if (previous) {
+      out.add(('With previous syllabus', () {
+        previous = false;
+        onChanged();
+      }));
+    }
     if (sort == 'random') {
       out.add(('Shuffled', () {
         sort = 'year_desc';
@@ -446,6 +471,8 @@ class BankFilters {
         'sort': sort,
         'seed': sort == 'random' ? seed : null,
         'my_only': myOnly,
+        if (previous) 'previous': true,
+        if (topics.any(topicNames.containsKey)) 'topic_names': {for (final t in topics) if (topicNames.containsKey(t)) t: topicNames[t]},
       };
 
   static BankFilters fromJson(dynamic raw) {
@@ -486,6 +513,8 @@ class BankFilters {
     if (f.sort == 'random' && m['seed'] is num) {
       f.seed = (m['seed'] as num).toInt().clamp(0, maxSeed);
     }
+    f.previous = asBool(m['previous']);
+    f.topicNames = {for (final e in asMap(m['topic_names']).entries) e.key: '${e.value}'};
     f.myOnly = m['my_only'] == null ? true : asBool(m['my_only']);
     return f;
   }

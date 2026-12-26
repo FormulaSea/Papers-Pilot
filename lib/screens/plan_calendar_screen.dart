@@ -12,7 +12,7 @@ import '../widgets/web_ui.dart';
 import 'settings_screen.dart';
 import 'today_screen.dart';
 
-typedef _Exam = ({DateTime date, String subject, String level, String source});
+typedef _Exam = ({DateTime date, String subject, String level, String source, bool estimate});
 
 /// The website's study plan calendar: a month with exam dates, the days you studied and the study days left, then
 /// the chosen day: today's blocks, an exam, what you did, or how far the next exam is.
@@ -38,7 +38,7 @@ class _PlanCalendarScreenState extends State<PlanCalendarScreen> {
     final out = <_Exam>[];
     for (final e in asList(_plan['exam_calendar']).map(asMap)) {
       final d = DateTime.tryParse(asStr(e['exam_date']));
-      if (d != null) out.add((date: _day(d), subject: asStr(e['subject']), level: asStr(e['level']), source: asStr(e['source'])));
+      if (d != null) out.add((date: _day(d), subject: asStr(e['subject']), level: asStr(e['level']), source: asStr(e['source']), estimate: asBool(e['is_estimate'])));
     }
     out.sort((a, b) => a.date.compareTo(b.date));
     return out;
@@ -103,12 +103,19 @@ class _PlanCalendarScreenState extends State<PlanCalendarScreen> {
     );
   }
 
+  /// Counts to a known date while there is one.
+  String _firstIn(List<_Exam> next) {
+    final e = next.where((x) => !x.estimate).firstOrNull ?? next.first;
+    final n = daysBetween(_today, e.date);
+    return 'first in ${e.estimate ? 'about ' : ''}$n day${n == 1 ? '' : 's'}';
+  }
+
   Widget _head(BuildContext context, List<_Exam> exams) {
     final c = PPColors.of(context);
     final next = exams.where((e) => !e.date.isBefore(_today)).toList();
     final line = [
-      next.isEmpty ? 'No exam dates yet' : '${next.length} exam${next.length == 1 ? '' : 's'}',
-      if (next.isNotEmpty) 'first in ${daysBetween(_today, next.first.date)} days',
+      next.isEmpty ? (exams.isEmpty ? 'No exam dates yet' : 'Your exam dates have passed') : '${next.length} exam${next.length == 1 ? '' : 's'}',
+      if (next.isNotEmpty) _firstIn(next),
       if (_minutes > 0) '$_minutes min a day',
     ].join(' · ');
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -279,9 +286,10 @@ class _PlanCalendarScreenState extends State<PlanCalendarScreen> {
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(named(e), style: PPType.body(context, size: 15.5, weight: FontWeight.w600, height: 1.3)),
-                  if (e.source.isNotEmpty) Text(e.source, style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
+                  if (e.estimate || e.source.isNotEmpty) Text(e.estimate ? 'Estimated date' : e.source, style: PPType.body(context, size: 13, color: c.muted, height: 1.3)),
                 ]),
               ),
+              if (!_picked.isBefore(_today) && e.estimate) ...[PPButton('Set date', height: 42, onPressed: _settings), const SizedBox(width: 8)],
               if (!_picked.isBefore(_today))
                 PPButton('Practise', height: 42, onPressed: () {
                   Navigator.of(context).pop();
@@ -323,7 +331,7 @@ class _PlanCalendarScreenState extends State<PlanCalendarScreen> {
           note('Each day\'s blocks are picked that morning from how your practice is going.'),
         ]);
       } else {
-        body.add(note(exams.isEmpty ? 'Add your exam dates in Plan settings to see the study days before them.' : 'After your last exam.'));
+        body.add(note(exams.isEmpty ? 'Add your exam dates in Plan settings to see the study days before them.' : 'After your last exam. Set new dates in Plan settings.'));
       }
     }
     if (upcoming.isNotEmpty) {
@@ -341,7 +349,7 @@ class _PlanCalendarScreenState extends State<PlanCalendarScreen> {
               const SizedBox(width: 9),
               Expanded(child: Text(named(e), style: PPType.body(context, size: 15, weight: e.date == _picked ? FontWeight.w600 : FontWeight.w500, height: 1.3))),
               const SizedBox(width: 8),
-              Text(shortDate(e.date), style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
+              Text('${e.estimate ? 'about ' : ''}${shortDate(e.date)}', style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
             ]),
           ),
         ));

@@ -782,7 +782,7 @@ class _PacksScreenState extends State<PacksScreen> {
           if (topicOptions.isNotEmpty) ...[
             _label(context, 'Topics'),
             PPPickerField(
-              label: f.topics.length == 1 ? f.topics.first : '${f.topics.length} topics selected',
+              label: f.topics.length == 1 ? f.topicLabel(f.topics.first) : '${f.topics.length} topics selected',
               placeholder: 'All topics (${topicOptions.length}) · tap to choose',
               selectedCount: f.topics.length,
               onClear: f.topics.isEmpty
@@ -820,7 +820,7 @@ class _PacksScreenState extends State<PacksScreen> {
               Wrap(spacing: 6, runSpacing: 6, children: [
                 for (final t in f.topics)
                   PPChip(
-                    '${previewTopicCounts.containsKey(t) ? '$t (${previewTopicCounts[t]})' : t} ×',
+                    '${previewTopicCounts.containsKey(t) ? '$t (${previewTopicCounts[t]})' : f.topicLabel(t)} ×',
                     selected: true,
                     onTap: () {
                       setState(() => f.topics.remove(t));
