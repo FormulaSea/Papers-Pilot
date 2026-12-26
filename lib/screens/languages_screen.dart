@@ -293,7 +293,7 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
             Text(step.why, style: PPType.body(context, size: 14.5, color: c.muted, height: 1.4)),
             const SizedBox(height: 14),
             Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
-              PPButton('Start', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => _go(k, step.route)),
+              PPButton('Start this step', kind: BtnKind.primary, onPressed: () => _go(k, step.route)),
               LinkText(days == null ? 'Set your oral date' : 'Oral in $days day${days == 1 ? '' : 's'}', strong: false, onTap: () => _go(k, const LangRoute.oral())),
             ]),
           ]),
@@ -1211,7 +1211,7 @@ class _LanguagePageState extends State<LanguagePage> {
       if (due > 0)
         Align(
           alignment: Alignment.centerLeft,
-          child: PPButton('Review $due', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => setState(() {
+          child: PPButton('Review $due', kind: BtnKind.primary, onPressed: () => setState(() {
                 _at = 0;
                 _known = 0;
                 _turned = false;
@@ -1277,7 +1277,7 @@ class _LanguagePageState extends State<LanguagePage> {
     if (_at >= _session.length) {
       return [
         _box([
-          Text('Done', style: PPType.display(context, size: 24, weight: FontWeight.w600)),
+          Text('Review finished', style: PPType.display(context, size: 24, weight: FontWeight.w600)),
           const SizedBox(height: 8),
           Text('$_known of ${_session.length} known.', style: PPType.body(context, size: 16, color: c.muted)),
           const SizedBox(height: 14),

@@ -374,6 +374,13 @@ class OfflineStore {
     if (key == 'home') _progress.add('home');
   }
 
+  /// Where a PDF of a class is kept once it was opened. Its id never gets other contents.
+  Future<File> classFile(String id) async {
+    final dir = Directory('${(await _support()).path}/pp_cache/class_files_$_scope');
+    if (!await dir.exists()) await dir.create(recursive: true);
+    return File('${dir.path}/$id.pdf');
+  }
+
   // ---------- Per-user Write Outbox ----------
   Future<File> _outboxFile([String? scope]) async {
     final dir = Directory('${(await _support()).path}/pp_outbox');

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:paperpilot/core/updater.dart';
+import 'package:paperpilot/screens/class_screen.dart';
 import 'package:paperpilot/screens/packs_screen.dart';
 import 'package:paperpilot/screens/shell.dart';
 import 'package:paperpilot/state/app_state.dart';
@@ -10,7 +11,7 @@ import 'package:paperpilot/theme/tokens.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// The pack builder has its own button in the phone bar and in the tablet rail.
+/// Class has its own button in the phone bar and in the tablet rail; the pack builder opens from Questions.
 void main() {
   Finder button(String label) =>
       find.byWidgetPredicate((w) => w is Semantics && w.properties.button == true && w.properties.label == label && w.properties.selected != null);
@@ -25,7 +26,7 @@ void main() {
     ('tablet', Size(800, 1280), 1.0),
     ('wide tablet', Size(1280, 800), 1.0),
   ]) {
-    testWidgets('Packs in the menu: $name', (tester) async {
+    testWidgets('Class in the menu: $name', (tester) async {
       SharedPreferences.setMockInitialValues({});
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1;
@@ -50,7 +51,7 @@ void main() {
         expect(tester.takeException(), isNull, reason: label);
       }
 
-      for (final l in ['Today', 'Questions', 'Packs', 'Cards', 'Notes', 'Progress']) {
+      for (final l in ['Today', 'Questions', 'Cards', 'Notes', 'Class', 'Progress']) {
         expect(button(l), findsOneWidget, reason: l);
         final r = tester.getSize(button(l));
         expect(r.height, greaterThanOrEqualTo(48), reason: '$l is tall enough to touch');
@@ -60,30 +61,28 @@ void main() {
       if (size.width < 700) {
         // All six labels have one size and one line, so the icons line up.
         final heights = [
-          for (final l in ['Today', 'Questions', 'Packs', 'Cards', 'Notes', 'Progress'])
+          for (final l in ['Today', 'Questions', 'Cards', 'Notes', 'Class', 'Progress'])
             tester.getRect(find.descendant(of: button(l), matching: find.text(l))).height
         ]..sort();
         expect(heights.last - heights.first, lessThan(.3), reason: 'label heights: $heights');
       }
 
-      await tap('Packs');
+      expect(button('Packs'), findsNothing);
+
+      await tap('Class');
+      expect(find.byType(ClassScreen).hitTestable(), findsOneWidget);
+      expect((lit(tester, 'Class'), lit(tester, 'Questions')), (true, false));
+
+      // The pack builder belongs to Questions, and the phone's back button leads back there.
+      final nav = Provider.of<NavController>(tester.element(find.byType(ClassScreen)), listen: false);
+      nav.openPacks();
+      await tester.pump(const Duration(milliseconds: 400));
       expect(find.byType(PacksScreen).hitTestable(), findsOneWidget);
-      expect((lit(tester, 'Packs'), lit(tester, 'Questions')), (true, false));
-
-      // Leaving with the pack builder open: Questions opens the questions, Packs comes back to the builder.
-      await tap('Cards');
-      expect((lit(tester, 'Packs'), lit(tester, 'Cards')), (false, true));
-      await tap('Questions');
-      expect(find.byType(PacksScreen).hitTestable(), findsNothing);
-      expect((lit(tester, 'Packs'), lit(tester, 'Questions')), (false, true));
-      await tap('Packs');
-      final nav = Provider.of<NavController>(tester.element(find.byType(PacksScreen)), listen: false);
-      expect((nav.index, nav.practiceTab), (1, 2));
-
-      // The phone's back button goes from the pack builder to the questions.
+      expect(lit(tester, 'Questions'), isTrue);
       await tester.binding.handlePopRoute();
       await tester.pump(const Duration(milliseconds: 400));
       expect((nav.index, nav.practiceTab), (1, 0));
+      expect(tester.takeException(), isNull);
     });
   }
 }

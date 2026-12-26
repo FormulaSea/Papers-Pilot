@@ -110,7 +110,7 @@ class AppTourController extends ChangeNotifier {
     MobileTourStep(
       id: 'packs',
       code: 'PCK',
-      tabLabel: 'Packs',
+      tabLabel: 'Questions',
       title: 'Build a printable PDF pack',
       body: 'Choose topics and generate an A4 PDF with markschemes at the back. Works offline too.',
       navTab: 1,
@@ -148,6 +148,9 @@ class AppTourController extends ChangeNotifier {
   ];
 
   MobileTourStep get currentStep => steps[stepIndex.clamp(0, steps.length - 1)];
+
+  /// The tabs, for pages that lie over them.
+  NavController? get nav => _nav;
 
   void attach(AppState app, NavController nav) {
     _app = app;
@@ -406,7 +409,7 @@ class _AppTourOverlayState extends State<AppTourOverlay> with SingleTickerProvid
     final st = ctl.currentStep;
     final screen = MediaQuery.sizeOf(context);
     Rect? next = _rectOf(st.targetKey, screen);
-    final button = st.practiceSubtab == 2 ? NavController.packsButton : st.navTab;
+    final button = st.navTab;
     if (next == null && button >= 0 && button < widget.tabKeys.length) {
       next = _rectOf(widget.tabKeys[button], screen);
     }

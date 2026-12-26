@@ -878,7 +878,7 @@ class _CourseworkReaderScreenState extends State<CourseworkReaderScreen> {
                       style: PPType.display(ctx, size: 18, weight: FontWeight.w600),
                     ),
                   ),
-                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Done')),
+                  TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Close')),
                 ]),
               ),
               Divider(height: 1, color: c.line),

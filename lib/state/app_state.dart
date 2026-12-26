@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api.dart';
+import '../core/class_room.dart';
 import '../core/bank_filters.dart';
 import '../core/coursework.dart';
 import '../core/fcm_service.dart';
@@ -87,6 +88,7 @@ class AppState extends ChangeNotifier {
     OfflineVaultSync.instance.cancel();
     ZkVaultSession.instance.lock();
     _forgetPhoto();
+    classInfo = const ClassInfo();
     await store.purgeAllUserData(keepUnsent: true);
     await NotificationService.instance.cancelAll();
     await p.remove('pp_pack_items');
@@ -771,6 +773,21 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  ClassInfo classInfo = const ClassInfo();
+
+  Future<void> loadClassInfo() async {
+    final id = user?.id;
+    try {
+      final info = await ClassInfo.load(api);
+      if (user?.id == id) setClassInfo(info);
+    } catch (_) {} // what was known stays
+  }
+
+  void setClassInfo(ClassInfo info) {
+    classInfo = info;
+    notifyListeners();
+  }
+
   /// Before a sign-out: send what is still waiting on this phone, for a few seconds at most. Returns how many changes
   /// are left; signing out deletes those.
   Future<int> sendBeforeSignOut({Duration limit = const Duration(seconds: 8)}) async {
@@ -784,11 +801,14 @@ class AppState extends ChangeNotifier {
     Future<int> refused() async =>
         (await store.readDeadLetters()).where((e) => !e.dedupeKey.startsWith('note_read:')).length;
     final before = await refused();
+    final id = user?.id ?? 0;
     try {
-      await drainOutbox(force: true).timeout(limit);
+      await Future.wait([drainOutbox(force: true), HomeworkDrafts.send(api, id)]).timeout(limit);
     } catch (_) {}
+    final homework = await HomeworkDrafts.count(id);
     // an ended session (401) leaves this student's folder: count there, not in the signed-out one
-    return (await store.readOutbox(scope: scope)).length +
+    return homework +
+        (await store.readOutbox(scope: scope)).length +
         (store.userScope == scope ? await refused() : before);
   }
 
@@ -802,6 +822,8 @@ class AppState extends ChangeNotifier {
     ZkVaultSession.instance.lock();
     await api.clearSession();
     _forgetPhoto();
+    if (user != null) await HomeworkDrafts.forget(user!.id);
+    classInfo = const ClassInfo();
     await store.purgeAllUserData();
     await NotificationService.instance.cancelAll();
     NotificationService.instance.setUserScope(null);

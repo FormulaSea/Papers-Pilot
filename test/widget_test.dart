@@ -600,9 +600,9 @@ void main() {
 
     // User skipping multiple versions sees bundled changelog for all missed releases
     final bundled = info.notesSince(10000);
-    expect(bundled, contains('v1.3.0 — Latest polish'));
-    expect(bundled, contains('v1.2.0 — Plum theme & tear-off ticket'));
-    expect(bundled, contains('v1.1.0 — Offline PDFs & flashcards'));
+    expect(bundled, contains('1.3.0: Latest polish'));
+    expect(bundled, contains('1.2.0: Plum theme & tear-off ticket'));
+    expect(bundled, contains('1.1.0: Offline PDFs & flashcards'));
     // User only 1 version behind sees plain latest notes
     expect(info.notesSince(10200), 'Latest polish');
 

@@ -9,6 +9,7 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
+import 'web_ui.dart';
 
 /// Multi-select Season chips: Any, May, November.
 class SeasonChips extends StatelessWidget {
@@ -190,9 +191,8 @@ Future<bool?> showBankFiltersSheet({
           const SheetHandle(),
           Expanded(
             child: ListView(controller: scroll, padding: const EdgeInsets.fromLTRB(20, 0, 20, 20), children: [
-              Row(children: [
-                Expanded(child: Text('Filters', style: PPType.display(ctx, size: 22, weight: FontWeight.w600))),
-                PPButton('Reset', kind: BtnKind.ghost, onPressed: () {
+              HeadRow(Text('Filters', style: PPType.display(ctx, size: 22, weight: FontWeight.w600)), [
+                PPButton('Reset filters', kind: BtnKind.ghost, onPressed: () {
                   setSt(() => filters.reset());
                   onReset?.call();
                 }),

@@ -203,7 +203,7 @@ void main() {
     await t.ensureVisible(find.text('Log out'));
     await t.tap(find.text('Log out'));
     await t.pump(const Duration(milliseconds: 300));
-    await t.tap(find.widgetWithText(TextButton, 'Log out'));
+    await t.tap(find.descendant(of: find.byType(AlertDialog), matching: find.text('Log out')));
     await settle(t);
   }
 

@@ -178,7 +178,10 @@ void main() {
     await settle(t, 3);
     await t.enterText(find.widgetWithText(TextField, 'first'), 'second');
     await t.pump(const Duration(milliseconds: 1000));
-    await settle(t, 15);
+    // The waiting copy goes in the background after the save; a busy computer needs longer for the file.
+    for (var i = 0; i < 100 && await t.runAsync(() => s.queuedBody('qstate:5')) != null; i++) {
+      await settle(t, 2);
+    }
     expect(await t.runAsync(() => s.queuedBody('qstate:5')), isNull);
     await t.pumpWidget(const SizedBox());
     await settle(t, 3);

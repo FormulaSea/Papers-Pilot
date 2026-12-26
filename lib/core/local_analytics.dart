@@ -176,7 +176,7 @@ class LocalAnalytics {
     final topSubj = topRec == null ? '' : asStr(topRec['subject_name']);
     final headline = topTopic.isNotEmpty
         ? (mistakes > 0
-            ? 'Focus next on $topTopic ($topSubj) — $mistakes total mistake${mistakes == 1 ? '' : 's'} queued.'
+            ? 'Focus next on $topTopic ($topSubj). $mistakes mistake${mistakes == 1 ? '' : 's'} to redo.'
             : 'Start with $topTopic ($topSubj) to build syllabus coverage.')
         : 'Download your offline vault to generate deterministic topic diagnostics.';
 
