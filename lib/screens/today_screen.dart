@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/class_room.dart';
 import '../core/api.dart';
 import '../core/bank_filters.dart';
 import '../core/day_query.dart';
@@ -27,6 +28,7 @@ import '../widgets/subject_art.dart';
 import '../widgets/update_ui.dart';
 import '../widgets/topic_map.dart' show syllabusCode, topicTitle;
 import '../widgets/web_ui.dart';
+import 'class_screen.dart';
 import 'cloud_offline_settings.dart';
 import 'note_reader.dart';
 import 'plan_calendar_screen.dart';
@@ -183,6 +185,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     // The rest is extra; each part fails quietly.
     _loadPlan(api, myGen);
     _loadAnnouncements(api, myGen);
+    app.loadClassInfo();
     final dueTotals = asMap(home?['totals']);
     if (!dueTotals.containsKey('exam_cards_due') && !dueTotals.containsKey('cards_due')) {
       _loadDueCards(api, myGen);
@@ -505,7 +508,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    context.select<AppState, (int, SyncState, String?, (String?, Uint8List?), int, bool, bool, bool, int, Map<String, dynamic>)>(
+    context.select<AppState, (int, SyncState, String?, (String?, Uint8List?), int, bool, bool, bool, int, Map<String, dynamic>, ClassInfo)>(
       (s) => (
         s.subjectsVersion,
         s.sync,
@@ -518,6 +521,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         s.noteReadsVersion,
         // identity: rememberNote replaces the map, so any field the tile reads triggers a rebuild
         s.lastNote,
+        s.classInfo,
       ),
     );
     final s = context.read<AppState>();
@@ -589,7 +593,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
             flex: 12,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: spaced([_nextUp(context, c, nav, wide: screenW >= 1100), _todayList(context, c, nav, s), _quick(context, c, nav, s), subjects]),
+              children: spaced([_nextUp(context, c, nav, wide: screenW >= 1100), _classCard(context, c, s), _todayList(context, c, nav, s), _quick(context, c, nav, s), subjects]),
             ),
           ),
           const SizedBox(width: 20),
@@ -605,6 +609,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         ...spaced([
           exam,
           _nextUp(context, c, nav),
+          _classCard(context, c, s),
           _gettingStarted(context, c, nav, s, h!),
           if (streak.isNotEmpty) _streakCard(context, c, streak),
           _quick(context, c, nav, s),
@@ -959,6 +964,33 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   Future<void> _makeKey(AppState s) async {
     await openRecoveryKey(context, s);
     if (mounted && ZkVaultSession.instance.enrolled == true && _needsKey) setState(() => home = {...home!, 'recovery_key': true});
+  }
+
+  Widget? _classCard(BuildContext context, PPColors c, AppState s) {
+    final k = s.classInfo;
+    if (!k.show) return null;
+    final line = k.names.isEmpty
+        ? 'Make a class or join one'
+        : k.todo == 0
+            ? 'Homework and files'
+            : k.teaches
+                ? '${k.todo} waiting for you'
+                : '${many(k.todo, 'piece', 'pieces')} of homework to do';
+    return PPCard(
+      padding: const EdgeInsets.fromLTRB(20, 14, 14, 14),
+      onTap: () => openClass(context),
+      child: Row(children: [
+        PPIcon('users', size: 22, color: c.accent),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(k.names.length == 1 ? k.names.first : 'Class', maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3)),
+            Text(line, style: PPType.body(context, size: 14, weight: k.todo > 0 ? FontWeight.w600 : FontWeight.w400, color: k.todo > 0 ? c.accent : c.muted, height: 1.4)),
+          ]),
+        ),
+        PPIcon('chev-right', size: 18, color: c.muted),
+      ]),
+    );
   }
 
   Widget _keyCard(BuildContext context, PPColors c, AppState s) => PPCard(

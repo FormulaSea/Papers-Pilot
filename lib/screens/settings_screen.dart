@@ -25,6 +25,7 @@ import '../widgets/icons.dart';
 import '../widgets/subject_art.dart';
 import '../widgets/update_ui.dart';
 import '../widgets/web_ui.dart';
+import 'class_screen.dart';
 import 'cloud_offline_settings.dart';
 import 'subjects_editor.dart';
 
@@ -385,6 +386,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
             ('Subjects', 'book', subjects.isEmpty ? 'None yet' : '${subjects.length}', 'language level hl sl', () => showSubjectsEditor(context)),
             ('Exam study plan', 'calendar', _planLine() == 'Off' ? 'Off' : _firstExam(), 'exam dates minutes pace mocks', () => openStudyPlan(context).then((_) => _loadPlan())),
             ('Study activity', 'grid', '', 'days streak', () => _open(SettingsSection.activity)),
+            ('Class', 'users', s.classInfo.names.isEmpty ? 'Join with a code' : 'Homework and files', 'teacher homework files join code', () => openClass(context)),
             ('Reminders', 'bell', np.enabled ? np.formattedTime : 'Off', 'notifications alerts time', () => openNotificationsSettings(context)),
           ],
           [

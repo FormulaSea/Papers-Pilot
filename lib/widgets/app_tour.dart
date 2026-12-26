@@ -149,6 +149,9 @@ class AppTourController extends ChangeNotifier {
 
   MobileTourStep get currentStep => steps[stepIndex.clamp(0, steps.length - 1)];
 
+  /// The tabs, for pages that lie over them.
+  NavController? get nav => _nav;
+
   void attach(AppState app, NavController nav) {
     _app = app;
     _nav = nav;

@@ -20,6 +20,7 @@ import '../widgets/bank_filter_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/lanterns.dart';
+import 'class_screen.dart';
 import 'practice_session.dart';
 import 'questions_screen.dart' show readFacets;
 
@@ -398,13 +399,13 @@ class _PacksScreenState extends State<PacksScreen> {
       final res = await OpenFilex.open(pdf.filePath, type: 'application/pdf');
       if (res.type != ResultType.done && mounted) {
         await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => _LocalPdfViewerScreen(pdf: pdf)),
+          MaterialPageRoute(builder: (_) => LocalPdfViewerScreen(title: pdf.title, path: pdf.filePath)),
         );
       }
     } catch (_) {
       if (mounted) {
         await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => _LocalPdfViewerScreen(pdf: pdf)),
+          MaterialPageRoute(builder: (_) => LocalPdfViewerScreen(title: pdf.title, path: pdf.filePath)),
         );
       }
     }
@@ -553,6 +554,10 @@ class _PacksScreenState extends State<PacksScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   _steps(context, c, s),
                   const SizedBox(height: 18),
+                  if (s.classInfo.teaches && s.packItems.isNotEmpty) ...[
+                    Align(alignment: Alignment.centerLeft, child: PPButton('Set as homework', height: 40, onPressed: () => openClass(context, setHomework: true))),
+                    const SizedBox(height: 14),
+                  ],
                   // Steps slide in from the direction of travel.
                   AnimatedSwitcher(
                     duration: PPMotion.of(context, PPMotion.medium),
@@ -1335,15 +1340,16 @@ class _PacksScreenState extends State<PacksScreen> {
 
 /// Built-in crisp pinch-zoom PDF viewer fallback so generated Practice Pack PDFs
 /// ALWAYS open smoothly even on devices without a third-party PDF viewer app.
-class _LocalPdfViewerScreen extends StatefulWidget {
-  final LocalPackPdf pdf;
-  const _LocalPdfViewerScreen({required this.pdf});
+class LocalPdfViewerScreen extends StatefulWidget {
+  final String title;
+  final String path;
+  const LocalPdfViewerScreen({super.key, required this.title, required this.path});
 
   @override
-  State<_LocalPdfViewerScreen> createState() => _LocalPdfViewerScreenState();
+  State<LocalPdfViewerScreen> createState() => _LocalPdfViewerScreenState();
 }
 
-class _LocalPdfViewerScreenState extends State<_LocalPdfViewerScreen> {
+class _LocalPdfViewerScreenState extends State<LocalPdfViewerScreen> {
   PdfControllerPinch? _controller;
   String? _err;
   int _page = 1;
@@ -1354,7 +1360,7 @@ class _LocalPdfViewerScreenState extends State<_LocalPdfViewerScreen> {
     super.initState();
     try {
       _controller = PdfControllerPinch(
-        document: PdfDocument.openFile(widget.pdf.filePath),
+        document: PdfDocument.openFile(widget.path),
       );
     } catch (e) {
       _err = 'Couldn\'t open PDF: $e';
@@ -1378,13 +1384,13 @@ class _LocalPdfViewerScreenState extends State<_LocalPdfViewerScreen> {
             child: Row(children: [
               IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
               Expanded(
-                child: Text(widget.pdf.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+                child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600)),
               ),
               if (_total > 0) MonoLabel('$_page / $_total'),
               const SizedBox(width: 6),
               IconButton(
                 tooltip: 'Open externally',
-                onPressed: () => OpenFilex.open(widget.pdf.filePath, type: 'application/pdf'),
+                onPressed: () => OpenFilex.open(widget.path, type: 'application/pdf'),
                 icon: Icon(Icons.open_in_new_rounded, size: 20, color: c.ink),
               ),
             ]),
