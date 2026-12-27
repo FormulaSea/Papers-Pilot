@@ -87,14 +87,17 @@ class PPButton extends StatelessWidget {
               style: PPType.body(context, size: height <= 40 ? 14 : 15, weight: FontWeight.w600, color: fg, height: 1.15)),
         ),
         if (trailingIcon != null)
-          Padding(padding: const EdgeInsets.only(left: 6), child: PPIcon(trailingIcon!, size: height <= 36 ? 14 : 15, color: fg)),
+          Padding(padding: const EdgeInsets.only(left: 6), child: PressMove(dx: 3, child: PPIcon(trailingIcon!, size: height <= 36 ? 14 : 15, color: fg))),
       ],
     );
     // The website's rounded rectangle.
     const radius = 12.0;
     return Opacity(
       opacity: disabled && !busy ? 0.45 : 1,
-      child: Material(
+      child: PPPressable(
+        enabled: !disabled,
+        pressedScale: expand ? PPMotion.pressScale : PPMotion.pressScaleSmall,
+        child: Material(
         color: bg,
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radius), side: BorderSide(color: border, width: kind == BtnKind.ghost ? 0 : 1)),
@@ -111,6 +114,7 @@ class PPButton extends StatelessWidget {
             ),
           ),
         ),
+      ),
       ),
     );
   }
@@ -134,7 +138,10 @@ class PPIconButton extends StatelessWidget {
     final radius = size / 2;
     final btn = Tooltip(
       message: tooltip,
-      child: Material(
+      child: PPPressable(
+        enabled: onPressed != null,
+        pressedScale: .92,
+        child: Material(
         shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(radius), side: BorderSide(color: active ? c.primary : c.line2)),
         color: active ? c.primary : c.paper,
@@ -147,6 +154,7 @@ class PPIconButton extends StatelessWidget {
             child: Center(child: PPIcon(icon, size: size >= 46 ? 19 : (size <= 34 ? 16 : 17.5), color: active ? c.onPrimary : (onPressed == null ? c.line2 : c.ink))),
           ),
         ),
+      ),
       ),
     );
     if (badge == null) return Semantics(button: true, label: tooltip, child: btn);
@@ -201,7 +209,7 @@ class Segmented<T> extends StatelessWidget {
             Semantics(
               selected: o.$1 == value,
               button: true,
-              child: GestureDetector(
+              child: PPPressable(pressedScale: PPMotion.pressScaleSmall, child: GestureDetector(
                 onTap: () => onChanged(o.$1),
                 child: AnimatedContainer(
                   duration: PPMotion.of(context, PPMotion.short),
@@ -220,7 +228,7 @@ class Segmented<T> extends StatelessWidget {
                       style: PPType.body(context,
                           size: 13, weight: o.$1 == value ? FontWeight.w600 : FontWeight.w500, color: o.$1 == value ? c.ink : c.sl)),
                 ),
-              ),
+              )),
             ),
         ],
       ),

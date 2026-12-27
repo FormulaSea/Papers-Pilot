@@ -51,7 +51,7 @@ void main() {
         expect(tester.takeException(), isNull, reason: label);
       }
 
-      for (final l in ['Today', 'Questions', 'Cards', 'Notes', 'Class', 'Progress']) {
+      for (final l in ['Today', 'Questions', 'Cards', size.width < 700 ? 'Library' : 'Notes', 'Class', 'Progress']) {
         expect(button(l), findsOneWidget, reason: l);
         final r = tester.getSize(button(l));
         expect(r.height, greaterThanOrEqualTo(48), reason: '$l is tall enough to touch');
@@ -61,7 +61,7 @@ void main() {
       if (size.width < 700) {
         // All six labels have one size and one line, so the icons line up.
         final heights = [
-          for (final l in ['Today', 'Questions', 'Cards', 'Notes', 'Class', 'Progress'])
+          for (final l in ['Today', 'Questions', 'Cards', size.width < 700 ? 'Library' : 'Notes', 'Class', 'Progress'])
             tester.getRect(find.descendant(of: button(l), matching: find.text(l))).height
         ]..sort();
         expect(heights.last - heights.first, lessThan(.3), reason: 'label heights: $heights');

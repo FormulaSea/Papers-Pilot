@@ -30,6 +30,9 @@ abstract final class PPMotion {
   /// Subtle active press scale matching web's `:active { transform: scale(0.98) }`.
   static const double pressScale = 0.98;
 
+  /// The same press on something small: 0.98 of a button is one pixel, which no one sees.
+  static const double pressScaleSmall = 0.95;
+
   /// True when the OS requests reduced motion ("Remove animations").
   static bool reduced(BuildContext context) => MediaQuery.disableAnimationsOf(context);
 
@@ -117,10 +120,44 @@ class _PPPressableState extends State<PPPressable> {
       },
       child: AnimatedScale(
         scale: _pressed ? widget.pressedScale : 1.0,
-        duration: PPMotion.instant,
-        curve: PPMotion.easeOut,
-        child: widget.child,
+        // Down at once, back up with a small bounce, as on the website.
+        duration: _pressed ? PPMotion.instant : PPMotion.medium,
+        curve: _pressed ? PPMotion.easeOut : PPMotion.spring,
+        child: _PressScope(pressed: _pressed, child: widget.child),
       ),
+    );
+  }
+}
+
+class _PressScope extends InheritedWidget {
+  final bool pressed;
+  const _PressScope({required this.pressed, required super.child});
+  static bool of(BuildContext context) => context.dependOnInheritedWidgetOfExactType<_PressScope>()?.pressed ?? false;
+  @override
+  bool updateShouldNotify(_PressScope old) => old.pressed != pressed;
+}
+
+/// A part of a [PPPressable] that moves while it is held: an arrow steps forward, a picture grows a little.
+/// The website does this when the mouse points at a button.
+class PressMove extends StatelessWidget {
+  final double dx;
+  final double scale;
+  final Widget child;
+  const PressMove({super.key, this.dx = 0, this.scale = 1, required this.child});
+
+  @override
+  Widget build(BuildContext context) {
+    final on = _PressScope.of(context);
+    return TweenAnimationBuilder<double>(
+      tween: Tween(end: on ? 1 : 0),
+      duration: PPMotion.of(context, PPMotion.medium),
+      curve: PPMotion.spring,
+      builder: (context, t, child) => Transform(
+        alignment: Alignment.center,
+        transform: Matrix4.translationValues(dx * t, 0, 0)..scaleByDouble(1 + (scale - 1) * t, 1 + (scale - 1) * t, 1, 1),
+        child: child,
+      ),
+      child: child,
     );
   }
 }

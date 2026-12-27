@@ -131,6 +131,12 @@ class DataBookletRegistry {
     if (bookletId.isNotEmpty && page >= 1) _lastPages[bookletId] = page;
   }
 
+  @visibleForTesting
+  void debugSeed(Map<String, dynamic> manifest) {
+    _parseManifestMap(manifest);
+    _lastFetch = DateTime.now();
+  }
+
   void _parseManifestMap(Map<String, dynamic> raw) {
     final map = asMap(raw['booklets']);
     final next = <String, DataBookletMeta>{};
@@ -569,7 +575,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
         ? (size.width * 0.46).clamp(360.0, 520.0)
         : (size.width * 0.86).clamp(284.0, 440.0);
     const expandedSpineW = 26.0;
-    const restingTabW = 24.0;
+    const restingTabW = 28.0;
     const restingTabH = 112.0;
 
     final shortSubj = meta.id == 'math_aa' ? 'MATH' : meta.id.toUpperCase().substring(0, math.min(4, meta.id.length));
@@ -598,17 +604,17 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                 onHorizontalDragEnd: (details) {
                   if ((details.primaryVelocity ?? 0) < -120) _setExpanded(true);
                 },
-                child: Container(
+                child: PPPressable(
+                  pressedScale: PPMotion.pressScaleSmall,
+                  child: Container(
                   width: restingTabW,
                   height: restingTabH,
+                  clipBehavior: Clip.antiAlias,
+                  // One colour all round: a border of several colours is painted with square corners.
                   decoration: BoxDecoration(
                     color: c.paper.withValues(alpha: 0.94),
-                    border: Border(
-                      left: BorderSide(color: meta.accent, width: 3),
-                      top: BorderSide(color: c.line),
-                      bottom: BorderSide(color: c.line),
-                    ),
-                    borderRadius: const BorderRadius.horizontal(left: Radius.circular(11)),
+                    border: Border.all(color: c.line2),
+                    borderRadius: const BorderRadius.horizontal(left: Radius.circular(14)),
                     boxShadow: [
                       BoxShadow(
                         color: Colors.black.withValues(alpha: c.dark ? 0.36 : 0.14),
@@ -617,7 +623,9 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                       ),
                     ],
                   ),
-                  child: Column(
+                  child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Container(width: 3, color: meta.accent),
+                    Expanded(child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Container(
@@ -642,7 +650,9 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                         ),
                       ),
                     ],
-                  ),
+                  )),
+                  ]),
+                ),
                 ),
               ),
             ),
@@ -677,14 +687,12 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                       },
                       child: Container(
                         width: expandedSpineW,
+                        clipBehavior: Clip.antiAlias,
+                        // One colour all round: a border of several colours is painted with square corners.
                         decoration: BoxDecoration(
                           color: c.paper,
-                          border: Border(
-                            left: BorderSide(color: meta.accent, width: 3),
-                            top: BorderSide(color: c.line),
-                            bottom: BorderSide(color: c.line),
-                          ),
-                          borderRadius: const BorderRadius.horizontal(left: Radius.circular(13)),
+                          border: Border.all(color: c.line2),
+                          borderRadius: const BorderRadius.horizontal(left: Radius.circular(14)),
                           boxShadow: [
                             BoxShadow(
                               color: Colors.black.withValues(alpha: c.dark ? 0.42 : 0.18),
@@ -693,7 +701,9 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                             ),
                           ],
                         ),
-                        child: Column(
+                        child: Row(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Container(width: 3, color: meta.accent),
+                    Expanded(child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
                             Icon(Icons.chevron_right_rounded, size: 17, color: c.muted),
@@ -711,7 +721,8 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                               ),
                             ),
                           ],
-                        ),
+                        )),
+                  ]),
                       ),
                     ),
 
@@ -723,7 +734,6 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                           border: Border(
                             top: BorderSide(color: c.line),
                             bottom: BorderSide(color: c.line),
-                            left: BorderSide(color: c.line),
                           ),
                           boxShadow: [
                             BoxShadow(

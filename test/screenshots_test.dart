@@ -18,6 +18,7 @@ import 'package:paperpilot/core/api.dart';
 import 'package:paperpilot/core/local_analytics.dart';
 import 'package:paperpilot/core/models.dart';
 import 'package:paperpilot/core/updater.dart';
+import 'package:paperpilot/widgets/data_booklet_edge.dart';
 import 'package:paperpilot/widgets/update_ui.dart';
 import 'package:paperpilot/screens/cloud_offline_settings.dart';
 import 'package:paperpilot/screens/coursework_screen.dart';
@@ -466,7 +467,12 @@ void main() {
       await _shot(tester, '${t}_06_packs');
       await _tapText(tester, 'Cards');
       await _shot(tester, '${t}_05_flashcards');
-      await _tapText(tester, 'Notes');
+      // Tablets name the three shelves in the rail; phones have one Library tab.
+      await tester.tap(find.text(find.text('Library').evaluate().isEmpty ? 'Notes' : 'Library').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 70));
+      await expectLater(find.byType(MaterialApp), matchesGoldenFile('shots/${t}_07_moving.png'));
+      await _settle(tester);
       await _shot(tester, '${t}_07_notes');
       await _tapText(tester, 'Chemistry');
       await _shot(tester, '${t}_07b_notes_book');
@@ -504,6 +510,11 @@ void main() {
       await _shot(tester, '${t}_13_study_plan');
 
       final qs = _qs.take(5).map((e) => Question(Map<String, dynamic>.of(e))).toList();
+      DataBookletRegistry.instance.debugSeed(const {
+        'booklets': {
+          'physics': {'id': 'physics', 'subject_keywords': ['physics'], 'pages': 30, 'accent': '#2563EB', 'v': '1', 'url': '/x'},
+        },
+      });
       await tester.pumpWidget(_wrap(PracticeSession(title: 'Kinematics', questions: qs), s, theme));
       await _shot(tester, '${t}_14_question');
       await _tapText(tester, 'Show answer');

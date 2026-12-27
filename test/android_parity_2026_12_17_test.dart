@@ -730,7 +730,7 @@ void main() {
       await tester.pumpWidget(_wrapParityApp(const AppShell(), appState: app));
       await _flush(tester);
 
-      await tester.tap(find.text('Notes').last);
+      await tester.tap(find.text('Library').last);
       await _flush(tester);
       expect(find.text('Search every note'), findsOneWidget);
       expect(find.text('IA & EE'), findsOneWidget);
