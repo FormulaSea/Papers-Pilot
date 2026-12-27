@@ -77,7 +77,13 @@ class OwnPhoto {
   /// The chosen picture as the server wants it, after the check on this phone.
   static Future<String> prepare(File file, {Future<bool> Function(Uint8List rgba) refused = PhotoCheck.refused}) async {
     const unreadable = PhotoProblem("This picture can't be opened. Try a JPG or PNG.");
-    if (await file.length() > _maxBytes) throw const PhotoProblem('This picture is too large. Choose a smaller one.');
+    final int len;
+    try {
+      len = await file.length();
+    } catch (_) {
+      throw unreadable;
+    }
+    if (len > _maxBytes) throw const PhotoProblem('This picture is too large. Choose a smaller one.');
     final ui.Image whole;
     try {
       final codec = await ui.instantiateImageCodecWithSize(
@@ -119,7 +125,8 @@ class OwnPhoto {
     pic.dispose();
     final bytes = await out.toByteData(format: ui.ImageByteFormat.rawRgba);
     out.dispose();
-    return bytes!.buffer.asUint8List();
+    if (bytes == null) throw const PhotoProblem("This picture can't be opened. Try a JPG or PNG.");
+    return bytes.buffer.asUint8List();
   }
 
   static Uint8List _jpeg((int, Uint8List) x) =>

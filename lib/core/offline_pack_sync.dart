@@ -700,6 +700,7 @@ class OfflineVaultSync extends ChangeNotifier {
       if (aborted()) return _abort();
       // Fewer questions than the server reported (page cap or an early empty page): never mark the vault complete.
       if (bank.shortfall) failedItems++;
+      var savedQuestions = allQuestions;
       if (myOnly) {
         final prevMetaCheck = await store.readVaultMeta();
         final pinnedLow = prevMetaCheck.pinnedSubjects.map((s) => s.trim().toLowerCase()).toSet();
@@ -715,7 +716,8 @@ class OfflineVaultSync extends ChangeNotifier {
             final id = ((m['db_id'] ?? m['id']) as num?)?.toInt() ?? 0;
             if (id > 0) mergedById[id] = m;
           }
-          await store.writeVaultQuestions(mergedById.values.toList());
+          savedQuestions = mergedById.values.toList();
+          await store.writeVaultQuestions(savedQuestions);
         } else {
           await store.writeVaultQuestions(allQuestions);
         }
@@ -880,7 +882,7 @@ class OfflineVaultSync extends ChangeNotifier {
       await _checkpointMeta(
         store,
         subjectNames: subjectNames,
-        allQuestions: allQuestions,
+        allQuestions: savedQuestions,
         allNotes: allNotes,
         allConcepts: allConcepts,
         isFull: isFull,

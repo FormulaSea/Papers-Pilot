@@ -211,6 +211,7 @@ class HomeworkWork extends ChangeNotifier {
 
   Future<void> _send() async {
     dirty = false;
+    _conflicted = false;
     try {
       final r = asMap(await api.put(_path, {'answers': answers, 'version': version}));
       version = asInt(r['version'], version);
@@ -224,6 +225,7 @@ class HomeworkWork extends ChangeNotifier {
       dirty = true; // it is still on this phone and comes back when the homework is opened
       if (closed) return;
       if (e.status == 409) {
+        _conflicted = true;
         unawaited(onChangedElsewhere(this));
         return;
       }
@@ -232,21 +234,28 @@ class HomeworkWork extends ChangeNotifier {
     }
   }
 
+  bool _conflicted = false;
+
   /// Hands in what is written now. The draft goes only once the server has it.
-  Future<void> handIn() async {
+  Future<int> handIn() async {
     _timer?.cancel();
     while (_saving != null) {
       await _saving;
     }
     _timer?.cancel();
+    if (_conflicted) {
+      throw ApiException(409, 'This homework was changed on another device.');
+    }
     try {
-      await api.put(_path, {'answers': answers, 'version': version, 'hand_in': true});
+      final r = asMap(await api.put(_path, {'answers': answers, 'version': version, 'hand_in': true}));
+      version = asInt(r['version'], version + 1);
     } catch (_) {
       dirty = true;
       rethrow;
     }
     dirty = false;
     await HomeworkDrafts.drop(user, wid);
+    return version;
   }
 
   /// The page closes: one more try, and otherwise the draft stays.
