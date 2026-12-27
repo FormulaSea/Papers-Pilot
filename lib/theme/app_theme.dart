@@ -15,12 +15,25 @@ class PPType {
   static const List<String> fallbackSans = <String>[fontSans];
 
   /// Semantic typography scale tokens.
-  static const double minSize = 11;
   static const double sizeCaption = 12;
-  static const double sizeBody = 15;
+  static const double sizeBody = 16;
   static const double sizeTitle = 20;
-  static const double sizeHeadline = 26;
-  static const double sizeDisplay = 32;
+  static const double sizeHeadline = 28;
+  static const double sizeDisplay = 34;
+
+  /// The six text sizes, the same as on the website. Every other size asked for becomes the nearest of them;
+  /// only big figures (a timer, a score) go above.
+  static const List<double> steps = [sizeCaption, 14, sizeBody, sizeTitle, sizeHeadline, sizeDisplay];
+
+  static double step(double size) => switch (size) {
+        < 12.25 => 12,
+        < 14.75 => 14,
+        < 17.75 => 16,
+        < 24.5 => 20,
+        < 31 => 28,
+        < 41 => 34,
+        _ => size,
+      };
 
   static TextStyle display(
     BuildContext c, {
@@ -28,6 +41,7 @@ class PPType {
     FontWeight weight = FontWeight.w500,
     Color? color,
   }) {
+    size = step(size);
     final cs = PPColors.of(c);
     if (size >= 18 && cs.titles != PPTitles.sans) {
       final mono = cs.titles == PPTitles.mono;
@@ -63,7 +77,7 @@ class PPType {
     final cs = PPColors.of(c);
     return TextStyle(
       fontFamily: fontSans,
-      fontSize: size < minSize ? minSize : size,
+      fontSize: step(size),
       fontWeight: weight,
       fontStyle: fontStyle,
       letterSpacing: 0, // else the text takes over Android's wide spacing and no longer fits like on the website
@@ -82,7 +96,7 @@ class PPType {
     return TextStyle(
       fontFamily: fontMono,
       fontFamilyFallback: fallbackSans,
-      fontSize: size < 10 ? 10 : size,
+      fontSize: step(size),
       fontWeight: weight,
       color: color ?? cs.muted,
     );
@@ -99,7 +113,7 @@ class PPType {
     return TextStyle(
       fontFamily: fontSerif,
       fontFamilyFallback: fallbackSans,
-      fontSize: size,
+      fontSize: step(size),
       height: 1.6,
       letterSpacing: 0,
       fontWeight: weight,

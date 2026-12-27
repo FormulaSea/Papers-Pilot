@@ -64,21 +64,7 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
     }
     if (!metered && !cellular) return true;
     if (!context.mounted) return false;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: PPColors.of(ctx).bg,
-        title: const Text('Wi-Fi recommended'),
-        content: Text(
-          'You\'re on mobile data or a hotspot. Download $label now?',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Download anyway')),
-        ],
-      ),
-    );
-    return ok == true;
+    return ppAsk(context, title: 'Wi-Fi recommended', text: 'You\'re on mobile data or a hotspot. Download $label now?', yes: 'Download anyway');
   }
 
   @override
@@ -454,19 +440,9 @@ class _OfflineVaultPageState extends State<OfflineVaultPage> {
                                   'Clear',
                                   kind: BtnKind.ghost,
                                   onPressed: () async {
-                                    final ok = await showDialog<bool>(
-                                      context: context,
-                                      builder: (ctx) => AlertDialog(
-                                        backgroundColor: PPColors.of(ctx).bg,
-                                        title: const Text('Clear offline downloads?'),
-                                        content: const Text('Removes saved files from this device. Your account stays intact.'),
-                                        actions: [
-                                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-                                          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Clear')),
-                                        ],
-                                      ),
-                                    );
-                                    if (ok == true) {
+                                    final ok = await ppAsk(context,
+                                        title: 'Clear offline downloads?', text: 'Removes saved files from this device. Your account stays intact.', yes: 'Clear downloads', danger: true);
+                                    if (ok) {
                                       await vault.clearVault();
                                       if (context.mounted) toast(context, 'Cleared');
                                     }
@@ -555,22 +531,13 @@ class _NotificationsSettingsPageState extends State<NotificationsSettingsPage> w
   Future<void> _maybeExplainExactAlarms() async {
     final ns = NotificationService.instance;
     if (!await ns.claimExactAlarmPrompt() || !mounted) return;
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: PPColors.of(ctx).bg,
-        title: const Text('Exact reminder times?'),
-        content: const Text(
-          'Android only lets reminders ring at the exact minute if you allow "Alarms & reminders" for Studylantern. '
-          'Without it, reminders can arrive a few minutes late. You can change this later in Notifications.',
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Not now')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Allow')),
-        ],
-      ),
-    );
-    if (ok == true) await ns.requestExactAlarms();
+    final ok = await ppAsk(context,
+        title: 'Exact reminder times?',
+        text: 'Android only lets reminders ring at the exact minute if you allow "Alarms & reminders" for Studylantern. '
+            'Without it, reminders can arrive a few minutes late. You can change this later in Notifications.',
+        yes: 'Allow',
+        no: 'Not now');
+    if (ok) await ns.requestExactAlarms();
   }
 
   @override

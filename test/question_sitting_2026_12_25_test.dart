@@ -154,7 +154,7 @@ void main() {
     await show(t, s, const QuestionsScreen());
     await t.tap(find.text('Timed').first);
     await settle(t);
-    await t.tap(find.text('Start'));
+    await t.tap(find.textContaining(RegExp(r'^Start \d+ minutes')));
     await settle(t);
     expect(find.text('1 / 50'), findsOneWidget); // 60 minutes at 1.2 minutes a mark
     await t.pumpWidget(const SizedBox());

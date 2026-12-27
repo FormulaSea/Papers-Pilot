@@ -786,7 +786,7 @@ class _NoteReaderState extends State<NoteReader> {
       }
       if (mounted) {
         setState(() => savedOffline = true);
-        toast(context, forceRedownload ? 'Re-downloaded fresh PDF' : 'Downloaded — opens without internet');
+        toast(context, forceRedownload ? 'Re-downloaded fresh PDF' : 'Downloaded. It opens without internet.');
       }
     } on ApiException catch (e) {
       if (mounted) toast(context, e.message);
@@ -1051,7 +1051,7 @@ class _NoteReaderState extends State<NoteReader> {
                       ),
                     ),
                   const Spacer(),
-                  PPButton('Save', kind: BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
+                  PPButton('Save note', kind: BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
                 ]),
               ]),
             ),
@@ -1094,7 +1094,7 @@ class _NoteReaderState extends State<NoteReader> {
           );
           if (mounted) {
             setState(() => annotations.add({...payload, 'annotation_id': localId}));
-            toast(context, 'Saved offline — will sync when online');
+            toast(context, 'Saved on this phone. It is sent when you are online.');
           }
         } else if (mounted) {
           toast(context, e.message);
@@ -1123,7 +1123,7 @@ class _NoteReaderState extends State<NoteReader> {
         );
         if (mounted) {
           setState(() => annotations.removeWhere((x) => _annotationId(x) == annId));
-          toast(context, 'Removed offline — will sync when online');
+          toast(context, 'Removed on this phone. Other devices follow when you are online.');
         }
       } else if (mounted) {
         toast(context, e.message);

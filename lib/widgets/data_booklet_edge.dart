@@ -834,7 +834,7 @@ class _DataBookletEdgeState extends State<DataBookletEdge> with SingleTickerProv
                                                     const SizedBox(height: 8),
                                                     TextButton(
                                                       onPressed: () => _openBooklet(meta),
-                                                      child: const Text('Retry'),
+                                                      child: const Text('Try again'),
                                                     ),
                                                   ],
                                                 ),

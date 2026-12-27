@@ -291,7 +291,7 @@ class _PlanCalendarScreenState extends State<PlanCalendarScreen> {
               ),
               if (!_picked.isBefore(_today) && e.estimate) ...[PPButton('Set date', height: 42, onPressed: _settings), const SizedBox(width: 8)],
               if (!_picked.isBefore(_today))
-                PPButton('Practise', height: 42, onPressed: () {
+                PPButton('Practise ${shortSubject(e.subject)}', height: 42, onPressed: () {
                   Navigator.of(context).pop();
                   widget.onSubject(e.subject);
                 }),

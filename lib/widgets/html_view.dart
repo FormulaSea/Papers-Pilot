@@ -110,7 +110,6 @@ class _HtmlNoteViewState extends State<HtmlNoteView> {
           decoration: BoxDecoration(
             color: c.surface2,
             borderRadius: BorderRadius.circular(8),
-            border: Border(left: BorderSide(color: c.accent, width: 3)),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -141,8 +140,8 @@ class _HtmlNoteViewState extends State<HtmlNoteView> {
       case 'blockquote':
         out.add(Container(
           margin: const EdgeInsets.only(bottom: 12),
-          padding: const EdgeInsets.only(left: 14),
-          decoration: BoxDecoration(border: Border(left: BorderSide(color: c.accent, width: 3))),
+          padding: const EdgeInsets.fromLTRB(14, 10, 14, 10),
+          decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(8)),
           child: Text.rich(TextSpan(children: _inline(context, n, _base(context).copyWith(color: c.ink2)))),
         ));
         return;

@@ -709,7 +709,7 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
           ),
           actions: [
             TextButton(onPressed: () => Navigator.of(ctx).pop(), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.of(ctx).pop(ctl.text), child: const Text('Save')),
+            TextButton(onPressed: () => Navigator.of(ctx).pop(ctl.text), child: const Text('Save deck')),
           ],
         );
       },
@@ -734,12 +734,22 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
   }
 
   Future<void> _deleteDeck(String id) async {
+    final at = _decks.indexWhere((d) => d.id == id);
+    if (at < 0) return;
+    final gone = _decks[at];
     final updated = _decks.where((d) => d.id != id).toList();
     setState(() {
       _decks = updated;
       _screen = _CardScreen.home;
     });
-    await ExamDecks.save(updated, _userId);
+    final owner = _userId;
+    await ExamDecks.save(updated, owner);
+    if (!mounted) return;
+    toastUndo(context, 'Deck deleted', () {
+      if (!mounted || _userId != owner || _decks.any((d) => d.id == id)) return;
+      setState(() => _decks = [..._decks]..insert(at.clamp(0, _decks.length), gone));
+      unawaited(ExamDecks.save(_decks, owner));
+    });
   }
 
   // ---------------------------------------------------------------------------
@@ -1235,12 +1245,19 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       constraints: const BoxConstraints(minHeight: 50),
       padding: const EdgeInsets.symmetric(vertical: 12),
       decoration: BoxDecoration(border: Border(bottom: BorderSide(color: c.line))),
-      child: Row(children: [
-        Expanded(child: Text(card.question, maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, height: 1.35))),
-        if (card.hl) ...[const SizedBox(width: 8), const LevelBadge('HL')],
-        const SizedBox(width: 10),
-        _pileChip(context, card),
-      ]),
+      // With very large text the labels go under the question, or they would not fit beside it.
+      child: MediaQuery.textScalerOf(context).scale(1) > 1.5
+          ? Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(card.question, maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, height: 1.35)),
+              const SizedBox(height: 6),
+              Wrap(spacing: 8, runSpacing: 6, children: [if (card.hl) const LevelBadge('HL'), _pileChip(context, card)]),
+            ])
+          : Row(children: [
+              Expanded(child: Text(card.question, maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, height: 1.35))),
+              if (card.hl) ...[const SizedBox(width: 8), const LevelBadge('HL')],
+              const SizedBox(width: 10),
+              _pileChip(context, card),
+            ]),
     );
   }
 
@@ -1514,9 +1531,11 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
                       ),
                     ),
                   const SizedBox(width: 3),
-                  Text(
-                    card.weight >= 2 ? 'Often' : 'Sometimes',
-                    style: PPType.body(context, size: 11, color: c.muted, height: 1.1),
+                  Flexible(
+                    child: Text(
+                      card.weight >= 2 ? 'Often' : 'Sometimes',
+                      style: PPType.body(context, size: 11, color: c.muted, height: 1.1),
+                    ),
                   ),
                 ]),
               ],

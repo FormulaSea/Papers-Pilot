@@ -526,6 +526,34 @@ void toast(BuildContext context, String msg) {
     ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 3)));
 }
 
+/// A yes or no question whose buttons say what they do.
+Future<bool> ppAsk(BuildContext context, {required String title, String text = '', required String yes, String no = 'Cancel', bool danger = false, bool mustChoose = false}) async =>
+    await showDialog<bool>(
+      context: context,
+      barrierDismissible: !mustChoose,
+      builder: (ctx) => PopScope(
+        canPop: !mustChoose,
+        child: AlertDialog(
+          backgroundColor: PPColors.of(ctx).bg,
+          surfaceTintColor: Colors.transparent,
+          title: Text(title, style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
+          content: text.isEmpty ? null : Text(text, style: PPType.body(ctx, size: 15, height: 1.45)),
+          actions: [
+            PPButton(no, kind: BtnKind.ghost, onPressed: () => Navigator.pop(ctx, false)),
+            PPButton(yes, kind: danger ? BtnKind.danger : BtnKind.primary, onPressed: () => Navigator.pop(ctx, true)),
+          ],
+        ),
+      ),
+    ) ??
+    false;
+
+/// Says what was done and offers to take it back.
+void toastUndo(BuildContext context, String msg, VoidCallback undo) {
+  ScaffoldMessenger.of(context)
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(msg), duration: const Duration(seconds: 6), persist: false, action: SnackBarAction(label: 'Undo', onPressed: undo)));
+}
+
 /// Page container with the standard reading width and padding.
 class PageBody extends StatelessWidget {
   final List<Widget> children;
@@ -1007,6 +1035,10 @@ String levelTaken(Iterable<SubjectPref> mine, String subject) {
   return '';
 }
 
+/// A question's level, only when it is not the one the student takes the subject at.
+String otherLevel(Iterable<SubjectPref> mine, String subject, String level) =>
+    level.toUpperCase() == levelTaken(mine, subject).toUpperCase() ? '' : level;
+
 /// What a level filter offers. Nothing picked means the level the student takes each subject at, everywhere.
 List<(String, String)> levelChoices(Iterable<SubjectPref> mine, String subject) {
   final own = subject.isEmpty ? mine.isNotEmpty : levelTaken(mine, subject).isNotEmpty;
@@ -1195,7 +1227,7 @@ Future<Set<String>?> showSearchablePickerSheet({
                   ),
                 ),
                 if (selected.isNotEmpty)
-                  PPButton('Clear', kind: BtnKind.ghost, onPressed: () => setSt(selected.clear)),
+                  PPButton('Clear all', kind: BtnKind.ghost, onPressed: () => setSt(selected.clear)),
               ]),
             ),
             Padding(
@@ -1357,17 +1389,16 @@ String dmy(String iso) {
   return '${iso.substring(8, 10)}/${iso.substring(5, 7)}/${iso.substring(0, 4)}';
 }
 
-Color syncColor(PPColors c, int state) {
+/// The dot on the profile picture: only when offline or when something is not saved.
+Color? syncColor(PPColors c, int state) {
   // 0 synced, 1 syncing, 2 offline, 3 retry
   switch (state) {
-    case 1:
-      return c.warn;
     case 2:
       return c.muted;
     case 3:
       return c.bad;
     default:
-      return c.ok;
+      return null;
   }
 }
 

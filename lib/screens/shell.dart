@@ -11,13 +11,14 @@ import '../widgets/common.dart';
 import '../widgets/glass.dart';
 import '../widgets/icons.dart';
 import '../widgets/web_ui.dart';
+import 'class_screen.dart';
 import 'flashcards_screen.dart';
 import 'notes_screen.dart';
 import 'practice_screen.dart';
 import 'today_screen.dart';
 import 'you_screen.dart';
 
-/// Today, Questions, Packs, Cards, Notes and Progress as a bottom bar on phones
+/// Today, Questions, Cards, Notes, Class and Progress as a bottom bar on phones
 /// and a left rail on tablets. Tab numbers: see [NavController] (Cards is 4).
 class AppShell extends StatefulWidget {
   const AppShell({super.key});
@@ -189,7 +190,7 @@ class _ShellBanners extends StatelessWidget {
                   toast(context, synced > 0 ? 'Synced $synced change${synced == 1 ? '' : 's'}' : 'Queued again. We will keep trying.');
                 }
               },
-              child: Text('Retry', style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: c.accent)),
+              child: Text('Try again', style: PPType.body(context, size: 12.5, weight: FontWeight.w600, color: c.accent)),
             ),
           ]),
         ),
@@ -209,6 +210,7 @@ class _ShellStack extends StatelessWidget {
       TickerMode(enabled: index == 2, child: const NotesScreen()),
       TickerMode(enabled: index == 3, child: const YouScreen()),
       TickerMode(enabled: index == NavController.cardsTab, child: const FlashcardsScreen()),
+      TickerMode(enabled: index == NavController.classTab, child: const ClassScreen()),
     ]);
   }
 }
@@ -220,10 +222,10 @@ Widget _shellTabIcon(
   required bool pdfReady,
   required bool pdfBuilding,
 }) {
-  final name = switch (i) { 0 => 'home', 1 => 'bank', 2 => 'notes', 3 => 'progress', NavController.packsButton => 'pack', _ => 'cards' };
+  final name = switch (i) { 0 => 'home', 1 => 'bank', 2 => 'notes', 3 => 'progress', NavController.classTab => 'users', _ => 'cards' };
   return Stack(clipBehavior: Clip.none, children: [
     PPIcon(name, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
-    if (i == NavController.packsButton && (pdfReady || pdfBuilding))
+    if (i == 1 && (pdfReady || pdfBuilding))
       Positioned(
         top: -3,
         right: -5,
@@ -243,12 +245,12 @@ class _ShellBottomBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final navIndex = context.select<NavController, int>((n) => n.barIndex);
+    final navIndex = context.select<NavController, int>((n) => n.index);
     final (pdfReady, pdfBuilding) = context.select<AppState, (bool, bool)>((s) => (s.readyPdfs > 0, s.pdfBuilding));
     final n = context.read<NavController>();
     // Bar order; the numbers are the tabs' NavController numbers.
-    const order = [0, 1, NavController.packsButton, NavController.cardsTab, 2, 3];
-    const labels = {0: 'Today', 1: 'Questions', NavController.packsButton: 'Packs', NavController.cardsTab: 'Cards', 2: 'Notes', 3: 'Progress'};
+    const order = [0, 1, NavController.cardsTab, 2, NavController.classTab, 3];
+    const labels = {0: 'Today', 1: 'Questions', NavController.cardsTab: 'Cards', 2: 'Notes', NavController.classTab: 'Class', 3: 'Progress'};
     final animDur = PPMotion.of(context, PPMotion.short);
 
     TextStyle labelStyle(double size, bool on) =>
@@ -260,7 +262,7 @@ class _ShellBottomBar extends StatelessWidget {
       var widest = 0.0;
       for (final label in labels.values) {
         final p = TextPainter(
-          text: TextSpan(text: label, style: labelStyle(10.5, true)),
+          text: TextSpan(text: label, style: labelStyle(12, true)),
           textDirection: Directionality.of(context),
           textScaler: MediaQuery.textScalerOf(context),
           maxLines: 1,
@@ -268,12 +270,12 @@ class _ShellBottomBar extends StatelessWidget {
         if (p.width > widest) widest = p.width;
         p.dispose();
       }
-      return widest <= width ? 10.5 : 10.5 * width / widest;
+      return widest <= width ? 12 : 12 * width / widest;
     }
 
     Widget item(int i, double size) {
       final on = navIndex == i;
-      final semantic = i == NavController.packsButton && pdfReady ? 'Packs, PDF ready' : labels[i]!;
+      final semantic = i == 1 && pdfReady ? 'Questions, PDF ready' : labels[i]!;
       return Semantics(
         key: tabKeys[i],
         button: true,
@@ -285,8 +287,6 @@ class _ShellBottomBar extends StatelessWidget {
           onTap: () {
             if (i == 1) {
               n.goPractice(0);
-            } else if (i == NavController.packsButton) {
-              n.openPacks();
             } else if (i == 2 && n.index == 2) {
               n.goNotesLibrary();
             } else {
@@ -333,53 +333,30 @@ class _ShellRail extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
-    final (navIndex, practiceTab, notesShelf) =
-        context.select<NavController, (int, int, int)>((n) => (n.index, n.practiceTab, n.notesShelf));
+    final (navIndex, notesShelf) = context.select<NavController, (int, int)>((n) => (n.index, n.notesShelf));
     final (pdfReady, pdfBuilding) = context.select<AppState, (bool, bool)>((s) => (s.readyPdfs > 0, s.pdfBuilding));
     final n = context.read<NavController>();
     final animDur = PPMotion.of(context, PPMotion.short);
 
-    Widget railItem({required int tab, int? practice, int? shelf, required String label, String iconName = '', Key? key}) {
+    Widget railItem({required int tab, int? shelf, required String label, String iconName = '', Key? key}) {
       final on = navIndex == tab &&
-          (practice == null || practiceTab == practice) &&
           (shelf == null || notesShelf == shelf);
       final Widget glyph;
-      if (tab == 3) {
-        glyph = _shellTabIcon(c, 3, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding);
-      } else if (iconName.isNotEmpty) {
-        if (practice == 2 && (pdfBuilding || pdfReady)) {
-          glyph = Stack(clipBehavior: Clip.none, children: [
-            PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
-            Positioned(
-              right: -3,
-              top: -2,
-              child: Container(
-                width: 10,
-                height: 10,
-                decoration: BoxDecoration(color: pdfReady ? c.accent : c.warn, shape: BoxShape.circle, border: Border.all(color: c.bg, width: 2)),
-              ),
-            ),
-          ]);
-        } else {
-          glyph = PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
-        }
-      } else if (practice == null) {
-        glyph = _shellTabIcon(c, tab, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding);
+      if (iconName.isNotEmpty) {
+        glyph = PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
       } else {
-        glyph = PPIcon('bank', size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
+        glyph = _shellTabIcon(c, tab, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding);
       }
       return Semantics(
         key: key,
         button: true,
         selected: on,
-        label: practice == 2 && pdfReady ? '$label, PDF ready' : label,
+        label: tab == 1 && pdfReady ? '$label, PDF ready' : label,
         excludeSemantics: true,
         child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: () {
-            if (practice != null) {
-              n.goPractice(practice);
-            } else if (shelf == 0 && navIndex == 2 && notesShelf == 0) {
+            if (shelf == 0 && navIndex == 2 && notesShelf == 0) {
               n.goNotesLibrary();
             } else if (shelf != null) {
               n.setNotesShelf(shelf);
@@ -421,9 +398,7 @@ class _ShellRail extends StatelessWidget {
           const SizedBox(height: 14),
           railItem(tab: 0, label: 'Today', key: tabKeys[0]),
           const SizedBox(height: 4),
-          railItem(tab: 1, practice: 0, label: 'Questions', key: tabKeys[1]),
-          const SizedBox(height: 4),
-          railItem(tab: 1, practice: 2, label: 'Packs', iconName: 'pack', key: tabKeys[NavController.packsButton]),
+          railItem(tab: 1, label: 'Questions', key: tabKeys[1]),
           const SizedBox(height: 4),
           railItem(tab: NavController.cardsTab, label: 'Cards', iconName: 'cards', key: tabKeys[NavController.cardsTab]),
           const SizedBox(height: 4),
@@ -432,6 +407,8 @@ class _ShellRail extends StatelessWidget {
           railItem(tab: 2, shelf: 1, label: 'IA & EE', iconName: 'coursework'),
           const SizedBox(height: 4),
           railItem(tab: 2, shelf: 2, label: 'Languages', iconName: 'subj-language'),
+          const SizedBox(height: 4),
+          railItem(tab: NavController.classTab, label: 'Class', key: tabKeys[NavController.classTab]),
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 10),
             child: Container(width: 32, height: 1, color: c.line),

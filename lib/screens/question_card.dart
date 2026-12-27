@@ -1016,7 +1016,8 @@ class _QuestionCardState extends State<QuestionCard> {
 
   List<Widget> _content(BuildContext context, PPColors c, AppState app) {
     final serif = PPType.serif(context, size: 18);
-    final metaParts = [q.sourceLine, q.level].where((x) => x.isNotEmpty).join(' · ');
+    final level = otherLevel(app.user?.subjects ?? const <SubjectPref>[], q.subject, q.level);
+    final metaParts = [q.sourceLine, level].where((x) => x.isNotEmpty).join(' · ');
     final showMarking = !q.isMcq && (msOpen || _markedHere);
     final anyDrawing = spOpen || drawOnQuestion;
 
@@ -1059,7 +1060,7 @@ class _QuestionCardState extends State<QuestionCard> {
           ),
           if (paperLabel.isNotEmpty) Text(paperLabel, style: PPType.body(context, size: 13, weight: FontWeight.w600, height: 1.2)),
           if (q.origin.isNotEmpty) OriginChip(q),
-          if (q.level.isNotEmpty) LevelBadge(q.level),
+          if (level.isNotEmpty) LevelBadge(level),
           if (dots > 0)
             Semantics(
               label: '${capitalize(diff)} difficulty',

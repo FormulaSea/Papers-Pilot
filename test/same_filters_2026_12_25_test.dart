@@ -738,7 +738,7 @@ void main() {
         t.widget<CustomScrollView>(feedScroll).controller!.jumpTo(0);
         await settle(t, 4);
         await tapOn(t, find.byTooltip('Filters, 2 on'));
-        await tapOn(t, find.text('Reset'));
+        await tapOn(t, find.text('Reset filters'));
         await tapOn(t, find.text('Show questions'));
         await settle(t, 6);
         expect(await t.runAsync(() => BankFilters.loadForUser(7)), isNull);

@@ -16,10 +16,12 @@ import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
+import '../widgets/web_ui.dart';
 import '../widgets/bank_filter_sheet.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/lanterns.dart';
+import 'class_screen.dart';
 import 'practice_session.dart';
 import 'questions_screen.dart' show readFacets;
 
@@ -320,20 +322,9 @@ class _PacksScreenState extends State<PacksScreen> {
     final n = s.packItems.length;
     if (n > 120) {
       // As on the website
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: PPColors.of(ctx).bg,
-          surfaceTintColor: Colors.transparent,
-          title: Text('$n questions in one PDF?'),
-          content: const Text('That takes a while and a lot of memory on a phone. Smaller packs are safer.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Build it')),
-          ],
-        ),
-      );
-      if (go != true || !mounted) return;
+      final go = await ppAsk(context,
+          title: '$n questions in one PDF?', text: 'That takes a while and a lot of memory on a phone. Smaller packs are safer.', yes: 'Build it');
+      if (!go || !mounted) return;
     }
     setState(() {
       building = true;
@@ -372,7 +363,7 @@ class _PacksScreenState extends State<PacksScreen> {
             title: const Text('Pictures are missing'),
             content: Text('Question ${missing.join(', ')} ${missing.length == 1 ? 'has' : 'have'} a picture that did not load. '
                 'Do not hand this pack out. Build it again with a good connection.'),
-            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('OK'))],
+            actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Open the PDF'))],
           ),
         );
         if (!mounted) return;
@@ -398,13 +389,13 @@ class _PacksScreenState extends State<PacksScreen> {
       final res = await OpenFilex.open(pdf.filePath, type: 'application/pdf');
       if (res.type != ResultType.done && mounted) {
         await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => _LocalPdfViewerScreen(pdf: pdf)),
+          MaterialPageRoute(builder: (_) => LocalPdfViewerScreen(title: pdf.title, path: pdf.filePath)),
         );
       }
     } catch (_) {
       if (mounted) {
         await Navigator.of(context).push(
-          MaterialPageRoute(builder: (_) => _LocalPdfViewerScreen(pdf: pdf)),
+          MaterialPageRoute(builder: (_) => LocalPdfViewerScreen(title: pdf.title, path: pdf.filePath)),
         );
       }
     }
@@ -445,20 +436,8 @@ class _PacksScreenState extends State<PacksScreen> {
     final s = context.read<AppState>();
     if (s.packUnsaved) {
       final n = s.packItems.length;
-      final ok = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          backgroundColor: PPColors.of(ctx).bg,
-          surfaceTintColor: Colors.transparent,
-          title: const Text('Replace your current pack?'),
-          content: Text('Its $n question${n == 1 ? ' is' : 's are'} not saved.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-            TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Replace')),
-          ],
-        ),
-      );
-      if (ok != true) return;
+      final ok = await ppAsk(context, title: 'Replace your current pack?', text: 'Its $n question${n == 1 ? ' is' : 's are'} not saved.', yes: 'Replace pack');
+      if (!ok) return;
     }
     try {
       final r = asMap(await s.api.get('/api/packs/${p.id}'));
@@ -484,21 +463,20 @@ class _PacksScreenState extends State<PacksScreen> {
     }
   }
 
+  void _clearPack(AppState s) {
+    final had = [...s.packItems];
+    final owner = s.user?.id;
+    s.setPack([]);
+    toastUndo(context, 'Pack cleared', () {
+      // what was added meanwhile stays, after the ones that come back
+      if (s.user?.id == owner) s.setPack([...had, ...s.packItems.where((q) => !had.any((h) => h.id == q.id))]);
+    });
+  }
+
   Future<void> _deleteSaved(Pack p) async {
     final s = context.read<AppState>();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        backgroundColor: PPColors.of(ctx).paper,
-        title: const Text('Delete saved pack?'),
-        content: Text('"${p.name}" will be removed. The questions stay in the bank.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
-        ],
-      ),
-    );
-    if (ok != true) return;
+    final ok = await ppAsk(context, title: 'Delete ${p.name}?', text: 'The questions stay in the bank.', yes: 'Delete pack', danger: true);
+    if (!ok) return;
     try {
       final r = asMap(await s.api.delete('/api/packs/${p.id}'));
       if (mounted) setState(() => saved = asList(r['packs']).map((e) => Pack(asMap(e))).toList());
@@ -553,6 +531,10 @@ class _PacksScreenState extends State<PacksScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   _steps(context, c, s),
                   const SizedBox(height: 18),
+                  if (s.classInfo.teaches && s.packItems.isNotEmpty) ...[
+                    Align(alignment: Alignment.centerLeft, child: PPButton('Set as homework', height: 40, onPressed: () => openClass(context, setHomework: true))),
+                    const SizedBox(height: 14),
+                  ],
                   // Steps slide in from the direction of travel.
                   AnimatedSwitcher(
                     duration: PPMotion.of(context, PPMotion.medium),
@@ -593,7 +575,6 @@ class _PacksScreenState extends State<PacksScreen> {
           child: PPButton(
             ctaLabel,
             kind: BtnKind.primary,
-            trailingIcon: step < 3 ? 'arrow-right' : null,
             expand: true,
             height: 44,
             busy: busy,
@@ -966,7 +947,7 @@ class _PacksScreenState extends State<PacksScreen> {
             if (!_kept.isDefault || f.sort != 'random')
               Align(
                 alignment: Alignment.centerLeft,
-                child: PPButton('Reset', kind: BtnKind.ghost, onPressed: () {
+                child: PPButton('Reset filters', kind: BtnKind.ghost, onPressed: () {
                   _listSort = 'year_desc';
                   _listSeed = null;
                   setState(() => f
@@ -1104,9 +1085,8 @@ class _PacksScreenState extends State<PacksScreen> {
     final items = s.packItems;
     final marks = '${items.every((q) => q.marksVerified) ? '' : 'about '}${items.fold<int>(0, (a, q) => a + q.marks)}';
     return [
-      Row(children: [
-        Expanded(child: Text('${items.length} questions · $marks marks', style: PPType.display(context, size: 18, weight: FontWeight.w600))),
-        if (items.isNotEmpty) PPButton('Clear', kind: BtnKind.ghost, color: c.bad, onPressed: () => s.setPack([])),
+      HeadRow(Text('${items.length} questions · $marks marks', style: PPType.display(context, size: 18, weight: FontWeight.w600)), [
+        if (items.isNotEmpty) PPButton('Clear pack', kind: BtnKind.ghost, color: c.bad, onPressed: () => _clearPack(s)),
       ]),
       if (items.isEmpty) ...[
         const SizedBox(height: 2),
@@ -1335,15 +1315,16 @@ class _PacksScreenState extends State<PacksScreen> {
 
 /// Built-in crisp pinch-zoom PDF viewer fallback so generated Practice Pack PDFs
 /// ALWAYS open smoothly even on devices without a third-party PDF viewer app.
-class _LocalPdfViewerScreen extends StatefulWidget {
-  final LocalPackPdf pdf;
-  const _LocalPdfViewerScreen({required this.pdf});
+class LocalPdfViewerScreen extends StatefulWidget {
+  final String title;
+  final String path;
+  const LocalPdfViewerScreen({super.key, required this.title, required this.path});
 
   @override
-  State<_LocalPdfViewerScreen> createState() => _LocalPdfViewerScreenState();
+  State<LocalPdfViewerScreen> createState() => _LocalPdfViewerScreenState();
 }
 
-class _LocalPdfViewerScreenState extends State<_LocalPdfViewerScreen> {
+class _LocalPdfViewerScreenState extends State<LocalPdfViewerScreen> {
   PdfControllerPinch? _controller;
   String? _err;
   int _page = 1;
@@ -1354,7 +1335,7 @@ class _LocalPdfViewerScreenState extends State<_LocalPdfViewerScreen> {
     super.initState();
     try {
       _controller = PdfControllerPinch(
-        document: PdfDocument.openFile(widget.pdf.filePath),
+        document: PdfDocument.openFile(widget.path),
       );
     } catch (e) {
       _err = 'Couldn\'t open PDF: $e';
@@ -1378,13 +1359,13 @@ class _LocalPdfViewerScreenState extends State<_LocalPdfViewerScreen> {
             child: Row(children: [
               IconButton(tooltip: 'Back', onPressed: () => Navigator.pop(context), icon: PPIcon('arrow-left', size: 22, color: c.ink)),
               Expanded(
-                child: Text(widget.pdf.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600)),
+                child: Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 15, weight: FontWeight.w600)),
               ),
               if (_total > 0) MonoLabel('$_page / $_total'),
               const SizedBox(width: 6),
               IconButton(
                 tooltip: 'Open externally',
-                onPressed: () => OpenFilex.open(widget.pdf.filePath, type: 'application/pdf'),
+                onPressed: () => OpenFilex.open(widget.path, type: 'application/pdf'),
                 icon: Icon(Icons.open_in_new_rounded, size: 20, color: c.ink),
               ),
             ]),

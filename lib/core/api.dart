@@ -411,7 +411,7 @@ class Api {
           if (i >= attempts) {
             throw ApiException(
               0,
-              e is TimeoutException ? 'The server took too long — please retry' : 'No connection — check your internet',
+              e is TimeoutException ? 'The server took too long. Try again.' : 'No connection. Check your internet.',
               offline: true,
               timedOut: e is TimeoutException,
             );
@@ -451,6 +451,29 @@ class Api {
     }
     final retry = int.tryParse(resp.headers['retry-after'] ?? '') ?? 0;
     throw ApiException(resp.statusCode, detail, retryAfter: retry, body: bodyMap);
+  }
+
+  /// Sends one file as a form, for the few places that take one. Tried once: the person presses again.
+  Future<dynamic> upload(String path, {required String filename, required Uint8List bytes, Duration timeout = const Duration(minutes: 3)}) async {
+    if (tourSandboxActive) return <String, dynamic>{};
+    final epoch = _sessionEpoch;
+    final http.Response resp;
+    try {
+      final r = http.MultipartRequest('POST', uri(path))
+        ..headers.addAll(authHeaders)
+        ..files.add(http.MultipartFile.fromBytes('file', bytes, filename: filename));
+      resp = await http.Response.fromStream(await _client.send(r).timeout(timeout)).timeout(timeout);
+    } catch (e) {
+      throw ApiException(0, e is TimeoutException ? 'The server took too long. Try again.' : 'No connection. Check your internet.', offline: true, timedOut: e is TimeoutException);
+    }
+    _storeCookies(resp, epoch: epoch);
+    dynamic data;
+    try {
+      data = jsonDecode(utf8.decode(resp.bodyBytes));
+    } catch (_) {}
+    if (resp.statusCode >= 200 && resp.statusCode < 300 && data != null) return data;
+    if (resp.statusCode == 401) _sessionEnded(epoch);
+    throw ApiException(resp.statusCode, data is Map && data['detail'] is String ? data['detail'] as String : 'The file could not be sent. Try again.');
   }
 
   http.Request _clone(http.Request r) {

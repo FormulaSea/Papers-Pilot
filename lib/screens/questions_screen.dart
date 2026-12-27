@@ -554,7 +554,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                           : '${pick.length} question${pick.length == 1 ? '' : 's'} · ${pick.every((q) => q.marksVerified) ? '' : 'about '}$totalM mark${totalM == 1 ? '' : 's'}',
                       style: PPType.body(ctx, size: 13, color: cc.muted)),
                   const SizedBox(height: 12),
-                  PPButton('Start', kind: BtnKind.primary, expand: true, height: 52, onPressed: from == null ? null : () {
+                  PPButton('Start $m minutes', kind: BtnKind.primary, expand: true, height: 52, onPressed: from == null ? null : () {
                     Navigator.pop(ctx);
                     _startTimed(m, from);
                   }),
@@ -982,7 +982,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             const SizedBox(width: 10),
             Expanded(
               child: PPButton('Start one at a time',
-                  kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
+                  kind: BtnKind.primary, expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
             ),
           ])
         else
@@ -998,7 +998,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
                   const SizedBox(width: 10),
                   Expanded(
                     child: PPButton('Start one at a time',
-                        kind: BtnKind.primary, trailingIcon: 'arrow-right', expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
+                        kind: BtnKind.primary, expand: true, height: 38, onPressed: questions.isEmpty ? null : () => _openPager(0)),
                   ),
                 ])
               : const SizedBox.shrink(),
@@ -1215,9 +1215,15 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final hint = _setKind == 'timed'
         ? 'Questions that fit $_setMinutes minutes'
         : (_setKind == 'mistakes'
-            ? (_mistakes > 0 ? 'Up to 10 you missed or got partly, $_mistakes in all' : 'Nothing to redo. Questions you miss come back here')
-            : (unseen > 0 ? 'Up to 10 you haven\'t tried, $unseen left' : 'Up to 10 you haven\'t tried'));
+            ? (_mistakes > 0 ? '$_mistakes you missed or got partly' : 'Nothing to redo. Questions you miss come back here')
+            : (unseen > 0 ? '$unseen you haven\'t tried' : 'Up to 10 you haven\'t tried'));
     final can = !(_setKind == 'mistakes' && _mistakes == 0);
+    final size = math.min(10, _setKind == 'mistakes' ? _mistakes : unseen);
+    final go = _setKind == 'timed'
+        ? 'Start $_setMinutes minutes'
+        : size > 0
+            ? 'Start $size question${size == 1 ? '' : 's'}'
+            : 'Start';
     return PPCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Semantics(header: true, child: Text('Start a set', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3))),
@@ -1265,10 +1271,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           MinutesSlider(value: _setMinutes, onChanged: (v) => setState(() => context.read<AppState>().setTimedMinutes(v))),
         ],
         const SizedBox(height: 12),
-        Row(children: [
-          Expanded(child: Text(hint, style: PPType.body(context, size: 14, color: c.muted, height: 1.4))),
-          const SizedBox(width: 12),
-          PPButton('Start',
+        HeadRow(Text(hint, style: PPType.body(context, size: 14, color: c.muted, height: 1.4)), [
+          PPButton(go,
               kind: BtnKind.primary,
               busy: _startingSet,
               onPressed: !can
@@ -1456,9 +1460,9 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             const SizedBox(height: 14),
             Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
               if (old)
-                PPButton('Browse all $beforeN', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => _showOlder(e.name, before!))
+                PPButton('Browse all $beforeN', kind: BtnKind.primary, onPressed: () => _showOlder(e.name, before!))
               else ...[
-                PPButton('Start $name', kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => _startSet('unseen', subject: e.name)),
+                PPButton('Start $name', kind: BtnKind.primary, onPressed: () => _startSet('unseen', subject: e.name)),
                 LinkText('Browse all ${e.count}', onTap: () => _show(subject: e.name)),
               ],
             ]),
@@ -1595,7 +1599,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
       onTap: () => _openPager(i),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         Row(children: [
-          Expanded(child: MonoLabel([q.sourceLine, q.level].where((x) => x.isNotEmpty).join(' · '))),
+          Expanded(child: MonoLabel([q.sourceLine, otherLevel(s.user?.subjects ?? const <SubjectPref>[], q.subject, q.level)].where((x) => x.isNotEmpty).join(' · '))),
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
             decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(8)),

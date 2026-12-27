@@ -273,7 +273,7 @@ void main() {
 
     testWidgets('Progress counts the topics of the course', (t) async {
       await open(t, const YouScreen(), tab: 3);
-      expect(find.text('2 of 3 syllabus topics practised'), findsOneWidget);
+      expect(find.text('2 of 3 topics practised'), findsOneWidget);
       expect(find.text('2/3'), findsWidgets);
       expect(find.textContaining('with full marks'), findsOneWidget);
       await close(t);

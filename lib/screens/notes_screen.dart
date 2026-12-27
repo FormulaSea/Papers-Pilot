@@ -600,17 +600,18 @@ class _NotesScreenState extends State<NotesScreen> {
 
     // Up next: per book its weakest topic, or the next note not opened.
     final upNext = <(String, _ShelfNote)>[];
+    final manyBooks = books.length > 1; // with one subject its name on every cover says nothing
     for (final sj in books) {
       final list = bySubject[sj]!;
       final weak = list.where((i) => i.mastery != null && i.mastery! < 75 && i.n.id != hero?.n.id).toList()
         ..sort((a, b) => a.mastery!.compareTo(b.mastery!));
       if (weak.isNotEmpty) {
-        upNext.add(('${shortSubject(sj)} · weakest ${weak.first.mastery!.round()}%', weak.first));
+        upNext.add((manyBooks ? '${shortSubject(sj)} · weakest ${weak.first.mastery!.round()}%' : 'Weakest ${weak.first.mastery!.round()}%', weak.first));
         continue;
       }
       final fresh = list.where((i) => i.read == null).toList()
         ..sort((a, b) => a.code.compareTo(b.code));
-      if (fresh.isNotEmpty) upNext.add(('${shortSubject(sj)} · not opened yet', fresh.first));
+      if (fresh.isNotEmpty) upNext.add((manyBooks ? '${shortSubject(sj)} · not opened yet' : 'Not opened yet', fresh.first));
     }
     final upNextShown = upNext.take(wide ? 6 : 4).toList();
 

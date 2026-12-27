@@ -254,7 +254,6 @@ class _YouScreenState extends State<YouScreen> {
               const SizedBox(width: 8),
               SubjectChip(shortSubject(n),
                   subject: n,
-                  level: _levelOf(s, n),
                   count: all.where((t) => _same(_subj(t), n) && !asBool(t['previous'])).fold<int>(0, (a, t) => a + _total(t)),
                   selected: chosen.isNotEmpty && _same(chosen, n),
                   onTap: () => setState(() => subject = n)),
@@ -292,8 +291,6 @@ class _YouScreenState extends State<YouScreen> {
     final full = topics.fold<int>(0, (a, t) => a + asInt(t['correct']));
     topics = topics.where(isCourseTopic).toList();
     final seen = topics.where((t) => asInt(t['attempted']) > 0).length;
-    final unseen = topics.length - seen;
-    final covered = topics.isEmpty ? 0 : (100 * seen / topics.length).round();
     final cal = asList(home?['calendar']).map(asMap).toList();
     final week = [for (final d in cal.length > 7 ? cal.sublist(cal.length - 7) : cal) asInt(d['attempts'], asInt(d['count']))];
     final next = focus.firstOrNull ?? topics.firstOrNull;
@@ -302,7 +299,7 @@ class _YouScreenState extends State<YouScreen> {
           padding: const EdgeInsets.only(top: 12),
           child: Semantics(
             button: onTap != null,
-            label: '$label: $value $unit. $sub',
+            label: '$label: $value${unit.isEmpty ? '' : ' $unit'}${sub.isEmpty ? '' : '. $sub'}',
             excludeSemantics: true,
             child: Material(
               color: c.surface2.withValues(alpha: .4),
@@ -320,7 +317,7 @@ class _YouScreenState extends State<YouScreen> {
                           TextSpan(text: value, style: PPType.display(context, size: 22, weight: FontWeight.w600, color: tint)),
                           if (unit.isNotEmpty) TextSpan(text: ' $unit', style: PPType.body(context, size: 14, color: c.muted)),
                         ])),
-                        Text(sub, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
+                        if (sub.isNotEmpty) Text(sub, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
                       ]),
                     ),
                     const SizedBox(width: 10),
@@ -331,6 +328,7 @@ class _YouScreenState extends State<YouScreen> {
             ),
           ),
         );
+    final weekTotal = week.fold<int>(0, (a, b) => a + b);
     final top = week.isEmpty ? 1 : math.max(1, week.reduce(math.max));
     final bars = SizedBox(
       height: 34,
@@ -347,53 +345,34 @@ class _YouScreenState extends State<YouScreen> {
           ),
       ]),
     );
-    final on = (covered / 100 * 16).round();
-    final grid = Column(mainAxisSize: MainAxisSize.min, children: [
-      for (var r = 0; r < 4; r++)
-        Row(mainAxisSize: MainAxisSize.min, children: [
-          for (var i = 0; i < 4; i++)
-            Container(
-              width: 8,
-              height: 7,
-              margin: const EdgeInsets.all(1.25),
-              decoration: BoxDecoration(color: r * 4 + i < on ? c.ok : c.line, borderRadius: BorderRadius.circular(2)),
-            ),
-        ]),
-    ]);
-
     return Material(
       color: c.paper,
       clipBehavior: Clip.antiAlias,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        if (next != null) _nextCard(context, c, nav, s, next),
+        if (next != null) _nextCard(context, c, nav, next, oneSubject: chosen.isNotEmpty || subjects <= 1),
         Padding(
           padding: const EdgeInsets.all(18),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Text(chosen.isEmpty ? 'IB Readiness · $subjects subject${subjects == 1 ? '' : 's'}' : 'IB Readiness · ${shortSubject(chosen)}',
-                style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: c.accent, height: 1.3)),
-            const SizedBox(height: 12),
             Row(children: [
               PctRing.topics(seen, topics.length, size: 78, line: 7),
               const SizedBox(width: 18),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(topics.isEmpty ? 'Syllabus readiness' : '$seen of ${topics.length} syllabus topics practised',
+                  Text(topics.isEmpty ? 'Syllabus readiness' : '$seen of ${topics.length} topics practised',
                       style: PPType.display(context, size: 20, weight: FontWeight.w600)),
                   const SizedBox(height: 4),
                   Text(
                       overall == null
-                          ? '${topics.length} syllabus topics ready'
+                          ? 'No questions answered yet'
                           : '$full of $tried question${tried == 1 ? '' : 's'} with full marks',
                       style: PPType.body(context, size: 14, color: c.muted, height: 1.35)),
                 ]),
               ),
             ]),
             const SizedBox(height: 6),
-            figure('This week', '${week.fold<int>(0, (a, b) => a + b)}', 'Today: ${week.isEmpty ? 0 : week.last} so far', bars, unit: 'Qs'),
-            figure('Syllabus covered', '$covered%',
-                topics.isEmpty ? 'No topics yet' : (unseen == 0 ? 'Every topic tried' : '$unseen topic${unseen == 1 ? '' : 's'} still unseen'), grid),
-            figure('Mistakes to review', '$mistakes', mistakes == 0 ? 'Nothing to redo' : 'Missed or partly right', const WebPicture('set_mistakes', width: 36, height: 32),
+            figure('This week', '$weekTotal', '', bars, unit: weekTotal == 1 ? 'question' : 'questions'),
+            figure('Mistakes to review', '$mistakes', mistakes == 0 ? 'Nothing to redo' : 'Redo them', const WebPicture('set_mistakes', width: 36, height: 32),
                 tint: mistakes == 0 ? null : c.accent,
                 onTap: mistakes == 0 ? null : () => nav.openBank(BankRequest(subject: chosen, status: 'mistakes', sort: 'weakest'))),
           ]),
@@ -403,11 +382,10 @@ class _YouScreenState extends State<YouScreen> {
   }
 
   /// The next topic on a sheet of paper, lying on its subject's colours.
-  Widget _nextCard(BuildContext context, PPColors c, NavController nav, AppState s, Map<String, dynamic> t) {
+  Widget _nextCard(BuildContext context, PPColors c, NavController nav, Map<String, dynamic> t, {required bool oneSubject}) {
     final subj = _subj(t);
     final topic = asStr(t['topic']);
     final code = resolveTopicUnit(t).code;
-    final level = _levelOf(s, subj);
     final pct = _pct(t);
     final total = _total(t);
     final sheet = Container(
@@ -418,7 +396,7 @@ class _YouScreenState extends State<YouScreen> {
         boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: .12), blurRadius: 24, offset: const Offset(0, 6))],
       ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text('Focus next · ${shortSubject(subj)}${level.isEmpty ? '' : ' $level'}',
+        Text(oneSubject ? 'Focus next' : 'Focus next · ${shortSubject(subj)}',
             style: PPType.body(context, size: 13.5, weight: FontWeight.w600, color: c.accent, height: 1.3)),
         const SizedBox(height: 8),
         Text(topicTitle(topic, code: code), style: PPType.display(context, size: 19, weight: FontWeight.w600)),
@@ -430,8 +408,8 @@ class _YouScreenState extends State<YouScreen> {
         const SizedBox(height: 14),
         Wrap(spacing: 18, runSpacing: 4, crossAxisAlignment: WrapCrossAlignment.center, children: [
           PPButton('${pct != null ? 'Practise' : 'Start'}${code.isEmpty ? '' : ' $code'}',
-              kind: BtnKind.primary, trailingIcon: 'arrow-right', onPressed: () => nav.openBank(topicRequest(t))),
-          LinkText('Revise topic', strong: false, onTap: () => nav.openNote(subject: subj, topic: topic)),
+              kind: BtnKind.primary, onPressed: () => nav.openBank(topicRequest(t))),
+          LinkText('Read the note', strong: false, onTap: () => nav.openNote(subject: subj, topic: topic)),
         ]),
       ]),
     );
@@ -494,8 +472,8 @@ class _YouScreenState extends State<YouScreen> {
                     Text('${shortSubject(subj)} · ${masteryBandLabel(_pct(t))}',
                         maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, color: c.muted, height: 1.3)),
                     Wrap(spacing: 18, children: [
-                      LinkText('Revise', onTap: () => nav.openNote(subject: subj, topic: topic)),
-                      LinkText('Practise', strong: false, onTap: () => nav.openBank(topicRequest(t))),
+                      LinkText('Read the note', onTap: () => nav.openNote(subject: subj, topic: topic)),
+                      LinkText('Practise questions', strong: false, onTap: () => nav.openBank(topicRequest(t))),
                     ]),
                   ]),
                 ),

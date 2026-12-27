@@ -136,7 +136,7 @@ class UpdateInfo {
         .toList()
       ..sort((a, b) => b.build.compareTo(a.build));
     if (newer.length >= 2) {
-      return newer.map((e) => 'v${e.version} — ${e.notes}').join('\n');
+      return newer.map((e) => '${e.version}: ${e.notes}').join('\n');
     }
     if (newer.length == 1) return newer.first.notes;
     return notes;
