@@ -261,21 +261,21 @@ class LangStore extends ChangeNotifier {
     core = empty();
     notifyListeners();
     final waiting = await _readLocal();
-    if (_course != c) return;
+    if (_course != c || _user != user) return;
     if (waiting != null) {
       core = _whole(waiting);
       _dirty = true;
     }
     try {
       final d = asMap(await _api.get('/api/languages/doc/$_key'));
-      if (_course != c) return;
+      if (_course != c || _user != user) return;
       _version = asInt(d['version']);
       if (asBool(d['exists'])) {
         // Edits made while this was on its way are in [core] too.
         core = _dirty ? merge(core, asMap(d['doc'])) : _whole(asMap(d['doc']));
       }
     } catch (_) {
-      if (_course != c) return;
+      if (_course != c || _user != user) return;
       status = 'Not connected';
       failed = waiting == null;
     }
@@ -284,12 +284,12 @@ class LangStore extends ChangeNotifier {
     if (failed) return;
     try {
       final l = asMap(await _api.get('/api/languages/docs', query: {'prefix': '${c.id}:w:'}));
-      if (_course == c) pieces = asList(l['docs']).map(asMap).toList();
+      if (_course == c && _user == user) pieces = asList(l['docs']).map(asMap).toList();
       notifyListeners();
     } catch (_) {
       // The list of written pieces is extra here.
     }
-    if (_dirty && _course == c) await _save();
+    if (_dirty && _course == c && _user == user) await _save();
   }
 
   // ---------- Reading the document ----------
@@ -427,6 +427,7 @@ class LangStore extends ChangeNotifier {
 
   Future<void> _saveLoop() async {
     final mine = _key;
+    final who = _user;
     final slot = _slot;
     final path = '/api/languages/doc/$mine';
     for (var attempt = 0; attempt < 4; attempt++) {
@@ -434,7 +435,7 @@ class LangStore extends ChangeNotifier {
       _dirty = false;
       try {
         final r = asMap(await _api.put(path, {'doc': sent, 'expected_version': _version}));
-        if (mine != _key) return;
+        if (mine != _key || who != _user) return;
         _version = asInt(r['version'], _version + 1);
         if (_dirty) continue; // edited while it was on its way
         await (await SharedPreferences.getInstance()).remove(slot);
@@ -442,12 +443,12 @@ class LangStore extends ChangeNotifier {
         notifyListeners();
         return;
       } on ApiException catch (e) {
-        if (mine != _key) return;
+        if (mine != _key || who != _user) return;
         _dirty = true;
         if (e.status != 409) break;
         try {
           final d = asMap(await _api.get(path));
-          if (mine != _key) return;
+          if (mine != _key || who != _user) return;
           _version = asInt(d['version']);
           core = merge(core, asMap(d['doc']));
           await _writeLocal(slot, core);

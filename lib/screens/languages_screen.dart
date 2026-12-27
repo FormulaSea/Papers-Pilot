@@ -557,6 +557,21 @@ class LangRoute {
   const LangRoute.oral() : this._(LangPageKind.oral);
 }
 
+bool _langHasWordMatch(String hay, String needle) {
+  if (hay.isEmpty || needle.isEmpty) return false;
+  if (hay == needle) return true;
+  final padded = ' $hay ';
+  final idx = padded.indexOf(' $needle ');
+  if (idx < 0) return false;
+  final before = padded.substring(0, idx).trim();
+  final after = padded.substring(idx + needle.length + 2).trim();
+  if (RegExp(r'(?:^| )(?:not|never|no|neither|without)$').hasMatch(before) ||
+      RegExp(r'^(?:degil|değil)(?: |$)').hasMatch(after)) {
+    return false;
+  }
+  return true;
+}
+
 /// Marks a reading answer the way the paper does; a true or false also needs the right words from the text.
 @visibleForTesting
 bool langAnswerRight(Map<String, dynamic> q, String answer, String reason) {
@@ -571,7 +586,7 @@ bool langAnswerRight(Map<String, dynamic> q, String answer, String reason) {
     case 'word':
       return asList(q['a']).any((w) => langNorm('$w') == n);
     default:
-      return n.isNotEmpty && asList(q['a']).any((w) => n.contains(langNorm('$w')));
+      return n.isNotEmpty && asList(q['a']).any((w) => _langHasWordMatch(n, langNorm('$w')));
   }
 }
 

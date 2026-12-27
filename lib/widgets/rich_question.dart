@@ -43,6 +43,7 @@ String richFigureSvg(Map<String, dynamic> fig, PPColors c) {
     if (pts.length < 2) return '';
     final tMax = pts.map((p) => p[0]).reduce(math.max);
     final vMax = pts.map((p) => p[1]).reduce(math.max);
+    if (tMax <= 0 || vMax <= 0) return '';
     final xs = tMax <= 30 ? 5 : 10;
     final ys = _niceStep(vMax);
     final xMax = (tMax / xs).ceil() * xs;

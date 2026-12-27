@@ -201,11 +201,16 @@ class _HomeworkScreenState extends State<HomeworkScreen> with WidgetsBindingObse
     FocusScope.of(context).unfocus();
     setState(() => _busy = true);
     try {
-      await w.handIn();
+      final nextVersion = await w.handIn();
       if (!mounted) return;
       _work = null;
       w.close();
-      setState(() => _h = {..._h!, 'answers': w.answers, 'handed': DateTime.now().toUtc().toIso8601String()});
+      setState(() => _h = {
+            ..._h!,
+            'version': nextVersion,
+            'answers': w.answers,
+            'handed': DateTime.now().toUtc().toIso8601String(),
+          });
       toast(context, 'Handed in');
       await _load();
     } on ApiException catch (e) {
@@ -268,7 +273,7 @@ class _HomeworkScreenState extends State<HomeworkScreen> with WidgetsBindingObse
                   MessageView(title: "Couldn't open the homework", body: _error, actionLabel: 'Try again', onAction: _load)
                 else if (h == null)
                   const LoadingView()
-                else if (marking)
+                else if (marking && _questions.isNotEmpty)
                   ..._markView(_n!.clamp(0, _questions.length - 1))
                 else if (teacher)
                   ..._resultView()
@@ -640,12 +645,12 @@ class _HomeworkScreenState extends State<HomeworkScreen> with WidgetsBindingObse
   }
 
   void _setPerson(String id, Map<String, dynamic> Function(Map<String, dynamic>) change) =>
-      setState(() => _h = {..._h!, 'people': [for (final p in _people) p['id'] == id ? {...p, ...change(p)} : p]});
+      setState(() => _h = {..._h!, 'people': [for (final p in _people) asStr(p['id']) == id ? {...p, ...change(p)} : p]});
 
   List<dynamic> _with(Map<String, dynamic> p, int n, int? v) => [...asList(p['marks'])]..[n] = v;
 
   Future<void> _give(String id, int n, int? marks) async {
-    final was = asList(_people.firstWhere((p) => p['id'] == id)['marks'])[n] as int?;
+    final was = asList(_people.firstWhere((p) => asStr(p['id']) == id)['marks'])[n] as int?;
     _setPerson(id, (p) => {'marks': _with(p, n, marks)});
     try {
       final r = asMap(await api.post('$_path/marks', {'student': id, 'n': n, 'marks': marks}));

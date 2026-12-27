@@ -1283,6 +1283,9 @@ class OfflineStore {
         } else {
           filtered.sort((a, b) => ((b['year'] as num?)?.toInt() ?? 0).compareTo((a['year'] as num?)?.toInt() ?? 0));
         }
+      case 'newest':
+        filtered.sort((a, b) => (((b['db_id'] ?? b['id']) as num?)?.toInt() ?? 0)
+            .compareTo((((a['db_id'] ?? a['id']) as num?)?.toInt() ?? 0)));
       case 'year_desc':
       default:
         filtered.sort((a, b) => ((b['year'] as num?)?.toInt() ?? 0).compareTo((a['year'] as num?)?.toInt() ?? 0));
