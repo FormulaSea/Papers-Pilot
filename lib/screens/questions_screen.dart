@@ -667,8 +667,8 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
     final atRoot = !_browseAll && f.count == 0 && f.search.isEmpty;
     final showDir = atRoot && (dirSubjects.isNotEmpty || (loading && questions.isEmpty));
     final reduce = MediaQuery.maybeDisableAnimationsOf(context) ?? false;
-    final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5);
-    final barH = 56.0 + (textScale - 1.0) * 16.0;
+    final textScale = MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0);
+    final barH = 56.0 + (textScale - 1.0) * 22.0;
 
     final searchSliver = SliverAppBar(
       floating: true,

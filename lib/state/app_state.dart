@@ -569,8 +569,9 @@ class AppState extends ChangeNotifier {
   /// Saves the reading position. Without a connection it waits in the outbox like any other change; the server
   /// goes by the time of reading, so an old position sent late never replaces a newer one.
   Future<void> _sendNoteRead(int nid, int page, int? uid) async {
+    final furthest = asInt(noteReads[nid]?['max_page']);
     try {
-      await api.post('/api/notes/$nid/read', {'page': page});
+      await api.post('/api/notes/$nid/read', {'page': page, if (furthest > page) 'max_page': furthest});
       if (user?.id == uid) setOnboarding({'note': true});
     } on ApiException catch (e) {
       if (e.shouldQueue) await _queueNoteRead(nid, page, uid);

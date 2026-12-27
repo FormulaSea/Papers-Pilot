@@ -861,7 +861,7 @@ class _NotesScreenState extends State<NotesScreen> {
               ],
             ])
           : SizedBox(
-              height: 82 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.4) - 1) * 44,
+              height: 86 + (MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 2.0) - 1) * 56,
               child: ListView.separated(
                 scrollDirection: Axis.horizontal,
                 clipBehavior: Clip.none,

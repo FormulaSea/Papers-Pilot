@@ -1390,7 +1390,11 @@ class _InkLayerState extends State<InkLayer> {
                         ? const {PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus}
                         : null,
                   ),
-                  (_) {},
+                  (EagerGestureRecognizer instance) {
+                    instance.supportedDevices = widget.tools.stylusOnly
+                        ? const {PointerDeviceKind.stylus, PointerDeviceKind.invertedStylus}
+                        : null;
+                  },
                 ),
               },
               child: painter,
