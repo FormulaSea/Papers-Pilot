@@ -467,7 +467,8 @@ void main() {
       await _shot(tester, '${t}_06_packs');
       await _tapText(tester, 'Cards');
       await _shot(tester, '${t}_05_flashcards');
-      await tester.tap(find.text('Library').last);
+      // Tablets name the three shelves in the rail; phones have one Library tab.
+      await tester.tap(find.text(find.text('Library').evaluate().isEmpty ? 'Notes' : 'Library').last);
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 70));
       await expectLater(find.byType(MaterialApp), matchesGoldenFile('shots/${t}_07_moving.png'));
