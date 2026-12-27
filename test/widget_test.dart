@@ -518,7 +518,7 @@ void main() {
     expect(tester.takeException(), isNull);
 
     // Crawl every bottom nav tab and verify zero layout/runtime exceptions
-    for (final label in const ['Questions', 'Notes', 'Progress', 'Today']) {
+    for (final label in const ['Questions', 'Library', 'Progress', 'Today']) {
       await tester.tap(find.text(label).last);
       await tester.pump(const Duration(milliseconds: 80));
       expect(tester.takeException(), isNull);

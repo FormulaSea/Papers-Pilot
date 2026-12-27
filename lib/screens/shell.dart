@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
@@ -204,15 +206,110 @@ class _ShellStack extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final index = context.select<NavController, int>((n) => n.index);
-    return IndexedStack(index: index, children: [
+    // On tablets Notes, IA & EE and Languages are tabs of their own.
+    final shelf = context.select<NavController, int>((n) => n.notesShelf);
+    return _TabEntrance(index: index == 2 ? 20 + shelf : index, child: IndexedStack(index: index, children: [
       TickerMode(enabled: index == 0, child: const TodayScreen()),
       TickerMode(enabled: index == 1, child: const PracticeScreen()),
       TickerMode(enabled: index == 2, child: const NotesScreen()),
       TickerMode(enabled: index == 3, child: const YouScreen()),
       TickerMode(enabled: index == NavController.cardsTab, child: const FlashcardsScreen()),
       TickerMode(enabled: index == NavController.classTab, child: const ClassScreen()),
-    ]);
+    ]));
   }
+}
+
+/// The page of a newly chosen tab fades in and settles into place, as on the website.
+class _TabEntrance extends StatefulWidget {
+  final int index;
+  final Widget child;
+  const _TabEntrance({required this.index, required this.child});
+  @override
+  State<_TabEntrance> createState() => _TabEntranceState();
+}
+
+class _TabEntranceState extends State<_TabEntrance> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctl = AnimationController(vsync: this, duration: PPMotion.medium, value: 1);
+  late final Animation<double> _in = CurvedAnimation(parent: _ctl, curve: PPMotion.easeOut);
+
+  @override
+  void didUpdateWidget(covariant _TabEntrance old) {
+    super.didUpdateWidget(old);
+    if (old.index != widget.index && !PPMotion.reduced(context)) _ctl.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: _in,
+        child: AnimatedBuilder(
+          animation: _in,
+          builder: (context, child) => Transform.translate(offset: Offset(0, 8 * (1 - _in.value)), child: child),
+          child: widget.child,
+        ),
+      );
+}
+
+/// Plays a tab's small icon movement once each time the tab is chosen: the house hops, the card flips,
+/// the page turns, the bars grow. The website's icons do the same.
+class _TabIconMotion extends StatefulWidget {
+  final int tab;
+  final bool on;
+  final Widget child;
+  const _TabIconMotion({required this.tab, required this.on, required this.child});
+  @override
+  State<_TabIconMotion> createState() => _TabIconMotionState();
+}
+
+class _TabIconMotionState extends State<_TabIconMotion> with SingleTickerProviderStateMixin {
+  late final AnimationController _ctl = AnimationController(vsync: this, duration: PPMotion.hero, value: 1);
+
+  @override
+  void didUpdateWidget(covariant _TabIconMotion old) {
+    super.didUpdateWidget(old);
+    if (widget.on && !old.on && !PPMotion.reduced(context)) _ctl.forward(from: 0);
+  }
+
+  @override
+  void dispose() {
+    _ctl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _ctl,
+        builder: (context, child) {
+          final t = _ctl.value;
+          if (t == 1) return child!;
+          final wave = math.sin(math.pi * PPMotion.easeOut.transform(t)); // 0 → 1 → 0
+          final m = Matrix4.identity();
+          var from = Alignment.center;
+          switch (widget.tab) {
+            case 1: // the sheet tips and comes back
+              from = Alignment.bottomCenter;
+              m.rotateZ(-.2 * wave);
+            case 2: // the page turns
+              m.scaleByDouble(1 - .75 * wave, 1, 1, 1);
+            case 3: // the bars grow
+              from = Alignment.bottomCenter;
+              m.scaleByDouble(1, .2 + .8 * PPMotion.spring.transform(t), 1, 1);
+            case NavController.cardsTab: // the card flips over once
+              m
+                ..setEntry(3, 2, .012)
+                ..rotateY(math.pi * 2 * PPMotion.easeInOut.transform(t));
+            default: // a hop
+              m.translateByDouble(0, -5 * wave, 0, 1);
+          }
+          return Transform(alignment: from, transform: m, child: child);
+        },
+        child: widget.child,
+      );
 }
 
 Widget _shellTabIcon(
@@ -224,7 +321,7 @@ Widget _shellTabIcon(
 }) {
   final name = switch (i) { 0 => 'home', 1 => 'bank', 2 => 'notes', 3 => 'progress', NavController.classTab => 'users', _ => 'cards' };
   return Stack(clipBehavior: Clip.none, children: [
-    PPIcon(name, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8),
+    _TabIconMotion(tab: i, on: on, child: PPIcon(name, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8)),
     if (i == 1 && (pdfReady || pdfBuilding))
       Positioned(
         top: -3,
@@ -250,8 +347,8 @@ class _ShellBottomBar extends StatelessWidget {
     final n = context.read<NavController>();
     // Bar order; the numbers are the tabs' NavController numbers.
     const order = [0, 1, NavController.cardsTab, 2, NavController.classTab, 3];
-    const labels = {0: 'Today', 1: 'Questions', NavController.cardsTab: 'Cards', 2: 'Notes', NavController.classTab: 'Class', 3: 'Progress'};
-    final animDur = PPMotion.of(context, PPMotion.short);
+    // The Library holds Notes, IA & EE and Languages; the tablet rail lists the three by name instead.
+    const labels = {0: 'Today', 1: 'Questions', NavController.cardsTab: 'Cards', 2: 'Library', NavController.classTab: 'Class', 3: 'Progress'};
 
     TextStyle labelStyle(double size, bool on) =>
         PPType.body(context, weight: on ? FontWeight.w600 : FontWeight.w500, color: on ? c.accent : c.ink, height: 1.1)
@@ -282,7 +379,7 @@ class _ShellBottomBar extends StatelessWidget {
         selected: on,
         label: semantic,
         excludeSemantics: true,
-        child: InkWell(
+        child: PPPressable(pressedScale: .94, child: InkWell(
           customBorder: const StadiumBorder(),
           onTap: () {
             if (i == 1) {
@@ -294,12 +391,9 @@ class _ShellBottomBar extends StatelessWidget {
             }
             AppTourController.instance.notifyTabTapped(i);
           },
-          child: AnimatedContainer(
-            duration: animDur,
-            curve: PPMotion.easeOut,
+          child: Container(
             constraints: const BoxConstraints(minHeight: 54),
             padding: const EdgeInsets.symmetric(vertical: 6),
-            decoration: ShapeDecoration(shape: const StadiumBorder(), color: on ? c.ink.withValues(alpha: c.dark ? .14 : .07) : Colors.transparent),
             child: Column(mainAxisSize: MainAxisSize.min, mainAxisAlignment: MainAxisAlignment.center, children: [
               _shellTabIcon(c, i, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding),
               const SizedBox(height: 3),
@@ -312,7 +406,7 @@ class _ShellBottomBar extends StatelessWidget {
               ),
             ]),
           ),
-        ),
+        )),
       );
     }
 
@@ -320,7 +414,24 @@ class _ShellBottomBar extends StatelessWidget {
       padding: const EdgeInsets.all(4),
       child: LayoutBuilder(builder: (context, box) {
         final size = labelSize(box.maxWidth / order.length - 5);
-        return Row(children: [for (final i in order) Expanded(child: item(i, size))]);
+        return Stack(children: [
+          // The highlight slides from the old tab to the new one.
+          Positioned.fill(
+            child: AnimatedAlign(
+              duration: PPMotion.of(context, PPMotion.long),
+              curve: PPMotion.easeOut,
+              alignment: Alignment(-1 + 2 * order.indexOf(navIndex) / (order.length - 1), 0),
+              child: FractionallySizedBox(
+                widthFactor: 1 / order.length,
+                heightFactor: 1,
+                child: DecoratedBox(
+                  decoration: ShapeDecoration(shape: const StadiumBorder(), color: c.ink.withValues(alpha: c.dark ? .14 : .07)),
+                ),
+              ),
+            ),
+          ),
+          Row(children: [for (final i in order) Expanded(child: item(i, size))]),
+        ]);
       }),
     );
   }
@@ -343,7 +454,7 @@ class _ShellRail extends StatelessWidget {
           (shelf == null || notesShelf == shelf);
       final Widget glyph;
       if (iconName.isNotEmpty) {
-        glyph = PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8);
+        glyph = _TabIconMotion(tab: tab, on: on, child: PPIcon(iconName, size: 22, color: on ? c.accent : c.ink, stroke: on ? 2 : 1.8));
       } else {
         glyph = _shellTabIcon(c, tab, on, pdfReady: pdfReady, pdfBuilding: pdfBuilding);
       }
@@ -353,7 +464,7 @@ class _ShellRail extends StatelessWidget {
         selected: on,
         label: tab == 1 && pdfReady ? '$label, PDF ready' : label,
         excludeSemantics: true,
-        child: InkWell(
+        child: PPPressable(pressedScale: .94, child: InkWell(
           borderRadius: BorderRadius.circular(14),
           onTap: () {
             if (shelf == 0 && navIndex == 2 && notesShelf == 0) {
@@ -385,7 +496,7 @@ class _ShellRail extends StatelessWidget {
               ),
             ]),
           ),
-        ),
+        )),
       );
     }
 

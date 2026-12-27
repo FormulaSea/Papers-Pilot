@@ -89,7 +89,7 @@ void main() {
         expect(tester.takeException(), isNull);
 
         
-        for (final tab in ['Questions', 'Notes', 'Progress', 'Today']) {
+        for (final tab in ['Questions', entry.value.width >= 700 ? 'Notes' : 'Library', 'Progress', 'Today']) {
           final finder = find.text(tab);
           expect(finder, findsWidgets, reason: 'Missing nav tab $tab on ${entry.key}');
           await tester.tap(finder.last);

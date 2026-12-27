@@ -132,7 +132,7 @@ class GlassSegmented extends StatelessWidget {
             child: Semantics(
               selected: i == index,
               button: true,
-              child: Material(
+              child: PPPressable(pressedScale: PPMotion.pressScaleSmall, child: Material(
                 color: i == index ? c.primary : Colors.transparent,
                 shape: const StadiumBorder(),
                 child: InkWell(
@@ -161,7 +161,7 @@ class GlassSegmented extends StatelessWidget {
                     ]),
                   ),
                 ),
-              ),
+              )),
             ),
           ),
       ]),

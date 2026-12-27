@@ -38,7 +38,7 @@ class NotesShelfSwitch extends StatelessWidget {
               child: Semantics(
                 button: true,
                 selected: shelf == item.$1,
-                child: GestureDetector(
+                child: PPPressable(pressedScale: PPMotion.pressScaleSmall, child: GestureDetector(
                   onTap: () => nav.setNotesShelf(item.$1),
                   child: AnimatedContainer(
                     duration: PPMotion.of(context, PPMotion.short),
@@ -69,7 +69,7 @@ class NotesShelfSwitch extends StatelessWidget {
                       ),
                     ),
                   ),
-                ),
+                )),
               ),
             ),
         ]),

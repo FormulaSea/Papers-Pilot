@@ -616,7 +616,7 @@ class PictureCard extends StatelessWidget {
               constraints: const BoxConstraints(minHeight: 84),
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-                child: Row(children: [picture, const SizedBox(width: 14), Expanded(child: child)]),
+                child: Row(children: [PressMove(scale: 1.07, child: picture), const SizedBox(width: 14), Expanded(child: child)]),
               ),
             ),
           ),

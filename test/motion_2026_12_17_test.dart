@@ -486,7 +486,7 @@ void main() {
       expect(today.left, inInclusiveRange(12, 24), reason: 'Today title');
       expect(today.top, inInclusiveRange(4, 60), reason: 'Today title');
       // Bottom bar (Class instead of Packs since 1.13.0). All labels sit on one line, in order, equally spaced, inside the screen.
-      final navLabels = ['Today', 'Questions', 'Cards', 'Notes', 'Class', 'Progress'];
+      final navLabels = ['Today', 'Questions', 'Cards', 'Library', 'Class', 'Progress'];
       final navRects = [for (final l in navLabels) tester.getRect(find.text(l).last)];
       for (var i = 0; i < navRects.length; i++) {
         expect(navRects[i].center.dy, closeTo(navRects[0].center.dy, 1.5), reason: 'Nav ${navLabels[i]} on the bar line');
@@ -507,7 +507,7 @@ void main() {
       expect(find.byTooltip('Pack builder'), findsOneWidget);
 
       // Notes tab opens on the library
-      await tester.tap(find.text('Notes').last);
+      await tester.tap(find.text('Library').last);
       for (var i = 0; i < 4; i++) {
         await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 30)));
         await tester.pump(const Duration(milliseconds: 250));
