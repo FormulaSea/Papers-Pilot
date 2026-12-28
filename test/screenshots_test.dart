@@ -42,8 +42,8 @@ const _subjects = [
 
 const _topics = {
   'Physics': ['A.1 Kinematics', 'A.2 Forces and momentum', 'B.1 Thermal energy transfers', 'D.2 Electric and magnetic fields', 'E.3 Radioactive decay'],
-  'Chemistry': ['Structure 1.4 Counting particles by mass', 'Reactivity 2.2 How fast? Rates', 'Reactivity 3.1 Proton transfer', 'Structure 2.1 Ionic model'],
-  'Mathematics: Analysis and Approaches': ['Calculus: Integration', 'Functions: Transformations', 'Statistics: Normal distribution', 'Number and algebra: Sequences'],
+  'Chemistry': ['Structure 1.4 Counting particles by mass: The mole', 'Reactivity 2.2 How fast? The rate of chemical change', 'Reactivity 3.1 Proton transfer reactions', 'Structure 2.1 The ionic model'],
+  'Mathematics: Analysis and Approaches': ['Introduction to calculus', 'Transformations of graphs', 'Differentiation rules and the second derivative', 'Stationary points, optimisation and kinematics'],
 };
 
 const _stems = {
@@ -128,7 +128,14 @@ Map<String, dynamic> _facets() {
   };
 }
 
-User _user() => User.fromJson({'id': 42, 'username': 'kerem', 'display_name': 'Kerem', 'my_subjects': _subjects});
+const _languages = {
+  'lang_courses': [
+    {'course': 'lit', 'language': 'Turkish', 'level': 'HL'},
+    {'course': 'b', 'language': 'English', 'level': 'SL'},
+  ],
+};
+
+User _user() => User.fromJson({'id': 42, 'username': 'kerem', 'display_name': 'Kerem', 'my_subjects': _subjects, 'ui_prefs': _languages});
 
 Object? _route(String path, Map<String, String> q) {
   final user = _user();
@@ -140,8 +147,22 @@ Object? _route(String path, Map<String, String> q) {
   switch (path) {
     case '/api/classes':
       return {
-        'classes': [{'id': 'abcdefabcdef', 'name': 'DP1 Physics', 'role': 'student'}],
+        'classes': [
+          {'id': 'abcdefabcdef', 'name': 'DP1 Physics', 'role': 'student'},
+          {'id': 'fedcbafedcba', 'name': 'DP1 Economics', 'role': 'student'},
+        ],
         'may_make': false,
+      };
+    case '/api/classes/home':
+      String at(int days) => DateTime.now().toUtc().add(Duration(days: days)).toIso8601String();
+      return {
+        'classes': [
+          {'id': 'abcdefabcdef', 'name': 'DP1 Physics', 'subject': 'IB Physics', 'role': 'student', 'teacher': 'Ms Kaya', 'students': 14, 'files': 1, 'homework': 2, 'waiting': 1, 'next': {'title': 'Forces 1', 'due': at(3)}},
+          {'id': 'fedcbafedcba', 'name': 'DP1 Economics', 'subject': 'Economics', 'role': 'student', 'teacher': 'Mr Demir', 'students': 18, 'files': 0, 'homework': 1, 'waiting': 0},
+        ],
+        'todo': [{'cid': 'abcdefabcdef', 'class': 'DP1 Physics', 'id': 'w1', 'title': 'Forces 1', 'due': at(3), 'count': 6, 'total': 24, 'done': 2}],
+        'marked': [{'cid': 'fedcbafedcba', 'class': 'DP1 Economics', 'id': 'w2', 'title': 'Elasticity', 'due': at(-2), 'score': 17, 'total': 20}],
+        'to_mark': [], 'closing': [],
       };
     case '/api/classes/abcdefabcdef/room':
       final soon = DateTime.now().toUtc().add(const Duration(days: 3)).toIso8601String();
@@ -151,9 +172,9 @@ Object? _route(String path, Map<String, String> q) {
         'homework': [{'id': 'w1', 'title': 'Forces 1', 'due': soon, 'count': 6, 'total': 24, 'done': 2, 'handed': '', 'late': false}],
       };
     case '/api/auth/me':
-      return {'user': {'id': 42, 'username': 'kerem', 'display_name': 'Kerem', 'my_subjects': _subjects}};
+      return {'user': {'id': 42, 'username': 'kerem', 'display_name': 'Kerem', 'my_subjects': _subjects, 'ui_prefs': _languages}};
     case '/api/home':
-      return {...home, 'user': {'id': 42, 'username': 'kerem', 'display_name': 'Kerem', 'my_subjects': _subjects}};
+      return {...home, 'user': {'id': 42, 'username': 'kerem', 'display_name': 'Kerem', 'my_subjects': _subjects, 'ui_prefs': _languages}};
     case '/api/analytics':
       return {...analytics, 'facets': _facets()};
     case '/api/study-plan':
@@ -164,7 +185,11 @@ Object? _route(String path, Map<String, String> q) {
         'exam_date': '2027-05-04',
       };
     case '/api/announcements':
-      return {'announcements': []};
+      return {
+        'announcements': [
+          {'id': 1, 'title': 'All notes have new covers', 'severity': 'update', 'created_at': '2026-12-28T09:00:00Z'},
+        ]
+      };
     case '/api/bank':
       final subj = q['subject'] ?? '';
       final list = subj.isEmpty ? _qs : _qs.where((e) => e['subject_name'] == subj).toList();
@@ -178,7 +203,7 @@ Object? _route(String path, Map<String, String> q) {
           {
             'card_id': 'c$i',
             'subject_name': i.isEven ? 'Physics' : 'Chemistry',
-            'topic': i.isEven ? 'A.1 Kinematics' : 'Reactivity 2.2 How fast? Rates',
+            'topic': i.isEven ? 'A.1 Kinematics' : 'Reactivity 2.2 How fast? The rate of chemical change',
             'card_type': 'definition',
             'front_text': i.isEven ? 'What does the gradient of a velocity–time graph represent?' : 'Define activation energy.',
             'back_text': i.isEven ? 'Acceleration.' : 'The minimum energy colliding particles need for a reaction to occur.',
@@ -502,6 +527,11 @@ void main() {
       await _shot(tester, '${t}_18_coursework');
       await tester.pumpWidget(_wrap(const Scaffold(body: SafeArea(child: LanguagesScreen())), s, theme));
       await _shot(tester, '${t}_19_languages');
+      final book = find.byType(LanguageBook);
+      if (book.evaluate().isNotEmpty) {
+        await tester.tap(book.first);
+        await _shot(tester, '${t}_19b_language_book');
+      }
       await tester.pumpWidget(_wrap(const OfflineVaultPage(), s, theme));
       await _shot(tester, '${t}_11_offline');
       await tester.pumpWidget(_wrap(const NotificationsSettingsPage(), s, theme));

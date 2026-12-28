@@ -207,8 +207,8 @@ class QuestionPagerState extends State<QuestionPager> {
     final title = widget.title.isNotEmpty ? widget.title : (q.topic.isNotEmpty ? q.topic : q.subject);
 
     return Stack(children: [
-      // The subject's banner sits behind the header and fades into the page.
-      Positioned(left: 0, right: 0, top: 0, height: 150, child: SubjectBanner(subject: q.subject, fadeTo: c.bg, artOpacity: .3)),
+      // The subject's colours sit behind the header and fade into the page.
+      Positioned(left: 0, right: 0, top: 0, height: 150, child: SubjectWash(subject: q.subject, fadeTo: c.bg)),
       Column(children: [
         Center(
           child: ConstrainedBox(

@@ -21,6 +21,7 @@ import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/common.dart';
+import '../widgets/mail_code_sheet.dart';
 import '../widgets/icons.dart';
 import '../widgets/subject_art.dart';
 import '../widgets/update_ui.dart';
@@ -485,6 +486,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
     return [
       _card(context, c, 'Change password', 'At least 8 characters.', PPButton('Change password', kind: BtnKind.primary, onPressed: () => _changePassword(s))),
       const SizedBox(height: 12),
+      const _MailCard(),
       _card(
         context,
         c,
@@ -1132,7 +1134,59 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
   }
 }
 
-/// Makes a recovery key: the only way back in after a forgotten password.
+/// The account's e-mail address: signs in and brings back a forgotten password. Not shown while the site sends no mail.
+class _MailCard extends StatefulWidget {
+  const _MailCard();
+  @override
+  State<_MailCard> createState() => _MailCardState();
+}
+
+class _MailCardState extends State<_MailCard> {
+  String? _mail; // null: not known, or no mail on this site
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    try {
+      final r = asMap(await context.read<AppState>().api.get('/api/auth/email'));
+      if (mounted && asBool(r['on'])) setState(() => _mail = asStr(r['email']));
+    } catch (_) {} // without a connection the card stays away
+  }
+
+  Future<void> _change() async {
+    final api = context.read<AppState>().api;
+    final saved = await MailCodeSheet.show(context, api: api, purpose: MailCodeFor.address, onDone: (body) => api.post('/api/auth/email/confirm', body));
+    if (!mounted || saved == null) return;
+    setState(() => _mail = saved);
+    toast(context, 'E-mail saved');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mail = _mail;
+    if (mail == null) return const SizedBox.shrink();
+    final c = PPColors.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: PPCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('E-mail', style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3)),
+          const SizedBox(height: 4),
+          Text(mail.isEmpty ? 'None yet. Add one to sign in with it and to get back in if you forget your password.' : mail,
+              style: PPType.body(context, size: 14, color: c.muted, height: 1.4)),
+          const SizedBox(height: 12),
+          PPButton(mail.isEmpty ? 'Add e-mail' : 'Change', kind: mail.isEmpty ? BtnKind.primary : BtnKind.outline, onPressed: _change),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Makes a recovery key: a way back in after a forgotten password, without e-mail.
 Future<void> openRecoveryKey(BuildContext context, AppState s) async {
   final pwCtl = TextEditingController();
   String? generatedKey;

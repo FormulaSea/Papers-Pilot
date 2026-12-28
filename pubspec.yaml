@@ -1,7 +1,7 @@
 name: paperpilot
 description: Studylantern — IB past-paper study app (question bank, flashcards, revision notes, progress, practice packs).
 publish_to: "none"
-version: 1.13.2+11302
+version: 1.14.0+11400
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -46,6 +46,9 @@ flutter:
     - assets/lang_texts/
     - assets/photo_check/
     - assets/art/
+    - assets/lights/
+    - assets/paper.webp
+    - assets/note_lights/
   fonts:
     - family: Inter
       fonts:

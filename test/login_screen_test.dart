@@ -75,7 +75,7 @@ void main() {
         await tester.pumpWidget(_app(theme));
         await _settle(tester);
         expect(tester.takeException(), isNull);
-        expect(find.text('Username'), findsOneWidget);
+        expect(find.text('Username or e-mail'), findsOneWidget);
         if (_shots && theme == PPTheme.light || _shots && theme == PPTheme.values.last && e.key == 'phone') {
           await expectLater(find.byType(MaterialApp), matchesGoldenFile('_login_shots/${theme.name}_${e.key}_signin.png'));
         }
@@ -127,7 +127,7 @@ void main() {
     await _size(tester, const Size(390, 844));
     await tester.pumpWidget(_app(PPTheme.light));
     await tester.pump(const Duration(milliseconds: 300));
-    final user = find.ancestor(of: find.text('Username'), matching: find.byType(TextField));
+    final user = find.ancestor(of: find.text('Username or e-mail'), matching: find.byType(TextField));
     await tester.tap(user);
     await tester.pump();
     await tester.testTextInput.receiveAction(TextInputAction.next);
@@ -145,7 +145,7 @@ void main() {
           ? find.widgetWithText(ElevatedButton, 'Sign in')
           : find.text('Sign in').last);
       await tester.pump(const Duration(milliseconds: 500));
-      expect(find.text('Enter your username and password.'), findsOneWidget);
+      expect(find.text('Enter your username or e-mail, and your password.'), findsOneWidget);
       expect(tester.takeException(), isNull);
     }
   });

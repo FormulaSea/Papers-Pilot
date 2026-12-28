@@ -18,6 +18,8 @@ const Map<String, Map<String, int>> kBannerPalette = {
   'history': {'b1': 0xFF3B63E0, 'b2': 0xFFE0457B, 'b3': 0xFFE0A33E, 'b4': 0xFF7B4AE2, 'b5': 0xFF0F9F7A, 'b6': 0xFF9A5B1E, 'g1': 0xFFF5DDB2, 'g2': 0xFFF9CDBE, 'g3': 0xFFDCD2F7, 'tone': 0xFF9A5B1E},
   'geography': {'b1': 0xFF3B63E0, 'b2': 0xFFE0457B, 'b3': 0xFFF2A93B, 'b4': 0xFF7B4AE2, 'b5': 0xFF2E8B57, 'b6': 0xFFD9521C, 'g1': 0xFFC8ECCF, 'g2': 0xFFC5E1FF, 'g3': 0xFFF4E3B8, 'tone': 0xFF2E8B57},
   'humanities': {'b1': 0xFF3B63E0, 'b2': 0xFFE0457B, 'b3': 0xFFF2A93B, 'b4': 0xFF7B4AE2, 'b5': 0xFF0F9F7A, 'b6': 0xFFD9521C, 'g1': 0xFFCFE2FF, 'g2': 0xFFFFE2C4, 'g3': 0xFFE2D6FF, 'tone': 0xFF3B63E0},
+  'philosophy': {'b1': 0xFF3B63E0, 'b2': 0xFFE0457B, 'b3': 0xFFF2A93B, 'b4': 0xFF7B4AE2, 'b5': 0xFF0F9F7A, 'b6': 0xFFD9521C, 'g1': 0xFFBFE3EA, 'g2': 0xFFFFE4C6, 'g3': 0xFFCBDDFB, 'tone': 0xFF0E7490},
+  'religion': {'b1': 0xFF3B63E0, 'b2': 0xFFE0457B, 'b3': 0xFFF2A93B, 'b4': 0xFF7B4AE2, 'b5': 0xFF0F9F7A, 'b6': 0xFFD9521C, 'g1': 0xFFFFDFA0, 'g2': 0xFFF6C6DB, 'g3': 0xFFCBC2F4, 'tone': 0xFF8E3B8C},
   'music': {'b1': 0xFF3B63E0, 'b2': 0xFFE0457B, 'b3': 0xFFF2A93B, 'b4': 0xFF7B4AE2, 'b5': 0xFF0F9F7A, 'b6': 0xFFD9521C, 'g1': 0xFFE6CCFF, 'g2': 0xFFFFCCD9, 'g3': 0xFFFFE5B2, 'tone': 0xFF7B4AE2},
   'arts': {'b1': 0xFF3B63E0, 'b2': 0xFFE0457B, 'b3': 0xFFF2A93B, 'b4': 0xFF7B4AE2, 'b5': 0xFF0F9F7A, 'b6': 0xFFD9521C, 'g1': 0xFFF2CFFF, 'g2': 0xFFFFCFD2, 'g3': 0xFFFFE8A8, 'tone': 0xFFD9521C},
   'english': {'b1': 0xFF3B63E0, 'b2': 0xFFE0457B, 'b3': 0xFFF2A93B, 'b4': 0xFF7B4AE2, 'b5': 0xFF0F9F7A, 'b6': 0xFFD9521C, 'g1': 0xFFCBDDFF, 'g2': 0xFFF9D4E6, 'g3': 0xFFFFEFC2, 'tone': 0xFF3B63E0},

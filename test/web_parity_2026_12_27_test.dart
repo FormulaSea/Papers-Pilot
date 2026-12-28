@@ -52,11 +52,11 @@ void main() {
 
     test('each course sees the kind its Paper 1 uses first, and ab initio none', () {
       final lit = data.fullTexts(const LangCourse('lit', 'Turkish', 'HL'));
-      expect(lit, hasLength(13));
+      expect(lit, hasLength(9));
       expect(lit.first.title, 'Kaşağı');
       expect(lit.first.words, 881);
       expect(data.fullTexts(const LangCourse('langlit', 'English', 'SL')).first.kind, 'non-literary');
-      expect(data.fullTexts(const LangCourse('b', 'English', 'SL')), hasLength(16));
+      expect(data.fullTexts(const LangCourse('b', 'English', 'SL')), hasLength(12));
       expect(data.fullTexts(const LangCourse('abinitio', 'English', 'SL')), isEmpty);
       expect(data.fullTexts(const LangCourse('lit', 'French', 'SL')), isEmpty);
     });

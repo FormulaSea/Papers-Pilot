@@ -332,6 +332,10 @@ class AppState extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Notifications read on any device: kept on the account, the same list the website keeps.
+  Set<String> get noticesRead => {for (final id in asList(user?.uiPrefs['ann_read'])) '$id'};
+  void saveNoticesRead(Iterable<String> ids) => _syncUiPrefs({'ann_read': ids.toList()});
+
   /// Sends only what was changed here: the other colours may have been changed on the website since.
   void _syncUiPrefs(Map<String, dynamic> payload) {
     if (auth != AuthStatus.signedIn || tourSandboxActive) return;
@@ -716,7 +720,8 @@ class AppState extends ChangeNotifier {
   }
 
   Future<void> signIn(String mode, Map<String, dynamic> body) async {
-    final path = mode == 'register' ? '/api/auth/register' : '/api/auth/login';
+    // 'reset': a new password with the code from the mail, which also signs in
+    final path = switch (mode) { 'register' => '/api/auth/register', 'reset' => '/api/auth/email/reset', _ => '/api/auth/login' };
     dynamic r;
     try {
       r = await api.post(path, body);
