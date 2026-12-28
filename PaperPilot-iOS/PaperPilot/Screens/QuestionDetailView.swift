@@ -393,7 +393,7 @@ struct QuestionDetailView: View {
     @State private var sessionGrade = ""
     @State private var errorTag = ""
 
-    private let mistakeTags = ["Concept gap", "Algebra / Calc", "Misread", "Time / Careless", "GDC / Method"]
+    private let mistakeTags = ["Concept gap", "Calculation slip", "Misread question", "Units / sig figs", "Algebra / Sign", "Time Pressure"]
 
     private var hasKeyedMCQ: Bool {
         question.isMCQ && !question.effectiveMcqAnswer.isEmpty
@@ -828,9 +828,10 @@ struct QuestionDetailView: View {
             FlowLayout(spacing: 6, lineSpacing: 6) {
                 ForEach(mistakeTags, id: \.self) { tag in
                     Chip(tag, selected: errorTag == tag) {
+                        let previous = errorTag
                         let next = (errorTag == tag) ? "" : tag
                         errorTag = next
-                        Task { await updateErrorTag(next) }
+                        Task { await updateErrorTag(next, previous: previous) }
                     }
                 }
             }
@@ -943,7 +944,7 @@ struct QuestionDetailView: View {
         busy = false
     }
 
-    private func updateErrorTag(_ tag: String) async {
+    private func updateErrorTag(_ tag: String, previous: String) async {
         guard markedHere, !passID.isEmpty, !sessionGrade.isEmpty else { return }
         let possible = max(1, question.marks)
         let earned = sessionGrade == "partial" ? (possible + 1) / 2 : 0
@@ -955,8 +956,16 @@ struct QuestionDetailView: View {
             "pass_id": passID,
             "update_latest": true,
         ]
+        if tag.isEmpty { body["clear_error_tag"] = true }
         if let letter = pick { body["notes"] = "MCQ:\(letter)" }
-        _ = try? await app.api.post("/api/bank/question/\(question.id)/attempt", body)
+        do {
+            _ = try await app.api.post("/api/bank/question/\(question.id)/attempt", body)
+        } catch let e as APIError where !e.offline {
+            if errorTag == tag { errorTag = previous }
+            app.show(e.localizedDescription)
+        } catch {
+            // Offline or cancelled: leave optimistic UI state
+        }
     }
 
     private func saveNote() {

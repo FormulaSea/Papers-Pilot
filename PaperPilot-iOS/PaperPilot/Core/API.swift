@@ -64,6 +64,8 @@ final class API: NSObject, URLSessionTaskDelegate {
 
     private static let cookieKey = "pp_cookies"
     private static let sameServiceHosts: Set<String> = [
+        "studylantern.net",
+        "www.studylantern.net",
         "www.paperpilot.page",
         "paperpilot.page",
         "ibpaperpilot.onrender.com",
@@ -362,7 +364,7 @@ final class API: NSObject, URLSessionTaskDelegate {
                 Task { await self.flushOutbox() }
             }
             return json
-        } catch let e as APIError where e.offline || e.status >= 500 || e.status == 408 || e.status == 429 {
+        } catch let e as APIError where e.offline || e.status >= 500 || e.status == 408 || e.status == 429 || e.status == 401 || e.retryLater {
             let sameSession = currentSessionEpoch == startEpoch && Offline.shared.userID == startUser
             if (e.offline || e.status >= 500) && method == "GET" && !secret && sameSession && startUser > 0,
                let saved = Offline.shared.cachedResponse(API.cacheKey(path, query)) {
@@ -540,7 +542,7 @@ final class API: NSObject, URLSessionTaskDelegate {
             return (J(obj ?? [String: Any]()), data)
         }
         let detail = J(obj)["detail"].string("HTTP \(resp.statusCode)")
-        if resp.statusCode == 401 {
+        if resp.statusCode == 401 && currentSessionEpoch == startEpoch {
             let handler = onUnauthorized
             DispatchQueue.main.async { handler?() }
         }
@@ -555,6 +557,7 @@ final class API: NSObject, URLSessionTaskDelegate {
     /// Downloads an image or file. The session cookie is sent only to the PaperPilot server.
     func data(_ pathOrURL: String) async throws -> Data {
         guard let url = absolute(pathOrURL) else { throw APIError(status: 0, message: "Bad address") }
+        let startEpoch = currentSessionEpoch
         let originRequest = sameOrigin(url)
         var req = URLRequest(url: url)
         req.setValue("*/*", forHTTPHeaderField: "Accept")
@@ -578,8 +581,10 @@ final class API: NSObject, URLSessionTaskDelegate {
                 }
                 if h.statusCode == 401 {
                     if originRequest && finalOrigin {
-                        let handler = onUnauthorized
-                        DispatchQueue.main.async { handler?() }
+                        if currentSessionEpoch == startEpoch {
+                            let handler = onUnauthorized
+                            DispatchQueue.main.async { handler?() }
+                        }
                         throw APIError(status: 401, message: "Session expired. Please sign in again.")
                     }
                     throw APIError(status: 401, message: "This file link expired. Please try again.")

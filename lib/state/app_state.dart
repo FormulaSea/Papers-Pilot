@@ -1180,9 +1180,27 @@ class AppState extends ChangeNotifier {
       final uid = user?.id;
       _packDraftSyncTimer = Timer(const Duration(milliseconds: 900), () {
         if (uid != user?.id) return; // somebody else signed in meanwhile
-        unawaited(api.put('/api/packs/draft', {'question_ids': ids}).catchError((_) => null));
+        unawaited(_syncPackDraft(ids, uid));
       });
     }
+  }
+
+  Future<void> _syncPackDraft(List<int> ids, int? uid) async {
+    if (uid != user?.id) return;
+    final body = {'question_ids': ids};
+    try {
+      await api.put('/api/packs/draft', body);
+    } on ApiException catch (e) {
+      if (uid != user?.id) return;
+      if (e.shouldQueue) {
+        await queueOfflineWrite(
+          method: 'PUT',
+          path: '/api/packs/draft',
+          body: body,
+          dedupeKey: 'pack_draft',
+        );
+      }
+    } catch (_) {}
   }
 
   Future<void> _pullServerPackDraft() async {

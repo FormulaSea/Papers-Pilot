@@ -257,18 +257,32 @@ final class LangStore: ObservableObject {
 
     func setOral(_ field: String, _ value: Any) {
         var o = oral.dict
+        let now = LangStore.now()
+        var t = J(o["t"]).dict
+        if o["t"] == nil { o["tb"] = J(o["u"]).double ?? 0 }
+        t[field] = now
         o[field] = value
-        o["u"] = LangStore.now()
+        o["t"] = t
+        o["u"] = now
         core["oral"] = o
         touch()
     }
 
     func setPoint(_ i: Int, _ text: String) {
+        var o = oral.dict
+        let now = LangStore.now()
+        var t = J(o["t"]).dict
+        if o["t"] == nil { o["tb"] = J(o["u"]).double ?? 0 }
         var list = (oral["outline"].value as? [Any] ?? []).map { J($0).string }
         while list.count <= i { list.append("") }
         list[i] = text
         while let last = list.last, last.trimmingCharacters(in: .whitespaces).isEmpty { list.removeLast() }
-        setOral("outline", Array(list.prefix(10)))
+        t["o\(i)"] = now
+        o["outline"] = Array(list.prefix(10))
+        o["t"] = t
+        o["u"] = now
+        core["oral"] = o
+        touch()
     }
 
     func point(_ i: Int) -> String {
@@ -356,6 +370,41 @@ final class LangStore: ObservableObject {
         return out
     }
 
+    private static func mergeOral(_ a: [String: Any], _ b: [String: Any]) -> [String: Any] {
+        func when(_ o: [String: Any], _ name: String) -> Double {
+            if o["t"] == nil { return J(o["u"]).double ?? 0 }
+            let t = J(o["t"]).dict
+            if let v = t[name] { return J(v).double ?? 0 }
+            return J(o["tb"]).double ?? 0
+        }
+        func newer(_ name: String) -> [String: Any] {
+            when(b, name) > when(a, name) ? b : a
+        }
+        var out = a
+        for (k, v) in b { out[k] = v }
+        var t: [String: Any] = [:]
+        let skip: Set<String> = ["u", "t", "tb", "outline", "runs"]
+        for k in Set(a.keys).union(b.keys) where !skip.contains(k) {
+            let o = newer(k)
+            t[k] = when(o, k)
+            if let v = o[k] { out[k] = v } else { out.removeValue(forKey: k) }
+        }
+        var points: [String] = []
+        for i in 0..<10 {
+            let key = "o\(i)"
+            let o = newer(key)
+            let list = J(o["outline"]).list
+            points.append(i < list.count ? list[i].string : "")
+            t[key] = when(o, key)
+        }
+        while let last = points.last, last.trimmingCharacters(in: .whitespaces).isEmpty { points.removeLast() }
+        out["outline"] = points
+        out["t"] = t
+        out["tb"] = 0
+        out["u"] = max(J(a["u"]).double ?? 0, J(b["u"]).double ?? 0)
+        return out
+    }
+
     static func merge(_ mine: [String: Any], _ theirs: [String: Any]) -> [String: Any] {
         let a = J(mine), b = J(theirs)
         var out = whole(theirs)
@@ -368,7 +417,7 @@ final class LangStore: ObservableObject {
         out["works"] = works
         out["vocab"] = mergeItems(a["vocab"], b["vocab"])
         out["reads"] = mergeItems(a["reads"], b["reads"])
-        var oral = ((b["oral"]["u"].double ?? 0) > (a["oral"]["u"].double ?? 0) ? b : a)["oral"].dict
+        var oral = mergeOral(a["oral"].dict, b["oral"].dict)
         var runs: [Double: Any] = [:]
         for r in a["oral"]["runs"].list + b["oral"]["runs"].list { runs[r["at"].double ?? 0] = r.value }
         oral["runs"] = Array(runs.keys.sorted().suffix(30)).compactMap { runs[$0] }

@@ -515,8 +515,17 @@ class _ClassScreenState extends State<ClassScreen> {
   }
 
   Future<void> _invite() async {
-    final site = api.baseUrl.isEmpty ? kDefaultServer : api.baseUrl;
-    await Clipboard.setData(ClipboardData(text: '${site.replaceAll(RegExp(r'/+$'), '')}/?tab=class&code=${asStr(_room!['code'])}'));
+    final raw = (api.baseUrl.isEmpty ? kDefaultServer : api.baseUrl).replaceAll(RegExp(r'/+$'), '');
+    final host = Uri.tryParse(raw)?.host.toLowerCase() ?? '';
+    const serviceHosts = {
+      'studylantern.net',
+      'www.studylantern.net',
+      'paperpilot.page',
+      'www.paperpilot.page',
+      'ibpaperpilot.onrender.com',
+    };
+    final site = serviceHosts.contains(host) ? 'https://studylantern.net' : raw;
+    await Clipboard.setData(ClipboardData(text: '$site/?tab=class&code=${asStr(_room!['code'])}'));
     if (mounted) toast(context, 'Link copied. Students open it and join.');
   }
 
