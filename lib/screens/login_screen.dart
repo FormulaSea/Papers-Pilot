@@ -13,6 +13,7 @@ import '../theme/tokens.dart';
 import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/lanterns.dart';
+import '../widgets/mail_code_sheet.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -70,7 +71,7 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       final username = _user.text.trim();
       final password = _pass.text;
-      if (username.isEmpty || password.isEmpty) throw ApiException(0, 'Enter your username and password.');
+      if (username.isEmpty || password.isEmpty) throw ApiException(0, 'Enter your username or e-mail, and your password.');
       if (mode == 'register') {
         if (_invite.text.trim().isEmpty) throw ApiException(0, 'Please enter your invite code.');
         if (password.length < 8) throw ApiException(0, 'Use at least 8 characters for your password.');
@@ -102,6 +103,19 @@ class _LoginScreenState extends State<LoginScreen> {
     });
   }
 
+  Future<void> _forgot() async {
+    final s = context.read<AppState>();
+    final typed = _user.text.trim();
+    await MailCodeSheet.show(
+      context,
+      api: s.api,
+      purpose: MailCodeFor.newPassword,
+      email: typed.contains('@') ? typed : '',
+      onDone: (body) => s.signIn('reset', body),
+      onRecoveryKey: _openRecoverySheet,
+    );
+  }
+
   Future<void> _openRecoverySheet() async {
     final uCtl = TextEditingController(text: _user.text.trim());
     final rkCtl = TextEditingController();
@@ -125,7 +139,7 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
               const SizedBox(height: 10),
               Text(
-                'No recovery key? Nobody can reset the password without it, not even an admin. Look in the passwords saved on your phone or browser first. If it is not there, ask your admin for an invite to a new account.',
+                'No recovery key? Look in the passwords saved on your phone or browser first. If your account has an e-mail address, go back and ask for a code instead.',
                 style: PPType.body(ctx, size: 13, color: c.muted, height: 1.4),
               ),
               const SizedBox(height: 14),
@@ -326,7 +340,7 @@ class _LoginScreenState extends State<LoginScreen> {
             autocorrect: false,
             textInputAction: TextInputAction.next,
             onSubmitted: (_) => _fPass.requestFocus(),
-            decoration: ppInput(context, label: 'Username'),
+            decoration: ppInput(context, label: reg ? 'Username' : 'Username or e-mail'),
           ),
           gap(),
           TextField(
@@ -386,7 +400,7 @@ class _LoginScreenState extends State<LoginScreen> {
           PPButton(reg ? 'Join Studylantern' : 'Sign in', kind: BtnKind.primary, expand: true, height: 52, busy: busy, onPressed: _submit),
           if (!reg) ...[
             gap(4),
-            PPButton('Forgot password?', kind: BtnKind.ghost, expand: true, height: 44, onPressed: _openRecoverySheet),
+            PPButton('Forgot password?', kind: BtnKind.ghost, expand: true, height: 44, onPressed: _forgot),
           ],
           if (busy && serverWaking) ...[
             gap(14),
