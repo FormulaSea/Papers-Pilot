@@ -307,13 +307,14 @@ class _PacksScreenState extends State<PacksScreen> {
 
   Map<String, dynamic> _meta() => {
         'pack_title': _title.text.trim().isEmpty ? 'IB Practice Pack' : _title.text.trim(),
-        'pack_subtitle': _subtitle.text.trim().isEmpty ? 'Past-Paper Practice Pack' : _subtitle.text.trim(),
+        'pack_subtitle': _subtitle.text.trim(),
         'subject_header': _packSubject(context.read<AppState>().packItems),
         'student_name': _student.text.trim(),
         'theme': palette,
         'dot_style': dotStyle,
         'include_working_space': workingSpace,
         'link_continuation_pages': links,
+        'sort_by_topic': true,
       };
 
   Future<void> _buildPdf() async {

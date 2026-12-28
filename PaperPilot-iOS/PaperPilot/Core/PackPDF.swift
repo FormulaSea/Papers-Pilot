@@ -42,8 +42,8 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
         for url in neededURLs {
             if let image = await ImageStore.shared.load(url) {
                 let encoded: String? = await Task.detached(priority: .userInitiated) {
-                    let resized = PackPDFBuilder.downscale(image, maxDimension: 1400)
-                    guard let data = resized.jpegData(compressionQuality: 0.78) else { return nil }
+                    let resized = PackPDFBuilder.downscale(image, maxDimension: 1600)
+                    guard let data = resized.jpegData(compressionQuality: 0.88) else { return nil }
                     return "data:image/jpeg;base64," + data.base64EncodedString()
                 }.value
                 if let src = encoded { images[url] = src }
@@ -60,12 +60,15 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
     private nonisolated static func downscale(_ image: UIImage, maxDimension: CGFloat) -> UIImage {
         let size = image.size
         let longest = max(size.width, size.height)
-        if longest <= maxDimension || longest <= 0 { return image }
-        let scale = maxDimension / longest
-        let target = CGSize(width: (size.width * scale).rounded(), height: (size.height * scale).rounded())
+        let scale = (longest > maxDimension && longest > 0) ? (maxDimension / longest) : 1.0
+        let target = CGSize(width: max(1, (size.width * scale).rounded()), height: max(1, (size.height * scale).rounded()))
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+        format.opaque = true
+        // Composite onto pure white so transparent PNG scans never turn black when JPEG-encoded.
+        return UIGraphicsImageRenderer(size: target, format: format).image { ctx in
+            UIColor.white.setFill()
+            ctx.fill(CGRect(origin: .zero, size: target))
             image.draw(in: CGRect(origin: .zero, size: target))
         }
     }
@@ -163,8 +166,16 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
         return out
     }
 
+    private static func marksKnown(_ q: Question) -> Bool {
+        if let v = q.raw["marks_verified"] as? Bool, !v { return false }
+        if let v = q.raw["marks_known"] as? Bool, !v { return false }
+        return q.marks > 0
+    }
+
     static func html(questions: [Question], options: PackPDFOptions, images: [String: String]) -> String {
         let marks = questions.reduce(0) { $0 + $1.marks }
+        let hasEstimated = questions.contains { !marksKnown($0) && $0.marks > 0 }
+        let marksLabel = marks > 0 ? "\(hasEstimated ? "about " : "")\(marks)" : "—"
         var subjects: [String] = []
         for q in questions {
             let name = Syllabus.shortSubject(q.subject)
@@ -178,8 +189,8 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
           <p class="sub">\(MathMarkup.escape(subjects.joined(separator: " · ")))</p>
           <table class="facts"><tr>
             <td><span>Questions</span><b>\(questions.count)</b></td>
-            <td><span>Marks</span><b>\(marks)</b></td>
-            <td><span>Suggested time</span><b>\(max(1, marks * 3 / 2)) min</b></td>
+            <td><span>Marks</span><b>\(marksLabel)</b></td>
+            <td><span>Suggested time</span><b>\(marks > 0 ? "\(max(1, marks * 3 / 2)) min" : "—")</b></td>
           </tr></table>
           <p class="line">Name: \(MathMarkup.escape(options.student.isEmpty ? "________________________" : options.student))</p>
           <p class="line">Date: \(MathMarkup.escape(date))</p>
@@ -190,7 +201,8 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
             if !q.sourceLine.isEmpty { meta.append(q.sourceLine) }
             let code = Syllabus.code(q.topic)
             if !code.isEmpty { meta.append(code) }
-            body += "<section class=\"q\"><div class=\"qh\"><b>\(index + 1).</b><span>\(MathMarkup.escape(meta.joined(separator: " · ")))</span><i>[\(q.marks) mark\(q.marks == 1 ? "" : "s")]</i></div>"
+            let mkBadge = marksKnown(q) ? "<i>[\(q.marks) mark\(q.marks == 1 ? "" : "s")]</i>" : ""
+            body += "<section class=\"q\"><div class=\"qh\"><b>\(index + 1).</b><span>\(MathMarkup.escape(meta.joined(separator: " · ")))</span>\(mkBadge)</div>"
             for url in q.questionImages {
                 if let src = images[url] { body += "<img src=\"\(src)\">" }
             }
@@ -198,7 +210,8 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
             if q.isMCQ {
                 body += "<div class=\"mcq\">A &nbsp;&#9633; &nbsp;&nbsp; B &nbsp;&#9633; &nbsp;&nbsp; C &nbsp;&#9633; &nbsp;&nbsp; D &nbsp;&#9633;</div>"
             } else if options.workingSpace {
-                let height = min(300, max(70, q.marks * 26))
+                let effectiveMarks = marksKnown(q) ? q.marks : 5
+                let height = min(240, max(84, effectiveMarks * 22))
                 body += "<div class=\"work\" style=\"height:\(height)pt\"></div>"
             }
             body += "</section>"
@@ -206,8 +219,9 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
         if options.markscheme {
             body += "<section class=\"ms\"><h2>Markscheme</h2>"
             for (index, q) in questions.enumerated() {
-                body += "<div class=\"a\"><div class=\"qh\"><b>\(index + 1).</b><span></span><i>[\(q.marks)]</i></div>"
-                if q.isMCQ && !q.mcqAnswer.isEmpty { body += "<div class=\"t\"><b>\(MathMarkup.escape(q.mcqAnswer))</b></div>" }
+                let mkBadge = marksKnown(q) ? "<i>[\(q.marks)]</i>" : ""
+                body += "<div class=\"a\"><div class=\"qh\"><b>\(index + 1).</b><span>\(MathMarkup.escape(q.sourceLine))</span>\(mkBadge)</div>"
+                if q.isMCQ && !q.effectiveMcqAnswer.isEmpty { body += "<div class=\"t\"><b>\(MathMarkup.escape(q.effectiveMcqAnswer))</b></div>" }
                 for url in q.markschemeImages {
                     if let src = images[url] { body += "<img src=\"\(src)\">" }
                 }
@@ -228,14 +242,14 @@ final class PackPDFBuilder: NSObject, WKNavigationDelegate, WKScriptMessageHandl
         .facts span { display: block; font: 8.5pt -apple-system, sans-serif; letter-spacing: 1pt; text-transform: uppercase; color: #666; }
         .facts b { font: 600 18pt -apple-system, sans-serif; }
         .line { font: 12pt -apple-system, sans-serif; margin: 0 0 14pt; }
-        .q, .a { page-break-inside: avoid; margin: 0 0 16pt; }
-        .qh { display: flex; align-items: baseline; gap: 8pt; font: 10pt -apple-system, sans-serif; margin-bottom: 5pt; }
+        .q, .a { margin: 0 0 18pt; }
+        .qh { page-break-after: avoid; break-after: avoid; display: flex; align-items: baseline; gap: 8pt; font: 10pt -apple-system, sans-serif; margin-bottom: 5pt; border-bottom: 0.75pt solid #ddd; padding-bottom: 3pt; }
         .qh b { font-size: 12pt; }
         .qh span { flex: 1; color: #666; }
         .qh i { font-style: normal; color: #333; }
-        img { max-width: 100%; display: block; margin: 4pt 0; }
-        .mcq { font: 12pt -apple-system, sans-serif; margin-top: 8pt; }
-        .work { margin-top: 8pt; background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 21pt, #cfcfcf 21pt, #cfcfcf 21.6pt); }
+        img { max-width: 100%; height: auto; display: block; margin: 6pt 0; page-break-inside: avoid; break-inside: avoid; }
+        .mcq { font: 12pt -apple-system, sans-serif; margin-top: 8pt; page-break-inside: avoid; }
+        .work { margin-top: 8pt; page-break-inside: avoid; background-image: repeating-linear-gradient(to bottom, transparent 0, transparent 21pt, #cfcfcf 21pt, #cfcfcf 21.6pt); }
         .ms { page-break-before: always; }
         """
         return """
