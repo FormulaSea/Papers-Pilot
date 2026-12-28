@@ -21,15 +21,14 @@ function run(code, names) {
 }
 
 const art = run(
-  block(s06, "const PP_BN_ART = {", "function ppEnsureArtDefs") +
+  block(s06, "const PP_ART_DEFS", "function ppEnsureArtDefs") +
     block(s06, "const PP_SUBJ_TONE = {", "function ppSubjTone"),
-  ["PP_BN_ART", "PP_ART_DEFS", "PP_SUBJ_TONE"],
+  ["PP_ART_DEFS", "PP_SUBJ_TONE"],
 );
 const cov = run(block(s04, "const M = [", "const PP_COVER_KEYS"), ["M", "FALLBACK"]);
 
 process.stdout.write(
   JSON.stringify({
-    banners: art.PP_BN_ART,
     defs: art.PP_ART_DEFS,
     tones: art.PP_SUBJ_TONE,
     covers: cov.M.map(([keys, re, svg]) => ({ keys, source: re.source, flags: re.flags, svg })),

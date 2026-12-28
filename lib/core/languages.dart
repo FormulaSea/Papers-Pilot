@@ -75,7 +75,6 @@ class FullText {
   String get author => asStr(raw['author']);
   String get form => asStr(raw['form']);
   String get kind => asStr(raw['kind']);
-  bool get own => asBool(raw['own']);
   bool get poem => asBool(raw['poem']);
   List<String> get paras => [for (final p in asList(raw['paras'])) '$p'];
   List<String> get about => [for (final p in asList(raw['about'])) '$p'];
@@ -100,9 +99,9 @@ class FullText {
   List<(String, String)> pairs(String key) => [for (final p in asList(raw[key])) ('${p[0]}', '${p[1]}')];
 
   /// Who wrote it and when, over the text.
-  String get by => own ? 'Written for Studylantern' : [author, asStr(raw['years'])].where((x) => x.isNotEmpty).join(', ');
+  String get by => [author, asStr(raw['years'])].where((x) => x.isNotEmpty).join(', ');
   String get formYear => [form, asStr(raw['year'])].where((x) => x.isNotEmpty).join(', ');
-  String get source => own ? 'Practice text written for Studylantern.' : 'Public domain. Text from ${asStr(raw['src'])}.';
+  String get source => 'Public domain. Text from ${asStr(raw['src'])}.';
 
   /// How many lines of a poem come before paragraph [n].
   int linesBefore(int n) => paras.take(n).fold(0, (sum, p) => sum + '\n'.allMatches(p).length + 1);
@@ -141,7 +140,12 @@ class LangData {
   List<String> get names => [for (final l in asList(_raw['langs']).map(asMap)) asStr(l['name'])];
   Map<String, dynamic> _info(String language) => asList(_raw['langs']).map(asMap).firstWhere((l) => asStr(l['name']) == language, orElse: () => {});
   String code(String language) => asStr(_info(language)['code'], 'en');
-  List<Color> wash(String language) => [for (final h in asList(_info(language)['g'])) Color(0xFF000000 | (int.tryParse('$h'.substring(1), radix: 16) ?? 0xEEEEEE))];
+  Color _colour(String language, String key, int or) => Color(0xFF000000 | (int.tryParse(asStr(_info(language)[key]).replaceFirst('#', ''), radix: 16) ?? or));
+
+  /// The language's colour, and the deep end of it: its book's cover.
+  Color tone(String language) => _colour(language, 'tone', 0x3B63E0);
+  Color deep(String language) => _colour(language, 'deep', 0x1E3A9E);
+  String hello(String language) => asStr(_info(language)['hi'], 'Hello');
 
   List<(String, String)> get themes => [for (final p in asList(_raw['themes'])) ('${p[0]}', '${p[1]}')];
   String theme(String k) => k == 'terms' ? 'Literary terms' : (themes.where((t) => t.$1 == k).firstOrNull?.$2 ?? '');
@@ -149,8 +153,6 @@ class LangData {
   Map<String, dynamic> type(String k) => types.firstWhere((t) => asStr(t['key']) == k, orElse: () => {});
 
   List<Map<String, dynamic>> _of(String key, LangCourse c) => asList(asMap(_raw[key])[c.slug]).map(asMap).toList();
-  List<Map<String, dynamic>> texts(LangCourse c) => _of('texts', c).where((t) => asStr(t['kind']) == (c.course == 'lit' ? 'literary' : 'non-literary')).toList();
-  List<Map<String, dynamic>> reading(LangCourse c) => _of('reading', c);
   List<Map<String, dynamic>> prompts(LangCourse c) => _of('prompts', c);
 
   /// Full texts for a course: the kind its Paper 1 uses first, then the rest. ab initio has none.

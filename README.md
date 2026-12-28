@@ -35,17 +35,23 @@ The admin console and data export stay on the website.
 
 ### Subject drawings
 
-Subject banners and note covers are the website's own drawings, rendered to WebP files in `assets/art/` (light and dark) by `tool/web_art/render.py`, because flutter_svg can't draw their arrow markers, hatching, shadows and theme variables. After the website's drawings change, run it against a checkout of the web repo (needs node and Python Playwright with Chromium):
+Subject banners and note covers are the website's pictures made of small lights. `python3 tool/web_art/lights.py ../markyield` copies them to `assets/lights/` and `assets/note_lights/` and rewrites `lib/widgets/light_art_data.dart`.
+
+The line drawings of topics are the website's own too, rendered to WebP files in `assets/art/` (light and dark) by `tool/web_art/render.py`, because flutter_svg can't draw their arrow markers, hatching, shadows and theme variables. After the website's drawings change, run it against a checkout of the web repo (needs node and Python Playwright with Chromium):
 
 ```
 python3 tool/web_art/render.py ../markyield
 ```
 
-It rewrites `assets/art/` and `lib/widgets/subject_art_assets.dart`.
+It rewrites the topic drawings in `assets/art/` and `lib/widgets/subject_art_assets.dart`.
+
+The tooth of the paper in the note reader (`assets/paper.webp`) is drawn by `python3 tool/web_art/paper.py`.
+
+The language courses' facts and texts (`assets/languages.json`, `assets/lang_texts/`) come from the website with `node tool/web_art/languages.js ../markyield`.
 
 The lanterns that replaced the paper plane (loading mark, tour route, sky lantern, profile pictures) are copied from the website as SVG strings by `node tool/web_art/lanterns.js ../markyield`, which rewrites `lib/widgets/lantern_art.dart`; the widgets that use them are in `lib/widgets/lanterns.dart`.
 
-The iPhone app gets the same drawings from `python3 tool/web_art/ios_art.py ../markyield` (run it after the two tools above): pictures in `PaperPilot-iOS/PaperPilot/Resources/Art`, line icons in `Assets.xcassets/Web`, and the tables in `UI/WebArtData.swift`.
+The iPhone app gets the same drawings from `python3 tool/web_art/ios_art.py ../markyield` (run it after the tools above; it still expects the website's older line banners and has to be changed before the next run): pictures in `PaperPilot-iOS/PaperPilot/Resources/Art`, line icons in `Assets.xcassets/Web`, and the tables in `UI/WebArtData.swift`.
 
 ## Backend notes
 The app works with today's API. A few extras make some parts complete — see "Mobile app additions" in the backend change list doc:

@@ -108,13 +108,14 @@ class PPType {
     Color? color,
     FontWeight weight = FontWeight.w400,
     FontStyle fontStyle = FontStyle.normal,
+    double height = 1.6,
   }) {
     final cs = PPColors.of(c);
     return TextStyle(
       fontFamily: fontSerif,
       fontFamilyFallback: fallbackSans,
       fontSize: step(size),
-      height: 1.6,
+      height: height,
       letterSpacing: 0,
       fontWeight: weight,
       fontStyle: fontStyle,

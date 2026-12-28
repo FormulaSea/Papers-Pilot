@@ -221,7 +221,7 @@ class _CourseworkStepCardState extends State<CourseworkStepCard> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         if (doc.subject.isNotEmpty) SubjectBanner(subject: doc.subject, height: 92),
         Padding(
-          padding: EdgeInsets.fromLTRB(18, doc.subject.isEmpty ? 20 : 10, 18, 20),
+          padding: EdgeInsets.fromLTRB(18, doc.subject.isEmpty ? 20 : 16, 18, 20),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Semantics(header: true, child: Text(doc.name, style: PPType.display(context, size: 22, weight: FontWeight.w600))),
             const SizedBox(height: 5),

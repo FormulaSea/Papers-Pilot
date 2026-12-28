@@ -1092,7 +1092,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20), side: BorderSide(color: c.line)),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SubjectBanner(subject: f.subject, height: 76),
-            Padding(padding: const EdgeInsets.fromLTRB(18, 4, 18, 14), child: text),
+            Padding(padding: const EdgeInsets.fromLTRB(18, 14, 18, 14), child: text),
           ]),
         ),
       const SizedBox(height: 4),
