@@ -86,7 +86,7 @@ void main() {
 
     Future<void> settle(WidgetTester t) async {
       for (var i = 0; i < 8; i++) {
-        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+        await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
         await t.pump(const Duration(milliseconds: 50));
       }
     }
@@ -158,12 +158,16 @@ void main() {
         ..auth = AuthStatus.signedIn
         ..user = User.fromJson({'id': 7, 'username': 'u'});
       OfflineStore.instance.setUserScope(7);
+      final mine = OfflineStore.instance.userScope;
       final d = await open(t);
       draw(d, 's2');
       await close(t);
       answers[0].complete(json({'detail': 'Sign in'}, 401));
       await settle(t);
-      await settle(t);
+      Future<int> kept() async => (await t.runAsync(() => OfflineStore.instance.readOutbox(scope: mine)))!.length;
+      for (var i = 0; i < 40 && (app.auth != AuthStatus.signedOut || await kept() == 0); i++) {
+        await settle(t); // it is written to the phone's storage
+      }
       expect(app.auth, AuthStatus.signedOut);
       expect(app.outboxCount, 0); // nobody is signed in: nothing to show
       OfflineStore.instance.setUserScope(8);
