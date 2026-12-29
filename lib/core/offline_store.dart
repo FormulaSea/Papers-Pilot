@@ -1538,7 +1538,7 @@ class OfflineStore {
     if (_scope == 'anon') return 0;
     try {
       final docs = await _docs();
-      final pdfRe = RegExp(r'pp_note_\d+\.pdf$');
+      final pdfRe = RegExp(r'pp_note_\d+(?:_book)?\.pdf$');
       var count = 0;
       await for (final entity in docs.list(followLinks: false)) {
         if (entity is File && pdfRe.hasMatch(entity.path)) count++;
@@ -1580,8 +1580,8 @@ class OfflineStore {
   /// [keepUnsent]: another student signs in after a session ended. Changes that were never sent stay in this app's
   /// private storage, under the account that made them, and go out when that student signs in again. After a sign-out
   /// only the changes of the student who signs out are deleted (they were asked first).
-  Future<void> purgeAllUserData({bool keepUnsent = false}) async {
-    final mine = _scope;
+  Future<void> purgeAllUserData({bool keepUnsent = false, String? scope}) async {
+    final mine = (scope != null && scope.isNotEmpty && scope != 'anon') ? scope : _scope;
     _memJson.clear();
     _memVaultQuestions = null;
     _memVaultConcepts = null;

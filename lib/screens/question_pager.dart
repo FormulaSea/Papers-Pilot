@@ -133,17 +133,21 @@ class QuestionPagerState extends State<QuestionPager> {
     };
     try {
       final app = _app;
-      if (app == null) return;
+      if (app == null || app.auth != AuthStatus.signedIn) return;
+      final uid = app.user?.id;
+      final epoch = app.api.sessionEpoch;
       if (timed) unawaited(app.store.recordLocalSet(attempted.length));
       final idemKey = Api.newIdempotencyKey();
-      unawaited(app.api.post('/api/sessions', payload, const Duration(seconds: 75), idemKey).catchError((_) async {
-        await app.queueOfflineWrite(
-          method: 'POST',
-          path: '/api/sessions',
-          body: payload,
-          dedupeKey: 'sess:${_startedAt.millisecondsSinceEpoch}',
-          idempotencyKey: idemKey,
-        );
+      unawaited(app.api.post('/api/sessions', payload, const Duration(seconds: 75), idemKey).catchError((Object e) async {
+        if (e is ApiException && e.shouldQueue && app.auth == AuthStatus.signedIn && app.user?.id == uid && app.api.sessionEpoch == epoch) {
+          await app.queueOfflineWrite(
+            method: 'POST',
+            path: '/api/sessions',
+            body: payload,
+            dedupeKey: 'sess:${_startedAt.millisecondsSinceEpoch}',
+            idempotencyKey: idemKey,
+          );
+        }
         return null;
       }));
     } catch (_) {}

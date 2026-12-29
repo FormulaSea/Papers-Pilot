@@ -334,7 +334,23 @@ class AppState extends ChangeNotifier {
 
   /// Notifications read on any device: kept on the account, the same list the website keeps.
   Set<String> get noticesRead => {for (final id in asList(user?.uiPrefs['ann_read'])) '$id'};
-  void saveNoticesRead(Iterable<String> ids) => _syncUiPrefs({'ann_read': ids.toList()});
+  void saveNoticesRead(Iterable<String> ids) {
+    final list = ids.toList();
+    if (auth != AuthStatus.signedIn || tourSandboxActive) return;
+    if (user != null) {
+      user = user!.copyWith(uiPrefs: {...user!.uiPrefs, 'ann_read': list});
+      _cacheUser(user);
+    }
+    final uid = user?.id;
+    final epoch = api.sessionEpoch;
+    final body = {'ui_prefs': {'ann_read': list}};
+    unawaited(api.patch('/api/auth/profile', body).catchError((Object e) async {
+      if (e is ApiException && e.shouldQueue && auth == AuthStatus.signedIn && user?.id == uid && api.sessionEpoch == epoch) {
+        await queueOfflineWrite(method: 'PATCH', path: '/api/auth/profile', body: body, dedupeKey: 'ui_prefs:ann_read');
+      }
+      return null;
+    }));
+  }
 
   /// Sends only what was changed here: the other colours may have been changed on the website since.
   void _syncUiPrefs(Map<String, dynamic> payload) {
@@ -820,17 +836,21 @@ class AppState extends ChangeNotifier {
 
   /// Strict cross-user privacy wipe on logout (matching PaperPilot web).
   Future<void> signOut() async {
+    final leavingUid = user?.id;
+    final scopeToPurge = leavingUid != null ? 'u_$leavingUid' : store.userScope;
     OfflineVaultSync.instance.cancel();
-    await FcmService.instance.unregisterFromServer(api);
     try {
-      await api.post('/api/auth/logout');
+      await FcmService.instance.unregisterFromServer(api).timeout(const Duration(seconds: 4));
+    } catch (_) {}
+    try {
+      await api.post('/api/auth/logout').timeout(const Duration(seconds: 4));
     } catch (_) {}
     ZkVaultSession.instance.lock();
     await api.clearSession();
     _forgetPhoto();
-    if (user != null) await HomeworkDrafts.forget(user!.id);
+    if (leavingUid != null) await HomeworkDrafts.forget(leavingUid);
     classInfo = const ClassInfo();
-    await store.purgeAllUserData();
+    await store.purgeAllUserData(scope: scopeToPurge);
     await NotificationService.instance.cancelAll();
     NotificationService.instance.setUserScope(null);
     unawaited(OfflineVaultSync.instance.refreshStats());
@@ -843,6 +863,12 @@ class AppState extends ChangeNotifier {
     _savedPackIds = '';
     await p.remove('pp_last_note');
     await p.remove('pp_dismissed_ann');
+    if (leavingUid != null) {
+      final langPrefix = 'pp_lang_${leavingUid}_';
+      for (final k in p.getKeys().where((k) => k.startsWith(langPrefix)).toList()) {
+        await p.remove(k);
+      }
+    }
     await BankFilters.clearAllFromPrefs(p);
 
     packItems.clear();
@@ -1185,9 +1211,27 @@ class AppState extends ChangeNotifier {
       final uid = user?.id;
       _packDraftSyncTimer = Timer(const Duration(milliseconds: 900), () {
         if (uid != user?.id) return; // somebody else signed in meanwhile
-        unawaited(api.put('/api/packs/draft', {'question_ids': ids}).catchError((_) => null));
+        unawaited(_syncPackDraft(ids, uid));
       });
     }
+  }
+
+  Future<void> _syncPackDraft(List<int> ids, int? uid) async {
+    if (uid != user?.id) return;
+    final body = {'question_ids': ids};
+    try {
+      await api.put('/api/packs/draft', body);
+    } on ApiException catch (e) {
+      if (uid != user?.id) return;
+      if (e.shouldQueue) {
+        await queueOfflineWrite(
+          method: 'PUT',
+          path: '/api/packs/draft',
+          body: body,
+          dedupeKey: 'pack_draft',
+        );
+      }
+    } catch (_) {}
   }
 
   Future<void> _pullServerPackDraft() async {

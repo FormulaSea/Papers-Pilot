@@ -260,9 +260,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
 
   Future<void> _markRead(Set<String> ids) async {
     final s = context.read<AppState>();
-    final here = {for (final n in notices) n.id};
-    // every one read so far goes along, so a save that failed earlier is made up for
-    final all = {..._readNotices(s), ...ids}.where(here.contains).toSet();
+    // Preserve previously synced read IDs even if older notices rolled off the current response.
+    final all = {..._readNotices(s), ...ids};
     setState(() => _noticesRead = all);
     s.saveNoticesRead(all);
     final p = await SharedPreferences.getInstance();

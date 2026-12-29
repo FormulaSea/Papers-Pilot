@@ -196,12 +196,29 @@ class _ImagePrepArgs {
 /// One picture, in pieces where it is longer than a page.
 class _PreparedImage {
   final List<Uint8List> parts;
-  const _PreparedImage(this.parts);
+  final int origWidth;
+  const _PreparedImage(this.parts, {this.origWidth = 1060});
+}
+
+/// Strip raw internal scraper path prefixes (e.g. "Phy2025/21_HL_Summer_2026_Q7 — ") for readable PDF titles.
+String _cleanPackTitle(String rawTitle, [String topic = '', String tocMeta = '']) {
+  final s = rawTitle.trim();
+  String stripTopic(String t) =>
+      t.trim().replaceFirst(RegExp(r'^(?:[A-Z]\d?(?:\.\d+)?|\d+(?:\.\d+)?)\s*(?:·|\.|:|-)\s*', caseSensitive: false), '').trim();
+  final stripped = s.replaceFirst(RegExp(r'^[A-Za-z0-9._-]+/[A-Za-z0-9_ .-]+?(?:\s*[—–-]\s*|$)'), '').trim();
+  if (stripped.isNotEmpty) return stripped;
+  if (s.contains('/')) {
+    final ct = stripTopic(topic);
+    if (ct.isNotEmpty) return ct;
+    if (tocMeta.trim().isNotEmpty) return tocMeta.trim();
+  }
+  return s.isNotEmpty ? s : (stripTopic(topic).isNotEmpty ? stripTopic(topic) : tocMeta.trim());
 }
 
 /// Cuts a tall scan into pieces that keep their width on the page, at the emptiest row near each cut.
 List<img.Image> _slices(img.Image im) {
-  final most = (im.width * 1.05).floor(); // 523 wide on the page, so 549 high; a page holds 560
+  // Keep 1.20 aspect ratio so normal full-page scans stay intact while 800x2400 tall scans split into 3 clean pieces.
+  final most = (im.width * 1.20).floor().clamp(64, 1 << 20);
   final out = <img.Image>[];
   var top = 0;
   while (im.height - top > most) {
@@ -233,6 +250,7 @@ _PreparedImage? _prepImageIsolate(_ImagePrepArgs args) {
   try {
     var decoded = img.decodeImage(args.bytes);
     if (decoded == null) return null;
+    final origW = decoded.width;
     if (decoded.width > 1200) {
       decoded = img.copyResize(decoded, width: 1200, interpolation: img.Interpolation.linear);
     }
@@ -255,7 +273,7 @@ _PreparedImage? _prepImageIsolate(_ImagePrepArgs args) {
       final fg = args.lutFg!;
       // As on the website: a figure that is dark already stays as it is, and colours keep their hue.
       var lum = 0.0, seen = 0, colours = false;
-      final step = math.max(1, rgba.width * rgba.height ~/ 4096);
+      final step = math.max(1, rgba.width * rgba.height ~/ 16384);
       for (var i = 0; i < rgba.width * rgba.height; i += step, seen++) {
         final p = rgba.getPixel(i % rgba.width, i ~/ rgba.width);
         lum += 0.299 * p.r + 0.587 * p.g + 0.114 * p.b;
@@ -277,8 +295,7 @@ _PreparedImage? _prepImageIsolate(_ImagePrepArgs args) {
           continue;
         }
         final luma = (0.299 * r + 0.587 * g + 0.114 * b) / 255.0;
-        final inv = (1.0 - luma).clamp(0.0, 1.0);
-        final t = math.pow(inv, 0.85).toDouble();
+        final t = (1.0 - luma).clamp(0.0, 1.0);
         p
           ..r = (bg[0] + (fg[0] - bg[0]) * t).round().clamp(0, 255)
           ..g = (bg[1] + (fg[1] - bg[1]) * t).round().clamp(0, 255)
@@ -286,7 +303,7 @@ _PreparedImage? _prepImageIsolate(_ImagePrepArgs args) {
           ..a = 255;
       }
     }
-    return _PreparedImage([for (final e in parts) Uint8List.fromList(img.encodeJpg(e, quality: 88))]);
+    return _PreparedImage([for (final e in parts) Uint8List.fromList(img.encodeJpg(e, quality: 88))], origWidth: origW);
   } catch (_) {
     return null;
   }
@@ -311,19 +328,25 @@ class PackPdfEngine {
     _fontMono = pw.Font.ttf(mono);
   }
 
-  static Future<Uint8List> _drawSvg(String svg) async {
+  static Future<Uint8List?> _drawSvg(String svg) async {
     final info = await vg.loadPicture(SvgStringLoader(svg), null);
-    const width = 1200.0;
-    final scale = width / info.size.width;
-    final rec = ui.PictureRecorder();
-    ui.Canvas(rec)
-      ..scale(scale)
-      ..drawPicture(info.picture);
-    final im = await rec.endRecording().toImage(width.round(), (info.size.height * scale).round());
-    info.picture.dispose();
-    final png = await im.toByteData(format: ui.ImageByteFormat.png);
-    im.dispose();
-    return png!.buffer.asUint8List();
+    ui.Image? im;
+    try {
+      if (info.size.width <= 0 || info.size.height <= 0) return null;
+      const width = 1200.0;
+      final scale = width / info.size.width;
+      final outH = math.max(1, (info.size.height * scale).round());
+      final rec = ui.PictureRecorder();
+      ui.Canvas(rec)
+        ..scale(scale)
+        ..drawPicture(info.picture);
+      im = await rec.endRecording().toImage(width.round(), outH);
+      final png = await im.toByteData(format: ui.ImageByteFormat.png);
+      return png?.buffer.asUint8List();
+    } finally {
+      im?.dispose();
+      info.picture.dispose();
+    }
   }
 
   /// In place of a picture that could not be loaded, so nobody takes the question for complete.
@@ -360,7 +383,8 @@ class PackPdfEngine {
         'question_ids': questionIds,
         'meta': cleanMeta,
       }));
-    } on ApiException {
+    } on ApiException catch (e) {
+      if (e.status == 401) rethrow;
       if (fallbackQuestions != null && fallbackQuestions.isNotEmpty) {
         manifest = {
           ...cleanMeta,
@@ -401,7 +425,7 @@ class PackPdfEngine {
     final prepared = <String, _PreparedImage>{};
     var fetched = 0;
     const batchSize = 4;
-    Future<void> load(List<String> urls) async {
+    Future<void> load(List<String> urls, {bool bypassCache = false}) async {
       for (var i = 0; i < urls.length; i += batchSize) {
         final slice = urls.sublist(i, math.min(i + batchSize, urls.length));
       await Future.wait(slice.map((url) async {
@@ -413,7 +437,7 @@ class PackPdfEngine {
               raw = base64Decode(url.substring(comma + 1));
             }
           } else {
-            raw = await store.readCachedImage(url);
+            if (!bypassCache) raw = await store.readCachedImage(url);
             raw ??= await api.bytes(url, withAuth: api.isSameOrigin(url));
           }
           if (raw != null && raw.isNotEmpty) {
@@ -439,10 +463,10 @@ class PackPdfEngine {
     }
 
     await load(assetUrls);
-    // Those that failed get a second try: the server may still have been getting them from their source.
+    // Those that failed get a second try bypassing disk cache (in case a cached entry was corrupt).
     final failed = [for (final u in assetUrls) if (!prepared.containsKey(u)) u];
     fetched -= failed.length;
-    if (failed.isNotEmpty) await load(failed);
+    if (failed.isNotEmpty) await load(failed, bypassCache: true);
 
     onProgress?.call(0.72, 'Typesetting A4 PDF…');
     // Studylantern's own questions have no scan: their figure is drawn, as on the screen
@@ -453,11 +477,14 @@ class PackPdfEngine {
     for (var i = 0; i < questions.length; i++) {
       final fig = asMap(asMap(questions[i]['content'])['figure']);
       final svg = fig.isEmpty ? '' : richFigureSvg(fig, colours);
-      if (svg.isNotEmpty) figures[i] = await _drawSvg(svg);
+      if (svg.isNotEmpty) {
+        final png = await _drawSvg(svg);
+        if (png != null) figures[i] = png;
+      }
     }
     // An estimate is never printed as a question's marks; a total that contains one says "about"
     bool known(Map q) => q['marks_known'] != false && q['marks_verified'] != false;
-    String marksOf(Map q) => known(q) ? '${asInt(q['marks'])} mark${asInt(q['marks']) == 1 ? '' : 's'}' : '';
+    String marksOf(Map q) => known(q) && asInt(q['marks']) > 0 ? '${asInt(q['marks'])} mark${asInt(q['marks']) == 1 ? '' : 's'}' : '';
     final totalMarks = questions.fold<int>(0, (sum, q) => sum + asInt(q['marks']));
     final marksEstimated = !questions.every(known);
     final topics = <String>[];
@@ -518,7 +545,7 @@ class PackPdfEngine {
             _tocRow(
               p: normalizedPalette,
               qNum: qi + 1,
-              title: asStr(questions[qi]['title']),
+              title: _cleanPackTitle(asStr(questions[qi]['title']), asStr(questions[qi]['topic']), asStr(questions[qi]['toc_meta'])),
               meta: asStr(questions[qi]['toc_meta'], '${asStr(questions[qi]['topic'])}${known(questions[qi]) ? ' · ${asInt(questions[qi]['marks'])}m' : ''}'),
               includeLinks: includeLinks,
             ),
@@ -576,7 +603,7 @@ class PackPdfEngine {
               final pi = prepared[u];
               if (pi != null) {
                 for (final part in pi.parts) {
-                  widgets.add(_diagramWidget(normalizedPalette, part));
+                  widgets.add(_diagramWidget(normalizedPalette, part, origWidth: pi.origWidth));
                   widgets.add(pw.SizedBox(height: 8));
                 }
                 renderedImgs++;
@@ -598,8 +625,9 @@ class PackPdfEngine {
               widgets.add(pw.SizedBox(height: 10));
             }
 
-            if (workingSpace) {
-              final wsHeight = qUrls.length > 1 ? 180.0 : 260.0;
+            if (workingSpace && dotStyle != 'blank') {
+              final isMcq = q['is_mcq'] == true || asStr(q['mcq_answer']).trim().isNotEmpty;
+              final wsHeight = isMcq ? 90.0 : (qUrls.length > 1 ? 150.0 : 210.0);
               widgets.add(pw.SizedBox(height: 6));
               widgets.add(_workingSpaceBox(normalizedPalette, dotStyle, wsHeight));
             }
@@ -674,7 +702,7 @@ class PackPdfEngine {
                 children: [
                   pw.Expanded(
                     child: pw.Text(
-                      asStr(q['subheader_markscheme'], asStr(q['topic'])),
+                      _cleanPackTitle(asStr(q['subheader_markscheme'], asStr(q['topic'])), asStr(q['topic']), asStr(q['toc_meta'])),
                       style: pw.TextStyle(font: _fontMono, fontSize: 9, color: normalizedPalette.muted),
                     ),
                   ),
@@ -731,7 +759,7 @@ class PackPdfEngine {
               final pi = prepared[u];
               if (pi != null) {
                 for (final part in pi.parts) {
-                  widgets.add(_diagramWidget(normalizedPalette, part));
+                  widgets.add(_diagramWidget(normalizedPalette, part, origWidth: pi.origWidth));
                   widgets.add(pw.SizedBox(height: 8));
                 }
                 renderedMs++;
@@ -821,11 +849,13 @@ class PackPdfEngine {
             title,
             style: pw.TextStyle(font: _fontBold, fontSize: 32, color: lightText, lineSpacing: 4),
           ),
-          pw.SizedBox(height: 8),
-          pw.Text(
-            subtitle,
-            style: pw.TextStyle(fontSize: 14, color: mutedText),
-          ),
+          if (subtitle.trim().isNotEmpty && subtitle.trim().toLowerCase() != 'past-paper practice pack') ...[
+            pw.SizedBox(height: 8),
+            pw.Text(
+              subtitle.trim(),
+              style: pw.TextStyle(fontSize: 14, color: mutedText),
+            ),
+          ],
           if (studentName.isNotEmpty) ...[
             pw.SizedBox(height: 16),
             pw.Text(
@@ -844,7 +874,7 @@ class PackPdfEngine {
               mainAxisAlignment: pw.MainAxisAlignment.spaceBetween,
               children: [
                 _coverStat('QUESTIONS', '$questionCount', lightText, mutedText),
-                _coverStat('TOTAL MARKS', '${marksEstimated ? 'about ' : ''}$totalMarks', lightText, mutedText),
+                _coverStat('TOTAL MARKS', totalMarks > 0 ? '${marksEstimated ? 'about ' : ''}$totalMarks' : '—', lightText, mutedText),
                 _coverStat('EST. TIME', totalMarks > 0 ? '${math.max(1, (totalMarks * 1.2).round())} min' : '—', lightText, mutedText),
                 _coverStat('PAPER', p.label, lightText, mutedText),
               ],
@@ -959,9 +989,14 @@ class PackPdfEngine {
         ),
       );
 
-  static pw.Widget _diagramWidget(PdfPaperPalette p, Uint8List bytes) {
+  static pw.Widget _diagramWidget(PdfPaperPalette p, Uint8List bytes, {int origWidth = 1060}) {
     final memImg = pw.MemoryImage(bytes);
-    final imgWidget = pw.Image(memImg, fit: pw.BoxFit.contain);
+    // Full-width exam scans (>=620px) span the printable width cleanly; genuinely narrow snippets (<620px) cap at ~148 DPI.
+    final maxW = origWidth >= 620 ? 515.0 : (origWidth * (72.0 / 148.0)).clamp(60.0, 515.0);
+    final imgWidget = pw.ConstrainedBox(
+      constraints: pw.BoxConstraints(maxWidth: maxW, maxHeight: p.isTintedLight ? 540 : 560),
+      child: pw.Image(memImg, fit: pw.BoxFit.contain),
+    );
     if (p.isTintedLight) {
       return pw.Container(
         padding: const pw.EdgeInsets.all(6),
@@ -970,16 +1005,10 @@ class PackPdfEngine {
           borderRadius: pw.BorderRadius.circular(6),
           border: pw.Border.all(color: p.rule, width: 0.6),
         ),
-        child: pw.ConstrainedBox(
-          constraints: const pw.BoxConstraints(maxHeight: 540),
-          child: imgWidget,
-        ),
+        child: imgWidget,
       );
     }
-    return pw.ConstrainedBox(
-      constraints: const pw.BoxConstraints(maxHeight: 560),
-      child: imgWidget,
-    );
+    return imgWidget;
   }
 
   static pw.Widget _workingSpaceBox(PdfPaperPalette p, String dotStyle, double height) {

@@ -72,7 +72,7 @@ class _BookPagesState extends State<BookPages> with SingleTickerProviderStateMix
   void didUpdateWidget(BookPages old) {
     super.didUpdateWidget(old);
     widget.controller._book = this;
-    if (_dir != 0 && (old.two != widget.two || old.size != widget.size || old.count != widget.count || old.page != widget.page)) {
+    if (_dir != 0 && (old.two != widget.two || old.size != widget.size || old.count != widget.count || old.page != widget.page || (old.drag && !widget.drag))) {
       _t.stop();
       _rest();
     }
@@ -381,5 +381,6 @@ class LeafPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(LeafPainter old) => old.front != front || old.page != page || old.paper != paper;
+  bool shouldRepaint(LeafPainter old) =>
+      old.front != front || old.back != back || old.page != page || old.paper != paper || old.spine != spine || old.scale != scale;
 }

@@ -174,7 +174,12 @@ if [ "$NO_MERGE" -eq 1 ]; then
 fi
 
 echo "[5/5] All CI checks passed. Merging PR #$PR_NUM into main ..."
-gh pr merge "$PR_NUM" -R "$GH_REPO" --merge --delete-branch
-git checkout main
-git pull --ff-only origin main
-echo "Shipped and synced local main."
+if [ "$(git rev-parse --git-dir)" = "$(git rev-parse --git-common-dir)" ]; then
+  gh pr merge "$PR_NUM" -R "$GH_REPO" --merge --delete-branch
+  git checkout main
+  git pull --ff-only origin main
+  echo "Shipped and synced local main."
+else
+  gh pr merge "$PR_NUM" -R "$GH_REPO" --merge --delete-branch || gh pr merge "$PR_NUM" -R "$GH_REPO" --merge
+  echo "Shipped PR #$PR_NUM (running in a worktree; skipped local checkout main)."
+fi

@@ -317,7 +317,7 @@ jobs:
           exit "$CRYPTO_RC"
 
       - name: Publish PNGs to the ios-shots branch
-        if: always() && github.event_name != 'pull_request'
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: |
           mkdir -p shots
           cp build.log shots/build.log 2>/dev/null || true

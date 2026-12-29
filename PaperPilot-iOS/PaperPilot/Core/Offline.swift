@@ -335,11 +335,11 @@ final class Offline {
         entry["attempts"] = attempts
         entry["first_failed_at"] = first
         if permanent || (attempts >= Offline.maxAttempts && now - first >= Offline.deadAfter) {
-            list.remove(at: index)
-            saveOutbox(list)
             var dead = loadDead()
             dead.append(entry)
             saveDead(dead)
+            list.remove(at: index)
+            saveOutbox(list)
             return true
         }
         entry["retry_at"] = now + Offline.backoff(attempts)
@@ -517,7 +517,7 @@ final class Offline {
         var out = [url]
         guard var comps = URLComponents(string: url),
               let host = comps.host?.lowercased() else { return out }
-        let known = ["www.paperpilot.page", "paperpilot.page", "ibpaperpilot.onrender.com"]
+        let known = ["studylantern.net", "www.studylantern.net", "www.paperpilot.page", "paperpilot.page", "ibpaperpilot.onrender.com"]
         guard known.contains(host) else { return out }
         for alt in known where alt != host {
             comps.host = alt

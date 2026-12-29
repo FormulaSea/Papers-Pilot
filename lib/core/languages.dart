@@ -447,7 +447,15 @@ class LangStore extends ChangeNotifier {
       } on ApiException catch (e) {
         if (mine != _key || who != _user) return;
         _dirty = true;
-        if (e.status != 409) break;
+        if (e.status != 409) {
+          if (e.shouldQueue) {
+            _timer?.cancel();
+            _timer = Timer(const Duration(seconds: 20), () {
+              if (_dirty && mine == _key && who == _user) unawaited(_save());
+            });
+          }
+          break;
+        }
         try {
           final d = asMap(await _api.get(path));
           if (mine != _key || who != _user) return;

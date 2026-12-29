@@ -122,7 +122,14 @@ class _LanguagesScreenState extends State<LanguagesScreen> with WidgetsBindingOb
       },
       child: PageBody(
       maxWidth: 1040,
-      onRefresh: () async => store?.flush(),
+      onRefresh: () async {
+        if (store == null) return;
+        if (store.failed && k != null) {
+          await store.open(k, user: s.user?.id ?? 0);
+        } else {
+          await store.flush();
+        }
+      },
       padding: EdgeInsets.fromLTRB(wide ? 36 : 18, wide ? 24 : 12, wide ? 36 : 18, 28),
       children: [
         LargeTitle('Languages', trailing: [

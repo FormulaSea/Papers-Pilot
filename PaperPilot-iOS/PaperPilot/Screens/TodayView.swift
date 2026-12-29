@@ -135,6 +135,14 @@ struct TodayView: View {
         }
     }
 
+    private func cardsDueCount(_ h: J) -> Int {
+        let allIB = UserDefaults.standard.bool(forKey: "pp_ex_all")
+        if !allIB && h["totals"]["exam_cards_due_mine"].exists {
+            return h["totals"]["exam_cards_due_mine"].int
+        }
+        return h["totals"]["exam_cards_due"].int(h["totals"]["cards_due"].int(h["cards_due"].int))
+    }
+
     private func load() async {
         if loading { return }
         loading = true
@@ -158,7 +166,7 @@ struct TodayView: View {
         if let h = home {
             Reminders.update(
                 mistakes: h["totals"]["mistakes"].int,
-                cardsDue: h["totals"]["exam_cards_due"].int(h["totals"]["cards_due"].int(h["cards_due"].int)),
+                cardsDue: cardsDueCount(h),
                 nextTopic: Syllabus.title(nextBlock?["topic"].string ?? "")
             )
         }
@@ -255,7 +263,7 @@ struct TodayView: View {
 
     private func quickStarts(_ h: J) -> some View {
         let mistakes = h["totals"]["mistakes"].int
-        let due = h["totals"]["exam_cards_due"].int(h["totals"]["cards_due"].int(h["cards_due"].int))
+        let due = cardsDueCount(h)
         let opened = app.noteReads.count
         let cards = Group {
             quickCard("quick_mistakes", "Mistakes to redo", mistakes > 0 ? "\(mistakes)" : "", mistakes > 0 ? "Redo mistakes" : "Nothing to redo yet", enabled: mistakes > 0) {
