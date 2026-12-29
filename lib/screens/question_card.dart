@@ -523,6 +523,7 @@ class _QuestionCardState extends State<QuestionCard> {
   DateTime? _starredAt;
 
   Future<void> _saveState() async {
+    _notesTimer?.cancel();
     _notesDirty = false;
     final payload = {'is_bookmarked': q.bookmarked, 'user_notes': q.userNotes};
     unawaited(s.store.updateOfflineQuestion(q.id, payload));

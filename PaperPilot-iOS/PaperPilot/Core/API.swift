@@ -400,6 +400,8 @@ final class API: NSObject, URLSessionTaskDelegate {
             guard let id = entry["id"] as? String,
                   let method = entry["method"] as? String,
                   let path = entry["path"] as? String else { continue }
+            // Skip stale snapshots superseded by a newer replace:true edit while this loop was running
+            if !Offline.shared.pending.contains(where: { ($0["id"] as? String) == id }) { continue }
             let target = method + " " + path
             if skipped.contains(target) { continue }
             if !force && !Offline.isDue(entry) {
@@ -422,7 +424,7 @@ final class API: NSObject, URLSessionTaskDelegate {
             } catch let e as APIError {
                 if e.offline || e.status == 401 { return }
                 if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
-                if e.status == 409 && method == "PUT", var mergeBody = body {
+                if e.status == 409 && !e.superseded && !e.retryLater && method == "PUT", var mergeBody = body {
                     // Multi-device canvas/scratchpad conflict: retry once with server merge (matching Android).
                     mergeBody["force_resolution"] = "merge"
                     do {
@@ -433,7 +435,11 @@ final class API: NSObject, URLSessionTaskDelegate {
                     } catch let me as APIError {
                         if me.offline || me.status == 401 { return }
                         if currentSessionEpoch != startEpoch || Offline.shared.userID != startUser { return }
-                        let transient = me.status >= 500 || me.status == 408 || me.status == 429
+                        if me.superseded {
+                            Offline.shared.setAsideSuperseded(id: id, forUser: startUser)
+                            continue
+                        }
+                        let transient = me.status >= 500 || me.status == 408 || me.status == 429 || (me.status == 409 && me.retryLater)
                         Offline.shared.recordFailure(id: id, permanent: !transient, forUser: startUser)
                         skipped.insert(target)
                         continue
@@ -643,9 +649,13 @@ final class API: NSObject, URLSessionTaskDelegate {
             if savedSha == exp { return saved }
             staleFallback = saved
         }
+        let startEpoch = currentSessionEpoch
+        let startUser = Offline.shared.userID
         do {
             let data = try await fetchNotePDF(id: id)
-            Offline.shared.storeNotePDF(id, data)
+            if currentSessionEpoch == startEpoch && Offline.shared.userID == startUser && startUser > 0 {
+                Offline.shared.storeNotePDF(id, data)
+            }
             return data
         } catch let e as APIError where e.offline {
             if let fallback = staleFallback { return fallback }

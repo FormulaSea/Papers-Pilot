@@ -335,11 +335,11 @@ final class Offline {
         entry["attempts"] = attempts
         entry["first_failed_at"] = first
         if permanent || (attempts >= Offline.maxAttempts && now - first >= Offline.deadAfter) {
-            list.remove(at: index)
-            saveOutbox(list)
             var dead = loadDead()
             dead.append(entry)
             saveDead(dead)
+            list.remove(at: index)
+            saveOutbox(list)
             return true
         }
         entry["retry_at"] = now + Offline.backoff(attempts)

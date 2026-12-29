@@ -339,6 +339,19 @@ class InkDoc extends ChangeNotifier {
   bool dirty = false;
   bool activeStroke = false;
   int version = 0;
+  bool _disposed = false;
+
+  @override
+  void notifyListeners() {
+    if (_disposed) return;
+    super.notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
   String? selectedId;
 
   InkDoc({List<Map<String, dynamic>>? objects, this.baseUpdatedAt = ''}) : objects = objects ?? [];

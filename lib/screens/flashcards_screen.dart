@@ -361,6 +361,21 @@ class _FlashcardsScreenState extends State<FlashcardsScreen> {
       try {
         if (app.outboxCount > 0) await app.drainOutbox().timeout(const Duration(seconds: 5), onTimeout: () => 0); // ratings given offline first, or their cards look due again
         final revRaw = asMap(await app.api.get('/api/exam-cards/reviews'));
+        // Preserve any still-queued offline card reviews (e.g. if drainOutbox timed out on a slow server)
+        if (app.outboxCount > 0) {
+          try {
+            final pendingRevs = (await app.store.readOutbox()).where((e) => e.dedupeKey.startsWith('ex_rev:')).toList();
+            if (pendingRevs.isNotEmpty) {
+              final merged = Map<String, dynamic>.from(asMap(revRaw['reviews']));
+              for (final e in pendingRevs) {
+                final cid = e.dedupeKey.substring('ex_rev:'.length);
+                final local = _reviews[cid];
+                if (local != null) merged[cid] = local.toJson();
+              }
+              revRaw['reviews'] = merged;
+            }
+          } catch (_) {}
+        }
         _liveReviewsLoaded = true;
         unawaited(app.store.writeJson('exam_cards_reviews', revRaw));
         if (!mounted) return;

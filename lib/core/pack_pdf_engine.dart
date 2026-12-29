@@ -328,19 +328,25 @@ class PackPdfEngine {
     _fontMono = pw.Font.ttf(mono);
   }
 
-  static Future<Uint8List> _drawSvg(String svg) async {
+  static Future<Uint8List?> _drawSvg(String svg) async {
     final info = await vg.loadPicture(SvgStringLoader(svg), null);
-    const width = 1200.0;
-    final scale = width / info.size.width;
-    final rec = ui.PictureRecorder();
-    ui.Canvas(rec)
-      ..scale(scale)
-      ..drawPicture(info.picture);
-    final im = await rec.endRecording().toImage(width.round(), (info.size.height * scale).round());
-    info.picture.dispose();
-    final png = await im.toByteData(format: ui.ImageByteFormat.png);
-    im.dispose();
-    return png!.buffer.asUint8List();
+    ui.Image? im;
+    try {
+      if (info.size.width <= 0 || info.size.height <= 0) return null;
+      const width = 1200.0;
+      final scale = width / info.size.width;
+      final outH = math.max(1, (info.size.height * scale).round());
+      final rec = ui.PictureRecorder();
+      ui.Canvas(rec)
+        ..scale(scale)
+        ..drawPicture(info.picture);
+      im = await rec.endRecording().toImage(width.round(), outH);
+      final png = await im.toByteData(format: ui.ImageByteFormat.png);
+      return png?.buffer.asUint8List();
+    } finally {
+      im?.dispose();
+      info.picture.dispose();
+    }
   }
 
   /// In place of a picture that could not be loaded, so nobody takes the question for complete.
@@ -377,7 +383,8 @@ class PackPdfEngine {
         'question_ids': questionIds,
         'meta': cleanMeta,
       }));
-    } on ApiException {
+    } on ApiException catch (e) {
+      if (e.status == 401) rethrow;
       if (fallbackQuestions != null && fallbackQuestions.isNotEmpty) {
         manifest = {
           ...cleanMeta,
@@ -418,7 +425,7 @@ class PackPdfEngine {
     final prepared = <String, _PreparedImage>{};
     var fetched = 0;
     const batchSize = 4;
-    Future<void> load(List<String> urls) async {
+    Future<void> load(List<String> urls, {bool bypassCache = false}) async {
       for (var i = 0; i < urls.length; i += batchSize) {
         final slice = urls.sublist(i, math.min(i + batchSize, urls.length));
       await Future.wait(slice.map((url) async {
@@ -430,7 +437,7 @@ class PackPdfEngine {
               raw = base64Decode(url.substring(comma + 1));
             }
           } else {
-            raw = await store.readCachedImage(url);
+            if (!bypassCache) raw = await store.readCachedImage(url);
             raw ??= await api.bytes(url, withAuth: api.isSameOrigin(url));
           }
           if (raw != null && raw.isNotEmpty) {
@@ -456,10 +463,10 @@ class PackPdfEngine {
     }
 
     await load(assetUrls);
-    // Those that failed get a second try: the server may still have been getting them from their source.
+    // Those that failed get a second try bypassing disk cache (in case a cached entry was corrupt).
     final failed = [for (final u in assetUrls) if (!prepared.containsKey(u)) u];
     fetched -= failed.length;
-    if (failed.isNotEmpty) await load(failed);
+    if (failed.isNotEmpty) await load(failed, bypassCache: true);
 
     onProgress?.call(0.72, 'Typesetting A4 PDF…');
     // Studylantern's own questions have no scan: their figure is drawn, as on the screen
@@ -470,11 +477,14 @@ class PackPdfEngine {
     for (var i = 0; i < questions.length; i++) {
       final fig = asMap(asMap(questions[i]['content'])['figure']);
       final svg = fig.isEmpty ? '' : richFigureSvg(fig, colours);
-      if (svg.isNotEmpty) figures[i] = await _drawSvg(svg);
+      if (svg.isNotEmpty) {
+        final png = await _drawSvg(svg);
+        if (png != null) figures[i] = png;
+      }
     }
     // An estimate is never printed as a question's marks; a total that contains one says "about"
     bool known(Map q) => q['marks_known'] != false && q['marks_verified'] != false;
-    String marksOf(Map q) => known(q) ? '${asInt(q['marks'])} mark${asInt(q['marks']) == 1 ? '' : 's'}' : '';
+    String marksOf(Map q) => known(q) && asInt(q['marks']) > 0 ? '${asInt(q['marks'])} mark${asInt(q['marks']) == 1 ? '' : 's'}' : '';
     final totalMarks = questions.fold<int>(0, (sum, q) => sum + asInt(q['marks']));
     final marksEstimated = !questions.every(known);
     final topics = <String>[];

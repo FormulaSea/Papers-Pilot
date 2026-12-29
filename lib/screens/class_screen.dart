@@ -484,14 +484,15 @@ class _ClassScreenState extends State<ClassScreen> {
         for (var i = 0; i < files.length; i++) ...[if (i > 0) Divider(height: 1, color: c.line), _fileRow(files[i])],
       ]),
       if (_teacher) ...[
-        _card([
-          _h2('Class code'),
-          const SizedBox(height: 6),
-          SelectableText(asStr(k['code']), style: PPType.mono(context, size: 24, weight: FontWeight.w600).copyWith(letterSpacing: 3)),
-          Text(asBool(k['open']) ? '${many(asInt(k['students']), 'student')} joined' : 'Joining is closed', style: _dim()),
-          const SizedBox(height: 10),
-          _left(PPButton('Copy invitation link', onPressed: _invite)),
-        ]),
+        if (!asBool(k['school']))
+          _card([
+            _h2('Class code'),
+            const SizedBox(height: 6),
+            SelectableText(asStr(k['code']), style: PPType.mono(context, size: 24, weight: FontWeight.w600).copyWith(letterSpacing: 3)),
+            Text(asBool(k['open']) ? '${many(asInt(k['students']), 'student')} joined' : 'Joining is closed', style: _dim()),
+            const SizedBox(height: 10),
+            _left(PPButton('Copy invitation link', onPressed: _invite)),
+          ]),
         if (again.isNotEmpty)
           _card([
             _h2('Go over again'),
@@ -515,18 +516,21 @@ class _ClassScreenState extends State<ClassScreen> {
             Text('The class got less than half of these marks.', style: _dim()),
           ]),
       ] else ...[
-        _card([
-          _h2('Teacher'),
-          const SizedBox(height: 4),
-          Text(asStr(k['teacher']), style: PPType.body(context, size: 16)),
-          const SizedBox(height: 4),
-          Text('Your teacher sees the homework you hand in, not your own practice.', style: _dim()),
-        ]),
-        const SizedBox(height: 14),
-        Wrap(spacing: 20, runSpacing: 6, children: [
-          if (_home == null) LinkText('Join another class', onTap: () => _show(_View.join)),
-          LinkText('Leave this class', strong: false, onTap: _leave),
-        ]),
+        if (asStr(k['teacher']).isNotEmpty)
+          _card([
+            _h2('Teacher'),
+            const SizedBox(height: 4),
+            Text(asStr(k['teacher']), style: PPType.body(context, size: 16)),
+            const SizedBox(height: 4),
+            Text('Your teacher sees the homework you hand in, not your own practice.', style: _dim()),
+          ]),
+        if (_home == null || !asBool(k['school'])) ...[
+          const SizedBox(height: 14),
+          Wrap(spacing: 20, runSpacing: 6, children: [
+            if (_home == null) LinkText('Join another class', onTap: () => _show(_View.join)),
+            if (!asBool(k['school'])) LinkText('Leave this class', strong: false, onTap: _leave),
+          ]),
+        ],
       ],
     ];
   }
@@ -755,20 +759,21 @@ class _ClassScreenState extends State<ClassScreen> {
             LinkText('Let in again', onTap: () => _changePeople(() => api.post('$_base/members/${m['id']}', {'action': 'student'}))),
           ]),
       ]),
-      _card([
-        _h2('Class code'),
-        const SizedBox(height: 6),
-        SelectableText(asStr(p['code']), style: PPType.mono(context, size: 24, weight: FontWeight.w600).copyWith(letterSpacing: 3)),
-        const SizedBox(height: 10),
-        Wrap(spacing: 10, runSpacing: 8, children: [
-          PPButton('New code', onPressed: () async {
-            if (await ppAsk(context, title: 'Make a new code?', text: 'The present code and link stop working. Students already in the class stay.', yes: 'New code')) {
-              await _changePeople(() => api.patch(_base, {'new_code': true}));
-            }
-          }),
-          PPButton(asBool(p['open']) ? 'Close joining' : 'Open joining', onPressed: () => _changePeople(() => api.patch(_base, {'open': !asBool(p['open'])}))),
+      if (!asBool(_room?['school']))
+        _card([
+          _h2('Class code'),
+          const SizedBox(height: 6),
+          SelectableText(asStr(p['code']), style: PPType.mono(context, size: 24, weight: FontWeight.w600).copyWith(letterSpacing: 3)),
+          const SizedBox(height: 10),
+          Wrap(spacing: 10, runSpacing: 8, children: [
+            PPButton('New code', onPressed: () async {
+              if (await ppAsk(context, title: 'Make a new code?', text: 'The present code and link stop working. Students already in the class stay.', yes: 'New code')) {
+                await _changePeople(() => api.patch(_base, {'new_code': true}));
+              }
+            }),
+            PPButton(asBool(p['open']) ? 'Close joining' : 'Open joining', onPressed: () => _changePeople(() => api.patch(_base, {'open': !asBool(p['open'])}))),
+          ]),
         ]),
-      ]),
       _card([
         _h2('Class'),
         const SizedBox(height: 10),
@@ -778,16 +783,19 @@ class _ClassScreenState extends State<ClassScreen> {
             if (mounted) setState(() => _room = {..._room!, 'subject': v});
           });
         }),
-        const SizedBox(height: 10),
-        _left(PPButton('Rename', onPressed: () async {
-          final t = await askClassText(context, title: 'Name of the class', initial: asStr(_room!['name']), max: 60);
-          if (t != null) await _changePeople(() => api.patch(_base, {'name': t}));
-        })),
+        if (!asBool(_room?['school']) || owner) ...[
+          const SizedBox(height: 10),
+          _left(PPButton('Rename', onPressed: () async {
+            final t = await askClassText(context, title: 'Name of the class', initial: asStr(_room!['name']), max: 60);
+            if (t != null) await _changePeople(() => api.patch(_base, {'name': t}));
+          })),
+        ],
       ]),
       const SizedBox(height: 14),
       Wrap(spacing: 20, runSpacing: 6, children: [
         LinkText('Make or join another class', onTap: () => _show(_View.join)),
-        LinkText(owner ? 'Close this class for everyone' : 'Leave this class', strong: false, onTap: owner ? _shut : _leave),
+        if (!asBool(_room?['school']))
+          LinkText(owner ? 'Close this class for everyone' : 'Leave this class', strong: false, onTap: owner ? _shut : _leave),
       ]),
     ];
   }

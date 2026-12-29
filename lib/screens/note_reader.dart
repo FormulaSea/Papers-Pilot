@@ -498,6 +498,13 @@ class _NoteReaderState extends State<NoteReader> {
         await _loadCanvas();
         return true;
       } catch (e) {
+        final partial = _pdf;
+        _pdf = null;
+        if (partial != null) {
+          try {
+            await partial.close();
+          } catch (_) {}
+        }
         error = e is ApiException ? e.message : 'This PDF could not be opened.';
         return false;
       }
@@ -552,6 +559,10 @@ class _NoteReaderState extends State<NoteReader> {
   Future<void> _keepFlags(String field, Set<int> flags) async {
     final sorted = flags.toList()..sort();
     widget.note.raw[field] = sorted;
+    final lastRaw = _app.lastNote['raw'];
+    if (lastRaw is Map && asInt(lastRaw['id']) == note.id) {
+      lastRaw[field] = sorted;
+    }
     final kept = asMap(await _app.store.readJson('notes_library'));
     final row = asList(kept['notes']).whereType<Map>().where((n) => asInt(n['id']) == note.id).firstOrNull;
     if (row == null) return;
@@ -567,7 +578,8 @@ class _NoteReaderState extends State<NoteReader> {
     await (await SharedPreferences.getInstance()).setString('pp_note_view', on ? 'book' : 'scroll');
     if (!mounted) return;
     if (_print != null || on && BookPrint.of(note) != null) {
-      _replace(note, _mapped ? mapPage(currentPage, _pages.length, _firstPages) : currentPage); // the other print
+      final at = (_book && _two && _open.isNotEmpty) ? _open.last : currentPage;
+      _replace(note, _mapped ? mapPage(at, _pages.length, _firstPages) : at); // the other print
       return;
     }
     _setZoom(1);
@@ -585,7 +597,10 @@ class _NoteReaderState extends State<NoteReader> {
 
   void _past(int dir) {
     final n = _beside(dir);
-    if (n != null) _replace(n, dir > 0 ? 1 : math.max(1, asInt(n.raw['page_count'], 9999)));
+    if (n != null) {
+      final pc = asInt(n.raw['page_count']);
+      _replace(n, dir > 0 ? 1 : (pc > 0 ? pc : 9999));
+    }
   }
 
   Widget? _titlePage(BuildContext context, int dir) {
@@ -950,6 +965,10 @@ class _NoteReaderState extends State<NoteReader> {
           final p = await nextDoc.getPage(i);
           nextPages.add(_PageInfo(i, p.width, p.height));
           await p.close();
+        }
+        if (_disposed) {
+          await nextDoc.close();
+          return;
         }
         final oldPdf = _pdf;
         _pdf = nextDoc;

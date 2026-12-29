@@ -75,23 +75,29 @@ class _PacksScreenState extends State<PacksScreen> {
 
   void _saveFilters() => unawaited(_kept.saveForUser(context.read<AppState>().user?.id));
 
-  Future<void> _restoreSavedFilters() async {
-    if (_filtersLoaded) return;
+  Future<void>? _filtersFuture;
+
+  Future<void> _restoreSavedFilters() {
+    if (_filtersLoaded) return _filtersFuture ?? Future.value();
     _filtersLoaded = true;
-    final uid = context.read<AppState>().user?.id;
-    final savedFilters = await BankFilters.loadForUser(uid);
-    if (savedFilters != null && mounted) {
-      _listSort = savedFilters.sort;
-      _listSeed = savedFilters.seed;
-      setState(() => f
-        ..copyFrom(savedFilters)
-        ..setSort('random'));
-      if (f.subject.isNotEmpty) {
-        await _loadTopics();
-      } else {
-        _schedulePreview();
+    final fut = () async {
+      final uid = context.read<AppState>().user?.id;
+      final savedFilters = await BankFilters.loadForUser(uid);
+      if (savedFilters != null && mounted) {
+        _listSort = savedFilters.sort;
+        _listSeed = savedFilters.seed;
+        setState(() => f
+          ..copyFrom(savedFilters)
+          ..setSort('random'));
+        if (f.subject.isNotEmpty) {
+          await _loadTopics();
+        } else {
+          _schedulePreview();
+        }
       }
-    }
+    }();
+    _filtersFuture = fut;
+    return fut;
   }
 
   // Step 3: On-device PDF options (6 palettes)

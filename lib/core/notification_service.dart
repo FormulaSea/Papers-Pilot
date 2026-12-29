@@ -335,6 +335,9 @@ class NotificationService extends ChangeNotifier {
       final hasCookies = Api.instance.hasSession || (sp.getString('pp_cookies') ?? '').trim().isNotEmpty;
       if (hasCookies) {
         _userId = _readCachedUserId(sp);
+        if (_userId != null && _userId! > 0) {
+          OfflineStore.instance.setUserScope(_userId);
+        }
       }
     }
     await _loadScopedPrefs(sp, userId: _userId);
