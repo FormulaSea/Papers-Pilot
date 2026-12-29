@@ -14,7 +14,7 @@ The free Render server goes to sleep after a while, so the first request can tak
 
 ## 2. Build and release
 
-- **Releases for students:** Actions → **Release** → Run workflow. It builds a signed APK, publishes it on GitHub Releases, and students' apps offer the update. One-time setup and the full steps: **RELEASING.md**.
+- **Releases for students:** Actions → **Release** → Run workflow. It builds a signed APK, publishes it on GitHub Releases, and students' apps offer the update. Bump only the **patch** number (`1.14.0` → `1.14.1`) for bug fixes or light tweaks — reserve **minor** bumps (`1.14.x` → `1.15.0`) for substantial new features. Full steps and version rules: **RELEASING.md**.
 - **Test builds:** every push to `main` runs **Check build** and uploads a test APK (throwaway key — for testing only).
 - **On a computer:** with the current stable Flutter, run `flutter create . --org org.paperpilot --project-name paperpilot --platforms android`, `flutter pub get`, then `flutter run`. `flutter create .` only adds the missing Android scaffolding and keeps `lib/`, `pubspec.yaml` and `AndroidManifest.xml`.
 

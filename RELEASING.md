@@ -27,7 +27,7 @@ Prefer to make your own key? Before the first release, run `tool/make_keystore.s
 
 1. Make your changes and push them to `main`. The **Check build** workflow builds a test APK to make sure nothing is broken (test APKs are for you only — never send them to students).
 2. Go to **Actions → Release → Run workflow** and fill in:
-   - **version** — higher than the last one: `1.0.2` for fixes, `1.1.0` for new features.
+   - **version** — higher than the last one, following strict semantic versioning (see **Version numbers** below): bump the **patch** number (`1.14.0` → `1.14.1`) for bug fixes, polish, or light tweaks; bump the **minor** number (`1.14.x` → `1.15.0`) only for substantial new user-facing features.
    - **notes** — one or two lines students will see, e.g. "Fixes sign-in on some phones."
    - **required** — tick only if older apps must not keep running (for example after an API change they can't handle).
 3. Wait about 10 minutes. The workflow checks the version, builds and signs the APK, checks the signature and publishes **PaperPilot 1.0.2** under Releases with the APK and `latest.json`.
@@ -47,3 +47,10 @@ Share the always-newest link: `https://github.com/FormulaSea/Papers-Pilot/releas
 
 ## Version numbers
 `1.2.3` becomes build number `10203`. Android only installs a higher build number, so versions must always go up; the workflow refuses a version that isn't higher than the last release.
+
+Follow strict semantic versioning (`MAJOR.MINOR.PATCH`) and keep the middle (`MINOR`) number meaningful:
+- **Patch (`x.y.Z`, e.g. `1.14.0` → `1.14.1`):** bug fixes, layout/UI polish, copy or asset updates, test/sync hardening, and small incremental improvements. **Do not** bump the minor number for light changes or bug-fix batches.
+- **Minor (`x.Y.0`, e.g. `1.14.x` → `1.15.0`):** reserved for substantial new user-facing features or major new screens/workflows.
+- **Major (`X.0.0`):** reserved for breaking milestones or full generational releases.
+
+Batch smaller fixes together before cutting a release so students are not prompted to update repeatedly for tiny changes.
