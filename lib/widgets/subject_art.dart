@@ -2,12 +2,13 @@ import 'package:flutter/widgets.dart';
 
 import '../theme/tokens.dart';
 import 'common.dart';
+import 'light_art_data.dart';
 import 'subject_art_assets.dart';
 import 'subject_art_data.dart';
 
-/// Subject art from the website: a coloured banner per subject, small
-/// thumbnails, and a cover drawing per syllabus topic. The drawings are the
-/// website's own, rendered to images by tool/web_art/render.py.
+/// Subject art from the website: a banner of small lights per subject, small
+/// thumbnails, a cover per note, and a line drawing per syllabus topic. The pictures
+/// are the website's own (tool/web_art/lights.py and render.py).
 
 final List<(RegExp, String)> _keyRules = [
   (RegExp(r'math', caseSensitive: false), 'math'),
@@ -23,7 +24,9 @@ final List<(RegExp, String)> _keyRules = [
   (RegExp(r'psych', caseSensitive: false), 'psychology'),
   (RegExp(r'history', caseSensitive: false), 'history'),
   (RegExp(r'geograph', caseSensitive: false), 'geography'),
-  (RegExp(r'philosoph|religion|anthropolog', caseSensitive: false), 'humanities'),
+  (RegExp(r'philosoph', caseSensitive: false), 'philosophy'),
+  (RegExp(r'religio', caseSensitive: false), 'religion'),
+  (RegExp(r'anthropolog', caseSensitive: false), 'humanities'),
   (RegExp(r'music', caseSensitive: false), 'music'),
   (RegExp(r'visual arts|\bart\b|design|theatre|film|dance', caseSensitive: false), 'arts'),
   (RegExp(r'english|literature|language a', caseSensitive: false), 'english'),
@@ -46,19 +49,40 @@ Color subjectTone(String name, {bool dark = false}) {
   return dark ? Color.lerp(t, const Color(0xFFFFFFFF), 0.35)! : t;
 }
 
-/// The banner drawing for a subject: maths courses each have their own.
-String _bannerArtKey(String name) {
+/// The night sky behind every light drawing, in every theme.
+const Color kNight = Color(0xFF0A0F24);
+
+final List<(RegExp, String)> _lightLanguages = [
+  for (final (words, code) in const [
+    ('turkish', 'tr'), ('spanish', 'es'), ('french', 'fr'), ('german', 'de'), ('italian', 'it'), ('mandarin|chinese|cantonese', 'zh'),
+    ('japanese', 'ja'), ('korean', 'ko'), ('arabic', 'ar'), ('russian', 'ru'), ('dutch', 'nl'), ('portuguese', 'pt'),
+  ])
+    (RegExp(words, caseSensitive: false), code),
+];
+
+/// Which light drawing a subject has: each maths course and each language has its own.
+String lightKey(String name) {
   final key = subjectArtKey(name);
   if (key == 'math') {
     if (RegExp(r'analysis|\baa\b', caseSensitive: false).hasMatch(name)) return 'math-aa';
     if (RegExp(r'applications|interpretation|\bai\b', caseSensitive: false).hasMatch(name)) return 'math-ai';
-    if (RegExp(r'studies', caseSensitive: false).hasMatch(name)) return 'math-studies';
   }
-  return kBannerKeys.contains(key) ? key : 'default';
+  if (key == 'english' || key == 'language') {
+    for (final (re, code) in _lightLanguages) {
+      if (re.hasMatch(name)) return 'lang-$code';
+    }
+  }
+  return kLightKeys.contains(key) ? key : 'default';
 }
 
-/// Asset path of a subject's banner drawing (400 x 110) for the light or dark themes.
-String bannerAsset(String subject, {required bool dark}) => 'assets/art/bn_${_bannerArtKey(subject)}_${dark ? 'd' : 'l'}.webp';
+/// The picture for a box of this size: tall, middle or wide, and larger lights in small boxes (the website's rules).
+String lightShape(double width, double height) {
+  final ratio = width / height;
+  if (ratio >= 3.7) return height <= 100 ? 'ws' : 'w';
+  if (ratio <= 2.1 && width <= 180) return 'hs';
+  if (height <= 100) return 'cs';
+  return ratio <= 2.1 ? 'h' : 'c';
+}
 
 List<Color> _wash(String key, PPColors c) {
   final p = _pal(key);
@@ -67,11 +91,12 @@ List<Color> _wash(String key, PPColors c) {
   return [Color.lerp(c.paper, g[0], .38)!, Color.lerp(c.paper, g[1], .33)!, Color.lerp(c.paper, g[2], .38)!];
 }
 
-/// The subject's colour wash with its pattern, no drawing.
+/// The subject's colour wash with its pattern, no drawing. With [fadeTo] it fades into that colour at the bottom.
 class SubjectWash extends StatelessWidget {
   final String subject;
   final Widget? child;
-  const SubjectWash({super.key, required this.subject, this.child});
+  final Color? fadeTo;
+  const SubjectWash({super.key, required this.subject, this.child, this.fadeTo});
   @override
   Widget build(BuildContext context) {
     final c = PPColors.of(context);
@@ -79,80 +104,78 @@ class SubjectWash extends StatelessWidget {
     final w = _wash(key, c);
     return DecoratedBox(
       decoration: BoxDecoration(gradient: LinearGradient(begin: const Alignment(-1, -0.6), end: const Alignment(1, 0.6), colors: w, stops: const [0, .55, 1])),
-      child: CustomPaint(painter: _PatternPainter(key, c.dark), child: child),
+      child: CustomPaint(
+        painter: _PatternPainter(key, c.dark),
+        foregroundPainter: fadeTo == null ? null : _FadePainter(fadeTo!),
+        child: child,
+      ),
     );
   }
 }
 
-/// A subject's banner: wash, pattern, the hand-drawn picture, and a soft fade
-/// into [fadeTo] at the bottom (the card colour by default).
+/// A subject's banner: its drawing made of small lights, on a night sky in every theme.
 class SubjectBanner extends StatelessWidget {
   final String subject;
   final double height;
-  final Color? fadeTo;
-  final bool fade;
-  final double artOpacity;
   final BorderRadius borderRadius;
-  const SubjectBanner({
-    super.key,
-    required this.subject,
-    this.height = 96,
-    this.fadeTo,
-    this.fade = true,
-    this.artOpacity = 1,
-    this.borderRadius = BorderRadius.zero,
-  });
+  const SubjectBanner({super.key, required this.subject, this.height = 96, this.borderRadius = BorderRadius.zero});
   @override
   Widget build(BuildContext context) {
-    final c = PPColors.of(context);
-    final key = subjectArtKey(subject);
-    final to = fadeTo ?? c.paper;
     return ExcludeSemantics(
       child: ClipRRect(
         borderRadius: borderRadius,
         child: SizedBox(
           height: height,
-          child: Stack(fit: StackFit.expand, children: [
-            SubjectWash(subject: subject),
-            Center(
-              child: FractionallySizedBox(
-                heightFactor: .88,
-                widthFactor: 1,
-                child: Opacity(
-                  opacity: artOpacity,
-                  child: Image.asset(
-                    bannerAsset(subject, dark: c.dark),
-                    fit: BoxFit.contain,
-                    alignment: Alignment.center,
-                    filterQuality: FilterQuality.medium,
-                    gaplessPlayback: true,
-                    errorBuilder: (_, __, ___) => const SizedBox.shrink(),
-                  ),
-                ),
-              ),
-            ),
-            if (fade)
-              Align(
-                alignment: Alignment.bottomCenter,
-                child: FractionallySizedBox(
-                  heightFactor: .46,
-                  widthFactor: 1,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [to.withValues(alpha: 0), to.withValues(alpha: .65), to],
-                        stops: const [0, .58, 1],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-          ]),
+          child: ColoredBox(color: kNight, child: LightPicture(lightKey(subject))),
         ),
       ),
     );
+  }
+}
+
+/// A light drawing that fills its box. In a box between two shapes, or a very wide one, the whole width of the
+/// widest picture shows and its cut edges fade out.
+class LightPicture extends StatelessWidget {
+  final String name;
+  const LightPicture(this.name, {super.key});
+
+  static const double _wide = 620 / 118;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, box) {
+      final w = box.maxWidth, h = box.maxHeight;
+      if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) return const SizedBox.shrink();
+      final ratio = w / h;
+      final picture = Image.asset(
+        'assets/lights/$name-${lightShape(w, h)}.webp',
+        fit: BoxFit.cover,
+        width: w,
+        height: h,
+        filterQuality: FilterQuality.medium,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+      );
+      final across = ratio >= 6;
+      if (!across && !(ratio >= 3.7 && ratio <= 4.6)) return picture;
+      final edge = across ? .08 : .14;
+      return Center(
+        child: SizedBox(
+          width: across ? h * _wide : w,
+          height: across ? h : w / _wide,
+          child: ShaderMask(
+            blendMode: BlendMode.dstIn,
+            shaderCallback: (r) => LinearGradient(
+              begin: across ? Alignment.centerLeft : Alignment.topCenter,
+              end: across ? Alignment.centerRight : Alignment.bottomCenter,
+              colors: const [Color(0x00000000), Color(0xFF000000), Color(0xFF000000), Color(0x00000000)],
+              stops: [0, edge, 1 - edge, 1],
+            ).createShader(r),
+            child: picture,
+          ),
+        ),
+      );
+    });
   }
 }
 
@@ -181,6 +204,28 @@ class SubjectThumb extends StatelessWidget {
       ),
     );
   }
+}
+
+class _FadePainter extends CustomPainter {
+  final Color to;
+  _FadePainter(this.to);
+  @override
+  void paint(Canvas canvas, Size size) {
+    final r = Rect.fromLTWH(0, size.height * .4, size.width, size.height * .6);
+    canvas.drawRect(
+      r,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [to.withValues(alpha: 0), to.withValues(alpha: .65), to],
+          stops: const [0, .58, 1],
+        ).createShader(r),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_FadePainter old) => old.to != to;
 }
 
 class _PatternPainter extends CustomPainter {
@@ -248,6 +293,15 @@ class _PatternPainter extends CustomPainter {
   bool shouldRepaint(_PatternPainter old) => old.key != key || old.dark != dark;
 }
 
+// ---- note covers ----
+
+/// The light cover of a note, or null when it has none (maths notes are listed without their code).
+String? noteLight(String subject, String title, String code) {
+  final key = subjectArtKey(subject), t = _norm(title);
+  final name = kNoteLights['$key|${_norm(code)}|$t'] ?? kNoteLights['$key||$t'];
+  return name == null ? null : 'assets/note_lights/$name.webp';
+}
+
 // ---- topic covers ----
 
 int _fnv(String s) {
@@ -297,6 +351,7 @@ CoverPick topicCover(String subject, String title, String code) {
     }
     final matched = prefix != null;
     if (!matched) hasText = kFallbackWithText.contains(key);
+    final art = key == 'philosophy' || key == 'religion' ? 'humanities' : key; // these two share one line drawing
     final h = _fnv('$code|$title');
     final tilt = ((h % 9) - 4) * 1.2;
     // JS shifts are signed 32-bit and % keeps the sign: match them exactly.
@@ -309,7 +364,7 @@ CoverPick topicCover(String subject, String title, String code) {
         dots.add(Offset(8 + (v % 13) * 8.0, 6 + ((v >> 3) % 4) * 26.0));
       }
     }
-    return CoverPick('assets/art/${prefix ?? 'fb'}_$key', tilt, dx.toDouble(), flip, dots);
+    return CoverPick('assets/art/${prefix ?? 'fb'}_$art', tilt, dx.toDouble(), flip, dots);
   });
 }
 

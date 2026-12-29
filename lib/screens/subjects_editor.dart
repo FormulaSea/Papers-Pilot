@@ -38,7 +38,7 @@ class _SubjectsEditorState extends State<SubjectsEditor> {
   static const _families = [
     ('Sciences', {'physics', 'chemistry', 'biology', 'sehs', 'cs', 'ess'}),
     ('Mathematics', {'math'}),
-    ('Individuals and societies', {'economics', 'business', 'politics', 'psychology', 'history', 'geography', 'humanities'}),
+    ('Individuals and societies', {'economics', 'business', 'politics', 'psychology', 'history', 'geography', 'humanities', 'philosophy', 'religion'}),
     ('The arts', {'music', 'arts'}),
   ];
 
@@ -279,7 +279,7 @@ class _SubjectsEditorState extends State<SubjectsEditor> {
           onTap: () => _pickLanguage(name),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Stack(children: [
-              Opacity(opacity: on ? 1 : .6, child: LanguageBanner(data: _data!, language: name, group: on ? (mine.first.isA ? 'a' : 'b') : 'n', height: 56)),
+              Opacity(opacity: on ? 1 : .6, child: LanguageBanner(data: _data!, language: name, height: 56)),
               _tick(c, on),
             ]),
             Padding(

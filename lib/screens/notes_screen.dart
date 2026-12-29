@@ -143,7 +143,7 @@ class _NotesScreenState extends State<NotesScreen> {
       final dir = await getApplicationDocumentsDirectory();
       final ids = <int>{};
       await for (final f in dir.list()) {
-        final m = RegExp(r'pp_note_(\d+)\.pdf$').firstMatch(f.path);
+        final m = RegExp(r'pp_note_(\d+)(?:_book)?\.pdf$').firstMatch(f.path);
         if (m != null) ids.add(int.parse(m.group(1)!));
       }
       if (mounted) setState(() => offline = ids);
@@ -766,7 +766,7 @@ class _NotesScreenState extends State<NotesScreen> {
         decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(20)),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Stack(children: [
-            Positioned.fill(child: SubjectBanner(subject: subj, artOpacity: .9)),
+            Positioned.fill(child: SubjectBanner(subject: subj)),
             Padding(
               padding: EdgeInsets.fromLTRB(12, 12, 12, top.isEmpty ? 12 : 10),
               child: Container(
@@ -894,7 +894,7 @@ class _NotesScreenState extends State<NotesScreen> {
         item(_NotebookColors.of(c, 'building').cover, 'Building'),
         item(_NotebookColors.of(c, 'strong').cover, 'Strong'),
         Row(mainAxisSize: MainAxisSize.min, children: [
-          Container(width: 5, height: 10, color: c.ink),
+          Container(width: 5, height: 10, color: c.accent),
           const SizedBox(width: 4),
           Text('Reading', style: PPType.body(context, size: 11, color: c.muted, height: 1.15)),
         ]),
@@ -1064,6 +1064,8 @@ class _Notebook extends StatelessWidget {
     final c = PPColors.of(context);
     final pal = _NotebookColors.of(c, info.band);
     final tone = subjectTone(info.n.subject, dark: c.dark);
+    final title = info.title.isNotEmpty ? info.title : info.n.topic;
+    final light = noteLight(info.n.subject, title, info.code); // the whole cover is night, in every theme
     return Semantics(
       button: true,
       label: [info.code, info.title, info.bandLabel, info.progress, if (info.marginNotes > 0) '${info.marginNotes} margin notes', if (info.partial) 'partly read', if (saved) 'saved offline']
@@ -1078,7 +1080,7 @@ class _Notebook extends StatelessWidget {
             onTap: () {
               final box = context.findRenderObject() as RenderBox?;
               final rect = box == null || !box.attached || !box.hasSize ? null : box.localToGlobal(Offset.zero) & const Size(width, coverHeight);
-              onOpen(rect, c.dark ? c.surface2 : const Color(0xFFFFFDF8));
+              onOpen(rect, light != null ? kNight : (c.dark ? c.surface2 : const Color(0xFFFFFDF8)));
             },
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             SizedBox(
@@ -1088,7 +1090,7 @@ class _Notebook extends StatelessWidget {
                 Positioned.fill(
                   child: Container(
                     decoration: BoxDecoration(
-                      color: c.dark ? c.surface2 : const Color(0xFFFFFDF8),
+                      color: light != null ? kNight : (c.dark ? c.surface2 : const Color(0xFFFFFDF8)),
                       borderRadius: const BorderRadius.only(
                         topLeft: Radius.circular(4),
                         bottomLeft: Radius.circular(4),
@@ -1100,7 +1102,9 @@ class _Notebook extends StatelessWidget {
                     ),
                     child: ClipRRect(
                       borderRadius: const BorderRadius.only(topRight: Radius.circular(10), bottomRight: Radius.circular(10)),
-                      child: CustomPaint(painter: _LinesPainter(c.ink.withValues(alpha: .05))),
+                      child: light != null
+                          ? Image.asset(light, fit: BoxFit.cover, filterQuality: FilterQuality.medium, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.expand())
+                          : CustomPaint(painter: _LinesPainter(c.ink.withValues(alpha: .05))),
                     ),
                   ),
                 ),
@@ -1116,12 +1120,13 @@ class _Notebook extends StatelessWidget {
                     ),
                   ),
                 ),
-                Positioned(
+                if (light == null)
+                  Positioned(
                   left: 20,
                   right: 6,
                   top: 34,
                   height: coverHeight * .42,
-                  child: TopicCover(subject: info.n.subject, title: info.title.isNotEmpty ? info.title : info.n.topic, code: info.code, color: tone),
+                  child: TopicCover(subject: info.n.subject, title: title, code: info.code, color: tone),
                 ),
                 if (info.code.isNotEmpty)
                   Positioned(
@@ -1129,8 +1134,12 @@ class _Notebook extends StatelessWidget {
                     top: 9,
                     child: Container(
                       padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
-                      decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(4)),
-                      child: Text(info.code, style: PPType.mono(context, size: 10, weight: FontWeight.w600, color: tone)),
+                      decoration: BoxDecoration(
+                        color: light != null ? const Color(0x99060915) : c.paper,
+                        border: Border.all(color: light != null ? const Color(0x8CFFFFFF) : c.line),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                      child: Text(info.code, style: PPType.mono(context, size: 10, weight: FontWeight.w600, color: light != null ? Colors.white : tone)),
                     ),
                   ),
                 Positioned(
@@ -1164,7 +1173,7 @@ class _Notebook extends StatelessWidget {
                   Positioned(
                     right: 14,
                     top: -3,
-                    child: CustomPaint(size: const Size(10, 30), painter: _RibbonPainter(c.dark ? c.ink : const Color(0xFF141414))),
+                    child: CustomPaint(size: const Size(10, 30), painter: _RibbonPainter(c.accent)),
                   ),
               ]),
             ),
@@ -1244,10 +1253,10 @@ class _SubjectBook extends StatelessWidget {
                 ),
                 clipBehavior: Clip.antiAlias,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Expanded(child: SubjectBanner(subject: subject, fadeTo: c.dark ? c.surface2 : const Color(0xFFFFFDF8))),
+                  Expanded(child: SubjectBanner(subject: subject)),
                   // The text takes what it needs (big text too); the drawing gets the rest.
                   Padding(
-                      padding: const EdgeInsets.fromLTRB(18, 2, 12, 12),
+                      padding: const EdgeInsets.fromLTRB(18, 10, 12, 12),
                       child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
                         Row(children: [
                           SubjectIcon(subject, size: 16, color: tone),
@@ -1297,7 +1306,7 @@ class _SubjectBook extends StatelessWidget {
               Positioned(
                 right: 16,
                 top: -3,
-                child: CustomPaint(size: const Size(11, 34), painter: _RibbonPainter(c.dark ? c.ink : const Color(0xFF141414))),
+                child: CustomPaint(size: const Size(11, 34), painter: _RibbonPainter(c.accent)),
               ),
           ]),
         ),

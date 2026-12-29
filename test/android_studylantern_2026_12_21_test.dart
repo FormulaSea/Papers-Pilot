@@ -13,6 +13,7 @@ import 'package:paperpilot/theme/tokens.dart';
 import 'package:paperpilot/widgets/icons.dart';
 import 'package:paperpilot/widgets/rich_question.dart';
 import 'package:paperpilot/widgets/subject_art.dart';
+import 'package:paperpilot/widgets/light_art_data.dart';
 import 'package:paperpilot/widgets/subject_art_assets.dart';
 
 const _keys = [
@@ -112,10 +113,13 @@ void main() {
 
   group('website art', () {
     test('every banner and cover image the app can ask for is in assets/art', () {
-      for (final k in kBannerKeys) {
-        for (final t in ['l', 'd']) {
-          expect(File('assets/art/bn_${k}_$t.webp').existsSync(), isTrue, reason: 'banner $k $t');
+      for (final k in kLightKeys) {
+        for (final shape in ['h', 'c', 'w', 'hs', 'cs', 'ws', if (k.startsWith('lang-')) 'hn']) {
+          expect(File('assets/lights/$k-$shape.webp').existsSync(), isTrue, reason: 'light $k $shape');
         }
+      }
+      for (final name in kNoteLights.values) {
+        expect(File('assets/note_lights/$name.webp').existsSync(), isTrue, reason: name);
       }
       for (final r in kCoverRules) {
         final keys = r.$1.isEmpty ? _keys : r.$1.split(' ');
@@ -130,11 +134,30 @@ void main() {
       }
     });
 
-    test('maths courses get their own banner', () {
-      expect(bannerAsset('Mathematics: Analysis and Approaches', dark: false), 'assets/art/bn_math-aa_l.webp');
-      expect(bannerAsset('Mathematics: Applications and Interpretation', dark: true), 'assets/art/bn_math-ai_d.webp');
-      expect(bannerAsset('Physics', dark: false), 'assets/art/bn_physics_l.webp');
-      expect(bannerAsset('Klingon', dark: false), 'assets/art/bn_default_l.webp');
+    test('every maths course, language and subject gets its own light drawing', () {
+      expect(lightKey('Mathematics: Analysis and Approaches'), 'math-aa');
+      expect(lightKey('Mathematics: Applications and Interpretation'), 'math-ai');
+      expect(lightKey('Physics'), 'physics');
+      expect(lightKey('Philosophy'), 'philosophy');
+      expect(lightKey('World Religions'), 'religion');
+      expect(lightKey('Turkish A: Literature'), 'lang-tr');
+      expect(lightKey('English A: Literature'), 'english');
+      expect(lightKey('Klingon'), 'default');
+    });
+
+    test('the picture fits the box: tall, middle, wide, with larger lights in small ones', () {
+      expect(lightShape(160, 120), 'hs');
+      expect(lightShape(300, 180), 'h');
+      expect(lightShape(400, 156), 'c');
+      expect(lightShape(250, 92), 'cs');
+      expect(lightShape(700, 150), 'w');
+      expect(lightShape(360, 76), 'ws');
+    });
+
+    test('notes find their light cover by subject, code and title', () {
+      expect(noteLight('Biology', 'Water', 'A1.1'), 'assets/note_lights/biology-a11.webp');
+      expect(noteLight('World Religions', 'Hinduism in depth', 'DS.1'), 'assets/note_lights/religions-ds1.webp');
+      expect(noteLight('Biology', 'Something odd', 'X.9'), isNull);
     });
 
     test('cover tilt, offset, mirror and dots match the website (ppTopicCoverSvg)', () {

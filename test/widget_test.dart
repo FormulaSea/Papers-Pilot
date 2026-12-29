@@ -110,7 +110,7 @@ void main() {
       ),
     );
     expect(find.text('Sign in'), findsWidgets);
-    expect(find.text('Username'), findsOneWidget);
+    expect(find.text('Username or e-mail'), findsOneWidget);
   });
 
   testWidgets('InkToolbar toggles Pen Width sublayer cleanly', (tester) async {

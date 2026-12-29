@@ -47,7 +47,7 @@ Future<String?> askClassText(BuildContext context, {required String title, requi
   return out == null || out.isEmpty ? null : out;
 }
 
-enum _View { room, join, people, set }
+enum _View { home, room, join, people, set }
 
 /// The Class tab: homework, files and marking.
 class ClassScreen extends StatefulWidget {
@@ -59,6 +59,7 @@ class ClassScreen extends StatefulWidget {
 class _ClassScreenState extends State<ClassScreen> {
   List<Map<String, dynamic>>? _list;
   Map<String, dynamic>? _room;
+  Map<String, dynamic>? _home; // every class on one page; only for people in more than one
   Map<String, dynamic>? _people;
   List<String> _subjects = const [];
   bool _mayMake = false;
@@ -82,6 +83,10 @@ class _ClassScreenState extends State<ClassScreen> {
   String get _cid => asStr(_room?['id']);
   String get _base => '/api/classes/$_cid';
   bool get _teacher => _room?['role'] == 'teacher';
+
+  /// The page behind Back: all classes, or the class itself when there is only one.
+  _View get _root => _home == null ? _View.room : _View.home;
+  _View get _behind => _view == _View.people || _view == _View.set ? _View.room : _root;
 
   /// The tab was opened: news from the class, and the homework form if a pack asked for it.
   Future<void> _opened(bool setHomework) async {
@@ -110,13 +115,21 @@ class _ClassScreenState extends State<ClassScreen> {
       final list = asList(d['classes']).map(asMap).toList();
       final last = asStr(await app.store.readJson('class_last'));
       final pick = list.where((c) => c['id'] == id).firstOrNull ?? list.where((c) => c['id'] == last).firstOrNull ?? list.firstOrNull;
-      final room = pick == null ? null : asMap(await api.get('/api/classes/${pick['id']}/room'));
+      final got = await Future.wait<Map<String, dynamic>?>([
+        if (pick == null) Future.value() else api.get('/api/classes/${pick['id']}/room').then(asMap),
+        if (list.length < 2) Future.value() else _loadHome(),
+      ]);
+      final room = got[0], home = got[1];
+      final first = _list == null;
       if (pick != null) unawaited(app.store.writeJson('class_last', asStr(pick['id'])));
-      unawaited(app.store.writeJson('class_page', {'list': list, 'room': room}));
+      unawaited(app.store.writeJson('class_page', {'list': list, 'room': room, 'home': home}));
       if (!mounted) return;
       setState(() {
         _list = list;
         _room = room;
+        _home = home;
+        if (home != null && first && _view == _View.room) _view = _View.home;
+        if (home == null && _view == _View.home) _view = _View.room;
         _mayMake = asBool(d['may_make']);
         _error = '';
         _old = false;
@@ -131,6 +144,8 @@ class _ClassScreenState extends State<ClassScreen> {
         setState(() {
           _list = asList(kept['list']).map(asMap).toList();
           _room = asMap(kept['room']);
+          _home = kept['home'] is Map ? asMap(kept['home']) : null;
+          if (_home != null && _view == _View.room) _view = _View.home;
           _old = true;
         });
       } else if (_room == null) {
@@ -139,6 +154,25 @@ class _ClassScreenState extends State<ClassScreen> {
         toast(context, e.message);
       }
     }
+  }
+
+  /// A server without this page leaves the class itself in front.
+  Future<Map<String, dynamic>?> _loadHome() async {
+    try {
+      return asMap(await api.get('/api/classes/home'));
+    } on ApiException catch (e) {
+      if (e.offline) rethrow;
+      return null;
+    }
+  }
+
+  Future<void> _openRoom(String cid) async {
+    if (_old && cid != _cid) {
+      toast(context, 'This class opens when you are online.');
+      return;
+    }
+    if (cid != _cid) await _do(() => _load(cid));
+    if (mounted && _cid == cid) _show(_View.room);
   }
 
   Future<void> _loadSubjects() async {
@@ -186,22 +220,23 @@ class _ClassScreenState extends State<ClassScreen> {
             : _room == null || _view == _View.join
                 ? _joinView()
                 : switch (_view) {
+                    _View.home => _homeView(),
                     _View.people => _peopleView(),
                     _View.set => _setView(),
                     _ => _roomView(),
                   };
-    final inner = _room != null && _view != _View.room;
+    final inner = _room != null && _view != _root;
     return PopScope(
       canPop: !(open && inner), // every tab stays mounted
       onPopInvokedWithResult: (did, _) {
-        if (!did) _show(_View.room);
+        if (!did) _show(_behind);
       },
       child: Align(
         alignment: Alignment.topCenter,
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
           child: Column(children: [
-            if (inner) Padding(padding: const EdgeInsets.fromLTRB(18, 10, 18, 4), child: BackBar(name, onBack: () => _show(_View.room))),
+            if (inner) Padding(padding: const EdgeInsets.fromLTRB(18, 10, 18, 4), child: BackBar(_behind == _View.home ? 'Classes' : name, onBack: () => _show(_behind))),
             Expanded(child: RefreshIndicator(
           onRefresh: () => _load(_cid),
           child: ListView(
@@ -305,6 +340,102 @@ class _ClassScreenState extends State<ClassScreen> {
     _enter(() => api.post('/api/classes', {'name': _name.text.trim(), 'subject': _subject}), (_) => 'Class made. Send your students the invitation link.');
   }
 
+  // ---- every class ----
+  List<Widget> _homeView() {
+    final c = PPColors.of(context), h = _home!;
+    List<Map<String, dynamic>> of(String key) => asList(h[key]).map(asMap).toList();
+    final classes = of('classes');
+    final live = classes.where((k) => k['live'] == true || k['live'] is Map).toList();
+    Widget box(String title, List<Widget> rows) => _card([
+          _h2(title),
+          const SizedBox(height: 4),
+          for (var i = 0; i < rows.length; i++) ...[if (i > 0) Divider(height: 1, color: c.line), rows[i]],
+        ]);
+    Widget row(Map<String, dynamic> r, {String more = '', String state = '', bool hot = false, String button = '', bool due = true}) => _homeRow(
+          title: asStr(r['title']),
+          lines: [due ? '${asStr(r['class'])} · ${dueLine(asStr(r['due']))}' : asStr(r['class']), if (more.isNotEmpty) more],
+          state: state,
+          hot: hot,
+          button: button,
+          onTap: () => _openWork(asStr(r['id']), cid: asStr(r['cid']), className: asStr(r['class'])),
+        );
+    final lists = [
+      if (live.isNotEmpty)
+        box('Live now', [
+          for (final k in live) _homeRow(title: asStr(k['name']), lines: const ['A lesson is going on'], button: 'Open', onTap: () => _openRoom(asStr(k['id']))),
+        ]),
+      if (of('to_mark').isNotEmpty) box('To mark', [for (final r in of('to_mark')) row(r, state: '${asInt(r['answers'])} to mark', hot: true, button: 'Mark')]),
+      if (of('todo').isNotEmpty)
+        box('To do', [
+          for (final r in of('todo')) row(r, state: '${asInt(r['done'])} of ${asInt(r['count'])} answered', button: asInt(r['done']) > 0 ? 'Continue' : 'Start'),
+        ]),
+      if (of('closing').isNotEmpty) box('Handing in', [for (final r in of('closing')) row(r, more: _handing(r))]),
+      if (of('marked').isNotEmpty) box('Marks are in', [for (final r in of('marked')) row(r, due: false, state: '${asInt(r['score'])} of ${asInt(r['total'])}')]),
+    ];
+    return [
+      const SettingsTitle('Classes'),
+      const SizedBox(height: 14),
+      LayoutBuilder(builder: (context, box) {
+        final two = box.maxWidth >= 560, w = two ? (box.maxWidth - 14) / 2 : box.maxWidth;
+        return Wrap(spacing: 14, runSpacing: 14, children: [for (final k in classes) SizedBox(width: w, child: _tile(k))]);
+      }),
+      if (lists.isEmpty) _card([Text('Nothing is waiting in your classes.', style: PPType.body(context, size: 15, color: c.ink2))]) else ...lists,
+      const SizedBox(height: 16),
+      _left(LinkText(_mayMake ? 'Join or make a class' : 'Join another class', onTap: () => _show(_View.join))),
+    ];
+  }
+
+  String _handing(Map<String, dynamic> r) {
+    final missing = asList(r['missing']).map((e) => '$e').toList(), more = asInt(r['more']);
+    return '${asInt(r['handed'])} of ${asInt(r['of'])} handed in${missing.isEmpty ? '' : '. Not yet: ${missing.join(', ')}${more > 0 ? ' and $more more' : ''}'}';
+  }
+
+  Widget _tile(Map<String, dynamic> k) {
+    final c = PPColors.of(context);
+    final teacher = k['role'] == 'teacher', live = k['live'] == true || k['live'] is Map, waiting = asInt(k['waiting']);
+    final next = k['next'] is Map ? asMap(k['next']) : null;
+    return PPCard(
+      padding: EdgeInsets.zero,
+      onTap: () => _openRoom(asStr(k['id'])),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        SubjectBanner(subject: asStr(k['subject'], asStr(k['name'])), height: 84),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(asStr(k['name']), style: PPType.display(context, size: 19, weight: FontWeight.w600)),
+            const SizedBox(height: 2),
+            Text(teacher ? many(asInt(k['students']), 'student') : asStr(k['teacher']), style: _dim()),
+            Text(next != null ? 'Next: ${asStr(next['title'])}, ${classDayTime(asStr(next['due']))}' : asInt(k['homework']) > 0 ? 'Nothing due' : 'No homework yet', style: _dim()),
+            const SizedBox(height: 2),
+            Text(live ? 'Live now' : waiting > 0 ? '$waiting ${teacher ? 'to mark' : 'to do'}' : 'Up to date',
+                style: live || waiting > 0 ? PPType.body(context, size: 14, weight: FontWeight.w700, color: c.accent, height: 1.4) : _dim()),
+          ]),
+        ),
+      ]),
+    );
+  }
+
+  Widget _homeRow({required String title, required List<String> lines, String state = '', bool hot = false, String button = '', required VoidCallback onTap}) {
+    final c = PPColors.of(context);
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Row(children: [
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: PPType.body(context, size: 16, weight: FontWeight.w600, height: 1.3)),
+              for (final l in lines) Text(l, style: _dim()),
+              if (state.isNotEmpty) Text(state, style: PPType.body(context, size: 14, weight: FontWeight.w600, color: hot ? c.accent : c.ink2, height: 1.4)),
+            ]),
+          ),
+          const SizedBox(width: 10),
+          if (button.isEmpty) PPIcon('chev-right', size: 18, color: c.muted) else PPButton(button, height: 40, onPressed: onTap),
+        ]),
+      ),
+    );
+  }
+
   // ---- one class ----
   List<Widget> _roomView() {
     final c = PPColors.of(context);
@@ -315,7 +446,7 @@ class _ClassScreenState extends State<ClassScreen> {
     final subject = asStr(k['subject'], asStr(k['name']));
     return [
       SettingsTitle(asStr(k['name'])),
-      if (_list!.length > 1) ...[
+      if (_home == null && _list!.length > 1) ...[
         const SizedBox(height: 10),
         Wrap(spacing: 8, runSpacing: 8, children: [
           for (final x in _list!) PPChip(asStr(x['name']), selected: x['id'] == k['id'], onTap: () => _do(() => _load(asStr(x['id'])))),
@@ -335,7 +466,7 @@ class _ClassScreenState extends State<ClassScreen> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SubjectBanner(subject: subject, height: 76),
             Padding(
-              padding: const EdgeInsets.fromLTRB(18, 8, 18, 12),
+              padding: const EdgeInsets.fromLTRB(18, 14, 18, 12),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 _h2('Homework'),
                 const SizedBox(height: 4),
@@ -393,7 +524,7 @@ class _ClassScreenState extends State<ClassScreen> {
         ]),
         const SizedBox(height: 14),
         Wrap(spacing: 20, runSpacing: 6, children: [
-          LinkText('Join another class', onTap: () => _show(_View.join)),
+          if (_home == null) LinkText('Join another class', onTap: () => _show(_View.join)),
           LinkText('Leave this class', strong: false, onTap: _leave),
         ]),
       ],
@@ -457,12 +588,12 @@ class _ClassScreenState extends State<ClassScreen> {
           ),
       ]);
 
-  Future<void> _openWork(String wid, {int? question}) async {
+  Future<void> _openWork(String wid, {int? question, String? cid, String? className}) async {
     if (_old) {
       toast(context, 'Homework opens when you are online.');
       return;
     }
-    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => HomeworkScreen(cid: _cid, wid: wid, className: asStr(_room!['name']), question: question)));
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => HomeworkScreen(cid: cid ?? _cid, wid: wid, className: className ?? asStr(_room!['name']), question: question)));
     if (mounted) await _load(_cid);
   }
 

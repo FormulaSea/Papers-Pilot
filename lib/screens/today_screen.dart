@@ -16,6 +16,7 @@ import '../core/zk_crypto.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
+import '../theme/motion.dart';
 import '../theme/tokens.dart';
 import '../widgets/app_tour.dart';
 import '../widgets/bank_filter_sheet.dart';
@@ -23,6 +24,7 @@ import '../widgets/common.dart';
 import '../widgets/icons.dart';
 import '../widgets/atmosphere.dart';
 import '../widgets/lanterns.dart';
+import '../widgets/notices.dart';
 import '../widgets/brand_details.dart';
 import '../widgets/subject_art.dart';
 import '../widgets/update_ui.dart';
@@ -77,8 +79,10 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   Map<String, dynamic>? rec;
   int? mistakes;
   int? dueCards;
-  List<Map<String, dynamic>> announcements = [];
-  Set<String> dismissed = {};
+  List<Notice> notices = [];
+  Set<String> _noticesRead = {}; // read on this device, in case the account did not get it
+  String _told = ''; // the new notification that shows beside the bell for a moment
+  Timer? _toldTimer;
   String? error;
   int _seenVisit = -1;
   int _seenSubjectsVer = -1;
@@ -101,6 +105,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _toldTimer?.cancel();
     super.dispose();
   }
 
@@ -121,7 +126,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     final api = app.api;
     final prefs = await SharedPreferences.getInstance();
     if (!mounted || myGen != _loadGen) return;
-    dismissed = (prefs.getStringList('pp_dismissed_ann') ?? []).toSet();
+    _noticesRead = (prefs.getStringList('pp_dismissed_ann') ?? []).toSet();
 
     // Seed from per-user offline SWR cache immediately for instant first paint.
     if (home == null) {
@@ -229,9 +234,45 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     try {
       final a = asMap(await api.get('/api/announcements'));
       if (mounted && gen == _loadGen) {
-        setState(() => announcements = asList(a['announcements']).map(asMap).where((x) => x['active'] != false).toList());
+        setState(() => notices = Notice.list(a['announcements']));
+        await _tellNews();
       }
     } catch (_) {}
+  }
+
+  Set<String> _readNotices(AppState s) => {..._noticesRead, ...s.noticesRead};
+
+  /// A new one shows beside the bell for six seconds, once on each device.
+  Future<void> _tellNews() async {
+    final p = await SharedPreferences.getInstance();
+    if (!mounted) return;
+    final told = (p.getStringList('pp_told_ann') ?? const <String>[]).toSet(), read = _readNotices(context.read<AppState>());
+    final fresh = notices.where((n) => !n.critical && !read.contains(n.id) && !told.contains(n.id)).toList()..sort((a, b) => b.at.compareTo(a.at));
+    if (fresh.isEmpty) return;
+    setState(() => _told = fresh.first.title);
+    _toldTimer?.cancel();
+    _toldTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) setState(() => _told = '');
+    });
+    final keep = [...told, for (final n in fresh) n.id];
+    await p.setStringList('pp_told_ann', keep.length > 60 ? keep.sublist(keep.length - 60) : keep);
+  }
+
+  Future<void> _markRead(Set<String> ids) async {
+    final s = context.read<AppState>();
+    final here = {for (final n in notices) n.id};
+    // every one read so far goes along, so a save that failed earlier is made up for
+    final all = {..._readNotices(s), ...ids}.where(here.contains).toSet();
+    setState(() => _noticesRead = all);
+    s.saveNoticesRead(all);
+    final p = await SharedPreferences.getInstance();
+    await p.setStringList('pp_dismissed_ann', all.toList());
+  }
+
+  void _openNotices() {
+    _toldTimer?.cancel();
+    setState(() => _told = '');
+    unawaited(showNotices(context, notices, read: _readNotices(context.read<AppState>()), onRead: _markRead));
   }
 
   Future<void> _loadDueCards(Api api, int gen) async {
@@ -544,7 +585,8 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     final h = home;
     final streak = asMap(h?['streak']);
     final cards = asList(h?['subject_cards']).map(asMap).toList();
-    final ann = announcements.where((a) => !dismissed.contains(asStr(a['id']))).toList();
+    final read = _readNotices(s);
+    final critical = notices.where((n) => n.critical && !read.contains(n.id)).firstOrNull;
     final screenW = MediaQuery.sizeOf(context).width;
     final wide = screenW >= 700;
     final columns = screenW >= 960;
@@ -583,7 +625,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
         ),
       ],
       const UpdateCard(),
-      if (ann.isNotEmpty) ...[const SizedBox(height: 14), _announcement(context, c, ann.first)],
+      if (critical != null) ...[const SizedBox(height: 14), _critical(context, c, critical)],
       const SizedBox(height: 18),
       if (waiting != null)
         waiting
@@ -634,6 +676,28 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     return Row(children: [
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (_told.isNotEmpty)
+            Semantics(
+              liveRegion: true,
+              // rolls out from the bell
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: PPMotion.reduced(context) ? 1 : 0, end: 1),
+                duration: const Duration(milliseconds: 420),
+                curve: Curves.easeOutCubic,
+                builder: (_, t, child) => ClipRect(child: Align(alignment: Alignment.centerRight, widthFactor: 1, heightFactor: 1, child: Opacity(opacity: t, child: FractionalTranslation(translation: Offset((1 - t) * .3, 0), child: child)))),
+                child: GestureDetector(
+                  onTap: _openNotices,
+                  child: Container(
+                    height: 30,
+                    alignment: Alignment.centerLeft,
+                    padding: const EdgeInsets.symmetric(horizontal: 13),
+                    decoration: BoxDecoration(color: c.paper, border: Border.all(color: c.line), borderRadius: BorderRadius.circular(15)),
+                    child: Text(_told, maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 14, weight: FontWeight.w500, height: 1.2)),
+                  ),
+                ),
+              ),
+            )
+          else
           FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
@@ -663,7 +727,9 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       ),
       const SizedBox(width: 10),
       PPIconButton('search', tooltip: 'Search questions', size: 40, onPressed: nav.openSearch),
-      const SizedBox(width: 8),
+      const SizedBox(width: 2),
+      NoticeBell(unread: notices.where((n) => !_readNotices(s).contains(n.id)).length, onPressed: _openNotices),
+      const SizedBox(width: 2),
       Semantics(
         button: true,
         label: s.sync == SyncState.offline ? 'Settings, offline' : 'Settings',
@@ -677,44 +743,22 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     ]);
   }
 
-  Widget _announcement(BuildContext context, PPColors c, Map<String, dynamic> a) {
-    final body = asStr(a['body']);
+  /// Something everyone has to know: across the top until it is closed.
+  Widget _critical(BuildContext context, PPColors c, Notice n) {
     return Container(
-      padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
-      decoration: BoxDecoration(color: c.surface2, borderRadius: BorderRadius.circular(12)),
-      child: Row(children: [
-        Container(width: 6, height: 6, decoration: BoxDecoration(color: c.accent, shape: BoxShape.circle)),
-        const SizedBox(width: 10),
+      padding: const EdgeInsets.fromLTRB(14, 10, 4, 10),
+      decoration: BoxDecoration(color: c.badSoft, borderRadius: BorderRadius.circular(14)),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Expanded(
-          child: GestureDetector(
-            onTap: body.isEmpty
-                ? null
-                : () => PPSheet.show<void>(
-                      context,
-                      showDragHandle: true,
-                      builder: (ctx) => SafeArea(
-                        child: SingleChildScrollView(
-                          padding: const EdgeInsets.fromLTRB(20, 0, 20, 30),
-                          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(asStr(a['title']), style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
-                            const SizedBox(height: 8),
-                            Text(body, style: PPType.body(ctx, size: 15)),
-                          ]),
-                        ),
-                      ),
-                    ),
-            child: Text(asStr(a['title']), maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 13.5, color: c.ink2, height: 1.3)),
-          ),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(n.title, style: PPType.body(context, size: 15, weight: FontWeight.w600, height: 1.35)),
+            if (n.body.isNotEmpty) ...[
+              const SizedBox(height: 3),
+              Text(n.body, style: PPType.body(context, size: 14, color: c.ink2, height: 1.45)),
+            ],
+          ]),
         ),
-        IconButton(
-          tooltip: 'Dismiss',
-          onPressed: () async {
-            setState(() => dismissed.add(asStr(a['id'])));
-            final p = await SharedPreferences.getInstance();
-            await p.setStringList('pp_dismissed_ann', dismissed.toList());
-          },
-          icon: PPIcon('close', size: 16, color: c.muted),
-        ),
+        IconButton(tooltip: 'Close', onPressed: () => _markRead({n.id}), icon: PPIcon('close', size: 16, color: c.muted)),
       ]),
     );
   }
@@ -881,7 +925,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       height: artHeight,
       child: ClipRect(
         child: Stack(fit: StackFit.expand, children: [
-          SubjectBanner(subject: subject.isEmpty ? 'default' : subject, height: artHeight, fade: !wide),
+          SubjectBanner(subject: subject.isEmpty ? 'default' : subject, height: artHeight),
           Positioned(top: wide ? 62 : 12, left: 0, right: 0, child: Center(child: _PaperStack(subject: subject, label: name.isEmpty ? 'Your subjects' : name))),
         ]),
       ),
@@ -1100,7 +1144,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 SubjectBanner(subject: subject, height: 76),
                 Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 6, 12, 0),
+                  padding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                     Row(children: [
                       SubjectIcon(subject, size: 17, color: c.ink),

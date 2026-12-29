@@ -194,8 +194,15 @@ void main() {
   Future<void> settle(WidgetTester t) async {
     // file access needs real time, the client's retries and limits need test time
     for (var i = 0; i < 60; i++) {
-      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 15)));
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
       await t.pump(const Duration(milliseconds: 200));
+    }
+  }
+
+  /// A sign-out is many file steps one after the other; a slow disk needs more rounds than [settle] has.
+  Future<void> until(WidgetTester t, bool Function() done) async {
+    for (var i = 0; i < 20 && !done(); i++) {
+      await settle(t);
     }
   }
 
@@ -211,6 +218,7 @@ void main() {
     final s = await openSettings(t);
     online = false;
     await tapLogOut(t);
+    await until(t, () => find.text('Not everything is saved').evaluate().isNotEmpty);
     expect(find.text('Not everything is saved'), findsOneWidget);
     expect(find.textContaining('1 change has not reached'), findsOneWidget);
     await t.tap(find.text('Stay logged in'));
@@ -222,15 +230,17 @@ void main() {
   testWidgets('logging out online sends the change first, without a warning', (t) async {
     final s = await openSettings(t);
     await tapLogOut(t);
+    await until(t, () => s.auth == AuthStatus.signedOut);
     expect(find.text('Not everything is saved'), findsNothing);
     expect(sent.any((r) => r.contains('/api/bank/question/1/attempt')), isTrue);
     expect(s.auth, AuthStatus.signedOut);
   });
 
   testWidgets('logging out with an expired session keeps the change for the same student', (t) async {
-    await openSettings(t);
+    final s = await openSettings(t);
     code = 401;
     await tapLogOut(t);
+    await until(t, () => s.auth == AuthStatus.signedOut);
     final left = await t.runAsync(() async {
       OfflineStore.instance.setUserScope(7);
       return OfflineStore.instance.readOutbox();

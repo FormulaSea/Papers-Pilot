@@ -688,11 +688,13 @@ class Api {
   /// Downloads a revision note PDF in a single pass:
   /// handles JSON `{url, external}` responses, direct binary PDF streams, and B2/R2 302 redirects
   /// without ever double-downloading or leaking cookies to external storage hosts.
+  /// With [print] (note.book.v) the note's book print instead of its first one.
   Future<Uint8List> downloadNotePdf(
     int noteId, {
+    String print = '',
     void Function(int chunkBytes, int? contentLength)? onProgress,
   }) async {
-    final resolveUri = uri('/api/notes/$noteId/pdf', {'resolve': '1'});
+    final resolveUri = uri('/api/notes/$noteId/pdf', {'resolve': '1', if (print.isNotEmpty) 'v': print});
     final reqEpoch = _sessionEpoch;
     try {
       final req = http.Request('GET', resolveUri)

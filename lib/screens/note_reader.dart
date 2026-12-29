@@ -7,23 +7,28 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show compute;
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:pdfx/pdfx.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/models.dart';
+import '../core/note_book.dart';
 import '../core/note_videos.dart';
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/motion.dart';
 import '../theme/tokens.dart';
+import '../widgets/book_pages.dart';
 import '../widgets/common.dart';
 import '../widgets/data_booklet_edge.dart';
 import '../widgets/html_view.dart';
 import '../widgets/icons.dart';
 import '../widgets/ink.dart';
+import '../widgets/lanterns.dart';
 import 'practice_session.dart';
 
 String _sha256HexBytes(Uint8List bytes) => sha256.convert(bytes).toString();
@@ -66,6 +71,10 @@ class NoteReader extends StatefulWidget {
   /// Page to open at (the shelf passes the saved page); otherwise the last page read.
   final int? startPage;
   const NoteReader({super.key, required this.note, this.startPage});
+
+  /// The PDF plugin does not run in tests: they open their own pages here.
+  @visibleForTesting
+  static Future<PdfDocument> Function(Uint8List bytes)? openForTest;
   @override
   State<NoteReader> createState() => _NoteReaderState();
 }
@@ -82,7 +91,7 @@ class _PageInfo {
 }
 
 class _NoteReaderState extends State<NoteReader> {
-  static const int _kMaxCachedPages = 6;
+  static const int _kMaxCachedPages = 8; // Book view keeps the spread before and after the open one ready
   static const double _kMinZoom = 0.65;
   static const double _kMaxZoom = 3.5;
 
@@ -112,6 +121,15 @@ class _NoteReaderState extends State<NoteReader> {
   Future<void> _renderChain = Future.value();
   bool savedOffline = false;
   bool _savingOffline = false;
+
+  // Book view and bookmarks
+  bool _book = false;
+  BookPrint? _print; // the print laid out as a book, when that is the one open; its marks are kept apart
+  final BookController _turner = BookController();
+  List<Note> _all = const []; // the library, for the note before and after this one
+  Set<int> _flags = {};
+  bool _lit = false; // the lantern
+  int get _marksId => _print == null ? note.id : kBookMarksBase + note.id;
 
   // Annotation
   final InkTools tools = InkTools();
@@ -144,7 +162,7 @@ class _NoteReaderState extends State<NoteReader> {
   }
 
   void _onScroll() {
-    if (_pages.isEmpty || _pageW <= 0) return;
+    if (_book || _pages.isEmpty || _pageW <= 0) return;
     var y = _scroll.offset + 120;
     var page = 1;
     for (final p in _pages) {
@@ -166,6 +184,10 @@ class _NoteReaderState extends State<NoteReader> {
   void _jumpToPage(int pageNum) {
     if (!_scroll.hasClients || _pageW <= 0 || _pages.isEmpty) return;
     final target = pageNum.clamp(1, _pages.length).toInt();
+    if (_book) {
+      _bookAt(target);
+      return;
+    }
     var y = 0.0;
     for (final p in _pages.take(target - 1)) {
       y += _pageW * p.height / p.width + 10;
@@ -268,14 +290,31 @@ class _NoteReaderState extends State<NoteReader> {
     }
   }
 
+  /// Book view: another page is open.
+  void _bookAt(int page) {
+    if (page == currentPage) return;
+    setState(() {
+      currentPage = page;
+      _lastDoc = null;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    _remember();
+  }
+
+  /// How far the note was read is one thing for both prints, counted in pages of the first.
+  int get _firstPages => asInt(note.raw['page_count']);
+  bool get _mapped => _print != null && _firstPages > 0;
+
   void _remember() {
+    // two pages are open: the last of them was reached
+    final far = _book && _two ? math.min(_pages.length, (currentPage - 1) ~/ 2 * 2 + 2) : currentPage;
     _app.rememberNote({
       'id': note.id,
       'title': note.title,
       'code': note.code,
       'subject': note.subject,
-      'page': currentPage,
-      'pages': _pages.length,
+      'page': _mapped ? mapPage(far, _pages.length, _firstPages) : far,
+      'pages': _mapped ? _firstPages : _pages.length,
       'raw': note.raw,
     });
   }
@@ -308,7 +347,7 @@ class _NoteReaderState extends State<NoteReader> {
     }
     _queuedSavePages.clear();
     for (final e in pendingFlushes.entries) {
-      unawaited(flushDisposeCanvasPage(_app, note.id, e.key, e.value));
+      unawaited(flushDisposeCanvasPage(_app, _marksId, e.key, e.value));
     }
     for (final d in _docs.values) {
       d.dispose();
@@ -327,18 +366,23 @@ class _NoteReaderState extends State<NoteReader> {
 
   Future<File> _offlineFile() async {
     final dir = await getApplicationDocumentsDirectory();
-    return File('${dir.path}/pp_note_${note.id}.pdf');
+    return File('${dir.path}/pp_note_${note.id}${_print == null ? '' : '_book'}.pdf');
   }
 
   Future<void> _load() async {
     final api = _app.api;
     final contentKey = 'note_content:${note.id}';
+    final prefs = await SharedPreferences.getInstance();
+    _book = prefs.getString('pp_note_view') == 'book';
+    _lit = prefs.getBool('pp_lantern') ?? false;
+    var bookNotes = const <Map<String, dynamic>>[];
 
     final cachedContent = await _app.store.readJson(contentKey);
     if (cachedContent is Map) {
       final cm = asMap(cachedContent);
       if (cm['note'] != null) note = Note(asMap(cm['note']));
       annotations = asList(cm['annotations']).map(asMap).toList();
+      bookNotes = asList(cm['book_annotations']).map(asMap).toList();
     }
 
     try {
@@ -346,21 +390,63 @@ class _NoteReaderState extends State<NoteReader> {
       if (_disposed) return;
       if (content['note'] != null) note = Note(asMap(content['note']));
       annotations = asList(content['annotations']).map(asMap).toList();
+      bookNotes = asList(content['book_annotations']).map(asMap).toList();
       unawaited(_app.store.writeJson(contentKey, content));
     } catch (_) {}
 
     unawaited(_loadVideos());
 
-    if (note.hasPdf) {
+    if (_book) _print = BookPrint.of(note);
+    if (note.hasPdf && _print != null) {
+      final first = annotations;
+      annotations = bookNotes;
+      if (!await _openPdf()) {
+        // no book print here (no connection, or a newer one than this list knows): the first print, as a book
+        _print = null;
+        annotations = first;
+        error = null;
+        _pages.clear();
+      }
+    }
+    if (_disposed) return;
+    if (note.hasPdf && _print == null) await _openPdf();
+    if (!mounted || _disposed) return;
+    if (_pages.isNotEmpty) await _loadFlags();
+    if (!mounted || _disposed) return;
+    setState(() => loading = false);
+    final last = _app.lastNote;
+    final serverReadPage = asInt(asMap(note.raw['read'])['last_page']);
+    var wanted = widget.startPage ??
+        (asInt(last['id']) == note.id ? asInt(last['page']) : (serverReadPage > 1 ? serverReadPage : 1));
+    if (_mapped) wanted = mapPage(wanted, _firstPages, _pages.length);
+    if (wanted > 1 && _pages.isNotEmpty) {
+      currentPage = wanted.clamp(1, _pages.length).toInt();
+      if (!_book) _scrollBack();
+    }
+    _remember();
+  }
+
+  void _scrollBack() => WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_disposed || !_scroll.hasClients || _pageW <= 0) return;
+        var y = 0.0;
+        for (final p in _pages.take(currentPage - 1)) {
+          y += _pageW * p.height / p.width + 10;
+        }
+        _scroll.jumpTo(y.clamp(0.0, _scroll.position.maxScrollExtent).toDouble());
+      });
+
+  Future<bool> _openPdf() async {
+    final api = _app.api;
       try {
         PdfDocument? doc;
         final f = await _offlineFile();
         Uint8List? staleFallback;
-        final expectedSha = note.pdfSha256;
+        final print = _print;
+        final expectedSha = print == null ? note.pdfSha256 : print.sha;
         if (await f.exists()) {
           final existing = await f.readAsBytes();
           if (Api.isValidPdfBytes(existing)) {
-            final matchesSha = expectedSha.isEmpty || (await compute(_sha256HexBytes, existing)) == expectedSha;
+            final matchesSha = expectedSha.isEmpty || (await compute(_sha256HexBytes, existing)).startsWith(expectedSha);
             if (matchesSha) {
               savedOffline = true;
               doc = await PdfDocument.openFile(f.path);
@@ -377,8 +463,8 @@ class _NoteReaderState extends State<NoteReader> {
         }
         if (doc == null) {
           try {
-            final bytes = await api.downloadNotePdf(note.id);
-            if (_disposed) return;
+            final bytes = await api.downloadNotePdf(note.id, print: _print?.v ?? '');
+            if (_disposed) return false;
             _loadedPdfBytes = bytes;
             if (staleFallback != null) {
               // Refresh the previously saved offline file atomically.
@@ -389,7 +475,7 @@ class _NoteReaderState extends State<NoteReader> {
                 savedOffline = true;
               } catch (_) {}
             }
-            doc = await PdfDocument.openData(bytes);
+            doc = await (NoteReader.openForTest ?? PdfDocument.openData)(bytes);
           } catch (e) {
             if (staleFallback != null && e is ApiException && e.offline) {
               savedOffline = true;
@@ -401,7 +487,7 @@ class _NoteReaderState extends State<NoteReader> {
         }
         if (_disposed) {
           await doc.close();
-          return;
+          return false;
         }
         _pdf = doc;
         for (var i = 1; i <= doc.pagesCount; i++) {
@@ -410,32 +496,123 @@ class _NoteReaderState extends State<NoteReader> {
           await p.close();
         }
         await _loadCanvas();
+        return true;
       } catch (e) {
         error = e is ApiException ? e.message : 'This PDF could not be opened.';
+        return false;
+      }
+  }
+
+  // ---- bookmarks ----
+  String get _flagsField => _print == null ? 'bookmarks' : 'book_bookmarks';
+
+  /// The bookmarks of the library list, with the changes that still wait on this phone on top.
+  Future<void> _loadFlags() async {
+    final library = asMap(await _app.store.readJson('notes_library'));
+    _all = [for (final n in asList(library['notes'])) Note(asMap(n))];
+    final listed = _all.where((n) => n.id == note.id).firstOrNull ?? widget.note;
+    final flags = {for (final p in asList(listed.raw[_flagsField])) asInt(p)};
+    final prefix = 'note_flag:$_marksId:';
+    for (final e in await _app.store.readOutbox()) {
+      if (e.dedupeKey.startsWith(prefix) && e.body != null) {
+        asBool(e.body!['on']) ? flags.add(asInt(e.body!['page'])) : flags.remove(asInt(e.body!['page']));
       }
     }
-    if (!mounted || _disposed) return;
-    setState(() => loading = false);
-    final last = _app.lastNote;
-    final serverReadPage = asInt(asMap(note.raw['read'])['last_page']);
-    final wanted = widget.startPage ??
-        (asInt(last['id']) == note.id ? asInt(last['page']) : (serverReadPage > 1 ? serverReadPage : 1));
-    if (wanted > 1 && _pages.isNotEmpty) {
-      currentPage = wanted.clamp(1, _pages.length).toInt();
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_scroll.hasClients || _pageW <= 0) return;
-        var y = 0.0;
-        for (final p in _pages.take(currentPage - 1)) {
-          y += _pageW * p.height / p.width + 10;
+    _flags = flags;
+  }
+
+  List<int> get _open => _book && _two ? [for (final p in [(currentPage - 1) ~/ 2 * 2 + 1, (currentPage - 1) ~/ 2 * 2 + 2]) if (p <= _pages.length) p] : [currentPage];
+
+  Future<void> _toggleFlag() async {
+    final here = _open.where(_flags.contains).toList();
+    final on = here.isEmpty;
+    final pages = on ? [currentPage] : here;
+    HapticFeedback.selectionClick();
+    setState(() => on ? _flags.addAll(pages) : _flags.removeAll(pages));
+    final field = _flagsField, id = _marksId;
+    await _keepFlags(field, _flags);
+    for (final page in pages) {
+      final body = {'page': page, 'on': on}, key = 'note_flag:$id:$page';
+      try {
+        await _app.removeOutboxKey(key); // an older change of this page must not be sent after this one
+        await _app.write(() => _app.api.post('/api/notes/$id/bookmark', body));
+      } on ApiException catch (e) {
+        if (e.shouldQueue) {
+          await _app.queueOfflineWrite(method: 'POST', path: '/api/notes/$id/bookmark', body: body, dedupeKey: key);
+        } else if (mounted) {
+          setState(() => on ? _flags.remove(page) : _flags.add(page));
+          await _keepFlags(field, _flags);
+          if (mounted) toast(context, e.message);
         }
-        _scroll.jumpTo(y.clamp(0.0, _scroll.position.maxScrollExtent).toDouble());
-      });
+      }
     }
-    _remember();
+  }
+
+  /// In the library list on this phone, so the note opens with them again before the next refresh.
+  Future<void> _keepFlags(String field, Set<int> flags) async {
+    final sorted = flags.toList()..sort();
+    widget.note.raw[field] = sorted;
+    final kept = asMap(await _app.store.readJson('notes_library'));
+    final row = asList(kept['notes']).whereType<Map>().where((n) => asInt(n['id']) == note.id).firstOrNull;
+    if (row == null) return;
+    row[field] = sorted;
+    await _app.store.writeJson('notes_library', kept);
+  }
+
+  // ---- Book view ----
+  bool _two = false; // two pages beside each other
+
+  Future<void> _setBook(bool on) async {
+    if (on == _book) return;
+    await (await SharedPreferences.getInstance()).setString('pp_note_view', on ? 'book' : 'scroll');
+    if (!mounted) return;
+    if (_print != null || on && BookPrint.of(note) != null) {
+      _replace(note, _mapped ? mapPage(currentPage, _pages.length, _firstPages) : currentPage); // the other print
+      return;
+    }
+    _setZoom(1);
+    setState(() => _book = on);
+    if (!on) _scrollBack();
+  }
+
+  void _replace(Note n, int page) => Navigator.of(context).pushReplacement(PageRouteBuilder<void>(
+        transitionDuration: PPMotion.of(context, PPMotion.medium),
+        pageBuilder: (_, __, ___) => NoteReader(note: n, startPage: page),
+        transitionsBuilder: (_, a, __, child) => FadeTransition(opacity: a, child: child),
+      ));
+
+  Note? _beside(int dir) => noteBeside(_all, note, dir);
+
+  void _past(int dir) {
+    final n = _beside(dir);
+    if (n != null) _replace(n, dir > 0 ? 1 : math.max(1, asInt(n.raw['page_count'], 9999)));
+  }
+
+  Widget? _titlePage(BuildContext context, int dir) {
+    final n = _beside(dir);
+    if (n == null) return null;
+    final night = comfort == 'night';
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(28),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Text(dir > 0 ? 'Next' : 'Before this', style: PPType.body(context, size: 14, color: night ? const Color(0xFFA9A49A) : const Color(0xFF6F6A60))),
+          const SizedBox(height: 10),
+          Text(n.code.isNotEmpty && !n.title.startsWith(n.code) ? '${n.code} ${n.title}' : n.title,
+              textAlign: TextAlign.center, style: PPType.display(context, size: 24, weight: FontWeight.w700).copyWith(color: night ? const Color(0xFFEDE8DD) : const Color(0xFF2B2822))),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _setLantern(bool on) async {
+    HapticFeedback.selectionClick();
+    setState(() => _lit = on);
+    await (await SharedPreferences.getInstance()).setBool('pp_lantern', on);
   }
 
   Future<void> _loadCanvas() async {
-    final cacheKey = 'note_canvas:${note.id}';
+    final cacheKey = 'note_canvas:${_marksId}';
     Map<String, dynamic>? r;
     // Pages drawn offline go out first; what still cannot be sent is shown instead of the older server copy.
     final waiting = <int, Map<String, dynamic>>{};
@@ -456,7 +633,7 @@ class _NoteReaderState extends State<NoteReader> {
       }
     }
     try {
-      r = asMap(await _app.api.get('/api/notes/${note.id}/canvas'));
+      r = asMap(await _app.api.get('/api/notes/${_marksId}/canvas'));
       unawaited(_app.store.writeJson(cacheKey, r));
     } catch (_) {
       final cached = await _app.store.readJson(cacheKey);
@@ -521,7 +698,7 @@ class _NoteReaderState extends State<NoteReader> {
 
   Future<void> _persistLocalCanvasSnapshot() async {
     try {
-      final cacheKey = 'note_canvas:${note.id}';
+      final cacheKey = 'note_canvas:${_marksId}';
       final pagesMap = <String, dynamic>{};
       _docs.forEach((p, doc) {
         pagesMap['$p'] = {'objects': doc.objects, 'updated_at': doc.baseUpdatedAt};
@@ -550,12 +727,12 @@ class _NoteReaderState extends State<NoteReader> {
     final payload = d.payload();
     unawaited(_persistLocalCanvasSnapshot());
     try {
-      final r = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', payload));
+      final r = asMap(await _app.api.put('/api/notes/${_marksId}/canvas/$page', payload));
       if (_disposed) {
         if (d.version != sentVersion) {
-          await flushDisposeCanvasPage(_app, note.id, page, d.payloadAfter(r));
+          await flushDisposeCanvasPage(_app, _marksId, page, d.payloadAfter(r));
         } else {
-          unawaited(_app.removeOutboxKey('note_canvas:${note.id}:$page'));
+          unawaited(_app.removeOutboxKey('note_canvas:${_marksId}:$page'));
         }
         return;
       }
@@ -573,7 +750,7 @@ class _NoteReaderState extends State<NoteReader> {
           d.deletedIds.clear();
         }
         unawaited(_persistLocalCanvasSnapshot());
-        unawaited(_app.removeOutboxKey('note_canvas:${note.id}:$page'));
+        unawaited(_app.removeOutboxKey('note_canvas:${_marksId}:$page'));
         if (mounted) setState(() => _saveLabel = asBool(r['merged']) ? 'Merged & saved' : 'Saved');
       } else {
         // CRITICAL: User resized/edited another object while PUT was in flight!
@@ -592,16 +769,16 @@ class _NoteReaderState extends State<NoteReader> {
         if (e.status != 409 && (e.isDefinitiveRejection || e.isPageFull)) return;
         await _app.queueOfflineWrite(
           method: 'PUT',
-          path: '/api/notes/${note.id}/canvas/$page',
+          path: '/api/notes/${_marksId}/canvas/$page',
           body: d.payload(),
-          dedupeKey: 'note_canvas:${note.id}:$page',
+          dedupeKey: 'note_canvas:${_marksId}:$page',
         );
       } else if (e.shouldQueue) {
         await _app.queueOfflineWrite(
           method: 'PUT',
-          path: '/api/notes/${note.id}/canvas/$page',
+          path: '/api/notes/${_marksId}/canvas/$page',
           body: payload,
-          dedupeKey: 'note_canvas:${note.id}:$page',
+          dedupeKey: 'note_canvas:${_marksId}:$page',
         );
         if (!_disposed && mounted) setState(() => _saveLabel = 'Saved offline');
       } else if (e.isPageFull) {
@@ -637,7 +814,7 @@ class _NoteReaderState extends State<NoteReader> {
         final mergeSentVersion = d.version;
         unawaited(_persistLocalCanvasSnapshot());
         try {
-          final retry = asMap(await _app.api.put('/api/notes/${note.id}/canvas/$page', {
+          final retry = asMap(await _app.api.put('/api/notes/${_marksId}/canvas/$page', {
             'objects': merged,
             'base_updated_at': cloudUpdated,
             'deleted_ids': pendingDeleted,
@@ -645,14 +822,14 @@ class _NoteReaderState extends State<NoteReader> {
             'client_id': InkDoc.clientId,
           }));
           if (_disposed) {
-            if (d.version != mergeSentVersion) await flushDisposeCanvasPage(_app, note.id, page, d.payloadAfter(retry));
+            if (d.version != mergeSentVersion) await flushDisposeCanvasPage(_app, _marksId, page, d.payloadAfter(retry));
             return;
           }
           d.baseUpdatedAt = asStr(retry['updated_at'], cloudUpdated);
           if (d.version == mergeSentVersion) {
             d.dirty = false;
             d.deletedIds.clear();
-            unawaited(_app.removeOutboxKey('note_canvas:${note.id}:$page'));
+            unawaited(_app.removeOutboxKey('note_canvas:${_marksId}:$page'));
             if (mounted) setState(() => _saveLabel = 'Merged & saved');
           } else {
             d.dirty = true;
@@ -665,9 +842,9 @@ class _NoteReaderState extends State<NoteReader> {
           if (_disposed) {
             await _app.queueOfflineWrite(
               method: 'PUT',
-              path: '/api/notes/${note.id}/canvas/$page',
+              path: '/api/notes/${_marksId}/canvas/$page',
               body: d.payload(),
-              dedupeKey: 'note_canvas:${note.id}:$page',
+              dedupeKey: 'note_canvas:${_marksId}:$page',
             );
           } else {
             if (mounted) setState(() => _saveLabel = 'Not saved');
@@ -760,7 +937,7 @@ class _NoteReaderState extends State<NoteReader> {
       final cachedBytes = forceRedownload ? null : _loadedPdfBytes;
       final bytes = (cachedBytes != null && Api.isValidPdfBytes(cachedBytes))
           ? cachedBytes
-          : await _app.api.downloadNotePdf(note.id);
+          : await _app.api.downloadNotePdf(note.id, print: _print?.v ?? '');
       final tmp = File('${f.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
       await tmp.writeAsBytes(bytes, flush: true);
       await tmp.rename(f.path);
@@ -1075,7 +1252,7 @@ class _NoteReaderState extends State<NoteReader> {
         'color': color,
       };
       try {
-        final r = asMap(await _app.write(() => _app.api.post('/api/notes/${note.id}/annotations', payload)));
+        final r = asMap(await _app.write(() => _app.api.post('/api/notes/${_marksId}/annotations', payload)));
         if (!mounted) return;
         setState(() {
           if (r['annotations'] != null) {
@@ -1088,7 +1265,7 @@ class _NoteReaderState extends State<NoteReader> {
         if (e.shouldQueue) {
           await _app.queueOfflineWrite(
             method: 'POST',
-            path: '/api/notes/${note.id}/annotations',
+            path: '/api/notes/${_marksId}/annotations',
             body: {...payload, 'annotation_id': localId},
             dedupeKey: 'note_ann:$localId',
           );
@@ -1284,7 +1461,7 @@ class _NoteReaderState extends State<NoteReader> {
       case 'ivory':
         return const ColorFilter.mode(Color(0xFFF6EBD3), BlendMode.multiply);
       default:
-        return null;
+        return _lit ? const ColorFilter.mode(Color(0xFFF8E9C9), BlendMode.multiply) : null;
     }
   }
 
@@ -1303,6 +1480,31 @@ class _NoteReaderState extends State<NoteReader> {
             padding: const EdgeInsets.fromLTRB(20, 0, 20, 16),
             child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
               const SheetHandle(),
+              if (_pages.isNotEmpty) ...[
+                const MonoLabel('View'),
+                const SizedBox(height: 8),
+                WideSegmented<bool>(
+                  options: const [(false, 'Scroll'), (true, 'Book')],
+                  value: _book,
+                  onChanged: (v) {
+                    Navigator.pop(ctx);
+                    _setBook(v);
+                  },
+                ),
+                const SizedBox(height: 18),
+              ],
+              if (_flags.isNotEmpty) ...[
+                const MonoLabel('Bookmarks'),
+                const SizedBox(height: 8),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  for (final p in _flags.toList()..sort())
+                    PPChip('Page $p', selected: false, onTap: () {
+                      Navigator.pop(ctx);
+                      _jumpToPage(p);
+                    }),
+                ]),
+                const SizedBox(height: 18),
+              ],
               const MonoLabel('Page colour'),
               const SizedBox(height: 8),
               WideSegmented<String>(
@@ -1310,7 +1512,25 @@ class _NoteReaderState extends State<NoteReader> {
                 value: comfort,
                 onChanged: (v) => both(() => comfort = v),
               ),
-              const SizedBox(height: 18),
+              const SizedBox(height: 14),
+              Semantics(
+                button: true,
+                toggled: _lit,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () {
+                    _setLantern(!_lit);
+                    setSt(() {});
+                  },
+                  child: Row(children: [
+                    RouteLantern(lit: _lit, width: 34),
+                    const SizedBox(width: 12),
+                    Expanded(child: Text('Lantern', style: PPType.body(ctx, size: 15, weight: FontWeight.w600))),
+                    Text(_lit ? 'Put it out' : 'Light it', style: PPType.body(ctx, size: 14, weight: FontWeight.w600, color: c.accent)),
+                  ]),
+                ),
+              ),
+              const SizedBox(height: 14),
               Row(children: [
                 Expanded(child: Text('Zoom (or pinch with 2 fingers)', style: PPType.body(ctx, size: 14))),
                 Container(
@@ -1443,11 +1663,192 @@ class _NoteReaderState extends State<NoteReader> {
     return currentPage >= _pages.length ? 'last page' : '~$left min left';
   }
 
+  Color get _sheetColor => switch (comfort) { 'night' => const Color(0xFF1F1F1E), 'ivory' => const Color(0xFFF6EBD3), _ => _lit ? const Color(0xFFF8E9C9) : Colors.white };
+
+  /// Asks for a sharper picture of the page after this frame, when it needs one.
+  void _want(_PageInfo p, double pageW) {
+    final diff = (pageW - p.renderedWidth).abs();
+    if (p.renderFailed || p.image != null && diff <= 48 && (p.renderedWidth <= 0 || diff / p.renderedWidth <= 0.12)) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_disposed) _scheduleRender(p, pageW);
+    });
+  }
+
+  /// One page: its picture, the tooth of the paper, what was drawn on it and its bookmark.
+  Widget _sheet(_PageInfo p, double pageW) {
+    final c = PPColors.of(context);
+    final wide = MediaQuery.sizeOf(context).width >= 700;
+    final h = pageW * p.height / p.width;
+    Widget img = p.image == null
+        ? Container(
+            color: _sheetColor,
+            child: Center(
+              child: p.renderFailed
+                  ? TextButton.icon(
+                      onPressed: () {
+                        setState(() => p.renderFailed = false);
+                        _scheduleRender(p, pageW);
+                      },
+                      icon: Icon(Icons.refresh_rounded, size: 18, color: c.muted),
+                      label: Text('Retry page ${p.number}', style: PPType.body(context, size: 13, color: c.muted)),
+                    )
+                  : const CircularProgressIndicator(strokeWidth: 2),
+            ),
+          )
+        : Image.memory(
+            p.image!,
+            width: pageW,
+            height: h,
+            cacheWidth: (pageW * MediaQuery.devicePixelRatioOf(context)).round().clamp(1, 4096),
+            fit: BoxFit.fill,
+            gaplessPlayback: true,
+          );
+    final f = _comfortFilter;
+    if (f != null && p.image != null) img = ColorFiltered(colorFilter: f, child: img);
+    if (comfort != 'night') {
+      img = DecoratedBox(
+        position: DecorationPosition.foreground,
+        decoration: const BoxDecoration(image: DecorationImage(image: AssetImage('assets/paper.webp'), repeat: ImageRepeat.repeat, scale: 2)),
+        child: img,
+      );
+    }
+    return Container(
+      width: pageW,
+      height: h,
+      decoration: BoxDecoration(
+        color: _sheetColor,
+        borderRadius: _book ? null : BorderRadius.circular(wide ? 6 : 4),
+        border: comfort == 'night' ? Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.75) : null,
+        boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1))],
+      ),
+      clipBehavior: _book ? Clip.hardEdge : Clip.antiAlias, // the paper's tint and a ribbon on its way in stay on the page
+      child: Stack(fit: StackFit.expand, children: [
+        InkLayer(doc: _docFor(p.number), tools: tools, nightInvert: comfort == 'night', child: img),
+        Positioned(
+          top: 0,
+          right: pageW * .07,
+          child: IgnorePointer(
+            child: AnimatedSlide(
+              offset: Offset(0, _flags.contains(p.number) ? 0 : -1.05),
+              duration: PPMotion.of(context, const Duration(milliseconds: 380)),
+              curve: Curves.easeOutCubic,
+              child: CustomPaint(size: Size(pageW * .045, pageW * .13), painter: _Ribbon(c.accent)),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  /// Book view: one page on a phone, two where there is room, and how to turn them.
+  Widget _bookView(BuildContext context, BoxConstraints cons, PPColors c) {
+    final first = _pages.first, ratio = first.height / first.width;
+    _two = cons.maxWidth >= 880;
+    final n = _two ? 2 : 1, pad = _two ? 24.0 : 8.0;
+    final roomH = math.max(120.0, cons.maxHeight - (annotating ? 168 : 48) - 10);
+    // up to one and a half screens tall, so the print stays large enough to read; the rest is a short scroll away
+    _viewportW = cons.maxWidth;
+    _basePageW = math.min((cons.maxWidth - pad * 2) / n, math.max(240, roomH * 1.5 / ratio));
+    _pageW = _basePageW * zoom;
+    final size = Size(_pageW, _pageW * ratio);
+    final here = _open.first;
+    for (var p = here - n; p < here + 2 * n; p++) {
+      if (p >= 1 && p <= _pages.length) _want(_pages[p - 1], _pageW);
+    }
+    return AnimatedBuilder(
+      animation: tools,
+      builder: (context, _) {
+        final drawing = annotating && tools.tool != InkTool.read;
+        final locked = drawing && !tools.stylusOnly;
+        final physics = locked ? const NeverScrollableScrollPhysics() : const ClampingScrollPhysics();
+        final last = _open.last;
+        Widget arrow(int dir) {
+          final more = dir > 0 ? last < _pages.length : here > 1;
+          final ok = more || _beside(dir) != null;
+          return IconButton(
+            tooltip: dir > 0 ? (more ? 'Next page' : 'Next note') : (more ? 'Previous page' : 'Previous note'),
+            onPressed: ok ? () => _turner.turn(dir) : null,
+            icon: PPIcon(dir > 0 ? 'chev-right' : 'chev-left', size: 20, color: ok ? c.ink : c.muted.withValues(alpha: .4)),
+          );
+        }
+
+        final pages = Listener(
+          behavior: HitTestBehavior.translucent,
+          onPointerDown: _handleMultiTouchDown,
+          onPointerMove: _handleMultiTouchMove,
+          onPointerUp: _handleMultiTouchUp,
+          onPointerCancel: _handleMultiTouchUp,
+          child: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onDoubleTapDown: annotating ? null : (d) => _setZoom(zoom > 1.25 ? 1.0 : 2.0, focalViewport: d.localPosition),
+            child: SingleChildScrollView(
+              controller: _hScroll,
+              scrollDirection: Axis.horizontal,
+              physics: zoom > 1.01 ? physics : const NeverScrollableScrollPhysics(),
+              child: SizedBox(
+                width: math.max(cons.maxWidth, _pageW * n + pad * 2),
+                height: roomH + 10,
+                child: SingleChildScrollView(
+                  controller: _scroll,
+                  physics: physics,
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: roomH + 10),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 10),
+                        child: BookPages(
+                          controller: _turner,
+                          page: currentPage,
+                          count: _pages.length,
+                          two: _two,
+                          size: size,
+                          paper: _sheetColor,
+                          drag: !drawing && zoom <= 1.01,
+                          onPage: _bookAt,
+                          onPast: _past,
+                          beyond: _titlePage,
+                          builder: (context, p) => _sheet(_pages[p - 1], _pageW),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        return Column(children: [
+          Expanded(child: pages),
+          // stays in sight while a tall page is scrolled, above the pens while drawing
+          SizedBox(
+            height: 48,
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              arrow(-1),
+              ConstrainedBox(
+                constraints: const BoxConstraints(minWidth: 92),
+                child: Text(last > here ? '$here–$last of ${_pages.length}' : '$here of ${_pages.length}',
+                    textAlign: TextAlign.center, style: PPType.body(context, size: 14, color: c.ink2, height: 1.2)),
+              ),
+              arrow(1),
+            ]),
+          ),
+          if (annotating) const SizedBox(height: 120),
+        ]);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final c = PPColors.of(context);
+    if (!_lit) return _screen(context, PPColors.of(context));
+    // the lantern's room: dark and warm around lamplit paper
+    final dark = PPColors.build(PPTheme.midnight, accentFor(PPTheme.midnight, 'clay'));
+    return Theme(data: Theme.of(context).copyWith(extensions: [dark]), child: Builder(builder: (context) => _screen(context, dark)));
+  }
+
+  Widget _screen(BuildContext context, PPColors c) {
     final wide = MediaQuery.of(context).size.width >= 700;
-    final pageBg = comfort == 'night' ? const Color(0xFF111110) : (comfort == 'ivory' ? const Color(0xFFF3EDE1) : c.surface2);
+    final pageBg = _lit ? const Color(0xFF1B140C) : comfort == 'night' ? const Color(0xFF111110) : (comfort == 'ivory' ? const Color(0xFFF3EDE1) : c.surface2);
 
     final bar = Container(
       decoration: BoxDecoration(color: c.bg, border: Border(bottom: BorderSide(color: c.line))),
@@ -1466,9 +1867,16 @@ class _NoteReaderState extends State<NoteReader> {
             ),
           ]),
         ),
-        if (_videos.isNotEmpty)
+        if (_pages.isNotEmpty)
+          IconButton(
+            tooltip: _open.any(_flags.contains) ? 'Remove the bookmark' : 'Bookmark this page',
+            isSelected: _open.any(_flags.contains),
+            onPressed: _toggleFlag,
+            icon: CustomPaint(size: const Size(13, 18), painter: _Ribbon(_open.any(_flags.contains) ? c.accent : c.ink, filled: _open.any(_flags.contains))),
+          ),
+        if (_videos.isNotEmpty && wide)
           IconButton(tooltip: 'Video lessons (${_videos.length})', onPressed: _showVideosSheet, icon: PPIcon('play', size: 19, color: c.accent)),
-        if (note.keyTerms.isNotEmpty && _pages.isNotEmpty)
+        if (note.keyTerms.isNotEmpty && _pages.isNotEmpty && wide)
           IconButton(tooltip: 'Jump to section', onPressed: _showToc, icon: PPIcon('toc', size: 20, color: c.ink)),
         if (note.hasPdf && _pages.isNotEmpty)
           Semantics(
@@ -1496,6 +1904,7 @@ class _NoteReaderState extends State<NoteReader> {
       content = MessageView(title: 'Couldn\'t open this note', body: error);
     } else if (_pages.isNotEmpty) {
       content = LayoutBuilder(builder: (context, cons) {
+        if (_book) return _bookView(context, cons, c);
         final hPad = wide ? 24.0 : 8.0;
         final avail = cons.maxWidth - hPad * 2;
         _viewportW = cons.maxWidth;
@@ -1520,71 +1929,8 @@ class _NoteReaderState extends State<NoteReader> {
               itemCount: _pages.length,
               itemBuilder: (context, i) {
                 final p = _pages[i];
-                final widthDiff = (pageW - p.renderedWidth).abs();
-                if (!p.renderFailed &&
-                    (p.image == null || widthDiff > 48 || (p.renderedWidth > 0 && widthDiff / p.renderedWidth > 0.12))) {
-                  WidgetsBinding.instance.addPostFrameCallback((_) {
-                    if (mounted && !_disposed) _scheduleRender(p, pageW);
-                  });
-                }
-                final h = pageW * p.height / p.width;
-                final sheetColor = comfort == 'night'
-                    ? const Color(0xFF1F1F1E)
-                    : (comfort == 'ivory' ? const Color(0xFFF6EBD3) : Colors.white);
-                final dpr = MediaQuery.devicePixelRatioOf(context);
-                final imgCacheW = (pageW * dpr).round().clamp(1, 4096);
-                Widget img = p.image == null
-                    ? Container(
-                        color: sheetColor,
-                        child: Center(
-                          child: p.renderFailed
-                              ? TextButton.icon(
-                                  onPressed: () {
-                                    setState(() => p.renderFailed = false);
-                                    _scheduleRender(p, pageW);
-                                  },
-                                  icon: Icon(Icons.refresh_rounded, size: 18, color: c.muted),
-                                  label: Text('Retry page ${p.number}', style: PPType.body(context, size: 13, color: c.muted)),
-                                )
-                              : const CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      )
-                    : Image.memory(
-                        p.image!,
-                        width: pageW,
-                        height: h,
-                        cacheWidth: imgCacheW,
-                        fit: BoxFit.fill,
-                        gaplessPlayback: true,
-                      );
-                final f = _comfortFilter;
-                if (f != null && p.image != null) img = ColorFiltered(colorFilter: f, child: img);
-                return Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: Center(
-                    child: Container(
-                      width: pageW,
-                      height: h,
-                      decoration: BoxDecoration(
-                        color: sheetColor,
-                        borderRadius: BorderRadius.circular(wide ? 6 : 4),
-                        border: comfort == 'night'
-                            ? Border.all(color: Colors.white.withValues(alpha: 0.08), width: 0.75)
-                            : null,
-                        boxShadow: [
-                          BoxShadow(color: Colors.black.withValues(alpha: 0.12), blurRadius: 3, offset: const Offset(0, 1)),
-                        ],
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkLayer(
-                        doc: _docFor(p.number),
-                        tools: tools,
-                        nightInvert: comfort == 'night',
-                        child: img,
-                      ),
-                    ),
-                  ),
-                );
+                _want(p, pageW);
+                return Padding(padding: const EdgeInsets.only(bottom: 10), child: Center(child: _sheet(p, pageW)));
               },
             );
 
@@ -1663,6 +2009,14 @@ class _NoteReaderState extends State<NoteReader> {
       body: SafeArea(
         bottom: false,
         child: Stack(children: [
+          if (_lit)
+            const Positioned.fill(
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(gradient: RadialGradient(center: Alignment(.75, -.7), radius: 1.3, colors: [Color(0x66E9A24A), Color(0x22C97B2E), Color(0x00000000)], stops: [0, .45, 1])),
+                ),
+              ),
+            ),
           Column(children: [
             bar,
             if (_pages.length > 1)
@@ -1729,4 +2083,43 @@ class _NoteReaderState extends State<NoteReader> {
       ),
     );
   }
+}
+
+/// A ribbon bookmark hanging from the top edge; [filled] false draws its outline for the button.
+class _Ribbon extends CustomPainter {
+  final Color color;
+  final bool filled;
+  const _Ribbon(this.color, {this.filled = true});
+
+  @override
+  void paint(Canvas canvas, Size s) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(s.width, 0)
+      ..lineTo(s.width, s.height)
+      ..lineTo(s.width / 2, s.height - s.width * .42)
+      ..lineTo(0, s.height)
+      ..close();
+    if (!filled) {
+      canvas.drawPath(
+          path,
+          Paint()
+            ..color = color
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1.7
+            ..strokeJoin = StrokeJoin.round);
+      return;
+    }
+    canvas.drawPath(path, Paint()..color = color);
+    // the weave: a lighter thread along each side
+    final thread = Paint()
+      ..color = Colors.white.withValues(alpha: .28)
+      ..strokeWidth = s.width * .06;
+    for (final x in [s.width * .16, s.width * .84]) {
+      canvas.drawLine(Offset(x, 0), Offset(x, s.height - s.width * .36), thread);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_Ribbon old) => old.color != color || old.filled != filled;
 }
