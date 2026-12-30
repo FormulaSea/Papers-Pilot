@@ -929,11 +929,16 @@ class _StudyPlanPageState extends State<StudyPlanPage> {
     final subject = asStr(entry['subject']);
     final iso = asStr(entry['exam_date']);
     final currentSel = asList(entry['responsible_topics']).map((e) => '$e').where((e) => e.isNotEmpty).toSet();
-    List<String> availTopics = [];
-    try {
-      final r = asMap(await context.read<AppState>().api.get('/api/topics', query: {'subject': subject}));
-      availTopics = asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList();
-    } catch (_) {}
+    // The plan's own list, as the website shows it: the plan only follows these names. Without it, the general list.
+    List<String> availTopics = [for (final t in asList(entry['available_topics'])) if ('$t'.isNotEmpty) '$t'];
+    if (availTopics.isEmpty) {
+      try {
+        final r = asMap(await context.read<AppState>().api.get('/api/topics', query: {'subject': subject}));
+        availTopics = asList(r['topics']).map((e) => e is Map ? asStr(e['name']) : '$e').where((e) => e.isNotEmpty).toList();
+      } catch (_) {}
+    }
+    // a choice saved earlier that is not listed stays, so that it can be removed
+    availTopics = [...availTopics, ...currentSel.where((t) => !availTopics.contains(t))];
     if (!mounted) return;
     final selected = Set<String>.from(currentSel);
     await PPSheet.show<void>(
