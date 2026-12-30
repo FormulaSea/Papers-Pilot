@@ -11,6 +11,7 @@ import '../config.dart';
 import 'api.dart';
 import 'bank_filters.dart';
 import 'models.dart';
+import 'topic_tree.dart';
 
 const int _kLargeJsonChars = 32768;
 dynamic _decodeJsonString(String raw) => jsonDecode(raw);
@@ -1079,7 +1080,8 @@ class OfflineStore {
   // ---------- Offline Local Query Engines (Same Contract as FastAPI Server) ----------
   Future<Map<String, dynamic>> queryOfflineBank({
     String subject = '',
-    List<String> topics = const [],
+    List<String> topics = const [], // stored topic names, or keys of the website's list
+    Map<String, String> topicNames = const {}, // what those keys read as
     String level = '',
     String paper = '',
     String difficulty = '',
@@ -1139,7 +1141,8 @@ class OfflineStore {
       }
     }
     final qSearch = search.trim().toLowerCase();
-    final topicSet = topics.map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet();
+    final pickedKeys = [for (final t in topics) if (isTopicKey(t)) t];
+    final topicSet = topics.where((e) => !isTopicKey(e)).map((e) => e.trim().toLowerCase()).where((e) => e.isNotEmpty).toSet();
 
     // Facets over subject-scoped subset (mirrors server behavior).
     final topicCounts = <String, int>{};
@@ -1216,7 +1219,10 @@ class OfflineStore {
       if (mPaper.isNotEmpty) paperSet.add(mPaper);
       if (mDiff.isNotEmpty) ratedCount++;
 
-      if (topicSet.isNotEmpty && !mTopics.any((t) => topicSet.contains(t.toLowerCase()))) continue;
+      if (topicSet.isNotEmpty || pickedKeys.isNotEmpty) {
+        final names = {for (final t in mTopics) t.toLowerCase()};
+        if (!names.any(topicSet.contains) && !pickedKeys.any((k) => questionHasTopicKey(m, k, topicNames[k] ?? k, names))) continue;
+      }
       if (papers.isNotEmpty && !papers.any(mPaper.toLowerCase().contains)) continue;
       if (diffs.isNotEmpty && !diffs.contains(mDiff.isEmpty ? 'unrated' : mDiff)) continue;
       if (statuses.isNotEmpty && !statuses.contains(mStatus)) continue;

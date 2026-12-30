@@ -153,6 +153,14 @@ class Question {
   String get topic => asStr(raw['topic'])
       .replaceAllMapped(RegExp(r'(\s*\[(?:SL|HL|AHL)\])(?:\s*\[(?:SL|HL|AHL)\])+', caseSensitive: false), (m) => m[1]!)
       .trim();
+
+  /// The name the website shows: its subtopic or topic when the server sent one, else the stored [topic].
+  String get topicName {
+    final u = asMap(raw['unit']);
+    final sub = asStr(u['sub']), main = asStr(u['topic']);
+    return sub.isNotEmpty ? sub : (main.isNotEmpty ? main : topic);
+  }
+
   bool get isMcq => asBool(raw['is_mcq']);
 
   /// Structured content of a Studylantern original (stem, figure, parts, options, markscheme), or null for a

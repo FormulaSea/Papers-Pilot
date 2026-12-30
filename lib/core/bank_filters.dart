@@ -334,7 +334,8 @@ class BankFilters {
   }) =>
       store.queryOfflineBank(
         subject: subject,
-        topics: [for (final t in topics) topicLabel(t)],
+        topics: topics.toList(),
+        topicNames: topicNames,
         level: level,
         paper: paper,
         difficulty: difficulty,

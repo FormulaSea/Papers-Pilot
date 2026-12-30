@@ -815,10 +815,11 @@ void main() {
     await tapOn(t, find.text('Choose your own'));
     expect(find.text('Start set'), findsOneWidget);
 
-    await tapOn(t, find.widgetWithText(PPChip, 'May'));
-    await tapOn(t, find.widgetWithText(PPChip, 'No zone'));
-    await tapOn(t, find.widgetWithText(PPChip, '${DateTime.now().year - 1}'));
-    await tapOn(t, find.widgetWithText(PPChip, 'Shuffled'));
+    // in the sheet's order, which is the website's; the list is built as it is scrolled
+    for (final chip in ['${DateTime.now().year - 1}', 'May', 'No zone', 'Shuffled']) {
+      await t.scrollUntilVisible(find.widgetWithText(PPChip, chip), 200, scrollable: find.byType(Scrollable).last);
+      await tapOn(t, find.widgetWithText(PPChip, chip));
+    }
     await tapOn(t, find.text('Start set'));
     await settle(t, 12);
 

@@ -10,6 +10,8 @@ import '../core/bank_filters.dart';
 import '../core/models.dart';
 import '../core/offline_store.dart';
 import '../core/pack_pdf_engine.dart';
+import '../core/topic_tree.dart';
+import '../widgets/topic_tree.dart';
 import '../state/app_state.dart';
 import '../state/nav.dart';
 import '../theme/app_theme.dart';
@@ -166,6 +168,9 @@ class _PacksScreenState extends State<PacksScreen> {
     } catch (_) {}
   }
 
+  /// The website's topic list from the last preview; empty from an older server, then [topicOptions] is used.
+  List<TopicSubject> topicTree = const [];
+
   int _topicsGen = 0;
   int _previewGen = 0;
 
@@ -190,6 +195,7 @@ class _PacksScreenState extends State<PacksScreen> {
 
   Future<void> _loadTopics() async {
     f.level = levelIn(_levelSubjects, f.subject, f.level);
+    topicTree = const []; // of the subject before
     final myGen = ++_topicsGen;
     final s = context.read<AppState>();
     if (f.subject.isEmpty) {
@@ -240,7 +246,20 @@ class _PacksScreenState extends State<PacksScreen> {
           if (name.isNotEmpty) tc[name] = asInt(m['count']);
         }
       }
+      final tree = readTopicTree(r['topic_tree']);
+      final keys = savedTopicKeys(f.topics, tree);
+      if (keys.isNotEmpty) f.topics = {for (final t in f.topics) keys[t] ?? t};
+      final labels = topicTreeLabels(tree);
+      for (final t in f.topics) {
+        final name = labels[t];
+        if (name != null) f.topicNames[t] = name;
+      }
+      if (keys.isNotEmpty) {
+        _saveFilters();
+        _schedulePreview();
+      }
       setState(() {
+        topicTree = tree;
         previewTotal = asInt(excludeCurrent ? r['new_matching'] : null, asInt(r['matched_count'], asInt(r['total_matching'])));
         previewTopicCounts = tc;
       });
@@ -767,11 +786,11 @@ class _PacksScreenState extends State<PacksScreen> {
                 }
               }),
           ]),
-          if (topicOptions.isNotEmpty) ...[
+          if (topicTree.isNotEmpty || topicOptions.isNotEmpty || f.topics.isNotEmpty) ...[
             _label(context, 'Topics'),
             PPPickerField(
               label: f.topics.length == 1 ? f.topicLabel(f.topics.first) : '${f.topics.length} topics selected',
-              placeholder: 'All topics (${topicOptions.length}) · tap to choose',
+              placeholder: topicTree.isNotEmpty ? 'All topics · tap to choose' : 'All topics (${topicOptions.length}) · tap to choose',
               selectedCount: f.topics.length,
               onClear: f.topics.isEmpty
                   ? null
@@ -781,17 +800,20 @@ class _PacksScreenState extends State<PacksScreen> {
                       _schedulePreview();
                     },
               onTap: () async {
-                final picked = await showSearchablePickerSheet(
-                  context: context,
-                  title: activeSubjCanon.isEmpty ? 'Topics' : '${shortSubject(activeSubjCanon)} topics',
-                  searchHint: 'Search topics…',
-                  multiSelect: true,
-                  initialSelected: f.topics,
-                  options: [
-                    for (final t in topicOptions)
-                      PPPickerOption(id: t, label: t, count: previewTopicCounts[t]),
-                  ],
-                );
+                final title = activeSubjCanon.isEmpty ? 'Topics' : '${shortSubject(activeSubjCanon)} topics';
+                final picked = topicTree.isNotEmpty
+                    ? await showTopicTreeSheet(context: context, title: title, tree: topicTree, initialSelected: f.topics)
+                    : await showSearchablePickerSheet(
+                        context: context,
+                        title: title,
+                        searchHint: 'Search topics…',
+                        multiSelect: true,
+                        initialSelected: f.topics,
+                        options: [
+                          for (final t in topicOptions)
+                            PPPickerOption(id: t, label: t, count: previewTopicCounts[t]),
+                        ],
+                      );
                 if (picked != null && mounted) {
                   setState(() {
                     f.topics

@@ -4,11 +4,14 @@ import 'package:provider/provider.dart';
 import '../core/api.dart';
 import '../core/bank_filters.dart';
 import '../core/models.dart';
+import '../core/topic_tree.dart';
+import '../screens/questions_screen.dart' show readFacets;
 import '../state/app_state.dart';
 import '../theme/app_theme.dart';
 import '../theme/tokens.dart';
 import 'common.dart';
 import 'icons.dart';
+import 'topic_tree.dart';
 import 'web_ui.dart';
 
 /// Multi-select Season chips: Any, May, November.
@@ -117,6 +120,36 @@ Future<bool?> showBankFiltersSheet({
   final myCanon = (s.user?.subjects ?? []).map((e) => canonicalSubjectName(e.subject)).where((e) => e.isNotEmpty).toList();
   final currentYear = DateTime.now().year;
 
+  // The counts follow the filters: asked again after a change, one request at a time. [askedFor] is what the counts
+  // on screen belong to; [facets] of the caller belong to the choices the sheet opens with.
+  String askFor() {
+    final mine = s.user?.subjects ?? const <SubjectPref>[];
+    final q = filters.query(1, 1, mine.isNotEmpty, myLevel: levelTaken(mine, filters.subject))
+      ..remove('sort')
+      ..remove('seed');
+    return Uri(queryParameters: q).query;
+  }
+
+  var askedFor = askFor();
+  var asking = false;
+  Future<void> refreshCounts(BuildContext ctx, StateSetter setSt) async {
+    if (asking || askFor() == askedFor) return;
+    asking = true;
+    while (ctx.mounted && askFor() != askedFor) {
+      askedFor = askFor();
+      final subject = filters.subject;
+      try {
+        final r = asMap(await s.api.get('/api/bank', query: Uri.splitQueryString(askedFor)));
+        if (!ctx.mounted || r['facets'] == null) continue;
+        final next = readFacets(r['facets']);
+        setSt(() => liveFacets = _mergeFacets(liveFacets, next, subject));
+      } catch (_) {
+        // offline: the counts from before stay
+      }
+    }
+    asking = false;
+  }
+
   return PPSheet.show<bool>(
     context,
     builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
@@ -153,6 +186,18 @@ Future<bool?> showBankFiltersSheet({
         }
       }
       final dedupedSubjects = dedupeCanonicalSubjects(allSubjNames, preferred: myCanon);
+
+      final tree = readTopicTree(liveFacets['topic_tree']);
+      final keys = savedTopicKeys(filters.topics, tree);
+      if (keys.isNotEmpty) filters.topics = {for (final t in filters.topics) keys[t] ?? t};
+      final treeLabels = topicTreeLabels(tree);
+      for (final t in filters.topics) {
+        final name = treeLabels[t];
+        if (name != null) filters.topicNames[t] = name;
+      }
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (ctx.mounted) refreshCounts(ctx, setSt);
+      });
 
       List<PPPickerOption> topicOptionsFor(String selectedSubj) {
         final canonSel = canonicalSubjectName(selectedSubj);
@@ -215,17 +260,6 @@ Future<bool?> showBankFiltersSheet({
                   onChanged: (v) => s.setBankView(v),
                 ),
               ],
-              label('Status'),
-              Wrap(spacing: 8, runSpacing: 8, children: [
-                for (final st in const [('', 'All'), ('unseen', 'Unseen'), ('mistakes', 'Mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
-                  PPChip(st.$2,
-                      selected: switch (st.$1) {
-                        '' => filters.statusValues.isEmpty && !filters.saved,
-                        'bookmarked' => filters.saved,
-                        _ => filters.statusValues.contains(st.$1),
-                      },
-                      onTap: () => setSt(() => filters.toggleStatus(st.$1))),
-              ]),
               label('Subject'),
               Wrap(spacing: 8, runSpacing: 8, children: [
                 PPChip('Any', selected: activeSubjCanon.isEmpty, onTap: () => setSt(() {
@@ -269,24 +303,29 @@ Future<bool?> showBankFiltersSheet({
                     }
                   }),
               ]),
-              if (availTopicOpts.isNotEmpty) ...[
+              if (tree.isNotEmpty || availTopicOpts.isNotEmpty || filters.topics.isNotEmpty) ...[
                 label('Syllabus topics'),
                 PPPickerField(
                   label: filters.topics.length == 1 ? filters.topicLabel(filters.topics.first) : '${filters.topics.length} topics selected',
-                  placeholder: activeSubjCanon.isEmpty
+                  placeholder: tree.isNotEmpty
+                      ? 'All topics · tap to choose'
+                      : activeSubjCanon.isEmpty
                       ? 'All topics (${availTopicOpts.length}) · tap to search'
                       : 'All ${shortSubject(activeSubjCanon)} topics (${availTopicOpts.length})',
                   selectedCount: filters.topics.length,
                   onClear: filters.topics.isEmpty ? null : () => setSt(() => filters.topics = {}),
                   onTap: () async {
-                    final picked = await showSearchablePickerSheet(
-                      context: ctx,
-                      title: activeSubjCanon.isEmpty ? 'Syllabus topics' : '${shortSubject(activeSubjCanon)} topics',
-                      searchHint: 'Search topics…',
-                      multiSelect: true,
-                      initialSelected: filters.topics,
-                      options: availTopicOpts,
-                    );
+                    final title = activeSubjCanon.isEmpty ? 'Syllabus topics' : '${shortSubject(activeSubjCanon)} topics';
+                    final picked = tree.isNotEmpty
+                        ? await showTopicTreeSheet(context: ctx, title: title, tree: tree, initialSelected: filters.topics)
+                        : await showSearchablePickerSheet(
+                            context: ctx,
+                            title: title,
+                            searchHint: 'Search topics…',
+                            multiSelect: true,
+                            initialSelected: filters.topics,
+                            options: availTopicOpts,
+                          );
                     if (picked != null && ctx.mounted) {
                       setSt(() => filters.topics = picked);
                     }
@@ -334,16 +373,6 @@ Future<bool?> showBankFiltersSheet({
                         onTap: () => setSt(() => filters.difficulty = d.$1.isEmpty ? '' : pickToggled('difficulty', filters.difficulty, d.$1))),
                 ]),
               ],
-              label('Season'),
-              SeasonChips(
-                selected: filters.seasons,
-                onToggle: (v) => setSt(() => filters.toggleSeason(v)),
-              ),
-              label('Time zone'),
-              ZoneChips(
-                selected: filters.zones,
-                onToggle: (v) => setSt(() => filters.toggleZone(v)),
-              ),
               const SizedBox(height: 18),
               SpanSlider(
                 title: 'Exam years',
@@ -359,6 +388,16 @@ Future<bool?> showBankFiltersSheet({
                 selected: filters.years,
                 onToggle: (y) => setSt(() => filters.toggleYear(y)),
               ),
+              label('Season'),
+              SeasonChips(
+                selected: filters.seasons,
+                onToggle: (v) => setSt(() => filters.toggleSeason(v)),
+              ),
+              label('Time zone'),
+              ZoneChips(
+                selected: filters.zones,
+                onToggle: (v) => setSt(() => filters.toggleZone(v)),
+              ),
               const SizedBox(height: 16),
               SpanSlider(
                 title: 'Marks per question',
@@ -371,6 +410,17 @@ Future<bool?> showBankFiltersSheet({
                   ..marksMin = a
                   ..marksMax = b),
               ),
+              label('Status'),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final st in const [('', 'All'), ('unseen', 'Unseen'), ('mistakes', 'Mistakes'), ('correct', 'Mastered'), ('bookmarked', 'Saved')])
+                  PPChip(st.$2,
+                      selected: switch (st.$1) {
+                        '' => filters.statusValues.isEmpty && !filters.saved,
+                        'bookmarked' => filters.saved,
+                        _ => filters.statusValues.contains(st.$1),
+                      },
+                      onTap: () => setSt(() => filters.toggleStatus(st.$1))),
+              ]),
               label('Sort'),
               SortChips(
                 selected: filters.sort,
@@ -390,4 +440,19 @@ Future<bool?> showBankFiltersSheet({
       );
     }),
   );
+}
+
+/// New counts in the lists of an open sheet. With a subject picked the answer names only that one, so the subject
+/// chips keep the list they had.
+Map<String, dynamic> _mergeFacets(Map<String, dynamic> old, Map<String, dynamic> next, String subject) {
+  final fresh = {for (final e in asList(next['subjects']).map(asMap)) asStr(e['name']): e};
+  return {
+    ...old,
+    for (final k in const ['topic_tree', 'topics', 'previous_syllabus_total'])
+      if (next.containsKey(k)) k: next[k],
+    if (subject.isEmpty && fresh.isNotEmpty)
+      'subjects': next['subjects']
+    else
+      'subjects': [for (final e in asList(old['subjects']).map(asMap)) fresh[asStr(e['name'])] ?? e],
+  };
 }

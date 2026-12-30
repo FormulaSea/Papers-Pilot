@@ -208,7 +208,7 @@ class QuestionPagerState extends State<QuestionPager> {
     if (n == 0) return const PPEmptyState(title: 'No questions here', body: 'Try different filters.');
     final q = _qs[index];
     final last = index == n - 1 && !(widget.loadMore != null && n < _total);
-    final title = widget.title.isNotEmpty ? widget.title : (q.topic.isNotEmpty ? q.topic : q.subject);
+    final title = widget.title.isNotEmpty ? widget.title : (q.topicName.isNotEmpty ? q.topicName : q.subject);
 
     return Stack(children: [
       // The subject's colours sit behind the header and fade into the page.
