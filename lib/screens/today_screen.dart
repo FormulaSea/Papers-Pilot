@@ -344,16 +344,10 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
     });
   }
 
-  Future<Map<String, dynamic>?> _loadBankFacets(AppState s) async {
+  Future<Map<String, dynamic>?> _loadBankFacets(AppState s, BankFilters chosen) async {
     final hasMine = (s.user?.subjects ?? []).isNotEmpty;
     try {
-      final r = asMap(await s.api.get('/api/bank', query: {
-        'page': '1',
-        'page_size': '1',
-        'include_facets': '1',
-        'syllabus': 'current',
-        if (hasMine) 'my_subjects_only': 'true',
-      }));
+      final r = asMap(await s.api.get('/api/bank', query: chosen.query(1, 1, hasMine, myLevel: levelTaken(s.user?.subjects ?? const <SubjectPref>[], chosen.subject))));
       if (r['facets'] != null) return readFacets(r['facets']);
     } catch (_) {
       final local = await s.store.queryOfflineBank(page: 1, pageSize: 1, mySubjects: s.user?.subjects ?? const []);
@@ -372,7 +366,7 @@ class _TodayScreenState extends State<TodayScreen> with WidgetsBindingObserver {
       context: context,
       filters: chosen,
       facets: _initialBankFacets(s),
-      loadFacets: _loadBankFacets(s),
+      loadFacets: _loadBankFacets(s, chosen),
       confirmLabel: 'Start set',
       showViewToggle: false,
       onReset: () => unawaited(BankFilters.clearForUser(uid)),

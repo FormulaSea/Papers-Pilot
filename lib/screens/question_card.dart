@@ -1097,7 +1097,7 @@ class _QuestionCardState extends State<QuestionCard> {
       if (!widget.paged) ...[
         const SizedBox(height: 4),
         Row(children: [
-          Expanded(child: Text(q.topic, style: PPType.body(context, size: 13, color: c.muted, height: 1.3))),
+          Expanded(child: Text(q.topicName, style: PPType.body(context, size: 13, color: c.muted, height: 1.3))),
           if (_markedHere && _sessionGrade.isNotEmpty)
             Text(_statusLabel(_sessionGrade), style: PPType.body(context, size: 13, weight: FontWeight.w600, color: _statusColor(c, _sessionGrade), height: 1.3)),
         ]),

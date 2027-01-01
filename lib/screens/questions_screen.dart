@@ -1610,7 +1610,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
         const SizedBox(height: 6),
         Padding(
           padding: const EdgeInsets.only(right: 8),
-          child: Text(snippet.isNotEmpty ? snippet : (q.shortTitle.isNotEmpty ? q.shortTitle : q.topic),
+          child: Text(snippet.isNotEmpty ? snippet : (q.shortTitle.isNotEmpty ? q.shortTitle : q.topicName),
               maxLines: 3, overflow: TextOverflow.ellipsis, style: PPType.serif(context, size: 16).copyWith(height: 1.4)),
         ),
         const SizedBox(height: 4),
@@ -1620,7 +1620,7 @@ class _QuestionsScreenState extends State<QuestionsScreen> {
             const SizedBox(width: 6),
           ],
           Expanded(
-            child: Text([q.topic, capitalize(q.difficulty), if (q.marks > 0) '${q.marks} marks'].where((x) => x.isNotEmpty).join(' · '),
+            child: Text([q.topicName, capitalize(q.difficulty), if (q.marks > 0) '${q.marks} marks'].where((x) => x.isNotEmpty).join(' · '),
                 maxLines: 1, overflow: TextOverflow.ellipsis, style: PPType.body(context, size: 12, color: c.muted)),
           ),
           IconButton(
