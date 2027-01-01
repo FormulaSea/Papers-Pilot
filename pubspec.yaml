@@ -1,7 +1,7 @@
 name: paperpilot
 description: Studylantern — IB past-paper study app (question bank, flashcards, revision notes, progress, practice packs).
 publish_to: "none"
-version: 1.14.1+11401
+version: 1.14.2+11402
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
