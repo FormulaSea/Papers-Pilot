@@ -16,69 +16,60 @@ Future<Set<String>?> showTopicTreeSheet({
 }) async {
   var selected = {...initialSelected};
   final open = <String>{};
-  final search = TextEditingController();
-  try {
-    final done = await PPSheet.show<bool>(
-      context,
-      builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
-        final c = PPColors.of(ctx);
-        final q = search.text.trim().toLowerCase();
-        final rows = _rows(ctx, tree, selected, open, q,
-            pick: (key) => setSt(() => selected = toggleTopic(selected, key, tree)),
-            expand: (key) => setSt(() => open.remove(key) ? null : open.add(key)));
-        return DraggableScrollableSheet(
-          expand: false,
-          initialChildSize: 0.85,
-          minChildSize: 0.45,
-          maxChildSize: 0.95,
-          builder: (ctx, scroll) => Column(children: [
-            const SheetHandle(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 2, 16, 8),
-              child: Row(children: [
-                Expanded(
-                  child: Text(selected.isEmpty ? title : '$title (${selected.length})',
-                      maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
-                ),
-                if (selected.isNotEmpty) PPButton('Clear all', kind: BtnKind.ghost, onPressed: () => setSt(() => selected = {})),
-              ]),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
-              child: TextField(
-                controller: search,
-                textInputAction: TextInputAction.search,
-                decoration: ppInput(ctx, hint: 'Search topics…', prefix: Padding(padding: const EdgeInsets.all(11), child: PPIcon('search', size: 17, color: c.muted))),
-                onChanged: (_) => setSt(() {}),
+  var query = '';
+  final done = await PPSheet.show<bool>(
+    context,
+    builder: (ctx) => StatefulBuilder(builder: (ctx, setSt) {
+      final c = PPColors.of(ctx);
+      final q = query.trim().toLowerCase();
+      final rows = _rows(ctx, tree, selected, open, q,
+          pick: (key) => setSt(() => selected = toggleTopic(selected, key, tree)),
+          expand: (key) => setSt(() => open.remove(key) ? null : open.add(key)));
+      return DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.85,
+        minChildSize: 0.45,
+        maxChildSize: 0.95,
+        builder: (ctx, scroll) => Column(children: [
+          const SheetHandle(),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 2, 16, 8),
+            child: Row(children: [
+              Expanded(
+                child: Text(selected.isEmpty ? title : '$title (${selected.length})',
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: PPType.display(ctx, size: 20, weight: FontWeight.w600)),
               ),
+              if (selected.isNotEmpty) PPButton('Clear all', kind: BtnKind.ghost, onPressed: () => setSt(() => selected = {})),
+            ]),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+            child: _SearchField(onChanged: (v) => setSt(() => query = v)),
+          ),
+          Expanded(
+            child: rows.isEmpty
+                ? Center(child: Text(q.isEmpty ? 'No topics for these filters.' : 'No topic matches.', style: PPType.body(ctx, size: 14, color: c.muted)))
+                : ListView.builder(
+                    controller: scroll,
+                    padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                    itemCount: rows.length,
+                    itemBuilder: (_, i) => rows[i],
+                  ),
+          ),
+          Container(
+            padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
+            decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
+            child: SafeArea(
+              top: false,
+              child: PPButton(selected.isEmpty ? 'Done (All)' : 'Apply (${selected.length})',
+                  kind: BtnKind.primary, expand: true, height: 48, onPressed: () => Navigator.pop(ctx, true)),
             ),
-            Expanded(
-              child: rows.isEmpty
-                  ? Center(child: Text(q.isEmpty ? 'No topics for these filters.' : 'No topic matches.', style: PPType.body(ctx, size: 14, color: c.muted)))
-                  : ListView.builder(
-                      controller: scroll,
-                      padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
-                      itemCount: rows.length,
-                      itemBuilder: (_, i) => rows[i],
-                    ),
-            ),
-            Container(
-              padding: const EdgeInsets.fromLTRB(20, 10, 20, 12),
-              decoration: BoxDecoration(border: Border(top: BorderSide(color: c.line))),
-              child: SafeArea(
-                top: false,
-                child: PPButton(selected.isEmpty ? 'Done (All)' : 'Apply (${selected.length})',
-                    kind: BtnKind.primary, expand: true, height: 48, onPressed: () => Navigator.pop(ctx, true)),
-              ),
-            ),
-          ]),
-        );
-      }),
-    );
-    return done == true ? selected : null;
-  } finally {
-    search.dispose();
-  }
+          ),
+        ]),
+      );
+    }),
+  );
+  return done == true ? selected : null;
 }
 
 List<Widget> _rows(BuildContext context, List<TopicSubject> tree, Set<String> selected, Set<String> open, String q,
@@ -183,6 +174,33 @@ List<Widget> _rows(BuildContext context, List<TopicSubject> tree, Set<String> se
     out.addAll(block);
   }
   return out;
+}
+
+/// Keeps its own text controller, which has to live until the sheet has finished closing.
+class _SearchField extends StatefulWidget {
+  final ValueChanged<String> onChanged;
+  const _SearchField({required this.onChanged});
+  @override
+  State<_SearchField> createState() => _SearchFieldState();
+}
+
+class _SearchFieldState extends State<_SearchField> {
+  final _text = TextEditingController();
+
+  @override
+  void dispose() {
+    _text.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => TextField(
+        controller: _text,
+        textInputAction: TextInputAction.search,
+        decoration: ppInput(context,
+            hint: 'Search topics…', prefix: Padding(padding: const EdgeInsets.all(11), child: PPIcon('search', size: 17, color: PPColors.of(context).muted))),
+        onChanged: widget.onChanged,
+      );
 }
 
 class _TopicRow extends StatelessWidget {

@@ -268,6 +268,24 @@ void main() {
     expect(f.topics, {'Kinematics'});
   });
 
+  testWidgets('searching for a topic and applying it closes the list without an error', (t) async {
+    size(t, 412, 2400);
+    final s = (await t.runAsync(() async => signedIn((r) async =>
+        _json(r.url.path == '/api/packs/autofill-preview' ? {'matched_count': 4, 'topic_tree': _tree(12)} : <String, dynamic>{}))))!;
+    await t.pumpWidget(wrap(s, const PacksScreen()));
+    await settle(t);
+    await tapOn(t, find.byType(PPPickerField));
+    await t.enterText(find.byType(TextField).last, 'forces');
+    await settle(t, 3);
+    await tapOn(t, row('u:phys-2025:A.2'));
+    await tapOn(t, find.textContaining('Apply ('));
+    await settle(t);
+    expect(t.takeException(), isNull);
+    expect(find.widgetWithText(PPChip, 'A.2 Forces and momentum ×'), findsOneWidget);
+    await t.pumpWidget(const SizedBox());
+    await settle(t, 3);
+  });
+
   testWidgets('Packs picks from the same tree and sends keys', (t) async {
     size(t, 412, 2400);
     final previews = <Map<String, dynamic>>[];
